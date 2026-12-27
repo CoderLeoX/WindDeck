@@ -51,9 +51,9 @@ test('program outbound rule address definitions exclude loopback',()=>{
 })
 
 import {discoverPrograms,validateRemoteAddresses} from './win-isolation.mjs'
-import {symlink} from 'node:fs/promises'
+import {symlink,realpath} from 'node:fs/promises'
 test('crashpad discovery includes both exact names nested and skips symbolic links and near-matches',async()=>{
- const d=await mkdtemp(join(tmpdir(),'artifact-discover-'))
+ const d=await realpath(await mkdtemp(join(tmpdir(),'artifact-discover-')))
  try{
   const exe=join(d,'WindDeck.exe'),nested=join(d,'resources')
   await mkdir(nested);await writeFile(exe,'synthetic')

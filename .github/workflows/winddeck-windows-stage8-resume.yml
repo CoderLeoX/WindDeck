@@ -1,0 +1,184 @@
+name: WindDeck Windows — stage 8 resume exact RC1 package validation
+on:
+  push:
+    branches: [rc1-windows-build]
+    paths:
+      - '.github/workflows/winddeck-windows-stage8-resume.yml'
+      - 'ci/winddeck-package-smoke/smoke-lib.test.mjs'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage8-resume-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/rc1-windows-build'
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout isolated WindDeck CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify prior full build evidence and download exact unchanged package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='https://api.github.com/repos/CoderLeoX/WindDeck'
+          $headers=@{Authorization=("Bearer "+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $priorCommit='69cf8f01afc5381edaf7019a08403378b3ad0267'
+          $sourceCommit='928b8dd7803dd23c436d25afc02e282b3b04078a'
+          $sourceTree='fa202551e1159440c0818d8425b66713ae50fe1a'
+          $runId=52138933766
+          $jobId=161223033014
+          $run=Invoke-RestMethod -Uri "$root/actions/runs/$runId" -Headers $headers
+          if($run.id -ne $runId -or $run.head_sha -ne $priorCommit -or $run.head_branch -ne 'rc1-windows-build' -or $run.status -ne 'completed' -or $run.conclusion -ne 'failure'){throw 'Wrong prior Actions run, commit or state'}
+          $job=Invoke-RestMethod -Uri "$root/actions/jobs/$jobId" -Headers $headers
+          if($job.id -ne $jobId -or $job.run_id -ne $runId -or $job.conclusion -ne 'failure'){throw 'Wrong prior job'}
+          foreach($required in 'Checkout exact initial reviewed complete WindDeck source','stage 8 independent identity and installed co-existence acceptance','Preserve candidate binaries for diagnostics (NOT verified)','Validate and smoke-launch the isolated portable archive'){
+              $s=@($job.steps | Where-Object name -ceq $required)
+              if($s.Count -ne 1 -or $s[0].conclusion -ne 'success'){throw "Prior required gate not green: $required"}
+          }
+          $f=@($job.steps | Where-Object name -ceq 'Verify actual package SSH loopback and native serial enumeration')
+          if($f.Count -ne 1 -or $f[0].conclusion -ne 'failure'){throw 'Prior exact failure changed'}
+          $source=Invoke-RestMethod -Uri "$root/git/commits/$sourceCommit" -Headers $headers
+          if($source.sha -ne $sourceCommit -or $source.tree.sha -ne $sourceTree){throw 'Wrong immutable RC1 source commitment'}
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $priorEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-evidence'
+          New-Item -ItemType Directory -Path $out,$evidence,$priorEvidence | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Download-Exact([long]$Id,[string]$Digest,[long]$Size,[string]$Name,[string]$Dir){
+              $m=Invoke-RestMethod -Uri "$root/actions/artifacts/$Id" -Headers $headers
+              if($m.id -ne $Id -or $m.name -ne $Name -or $m.expired -or $m.size_in_bytes -ne $Size -or $m.digest -ne ('sha256:'+$Digest) -or $m.workflow_run.id -ne $runId -or $m.workflow_run.head_sha -ne $priorCommit){throw "Wrong exact artifact metadata: $Name"}
+              $zipPath=Join-Path $env:RUNNER_TEMP ("winddeck-exact-"+$Id+".zip")
+              # curl does not forward Authorization to another host without --location-trusted.
+              & curl.exe --fail --location --silent --show-error --retry 2 --header ("Authorization: Bearer "+$env:GH_ACTIONS_READ_TOKEN) --header 'Accept: application/vnd.github+json' --output $zipPath "$root/actions/artifacts/$Id/zip"
+              if($LASTEXITCODE -ne 0){throw "Artifact download failed: $Id"}
+              if((Get-Item -LiteralPath $zipPath).Length -ne $Size -or (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Digest){throw "Exact outer artifact ZIP mismatch: $Id"}
+              $archive=[IO.Compression.ZipFile]::OpenRead($zipPath)
+              try{
+                  foreach($entry in $archive.Entries){
+                      $path=$entry.FullName.Replace('\','/')
+                      if($path -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe exact artifact entry'}
+                  }
+              }finally{$archive.Dispose()}
+              [IO.Compression.ZipFile]::ExtractToDirectory($zipPath,$Dir)
+              Write-Host "Exact prior artifact ID=$Id sha256=$Digest bytes=$Size"
+          }
+          Download-Exact 17988314274 'b5922d4e9b29804cdd4876d417132f056de525e9b4ae8bd78853bd03062fb8d7' 40842 'winddeck-stage8-evidence' $priorEvidence
+          Download-Exact 17988451883 '720884324627b9b347f53f6794d54d3a06244140f4a4038c7cceb66f0dfdf053' 354612237 'winddeck-windows-v0.1-rc-candidate-unverified' $out
+          $src=Get-Content -LiteralPath (Join-Path $priorEvidence 'source.txt') -Raw
+          foreach($fragment in "SOURCE_COMMIT=$sourceCommit","TREE=$sourceTree","FUNCTIONAL_SOURCE_PROJECTION=665d1380c4b41cfcade6e1983963d5169dd2e118d21281d1092382f4367fe36f"){
+              if(!$src.Contains($fragment)){throw "Prior source evidence mismatch: $fragment"}
+          }
+          $testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=31;'candidate-tests.log'=124;'template-compiler.log'=2;'independent-identity.log'=12}
+          foreach($name in $testCounts.Keys){
+              $tap=Get-Content -LiteralPath (Join-Path $priorEvidence $name) -Raw
+              $count=$testCounts[$name]
+              foreach($line in "# tests $count","# pass $count",'# fail 0','# skipped 0'){
+                  if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Prior exact TAP evidence missing: $name $line"}
+              }
+          }
+          if((Get-Content -LiteralPath (Join-Path $priorEvidence 'exact-package-version.log') -Raw) -notmatch 'WINDDECK_PACKAGE_VERSION=0\.1\.0-rc\.1'){throw 'Prior exact package version evidence missing'}
+          if((Get-Content -LiteralPath (Join-Path $priorEvidence 'portable-dom-probe.log') -Raw) -notmatch 'Normal renderer DOM PASS'){throw 'Prior actual normal UI evidence missing'}
+          $hashes=[ordered]@{
+              'winddeck-0.1.0-rc.1-setup-x64.exe'=@('2fe31129548180d69912a8ab2e272173cec05aa3f04be96b915a0d092d55c2c9',169235618)
+              'winddeck-0.1.0-rc.1-portable-x64-with-crt.zip'=@('c226cbbd9eea0a553e37feb441b024487363b8151235a76e094b172145b99ff6',185970724)
+              'LICENSE-Tabby.txt'=@('ac295694b9f56e90dce3cf58313ed891d0bd9178adec02d8503a0c07d9d34c68',1083)
+              'LICENSE-Clink-GPLv3.txt'=@('5f631fae467c82b8cd28fd1ec425c816895a35f9d94e36bee0e0164570e8e0f6',35823)
+              'CHANGES-Clink.txt'=@('79329e83a3a13526fbab8036d039ea87aa0e60f256f021b42736d4e7c48e3f7c',51565)
+              'NOTICE.txt'=@('f64167cfa90e9e4327d6d0dcfb5fed3f3bf53eaa4209c5b0fbbd60f345f1b40c',898)
+          }
+          $sums=@(Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS'))
+          if($sums.Count -ne $hashes.Count -or @(Get-ChildItem -LiteralPath $out -Recurse -File).Count -ne ($hashes.Count+1)){throw 'Exact package manifest members changed'}
+          foreach($name in $hashes.Keys){
+              $file=Join-Path $out $name;$expected=$hashes[$name]
+              if((Get-Item -LiteralPath $file).Length -ne $expected[1] -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[0] -or $sums -notcontains "$($expected[0])  $name"){throw "Prior package member digest mismatch: $name"}
+          }
+          @("SOURCE_COMMIT=$sourceCommit","SOURCE_TREE=$sourceTree","PRIOR_RUN=$runId","PRIOR_COMMIT=$priorCommit","PRIOR_ALL180_PASS=true","PRIOR_NATIVE_WEBPACK_PACKAGE_NORMAL_DOM_PASS=true","REUSED_EXACT_DIAGNOSTIC_ARTIFACT=17988451883","PACKAGE_OUTER_SHA256=720884324627b9b347f53f6794d54d3a06244140f4a4038c7cceb66f0dfdf053") | Set-Content -LiteralPath (Join-Path $evidence 'prior-exact-package.txt') -Encoding ASCII
+          'Reused byte-identical previous RC1 package, all 180 source tests and official native/webpack/NSIS/normal renderer prerequisite gates verified against exact immutable prior evidence. No rebuild.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Verify actual package SSH loopback and native serial enumeration
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP for connectivity'}
+          $extract=Join-Path $env:RUNNER_TEMP ('independent-connectivity-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-connectivity-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'host-fixture-test.py'='4ed29af0d5948b7c53f07c34c91650d46633f9cae0f226b42358f5a7707c3775'
+              'smoke-lib.mjs'='e31632014e24794bc18a325f38d6ac99e5d3eae4665842378b47eb0afa282fd6'
+              'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
+              'smoke.mjs'='08df22975f9132d1e1ec4669f1c5d6d456a8883565e6984a6025d59f91be7022'
+              'ssh_fixture.py'='e06623624c89eb78e1fd19456bdf3f67aea89b69cdfd2c3d9d0e1f928787126e'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+          }
+          foreach($name in $fixtureHashes.Keys){
+              if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong reviewed M3 fixture byte stream: $name"}
+          }
+          & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
+          if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
+          $tap=Get-Content -LiteralPath "$evidence\connectivity-helpers.log" -Raw
+          foreach($line in '# tests 11','# pass 11','# fail 0','# skipped 0'){
+              if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact M3 TAP summary: $line"}
+          }
+          & $python (Join-Path $m3 'host-fixture-test.py')
+          if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
+          & node.exe (Join-Path $m3 'smoke.mjs') --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
+          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true){throw 'Missing actual packaged connectivity success evidence'}
+          if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
+          'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX display and physical COM still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Verify actual NSIS independent install and uninstall co-existence
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $setup=@(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
+          if($setup.Count -ne 1){throw 'Expected one installer'}
+          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.1' -Evidence $evidence
+      - name: Preserve resumed connectivity and installer evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-stage8-resume-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Preserve unsigned installation artifacts
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
