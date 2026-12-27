@@ -18,8 +18,20 @@ class SmokeFixture(unittest.TestCase):
     ch=t.open_session();ch.get_pty();ch.invoke_shell()
     self.assertIn(b'SYNTHETIC-SSH-READY',ch.recv(4096))
     ch.sendall(nonce.encode());self.assertIn(('ECHO:'+nonce).encode(),ch.recv(4096))
-    evidence=json.loads(state.read_text())
-    self.assertEqual(evidence['events'],['password-auth','session-channel','pty','shell','ready-sent','nonce-received','echo-sent'])
+    # The received echo precedes the peer's atomic evidence publication.
+    expected=['password-auth','session-channel','pty','shell','ready-sent','nonce-received','echo-sent']
+    deadline=time.monotonic()+3
+    observed=[]
+    while time.monotonic()<deadline:
+     time.sleep(.02)
+     self.assertIsNone(child.poll(),'SSH fixture exited before publishing complete evidence')
+     try:
+      observed=json.loads(state.read_text())['events']
+     except (FileNotFoundError,PermissionError,json.JSONDecodeError):
+      continue
+     self.assertEqual(observed,expected[:len(observed)],'Unexpected SSH event sequence')
+     if observed==expected:break
+    self.assertEqual(observed,expected,'Peer did not publish complete echo evidence')
     t.close()
    finally:child.terminate();child.wait()
 if __name__=='__main__':unittest.main(verbosity=2)

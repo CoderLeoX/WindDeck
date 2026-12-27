@@ -131,7 +131,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'host-fixture-test.py'='4ed29af0d5948b7c53f07c34c91650d46633f9cae0f226b42358f5a7707c3775'
+              'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e31632014e24794bc18a325f38d6ac99e5d3eae4665842378b47eb0afa282fd6'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'smoke.mjs'='08df22975f9132d1e1ec4669f1c5d6d456a8883565e6984a6025d59f91be7022'

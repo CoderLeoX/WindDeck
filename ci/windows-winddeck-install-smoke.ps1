@@ -162,6 +162,16 @@ public static class SyntheticOldUpdater {
     $processStopped=$true
     # Do not touch any old process or installer; only the validated own uninstall target.
     Run-Exact $uninstaller '/S /currentuser' 180
+    # NSIS copies its uninstaller to TEMP then the original parent exits
+    # before its child completes. Observe the same exact final state.
+    $uninstallWait=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $pending=(@(Entries | Where-Object DisplayName -eq $registeredDisplayName).Count -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $ownInstallKey) -or (Test-Path -LiteralPath $ownUninstallKey) -or (Test-Path -LiteralPath $protocolCommand))
+        if(!$pending){break}
+        Start-Sleep -Milliseconds 250
+    }while($uninstallWait.Elapsed.TotalSeconds -lt 20)
+    Write-Host "Own uninstaller observation elapsed=$($uninstallWait.ElapsedMilliseconds)ms pending=$pending"
+    if($pending){throw 'Own uninstall completion evidence timed out after 20s'}
     if(@(Entries | Where-Object DisplayName -eq $registeredDisplayName).Count -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $ownInstallKey) -or (Test-Path -LiteralPath $ownUninstallKey) -or (Test-Path -LiteralPath $protocolCommand)){throw 'Own uninstall incomplete'}
     if(!(Test-Path -LiteralPath (Join-Path $ownData 'log.txt'))){throw 'Uninstall removed new application data unexpectedly'}
     Assert-Old
