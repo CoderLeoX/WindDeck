@@ -1,0 +1,33 @@
+name: Feature request
+description: Propose a practical terminal-workbench improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow
+      description: What are you trying to accomplish, and what makes it difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Desired behavior
+      description: Explain the desired user-visible behavior, not proprietary implementation details.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance example
+      description: Describe a specific action or test that would demonstrate success.
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Contribution boundary
+      options:
+        - label: This request does not require private data or copying proprietary source or artwork.
+          required: true

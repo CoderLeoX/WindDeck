@@ -1,0 +1,201 @@
+// Test actual production TS with upstream locked SerialPortStream + MockBinding;
+// Angular and BaseSession are lightweight test-only stubs. No hardware access.
+const {test}=require('node:test'), assert=require('node:assert/strict')
+const {readFileSync}=require('node:fs'), {resolve}=require('node:path'), {createRequire}=require('node:module')
+const ts=require('typescript'), {SerialPortStream}=require('@serialport/stream'), {MockBinding}=require('@serialport/binding-mock')
+const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
+const tick=()=>new Promise(r=>setImmediate(r)),sleep=ms=>new Promise(r=>setTimeout(r,ms))
+class Subject{constructor(){this.data=[];this.listeners=new Set;this.completed=false}next(v){if(!this.completed){this.data.push(v);for(const fn of [...this.listeners])fn(v)}}subscribe(fn){this.listeners.add(fn);return{unsubscribe:()=>this.listeners.delete(fn)}}complete(){this.completed=true;this.listeners.clear()}}
+class BaseSession{constructor(logger){this.logger=logger;this.middleware=[];this.loginCalls=0;this.loginScriptProcessor={executeUnconditionalScripts:()=>this.loginCalls++};this.received=[];this.closed=new Subject;this.destroyed=new Subject;this.destroyed$=this.destroyed}setLoginScriptsOptions(){}feedFromTerminal(data){this.write(data)}releaseInitialDataBuffer(){}emitOutput(data){this.received.push(data)}async destroy(){if(this.open){this.open=false;this.closed.next();this.destroyed.next();await this.gracefullyKillProcess()}this.middlewareClosed=true}}
+class Processor{start(){this.started=true}resize(){}}
+class Dummy{} class SerialService{} class NotificationsService{} class LogService{} class NgZone{} class ProfilesService{}
+const stubs={'strip-ansi':x=>x,'@angular/core':{Injector:Dummy,NgZone},rxjs:{Subject},'@serialport/stream':{SerialPortStream},'tabby-core':{NotificationsService,LogService},'tabby-terminal':{BaseSession,TerminalStreamProcessor:Processor,InputProcessor:Dummy,UTF8SplitterMiddleware:Dummy,SessionMiddleware:Dummy},'./services/serial.service':{SerialService}}
+function load(relative,custom={}){const file=resolve(__dirname,'../src',relative);const {outputText}=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}});const mod={exports:{}};const local=createRequire(file);new Function('require','module','exports',outputText)(n=>custom[n]??stubs[n]??local(n),mod,mod.exports);return mod.exports}
+const windows=load('services/windowsBinding.ts'), payload=load('serialPayload.ts'), recovery=load('services/ch340Recovery.ts',{'./windowsBinding':windows}),deadline=load('services/serialDeadline.ts')
+const {guardWindowsBinding,normalizeWindowsPort,pendingWindowsClose}=windows,{recoverCH340}=recovery
+const sender=load('xmodemSender.ts'), controller=load('xmodemSession.ts',{'./xmodemSender':sender})
+const {SerialSession}=load('api.ts',{'./services/windowsBinding':windows,'./serialPayload':payload,'./xmodemSession':controller})
+function fake({close=()=>Promise.resolve(),open=()=>Promise.resolve(),vendor='1a86',product='7523',path='COM1',listGate}={}){const log=[];const binding=guardWindowsBinding({async list(){if(listGate)await listGate.promise;return [{path,vendorId:vendor,productId:product}]},async open(opts){log.push(['open',opts]);await open();return {isOpen:true,id:opts.path,async close(){log.push(['close']);this.isOpen=false;await close()},getId(){return this.id}}}});return {binding,log}}
+function fixture(name,{openGate,closeGate,closeError,noPort,updateGate,updateError,drainGate,drainHook}={}){MockBinding.createPort(name,{echo:false,record:true,vendorId:'1a86',productId:'7523'});const events=[],messages=[];const raw={list:()=>MockBinding.list(),async open(options){events.push('native open start');if(openGate)await openGate.promise;const port=await MockBinding.open(options);events.push('native open done');const drain=port.drain.bind(port);port.drain=async()=>{if(drainGate)await drainGate.promise;if(drainHook)await drainHook();return drain()};const update=port.update.bind(port);port.update=async opts=>{if(updateGate)await updateGate.promise;if(updateError)throw updateError;return update(opts)};const original=port.close.bind(port);port.close=async()=>{events.push('native close start');if(closeGate)await closeGate.promise;if(closeError)throw closeError;await original();events.push('native close done')};return port}};const binding=guardWindowsBinding(raw),services=new Map([[LogService,{create:()=>({info(){}})}],[NgZone,{run:cb=>cb()}],[NotificationsService,{error:msg=>messages.push(msg)}],[SerialService,{detectBinding:()=>binding,listPorts:async()=>[]}]]);const profile={options:{port:noPort?'':name,baudrate:115200,databits:8,stopbits:1,parity:'none',rtscts:false,xon:false,xoff:false,xany:false,input:{}}};const injector={get:x=>services.get(x)};return {session:()=>new SerialSession(injector,{options:{...profile.options}}),events,messages,injector,profile}}
+class ConnectableComponent{static styles=[];constructor(injector){this.injector=injector;this.hostApp={platform:'Windows'};this.frontend={resetTerminalModes(){},clear(){}};this.translate={instant:x=>x};this.size={columns:80,rows:24};this.writes=[];this.notifications={error:m=>this.writes.push(m),notice:m=>this.writes.push(m)};this.zone={run:cb=>cb()};this.platform={showMessageBox:async()=>({response:0})}}getClosePreparationChildren(){return null}async canClose(){return true}get topmostParent(){return this.parent??null}async initializeSession(){this.isDisconnectedByHand=false;this.reconnectOffered=false}setSession(s){this.sub?.unsubscribe();this.session=s;this.sub=s?.destroyed$.subscribe(()=>this.onSessionDestroyed())}onSessionDestroyed(){this.setSession(null)}startSpinner(){this.spinning=true}stopSpinner(){this.spinning=false}offerReconnection(){this.reconnectOffered=true}write(m){this.writes.push(m)}async destroy(){this.frontend=undefined;await this.session?.destroy()}}
+const logCore=load('dailySessionLog.ts'), recordingCore=load('serialRecording.ts',{'./dailySessionLog':logCore})
+const identity=x=>x
+const {SerialTabComponent}=load('components/serialTab.component.ts',{'@biesbjerg/ngx-translate-extract-marker':{marker:identity},'ansi-colors':{black:{bgRed:identity,bgWhite:identity},red:identity},'@angular/core':{Injector:Dummy,Component:()=>identity},'tabby-core':{Platform:{Windows:'Windows'},ProfilesService,SelectorService:Dummy},'tabby-terminal':{ConnectableTerminalTabComponent:ConnectableComponent,BaseTerminalTabComponent:ConnectableComponent},'../api':{SerialSession,BAUD_RATES:[9600,115200]},'../serialPayload':payload,'../serialRecording':recordingCore,'../services/serial.service':{SerialService},'../services/ch340Recovery':recovery,'../services/serialDeadline':deadline,'./serialTab.component.pug':''})
+function tabFixture(name,config){const f=fixture(name,config);const injector={get:s=>s===ProfilesService?{refreshConfigProxyForProfile:x=>x}:f.injector.get(s)};const tab=new SerialTabComponent(injector,{show:async()=>9600});tab.profile=f.profile;return {...f,tab}}
+async function until(predicate){for(let n=0;n<100;n++){if(predicate())return;await sleep(2)}throw Error('condition not met')}
+const {SOH,EOT,ACK,NAK,CAN,CRC_REQUEST}=sender
+test('MockBinding serial session gates ordinary TX, splits EOT prompt and releases',async()=>{
+ const f=fixture('COM301'),s=f.session();await s.start();s.setReceiveHexDump(true)
+ const result=s.sendXmodem(Buffer.from([0,255,13]),()=>{})
+ assert.equal(s.isTransferActive,true)
+ s.feedFromTerminal(Buffer.from('normal'));s.write(Buffer.from('old'));assert.equal(s.queuePayload(Buffer.from('hex')).accepted,false)
+ await assert.rejects(s.updateBaudRate(9600))
+ s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length>=133)
+ assert.equal(s.serial.port.recording[0],SOH)
+ s.serial.port.emitData(Buffer.from([ACK]));await until(()=>s.serial.port.recording.length>=134)
+ assert.equal(s.serial.port.recording[133],EOT)
+ s.serial.port.emitData(Buffer.from([ACK,62,32]));assert.equal((await result).status,'success')
+ await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+ assert.deepEqual(Buffer.concat(s.receiveBytes.data),Buffer.from('> '))
+ assert.equal(s.isTransferActive,false);s.feedFromTerminal(Buffer.from('x'));await until(()=>s.serial.port.recording.length===135)
+ await s.destroy()
+})
+test('MockBinding pending drain remote cancel cannot transmit first packet',async()=>{
+ const d=deferred(),f=fixture('COM302',{drainGate:d}),s=f.session();await s.start()
+ const p=s.sendXmodem(Buffer.from([1]),()=>{})
+ s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+ s.serial.port.emitData(Buffer.from([CAN,CAN,62,32]));await until(()=>s.received.length)
+ d.resolve();assert.equal((await p).status,'remote-cancelled')
+ assert.equal(s.serial.port.recording.length,0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+ await s.destroy()
+})
+test('MockBinding pending baud blocks transfer',async()=>{
+ const d=deferred(),f=fixture('COM303',{updateGate:d}),s=f.session();await s.start()
+ const baud=s.updateBaudRate(9600);await assert.rejects(s.sendXmodem(Buffer.from([1]),()=>{}),/not available/)
+ d.resolve();await baud;await s.destroy()
+})
+test('MockBinding local cancel before handshake sends no bytes',async()=>{
+ const f=fixture('COM304'),s=f.session();await s.start()
+ const p=s.sendXmodem(Buffer.from([1]),()=>{});s.cancelXmodem()
+ assert.equal((await p).status,'cancelled');assert.deepEqual(s.serial.port.recording,Buffer.alloc(0))
+ await s.destroy()
+})
+test('MockBinding disconnected handshake exits without protocol bytes',async()=>{
+ const f=fixture('COM305'),s=f.session();await s.start()
+ const transfer=s.sendXmodem(Buffer.from([1]),()=>{});await s.destroy()
+ assert.equal((await transfer).status,'failed');assert.equal(s.serial.port.recording.length,0)
+})
+test('MockBinding nonbinary serial profile rejects transfer',async()=>{
+ const f=fixture('COM306');f.profile.options.xon=true;const s=f.session();await s.start()
+ await assert.rejects(s.sendXmodem(Buffer.from([1]),()=>{}),/8 data bits/);await s.destroy()
+})
+test('UI cancelled pending file read cannot send to same session after new start',async()=>{
+ const f=tabFixture('COM307'),t=f.tab;await t.initializeSession()
+ const old=deferred(),next=deferred()
+ t.xmodemFile={name:'old.bin',size:1,arrayBuffer:()=>old.promise}
+ const a=t.startXmodem();t.cancelXmodem()
+ t.xmodemFile={name:'new.bin',size:1,arrayBuffer:()=>next.promise}
+ const b=t.startXmodem();old.resolve(Uint8Array.of(99).buffer);await a
+ assert.equal(t.session.isTransferActive,false);assert.equal(t.xmodemBusy,true)
+ t.cancelXmodem();next.resolve(Uint8Array.of(88).buffer);await b
+ assert.equal(t.session.isTransferActive,false);assert.equal(t.xmodemBusy,false)
+ await t.destroy()
+})
+
+test('MockBinding cancellation immediately after handshake sends only CAN',async()=>{
+ const d=deferred(),f=fixture('COM308',{drainGate:d}),s=f.session();await s.start()
+ const p=s.sendXmodem(Buffer.from([1]),()=>{})
+ s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+ s.cancelXmodem();d.resolve()
+ assert.equal((await p).status,'cancelled');assert.deepEqual(s.serial.port.recording,Buffer.from([CAN,CAN]))
+ await s.destroy()
+})
+
+test('actual MockBinding 110 baud delayed frame drain > response timeout does not retransmit',{timeout:18000},async()=>{
+ const d=deferred();let drains=0
+ const f=fixture('COM309',{drainHook:()=>++drains===2?d.promise:Promise.resolve()}),s=f.session()
+ s.profile.options.baudrate=110;await s.start()
+ try {
+   const p=s.sendXmodem(Buffer.from([1]),()=>{})
+   s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===133)
+   // MockBinding's native drain is held beyond production's 10-second response timeout.
+   await sleep(10200);s.serial.port.emitData(Buffer.from([ACK]));await sleep(10);d.resolve()
+   await until(()=>s.serial.port.recording.length>=134)
+   assert.equal(s.serial.port.recording[133],EOT)
+   s.serial.port.emitData(Buffer.from([ACK]));assert.equal((await p).status,'success')
+   assert.equal(s.serial.port.recording.length,134)
+ } finally {d.resolve();await s.destroy()}
+})
+
+test('MockBinding local cancellation overtaken by remote CAN CAN during drain never writes to shell',async()=>{
+ const d=deferred(),f=fixture('COM310',{drainGate:d}),s=f.session();await s.start()
+ const p=s.sendXmodem(Buffer.from([1]),()=>{})
+ s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+ s.cancelXmodem()
+ s.serial.port.emitData(Buffer.from([CAN,CAN,62,32]));await until(()=>s.received.length)
+ d.resolve();const result=await p
+ assert.equal(result.status,'remote-cancelled');assert.equal(result.requiresClose,false)
+ assert.equal(s.serial.port.recording.length,0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+ s.write(Buffer.from('x'));await until(()=>s.serial.port.recording.length===1)
+ assert.deepEqual(s.serial.port.recording,Buffer.from('x'));await s.destroy()
+})
+
+const {mkdtemp,readFile,rm}=require('node:fs/promises')
+const {tmpdir}=require('node:os')
+const {join}=require('node:path')
+test('actual ingress logger preserves mixed XMODEM prefix and ordinary prompt',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'m2-rx-')), f=fixture('COM350'),s=f.session(),c=new recordingCore.SerialRecordingController()
+ s.profile.name='fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx:true};s.setRecordingController(c)
+ try{
+  await s.start();s.serial.port.emitData(Buffer.from('before\n'));await until(()=>c.status.acceptedBytes===7)
+  const transfer=s.sendXmodem(Buffer.from([1]),()=>{})
+  s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===133)
+  s.serial.port.emitData(Buffer.from([ACK]));await until(()=>s.serial.port.recording.length===134)
+  s.serial.port.emitData(Buffer.from([ACK,62,32]));assert.equal((await transfer).status,'success')
+  await until(()=>c.status.acceptedBytes===12);await s.destroy()
+  const ended=await c.stop()
+  assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from('before\n'),Buffer.from([CRC_REQUEST,ACK,ACK,62,32])]))
+  assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'before\n> ')
+  assert.equal(Buffer.concat(s.received).toString(),'before\n> ')
+ }finally{await s.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+})
+test('late native close RX remains raw and never reaches display',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'m2-close-')),gate=deferred(),f=fixture('COM351',{closeGate:gate}),s=f.session(),c=new recordingCore.SerialRecordingController()
+ s.profile.name='fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true};s.setRecordingController(c)
+ try{
+  await s.start();s.serial.port.emitData(Buffer.from('first'));await until(()=>c.status.acceptedBytes===5)
+  const closed=s.destroy();await until(()=>f.events.includes('native close start'))
+  s.serial.push(Buffer.from('tail'));await until(()=>c.status.acceptedBytes===9)
+  assert.equal(Buffer.concat(s.received).toString(),'first')
+  gate.resolve();await closed
+  const status=await c.stop();assert.equal(await readFile(status.rawPath,'utf8'),'firsttail')
+ }finally{gate.resolve();await s.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+})
+
+// Real AppService methods + actual SerialTabComponent + real recorder;
+// unrelated Angular DI, window shell and split rendering are stubs.
+const closeCore=load('../../tabby-core/src/closePreparation.ts')
+class SplitStub{
+ constructor(children){this.children=children;for(const c of children)c.parent=this}
+ getAllTabs(){return this.children}
+ getClosePreparationChildren(){return this.children}
+ get topmostParent(){return null}
+ async canClose(){return true}
+ destroy(_skip,owner){for(const c of this.children)c.destroy(false,owner)}
+}
+const {AppService}=load('../../tabby-core/src/services/app.service.ts',{
+ '../closePreparation':closeCore,
+ '@angular/core':{Injectable:()=>identity,Inject:()=>()=>{}},
+ '@ng-bootstrap/ng-bootstrap':{},
+ '../components/baseTab.component':{BaseTabComponent:ConnectableComponent},
+ '../components/splitTab.component':{SplitTabComponent:SplitStub},
+ '../components/renameTabModal.component':{},'../api/selector':{},'../api/tabRecovery':{},'../api/mainProcess':{},'../api/hostWindow':{},'../api/hostApp':{},
+ './config.service':{},'./tabRecovery.service':{},'./tabs.service':{},'./selector.service':{},
+})
+function appFixture(tabs){
+ const app=Object.create(AppService.prototype)
+ const events=[]
+ app.tabs=tabs;app.closedTabsStack=[];app.tabRecovery={enabled:true,saveTabs:async()=>{},getFullRecoveryToken:async()=>null}
+ app.hostWindow={close:()=>events.push('window closed')}
+ return {app,events}
+}
+test('real AppService window transaction A cannot be unfrozen by independent group close B',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'m2-owner-')),gate=deferred()
+ const a=tabFixture('COM352'),b=tabFixture('COM353',{closeGate:gate})
+ a.profile.name='A';b.profile.name='B';b.profile.options.recording={directory:dir,autoStart:true}
+ await a.tab.initializeSession();await b.tab.initializeSession()
+ b.tab.session.serial.port.emitData(Buffer.from('data'));await until(()=>b.tab.recording.status.acceptedBytes===4)
+ const group=new SplitStub([a.tab,b.tab]),{app,events}=appFixture([group])
+ try{
+  const close=app.closeWindow();await until(()=>b.events.includes('native close start'))
+  assert.equal(a.tab.recording.canStart,false)
+  await app.closeTab(group,true)
+  assert.equal(a.tab.recording.canStart,false)
+  assert.equal(a.tab.recording.start({directory:dir},'A','COM352'),false)
+  assert.deepEqual(events,[])
+  gate.resolve();await close
+  assert.deepEqual(events,['window closed'])
+  assert.equal(b.tab.recording.status.state,'closed')
+  await a.tab.finalDestroy;await b.tab.finalDestroy
+ }finally{gate.resolve();await rm(dir,{recursive:true,force:true})}
+})

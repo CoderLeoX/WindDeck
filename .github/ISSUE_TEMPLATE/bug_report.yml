@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a reproducible WindDeck problem
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please use a synthetic reproduction where possible. Do not include passwords,
+        SSH private keys, company device logs, private addresses or proprietary source.
+  - type: input
+    id: version
+    attributes:
+      label: WindDeck version or exact source commit
+      description: Include the build version and SHA when available.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and environment
+      placeholder: Windows 11 x64, portable RC, synthetic COM or loopback SSH
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Serial
+        - Recording and log rotation
+        - XMODEM
+        - SSH
+        - Workbench UI
+        - Installation and startup
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the shortest repeatable sequence; no real credentials or company data.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted evidence or synthetic test (optional)
+      description: Include a safe log excerpt, error string, or screenshot if it helps.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: I have removed sensitive credentials, company data and proprietary material.
+          required: true

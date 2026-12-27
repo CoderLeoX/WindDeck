@@ -1,0 +1,84 @@
+terminal-toolbar([tab]='this')
+    i.fas.fa-xs.fa-circle.text-success.me-2(*ngIf='session && session.open')
+    i.fas.fa-xs.fa-circle.text-danger.me-2(*ngIf='!session || !session.open')
+    strong {{profile.options.port}} ({{profile.options.baudrate}})
+
+    .me-auto
+
+    button.btn.btn-sm.btn-link.me-3((click)='changeBaudRate()', *ngIf='session && session.open && hostApp.platform !== Platform.Web', [disabled]='xmodemBusy')
+        span(translate) Change baud rate
+
+    button.btn.btn-sm.btn-link.me-2((click)='disconnect()', *ngIf='session && session.open')
+        i.fas.fa-times
+        span(translate) Disconnect
+
+    button.btn.btn-sm.btn-link((click)='reconnect()', *ngIf='session && session.open')
+        i.fas.fa-redo
+        span(translate) Reconnect
+
+    button.btn.btn-sm.btn-link((click)='reconnect()', *ngIf='!session || !session.open')
+        i.fas.fa-plug
+        span(translate) Connect
+
+    button.btn.btn-sm.btn-link.me-2((click)='payloadPanelOpen = !payloadPanelOpen')
+        i.fas.fa-paper-plane.me-1
+        span(translate) Send bytes
+
+    button.btn.btn-sm.btn-link.me-2((click)='xmodemPanelOpen = !xmodemPanelOpen')
+        span XMODEM
+
+    button.btn.btn-sm.btn-link((click)='setReceiveHexDump(!receiveHexDump)', [class.active]='receiveHexDump')
+        span(translate) RX hex
+
+    button.btn.btn-sm.btn-link.me-2(*ngIf='hostApp.platform !== Platform.Web', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording"')
+        i.fas.fa-file-alt.me-1
+        | Logs ({{recording.status.state}})
+
+serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [(settings)]='recordingSettings', [profileName]='profile.name', [port]='profile.options.port', [connected]='!!session?.open', [closingTab]='recordingClosingTab')
+
+button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='recoverCH340()')
+    | CH340: temporarily switch to {{retryBaud}} baud, then reconnect at {{profile.options.baudrate}}
+
+.serial-workbench-panel(*ngIf='payloadPanelOpen || receiveHexDump || xmodemPanelOpen || xmodemBusy')
+    .serial-payload-panel(*ngIf='payloadPanelOpen')
+        .serial-payload-controls
+            select.form-select.form-select-sm([(ngModel)]='payloadMode', aria-label='Payload format')
+                option(value='text', translate) UTF-8 text
+                option(value='hex', translate) Hexadecimal bytes
+            textarea.form-control.form-control-sm(
+                *ngIf='payloadMode === "text"',
+                [(ngModel)]='textPayload',
+                maxlength='4096',
+                rows='2',
+                placeholder='Text payload'
+            )
+            textarea.form-control.form-control-sm(
+                *ngIf='payloadMode === "hex"',
+                [(ngModel)]='hexPayload',
+                maxlength='12288',
+                rows='2',
+                placeholder='00 FF 41'
+            )
+            select.form-select.form-select-sm(*ngIf='payloadMode === "text"', [(ngModel)]='lineEnding', aria-label='Line ending')
+                option(value='none', translate) No line ending
+                option(value='cr') CR
+                option(value='lf') LF
+                option(value='crlf') CRLF
+            button.btn.btn-sm.btn-primary((click)='sendSerialPayload()', [disabled]='!session || !session.open || xmodemBusy', translate) Send
+        .serial-payload-feedback(role='status')
+            .text-danger(*ngIf='payloadError') {{payloadError}}
+            .text-muted(*ngIf='payloadStatus') {{payloadStatus}}
+    .serial-rx-hex-panel(*ngIf='receiveHexDump')
+        strong(translate) Received bytes (hex view)
+        pre {{rxHexCapture.text || 'Waiting for serial data…'}}
+
+    .serial-payload-panel(*ngIf='xmodemPanelOpen || xmodemBusy')
+        strong XMODEM-128
+        .text-muted Select a file first, then manually start the receiver (for example U-Boot loadx) in the terminal. Click Start only when the receiver is ready. No boot command is sent by this tool.
+        .serial-payload-controls
+            input.form-control.form-control-sm(type='file', (change)='chooseXmodemFile($event)', [disabled]='xmodemBusy', aria-label='XMODEM file')
+            button.btn.btn-sm.btn-primary((click)='startXmodem()', [disabled]='!session?.open || !xmodemFile || xmodemBusy') Start
+            button.btn.btn-sm.btn-outline-danger((click)='cancelXmodem()', [disabled]='!xmodemBusy') Cancel
+        .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; last block padded with 0x1A)
+        progress.w-100(*ngIf='xmodemTotal', [value]='xmodemSent', [max]='xmodemTotal')
+        .serial-payload-feedback(role='status') {{xmodemStatus}} {{xmodemSent}} / {{xmodemTotal}}

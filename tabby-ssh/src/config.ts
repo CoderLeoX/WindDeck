@@ -1,0 +1,24 @@
+import { ConfigProvider } from 'tabby-core'
+
+/** @hidden */
+export class SSHConfigProvider extends ConfigProvider {
+    defaults = {
+        ssh: {
+            importOpenSSHProfiles: false,
+            warnOnClose: false,
+            winSCPPath: null,
+            agentType: 'auto',
+            agentPath: null,
+            x11Display: null,
+            knownHosts: [],
+            verifyHostKeys: true,
+        },
+        hotkeys: {
+            'restart-ssh-session': [],
+            'launch-winscp': [],
+            'open-sftp': [],
+        },
+    }
+
+    platformDefaults = { }
+}
