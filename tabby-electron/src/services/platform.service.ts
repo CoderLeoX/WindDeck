@@ -194,8 +194,8 @@ export class ElectronPlatformService extends PlatformService {
         }
     }
 
-    openPath (p: string): void {
-        this.electron.shell.openPath(p)
+    openPath (p: string): Promise<string> {
+        return this.electron.shell.openPath(p)
     }
 
     getOSRelease (): string {

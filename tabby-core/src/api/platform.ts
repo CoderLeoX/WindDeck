@@ -258,7 +258,9 @@ export abstract class PlatformService {
         throw new Error('Not implemented')
     }
 
-    openPath (path: string): void {
+    /** Native implementations may return an empty string on success or an
+     * OS error string. Existing platform implementations returning void remain valid. */
+    openPath (path: string): void|Promise<string> {
         throw new Error('Not implemented')
     }
 

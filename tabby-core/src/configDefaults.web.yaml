@@ -1,5 +1,6 @@
 pluginBlacklist: ['local']
 showProfileTree: false
+showSessionStatusBar: false
 terminal:
   recoverTabs: false
 enableAnalytics: false

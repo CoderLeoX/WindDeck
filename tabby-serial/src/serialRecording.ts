@@ -6,6 +6,7 @@ export interface SerialRecordingSettings {
     filenamePattern:string
     timestampText:boolean
     recordProtocolRx:boolean
+    maxFileSizeMiB?:number
 }
 export type SerialRecordingStatus=DailyLogStatus
 export function normalizeSerialRecordingSettings(value?:unknown):SerialRecordingSettings {
@@ -16,6 +17,7 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
         autoStart: config.autoStart === true,
         directory: typeof config.directory === 'string' ? config.directory : '',
         filenamePattern: typeof config.filenamePattern === 'string' ? config.filenamePattern : '{profile}-{port}-{date}-{session}',
+        maxFileSizeMiB: typeof config.maxFileSizeMiB === 'number' && Number.isInteger(config.maxFileSizeMiB) && config.maxFileSizeMiB >= 0 && config.maxFileSizeMiB <= 4096 ? config.maxFileSizeMiB : 0,
         timestampText: config.timestampText === true,
         // Preserve the documented default for omitted settings, but do not
         // interpret malformed values as consent to retain protocol RX.
@@ -25,6 +27,7 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
 type Factory=(options:DailyLogOptions,notify:(status:DailyLogStatus)=>void)=>DailySessionLog
 export class SerialRecordingController {
     private writer?:DailySessionLog
+    private writerGeneration: object = {}
     private closing?:Promise<DailyLogStatus>
     private currentStatus=idleLogStatus()
     private started=false
@@ -37,7 +40,18 @@ export class SerialRecordingController {
     get status():DailyLogStatus {return this.writer?.snapshot()??{...this.currentStatus}}
     get canStart():boolean{return !this.disposed&&!this.frozen&&!this.writer&&!this.closing}
     get needsClose():boolean{return !!this.writer||!!this.closing}
+    /** A stopped log remains the same generation; a new admitted recording attempt gets a new token. */
+    get recordingGeneration (): object { return this.writerGeneration }
     get actualDirectory():string|null {const path=this.status.rawPath;return path?dirname(path):null}
+    /** Only expose a writer-created file, not the configured directory or an
+     * arbitrary profile path. Prefer the matching readable sidecar. */
+    get currentLogPath (): string|null {
+        const { rawPath, textPath } = this.status
+        if (!rawPath || !isAbsolute(rawPath) || !rawPath.endsWith('.raw')) {
+            return null
+        }
+        return textPath === rawPath.slice(0, -4) + '.log' ? textPath : rawPath
+    }
     freezeStart():void {this.frozen=true}
     resumeStart():void {if(!this.disposed)this.frozen=false}
     async prepareConnection(settings:Partial<SerialRecordingSettings>|null|undefined,profile:string,port:string):Promise<void>{
@@ -50,6 +64,7 @@ export class SerialRecordingController {
     }
     start(settings:Partial<SerialRecordingSettings>|null|undefined,profile:string,port:string):boolean{
         if(!this.canStart)return false
+        this.writerGeneration = {}
         this.started=true
         this.currentStatus=idleLogStatus()
         this.protocolExcludedBytes=0
@@ -57,7 +72,7 @@ export class SerialRecordingController {
             const cfg=normalizeSerialRecordingSettings(settings)
             if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and serial port.')
             this.activePort=port;this.recordProtocolRx=cfg.recordProtocolRx
-            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText},s=>{this.currentStatus=s;this.notify?.(s)})
+            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
             return true
         }catch(e){this.currentStatus={...this.currentStatus,state:'failed',error:String(e)};this.notify?.(this.currentStatus);return false}
     }

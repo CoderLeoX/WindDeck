@@ -13,6 +13,14 @@
     ng-content
 
     button.btn.btn-sm.btn-link(
+        *ngIf='quickCommands.length',
+        type='button',
+        [disabled]='!quickBarAvailable',
+        (click)='openQuickBar()',
+        title='Send a saved command only to this terminal'
+    ) QuickBar
+
+    button.btn.btn-sm.btn-link(
         *ngIf='tab.enableToolbar',
         (click)='tab.togglePinToolbar()',
         (mouseenter)='tab.showToolbar()',

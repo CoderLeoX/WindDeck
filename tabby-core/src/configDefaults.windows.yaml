@@ -1,4 +1,5 @@
 showProfileTree: true
+showSessionStatusBar: true
 hotkeys:
   toggle-fullscreen:
     - 'F11'

@@ -26,6 +26,30 @@
     .profile-tree.flex-grow-1
         .d-flex.flex-column.p-2.profile-tree-container
 
+            ng-container(*ngIf='openSessions as sessions')
+                .open-session-list.mb-2(*ngIf='sessions.length')
+                    button.open-session-heading.btn.btn-sm.w-100(
+                        type='button',
+                        (click)='openSessionsCollapsed = !openSessionsCollapsed',
+                        [attr.aria-expanded]='!openSessionsCollapsed'
+                    )
+                        i.fas.fa-fw.text-muted([class.fa-chevron-right]='openSessionsCollapsed', [class.fa-chevron-down]='!openSessionsCollapsed')
+                        span.ms-1.me-auto(translate) Open sessions
+                        span.text-muted {{ sessions.length }}
+                    ng-container(*ngIf='!openSessionsCollapsed')
+                        button.open-session-row.btn.btn-sm.w-100(
+                            *ngFor='let entry of sessions; trackBy: trackOpenSession',
+                            type='button',
+                            (click)='activateOpenSession(entry)',
+                            [class.open-session-active]='entry.active',
+                            [attr.aria-current]='entry.active ? "true" : null',
+                            [attr.title]='entry.title'
+                        )
+                            profile-icon.me-2([icon]='entry.tab.icon ?? "fas fa-terminal"', [color]='entry.tab.color ?? undefined')
+                            span.open-session-title {{ entry.title }}
+                            span.open-session-order.ms-1.text-muted(*ngIf='entry.duplicateCount > 1') {{ entry.ordinal }}/{{ entry.duplicateCount }}
+                            i.fas.fa-circle-check.ms-1(*ngIf='entry.active', [attr.aria-label]='"Current session"|translate')
+
             ng-container(*ngFor='let group of rootGroups')
                 ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: group, depth: 0}')
 

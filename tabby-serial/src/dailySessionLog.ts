@@ -23,6 +23,8 @@ export interface DailyLogOptions {
     filenamePattern?: string
     timestampText?: boolean
     maxPendingBytes?: number
+    /** Maximum captured raw bytes per segment; zero or omitted disables size rotation. */
+    maxSegmentBytes?: number
 }
 interface LogFile {
     write(data: Buffer, offset: number, length: number, position: null): Promise<{bytesWritten:number}>
@@ -68,6 +70,8 @@ export class DailySessionLog {
     private text?:LogFile
     private day=''
     private segment=0
+    private segmentRawBytes=0
+    private segmentLimit:number
     private decoder=new StringDecoder('utf8')
     private textBoundary=false
     private freshLine=true
@@ -84,6 +88,9 @@ export class DailySessionLog {
         this.id=deps.sessionId??randomBytes(8).toString('hex')
         this.limit=options.maxPendingBytes??16*1024*1024
         this.pattern=options.filenamePattern??'{profile}-{port}-{date}-{session}'
+        const size=options.maxSegmentBytes??0
+        if(!Number.isSafeInteger(size)||size<0||size>4096*1024*1024)throw Error('Invalid log size limit')
+        this.segmentLimit=size||Infinity
         if (!this.pattern.includes('{date}') || /[<>:"/\\|?*\x00-\x1f]/.test(this.pattern) ||
             /[{}]/.test(this.pattern.replace(/\{(?:date|session|profile|port)\}/g,'')) ||
             !Number.isSafeInteger(this.limit)||this.limit<=0) throw Error('Invalid log filename or memory limit')
@@ -189,10 +196,11 @@ export class DailySessionLog {
         if(failure)throw failure
     }
     private async ensureSegment(day:string):Promise<void> {
-        if(this.raw&&this.day===day)return
+        if(this.raw&&this.day===day&&this.segmentRawBytes<this.segmentLimit)return
         await this.finishFiles()
         await this.storage.mkdir(this.options.directory)
         this.day=day
+        this.segmentRawBytes=0
         const vals:Record<string,string>={date:day,session:this.id,profile:sanitize(this.options.profile??''),port:sanitize(this.options.port??'')}
         let stem=this.pattern.replace(/\{(date|session|profile|port)\}/g,(_,key)=>vals[key])
         if(!this.pattern.includes('{session}'))stem+='-'+this.id
@@ -219,16 +227,21 @@ export class DailySessionLog {
                     }
                     const before=this.status.writtenRawBytes
                     try{
-                        await this.ensureSegment(item.day)
-                        await this.writeAll(this.raw!,item.data,true)
-                        if(this.text){
-                            if(item.breakTextBefore||!item.text){
-                                // Never join an incomplete ordinary UTF-8 prefix
-                                // to bytes across a hidden XMODEM protocol gap.
-                                await this.writeText(this.decoder.end(),item.at)
-                                this.decoder=new StringDecoder('utf8')
+                        for(let offset=0;offset<item.data.length;){
+                            await this.ensureSegment(item.day)
+                            const chunk=item.data.subarray(offset,offset+Math.min(item.data.length-offset,this.segmentLimit-this.segmentRawBytes))
+                            await this.writeAll(this.raw!,chunk,true)
+                            this.segmentRawBytes+=chunk.length
+                            if(this.text){
+                                if((offset===0&&item.breakTextBefore)||!item.text){
+                                    // Never join an incomplete ordinary UTF-8 prefix
+                                    // to bytes across a hidden XMODEM protocol gap.
+                                    await this.writeText(this.decoder.end(),item.at)
+                                    this.decoder=new StringDecoder('utf8')
+                                }
+                                if(item.text)await this.writeText(this.decoder.write(chunk),item.at)
                             }
-                            if(item.text)await this.writeText(this.decoder.write(item.data),item.at)
+                            offset+=chunk.length
                         }
                     }catch(e){
                         const left=item.data.length-(this.status.writtenRawBytes-before)

@@ -139,6 +139,15 @@ h3.mb-3(translate) Window
         (ngModelChange)='saveConfiguration(false)'
     )
 
+.form-line(*ngIf='hostApp.platform === Platform.Windows')
+    .header
+        .title(translate) Show session status bar
+        .description(translate) Display the focused serial or SSH session state at the bottom of the window.
+    toggle(
+        [(ngModel)]='config.store.showSessionStatusBar',
+        (ngModelChange)='saveConfiguration(false)'
+    )
+
 h3.mt-4(translate) Docking
 
 .form-line(*ngIf='docking')

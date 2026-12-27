@@ -14,6 +14,9 @@ import { profileTreeMinWidth, profileTreeMaxWidth, windowsProfileTreeWidth } fro
 import { ProfileProvider } from '../api/index'
 import { PartialProfileGroup, ProfileGroup, PartialProfile, Profile } from '../index'
 import { BaseComponent } from './base.component'
+import { BaseTabComponent } from './baseTab.component'
+import { SplitTabComponent } from './splitTab.component'
+import { getOpenSessions, OpenSessionAdapter, OpenSessionEntry, selectOpenSession } from './profileTreeOpenSessions'
 
 interface CollapsableProfileGroup extends ProfileGroup {
     collapsed: boolean
@@ -32,6 +35,17 @@ export class ProfileTreeComponent extends BaseComponent {
 
     filteredProfiles: PartialProfile<Profile>[] = []
     @Input() filter = ''
+    openSessionsCollapsed = false
+
+    private readonly openSessionAdapter: OpenSessionAdapter<BaseTabComponent> = {
+        leaves: root => root instanceof SplitTabComponent ? root.getAllTabs() : [root],
+        focusedLeaf: root => root instanceof SplitTabComponent ? root.getFocusedTab() : root,
+        isSession: tab => {
+            const profile = (tab as BaseTabComponent & { profile?: PartialProfile<Profile> }).profile
+            return !!profile && typeof profile.type === 'string'
+        },
+        title: tab => tab.displayTitle || this.translate.instant('Session'),
+    }
 
 
     panelMinWidth = profileTreeMinWidth
@@ -59,8 +73,6 @@ export class ProfileTreeComponent extends BaseComponent {
 
     async ngOnInit (): Promise<void> {
         this.subscribeUntilDestroyed(this.config.changed$, () => this.loadTreeItems())
-        this.subscribeUntilDestroyed(this.app.tabsChanged$, () => this.tabStateChanged())
-        this.subscribeUntilDestroyed(this.app.activeTabChange$, () => this.tabStateChanged())
         await this.loadTreeItems()
     }
 
@@ -261,8 +273,26 @@ export class ProfileTreeComponent extends BaseComponent {
         ]
     }
 
-    private async tabStateChanged (): Promise<void> {
-        // TODO: show active tab in the side panel with eye icon
+    get openSessions (): OpenSessionEntry<BaseTabComponent>[] {
+        // Read the existing app/split state on demand, including title and pane-focus changes.
+        return this.isWindowsProfileTree && !this.profileTreeDestroyed
+            ? getOpenSessions(this.app.tabs, this.app.activeTab, this.openSessionAdapter)
+            : []
+    }
+
+    trackOpenSession (_index: number, entry: OpenSessionEntry<BaseTabComponent>): BaseTabComponent {
+        return entry.tab
+    }
+
+    activateOpenSession (entry: OpenSessionEntry<BaseTabComponent>): void {
+        if (!this.isWindowsProfileTree || this.profileTreeDestroyed) {
+            return
+        }
+        selectOpenSession(() => this.app.tabs, entry.tab, this.openSessionAdapter,
+            root => this.app.selectTab(root),
+            (root, leaf) => {
+                if (root instanceof SplitTabComponent) { root.focus(leaf) }
+            })
     }
 
     async launchProfile<P extends Profile> (profile: PartialProfile<P>): Promise<any> {

@@ -14,6 +14,9 @@ class ZModemMiddleware extends SessionMiddleware {
     private isActive = false
     private logger: Logger
     private activeSession: any = null
+    private pendingDetections = 0
+
+    get blocksQuickCommands (): boolean { return this.pendingDetections > 0 || this.isActive || !!this.activeSession }
     private cancelEvent: Observable<any>
 
     // While non-null, terminal output is buffered here instead of being sent
@@ -63,34 +66,39 @@ class ZModemMiddleware extends SessionMiddleware {
             },
             sender: data => this.outputToSession.next(Buffer.from(data)),
             on_detect: async detection => {
-                if ((await this.platform.showMessageBox({
-                    type: 'warning',
-                    message: this.translate.instant('Accept a ZMODEM session?'),
-                    detail: this.translate.instant('If you have not requested it, it could be a sign of malicious activity.'),
-                    buttons: [
-                        this.translate.instant('Accept'),
-                        this.translate.instant('Reject'),
-                    ],
-                    defaultId: 0,
-                    cancelId: 1,
-                })).response === 1) {
-                    // Accept the detection to get a session, then immediately
-                    // abort so that proper ZABORT frames are sent to the remote
-                    // side, causing the remote rz/sz process to terminate.
-                    try {
-                        const zsession = detection.confirm()
-                        zsession.abort()
-                    } catch { }
-                    // Clean up terminal output after rejection
-                    this.showMessage(colors.bgRed.black(' Rejected ') + ' ZMODEM session')
-                    return
-                }
-
+                ++this.pendingDetections
                 try {
-                    this.isActive = true
-                    await this.process(detection)
+                    if ((await this.platform.showMessageBox({
+                        type: 'warning',
+                        message: this.translate.instant('Accept a ZMODEM session?'),
+                        detail: this.translate.instant('If you have not requested it, it could be a sign of malicious activity.'),
+                        buttons: [
+                            this.translate.instant('Accept'),
+                            this.translate.instant('Reject'),
+                        ],
+                        defaultId: 0,
+                        cancelId: 1,
+                    })).response === 1) {
+                        // Accept the detection to get a session, then immediately
+                        // abort so that proper ZABORT frames are sent to the remote
+                        // side, causing the remote rz/sz process to terminate.
+                        try {
+                            const zsession = detection.confirm()
+                            zsession.abort()
+                        } catch { }
+                        // Clean up terminal output after rejection
+                        this.showMessage(colors.bgRed.black(' Rejected ') + ' ZMODEM session')
+                        return
+                    }
+
+                    try {
+                        this.isActive = true
+                        await this.process(detection)
+                    } finally {
+                        this.isActive = false
+                    }
                 } finally {
-                    this.isActive = false
+                    --this.pendingDetections
                 }
             },
             on_retract: () => {

@@ -74,6 +74,15 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     ]
 
     session: BaseSession|null = null
+
+    get quickCommandEndpoint (): string|null { return null }
+
+    /** QuickBar uses ordinary input only for an explicitly active connected SSH/serial tab. */
+    get canSendQuickCommand (): boolean {
+        const type = this.profile?.type
+        return this.session?.open === true && this.quickCommandEndpoint !== null && !this.session.middleware.blocksQuickCommands &&
+            !this.alternateScreenActive && (type === 'ssh' || type === 'serial')
+    }
     savedState?: any
     savedStateIsLive = false
 

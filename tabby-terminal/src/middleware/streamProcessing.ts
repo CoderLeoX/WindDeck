@@ -25,9 +25,20 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     private inputReadlineInStream: Readable & Writable
     private inputReadlineOutStream: Readable & Writable
     private started = false
+    private quickCommandRawHistory: boolean
+
+    private isRawQuickCommandMode (): boolean {
+        return this.options.inputMode === null && this.options.inputNewlines === null && this.options.outputMode === null
+    }
+
+    get blocksQuickCommands (): boolean {
+        // An earlier readline buffer might still exist after the mode is changed back.
+        return !this.quickCommandRawHistory || !this.isRawQuickCommandMode()
+    }
 
     constructor (private options: StreamProcessingOptions) {
         super()
+        this.quickCommandRawHistory = this.isRawQuickCommandMode()
         this.inputReadlineInStream = new PassThrough()
         this.inputReadlineOutStream = new PassThrough()
         this.inputReadlineOutStream.on('data', data => {
@@ -82,6 +93,7 @@ export class TerminalStreamProcessor extends SessionMiddleware {
     }
 
     feedFromTerminal (data: Buffer): void {
+        if (!this.isRawQuickCommandMode()) { this.quickCommandRawHistory = false }
         if (this.options.inputMode === 'local-echo' || this.forceEcho) {
             this.outputToTerminal.next(this.replaceNewlines(data, 'crlf'))
         }

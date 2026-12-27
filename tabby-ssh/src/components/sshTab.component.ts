@@ -26,6 +26,10 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     Platform = Platform
     sshSession: SSHSession|null = null
     session: SSHShellSession|null = null
+    get quickCommandEndpoint (): string|null { return this.session?.quickCommandEndpoint ?? null }
+    get canSendQuickCommand (): boolean {
+        return super.canSendQuickCommand && this.session?.quickCommandInputAvailable === true && !this.activeKIPrompt
+    }
     sftpPanelVisible = false
     sftpPath = '/'
     enableToolbar = true

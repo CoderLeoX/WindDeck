@@ -32,6 +32,43 @@ $tab-border-radius: 4px;
     min-height: 0;
 }
 
+// Outside .window so the status strip remains at the bottom for every tab orientation.
+.workspace-session-status {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    min-height: 24px;
+    gap: .5rem;
+    padding: 2px .5rem;
+    border-top: 1px solid var(--theme-secondary);
+    background-color: var(--theme-bg-more-2);
+    font-size: .75rem;
+
+    .workspace-session-title,
+    .workspace-session-live {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .workspace-session-title {
+        flex: 1 1 auto;
+    }
+
+    .workspace-session-live {
+        max-width: 50%;
+        flex: 0 1 auto;
+    }
+
+    .workspace-session-kind,
+    .workspace-session-state {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+}
+
 .content {
     width: 100%;
     flex: 1 1 0;

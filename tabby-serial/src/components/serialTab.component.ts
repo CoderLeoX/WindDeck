@@ -3,7 +3,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector } from '@angular/core'
 import { Platform, ProfilesService, SelectorService, type ClosePreparationOwner } from 'tabby-core'
-import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tabby-terminal'
+import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, formatSerialQuickCommandEndpoint } from 'tabby-terminal'
 import { SerialService } from '../services/serial.service'
 import { recoverCH340 as recoverCH340Port } from '../services/ch340Recovery'
 import { waitForSerialOperation } from '../services/serialDeadline'
@@ -20,6 +20,13 @@ import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCaptur
 })
 export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialProfile> {
     session: SerialSession|null = null
+    get quickCommandEndpoint (): string|null {
+        return this.session?.serial?.isOpen ? formatSerialQuickCommandEndpoint(this.session.serial.path) : null
+    }
+    get canSendQuickCommand (): boolean {
+        return super.canSendQuickCommand && this.session?.ordinaryInputAvailable === true &&
+            !this.tabClosing && !this.changingBaud && !this.xmodemBusy && !this.recovering && !this.recoveryOperation
+    }
     Platform = Platform
     retryBaud: number|null = null
     private recovering = false

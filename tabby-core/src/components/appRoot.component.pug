@@ -126,4 +126,16 @@ title-bar(
                 [tab]='tab',
             )
 
+footer.workspace-session-status(*ngIf='showSessionStatusBar', [attr.aria-label]='"Session status"|translate')
+    ng-container(*ngIf='sessionStatus as status; else noSessionStatus')
+        span.workspace-session-kind {{status.protocol}}
+        span.workspace-session-title([attr.title]='status.title') {{status.title}}
+        span.workspace-session-live(*ngIf='status.serialDetails', [attr.title]='status.serialDetails') {{status.serialDetails}}
+        span.workspace-session-state(role='status')
+            i.fas.fa-circle.fa-xs.me-1([class.text-success]='status.open', [class.text-muted]='!status.open')
+            span(*ngIf='status.open', translate) Session open
+            span(*ngIf='!status.open', translate) Not connected
+    ng-template(#noSessionStatus)
+        span.text-muted(translate) No active serial or SSH session
+
 ng-template(ngbModalContainer)

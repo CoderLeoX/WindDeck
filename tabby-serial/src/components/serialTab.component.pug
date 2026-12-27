@@ -74,7 +74,7 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
 
     .serial-payload-panel(*ngIf='xmodemPanelOpen || xmodemBusy')
         strong XMODEM-128
-        .text-muted Select a file first, then manually start the receiver (for example U-Boot loadx) in the terminal. Click Start only when the receiver is ready. No boot command is sent by this tool.
+        .text-muted Select a file first, then manually start the receiver (for example U-Boot loadx) in the terminal. Click Start only when the receiver is ready. No boot command is sent by this tool. While the transfer is active, use Cancel or Ctrl+C in the terminal (if not reserved by a copy shortcut).
         .serial-payload-controls
             input.form-control.form-control-sm(type='file', (change)='chooseXmodemFile($event)', [disabled]='xmodemBusy', aria-label='XMODEM file')
             button.btn.btn-sm.btn-primary((click)='startXmodem()', [disabled]='!session?.open || !xmodemFile || xmodemBusy') Start

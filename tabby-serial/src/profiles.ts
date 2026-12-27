@@ -130,15 +130,19 @@ export class SerialProfilesService extends QuickConnectProfileProvider<SerialPro
     }
 
     quickConnect (query: string): PartialProfile<SerialProfile> {
-        let port = query
-        let baudrate = 115200
-        if (query.includes('@')) {
-            baudrate = parseInt(port.split('@')[1]) || baudrate
-            port = port.split('@')[0]
-        } else if (query.includes(':')) {
-            baudrate = parseInt(port.split(':')[1]) || baudrate
-            port = port.split(':')[0]
-        }
+        // Device paths may contain ':' or '@' (for example a Linux by-id link).
+        // Interpret only a trailing decimal integer as a speed suffix.
+        // Existing Linux device paths win even when their last component ends
+        // in a number. Colon is only a speed separator for non-by-id paths;
+        // use @baud for by-id shorthand, or the explicit profile fields.
+        const isById = query.startsWith('/dev/serial/by-id/')
+        const suffix = (isById ? /^(.*)@(\d+)$/ : /^(.*)[@:](\d+)$/).exec(query)
+        const parsedBaud = suffix ? Number(suffix[2]) : 0
+        const validSuffix = !!suffix && Number.isSafeInteger(parsedBaud) && parsedBaud > 0
+        const exactDevice = validSuffix && this.hostApp.platform === Platform.Linux && query.startsWith('/dev/') && require('fs').existsSync(query)
+        const hasBaud = validSuffix && !exactDevice
+        const port = hasBaud ? suffix![1] : query
+        const baudrate = hasBaud ? parsedBaud : 115200
 
         return {
             name: query,

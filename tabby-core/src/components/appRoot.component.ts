@@ -17,6 +17,7 @@ import { SafeModeModalComponent } from './safeModeModal.component'
 import { TabBodyComponent } from './tabBody.component'
 import { SplitTabComponent } from './splitTab.component'
 import { canShowWindowsProfileTree } from './profileTreeLayout'
+import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
 import { AppService, Command, CommandLocation, FileTransfer, HostWindowService, PlatformService } from '../api'
 
 function makeTabAnimation (dimension: string, size: number) {
@@ -244,6 +245,17 @@ export class AppRootComponent {
     get showProfileSidebar (): boolean {
         return this.config.store.showProfileTree
             && (this.hostApp.platform !== Platform.Windows || this.showWindowsProfileControls)
+    }
+
+    get showSessionStatusBar (): boolean {
+        return this.ready && this.hostApp.platform === Platform.Windows
+            && this.config.store.showSessionStatusBar === true && !this.hostWindow.isFullscreen
+    }
+
+    get sessionStatus (): WorkspaceSessionStatus|null {
+        const root = this.app.activeTab
+        const focused = root instanceof SplitTabComponent ? root.getFocusedTab() : root
+        return describeWorkspaceSession(focused)
     }
 
     async toggleProfileTree (): Promise<void> {

@@ -70,6 +70,13 @@ export class SerialSession extends BaseSession {
     private xmodem = new SerialXModemController()
     private readonly xmodemUnsafeTerminalMode: boolean
     get isTransferActive (): boolean { return this.xmodem.active }
+    get ordinaryInputAvailable (): boolean {
+        const options = this.profile.options
+        return !this.xmodem.blocksOrdinaryInput && !this.closingRequested && !this.baudOperation && this.open && this.serial?.isOpen === true &&
+            !this.xmodemUnsafeTerminalMode && !this.streamProcessor.blocksQuickCommands &&
+            options.inputMode === null && options.inputNewlines === null && options.outputMode === null &&
+            Array.isArray(options.scripts) && options.scripts.length === 0
+    }
 
 
     constructor (injector: Injector, public profile: SerialProfile) {
@@ -207,6 +214,12 @@ export class SerialSession extends BaseSession {
     }
 
     feedFromTerminal (data: Buffer): void {
+        if (!this.closingRequested && this.xmodem.active && data.length === 1 && data[0] === 0x03) {
+            // Ctrl+C is a local cancellation action, never a raw terminal byte
+            // during XMODEM. The sender owns handshake/CAN cleanup semantics.
+            this.cancelXmodem()
+            return
+        }
         if (!this.xmodem.blocksOrdinaryInput && !this.closingRequested) {
             super.feedFromTerminal(data)
         }

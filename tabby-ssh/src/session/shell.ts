@@ -2,7 +2,7 @@ import { Observable, Subject } from 'rxjs'
 import stripAnsi from 'strip-ansi'
 import { Injector } from '@angular/core'
 import { LogService } from 'tabby-core'
-import { BaseSession, UTF8SplitterMiddleware, InputProcessor } from 'tabby-terminal'
+import { BaseSession, UTF8SplitterMiddleware, InputProcessor, formatSSHQuickCommandEndpoint } from 'tabby-terminal'
 import { SSHSession } from './ssh'
 import { openShellChannelForProfile } from './shellChannel'
 import { SSHProfile } from '../api'
@@ -16,6 +16,13 @@ export class SSHShellSession extends BaseSession {
     /** `null` once the shell is being torn down */
     private ssh: SSHSession|null
     private writing: Promise<void> = Promise.resolve()
+    readonly quickCommandEndpoint: string|null
+    private readonly quickCommandScriptsInitiallyEmpty: boolean
+
+    get quickCommandInputAvailable (): boolean {
+        const scripts = this.profile.options.scripts
+        return this.open && this.quickCommandScriptsInitiallyEmpty && Array.isArray(scripts) && scripts.length === 0
+    }
 
     constructor (
         injector: Injector,
@@ -24,6 +31,9 @@ export class SSHShellSession extends BaseSession {
     ) {
         super(injector.get(LogService).create(`ssh-shell-${profile.options.host}-${profile.options.port}`))
         this.ssh = ssh
+        // This is the authenticated connection's configured destination, not a live peer address.
+        this.quickCommandEndpoint = formatSSHQuickCommandEndpoint(ssh.profile.options.host, ssh.profile.options.port)
+        this.quickCommandScriptsInitiallyEmpty = Array.isArray(profile.options.scripts) && profile.options.scripts.length === 0
         this.setLoginScriptsOptions(this.profile.options)
         this.ssh.serviceMessage$.subscribe(m => this.serviceMessage.next(m))
         this.middleware.push(new UTF8SplitterMiddleware())

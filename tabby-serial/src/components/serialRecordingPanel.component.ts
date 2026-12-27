@@ -1,6 +1,7 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core'
 import { PlatformService } from 'tabby-core'
 import { SerialRecordingController, type SerialRecordingSettings } from '../serialRecording'
+import { CurrentLogOpener } from '../currentLogOpener'
 
 @Component({
     selector:'serial-recording-panel',
@@ -15,9 +16,24 @@ export class SerialRecordingPanelComponent {
     @Input() connected = false
     @Input() closingTab = false
     @Output() settingsChange = new EventEmitter<SerialRecordingSettings>()
-    constructor (private platform: PlatformService) {}
+    private readonly opener: CurrentLogOpener
+
+    get openingCurrentLog (): boolean { return this.opener.opening }
+    get openLogError (): string|null { return this.opener.error }
+    get currentLogLabel (): string { return this.opener.label }
+
+    constructor (private platform: PlatformService) {
+        this.opener = new CurrentLogOpener(platform, () => this.recording)
+    }
+
+    ngOnDestroy (): void { this.opener.destroy() }
+    async openCurrentLog (): Promise<void> { await this.opener.open() }
+
     start (): void {
-        if(this.connected&&!this.closingTab&&this.recording.canStart)this.recording.start(this.settings,this.profileName,this.port)
+        if (this.connected && !this.closingTab && this.recording.canStart) {
+            this.opener.clearError()
+            this.recording.start(this.settings,this.profileName,this.port)
+        }
     }
     async stop (): Promise<void> { await this.recording.stop() }
     openDirectory (): void {

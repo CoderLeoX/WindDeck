@@ -62,3 +62,4 @@ hacks:
 language: null
 defaultQuickConnectProvider: "ssh"
 showProfileTree: false
+showSessionStatusBar: false

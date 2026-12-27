@@ -2,6 +2,7 @@ import { Subject, Observable } from 'rxjs'
 import { SubscriptionContainer } from 'tabby-core'
 
 export class SessionMiddleware {
+    get blocksQuickCommands (): boolean { return false }
     get outputToSession$ (): Observable<Buffer> { return this.outputToSession }
     get outputToTerminal$ (): Observable<Buffer> { return this.outputToTerminal }
 
@@ -24,6 +25,8 @@ export class SessionMiddleware {
 
 export class SessionMiddlewareStack extends SessionMiddleware {
     private stack: SessionMiddleware[] = []
+
+    get blocksQuickCommands (): boolean { return this.stack.some(x => x.blocksQuickCommands) }
     private subs = new SubscriptionContainer()
 
     constructor () {

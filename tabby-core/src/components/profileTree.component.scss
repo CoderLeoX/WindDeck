@@ -42,6 +42,40 @@ input {
         height: 15px;
     }
 
+    .open-session-list {
+        .open-session-heading,
+        .open-session-row {
+            display: flex;
+            align-items: center;
+            gap: .25rem;
+            color: inherit;
+            text-align: left;
+            min-width: 0;
+            &:hover {
+                background-color: var(--theme-secondary);
+            }
+        }
+
+        .open-session-title {
+            flex: 1 1 auto;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .open-session-active {
+            background-color: var(--theme-secondary);
+            font-weight: 600;
+        }
+
+        .open-session-order,
+        profile-icon,
+        .fa-circle-check {
+            flex: 0 0 auto;
+        }
+    }
+
     .tree-item {
         text-decoration: none;
         color: inherit;

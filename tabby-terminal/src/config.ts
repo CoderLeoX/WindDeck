@@ -16,6 +16,7 @@ export class TerminalConfigProvider extends ConfigProvider {
             'debug-paste-output': ['Ctrl-Shift-Alt-8'],
         },
         terminal: {
+            quickCommands: [],
             frontend: 'xterm-webgl',
             fontSize: 14,
             fontWeight: 400,

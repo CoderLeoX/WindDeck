@@ -199,3 +199,41 @@ test('real AppService window transaction A cannot be unfrozen by independent gro
   await a.tab.finalDestroy;await b.tab.finalDestroy
  }finally{gate.resolve();await rm(dir,{recursive:true,force:true})}
 })
+
+test('Ctrl+C before XMODEM handshake cancels locally and emits zero bytes',async()=>{
+ const f=fixture('COM401'),s=f.session();await s.start()
+ try{
+    const p=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.feedFromTerminal(Buffer.from([3]));s.feedFromTerminal(Buffer.from([3]))
+    const outcome=await Promise.race([p,sleep(100).then(()=>null)])
+    assert.equal(outcome?.status,'cancelled')
+    assert.deepEqual(s.serial.port.recording,Buffer.alloc(0))
+    s.feedFromTerminal(Buffer.from([3]));await until(()=>s.serial.port.recording.length===1)
+    assert.deepEqual(s.serial.port.recording,Buffer.from([3]))
+ }finally{s.cancelXmodem();await s.destroy()}
+})
+test('Ctrl+C after XMODEM handshake sends only protocol CAN, not ETX',async()=>{
+ const d=deferred(),f=fixture('COM402',{drainGate:d}),s=f.session();await s.start()
+ try{
+    const p=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+    s.feedFromTerminal(Buffer.from([3]));s.feedFromTerminal(Buffer.from([3]));d.resolve()
+    const outcome=await Promise.race([p,sleep(100).then(()=>null)])
+    assert.equal(outcome?.status,'cancelled')
+    assert.deepEqual(s.serial.port.recording,Buffer.from([CAN,CAN]))
+ }finally{d.resolve();s.cancelXmodem();await s.destroy()}
+})
+test('Ctrl+C ordinary serial unaffected; multi-byte paste and direct write cannot cancel XMODEM',async()=>{
+ const f=fixture('COM403'),s=f.session();await s.start()
+ try{
+    s.feedFromTerminal(Buffer.from([3]));await until(()=>s.serial.port.recording.length===1)
+    assert.deepEqual(s.serial.port.recording,Buffer.from([3]))
+    const p=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.feedFromTerminal(Buffer.from([3,0x41]));s.write(Buffer.from([3]))
+    assert.equal(s.isTransferActive,true)
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===134)
+    s.serial.port.emitData(Buffer.from([ACK]));await until(()=>s.serial.port.recording.length===135)
+    s.serial.port.emitData(Buffer.from([ACK]));assert.equal((await p).status,'success')
+    assert.equal(s.serial.port.recording[1],SOH);assert.equal(s.serial.port.recording[134],EOT)
+ }finally{s.cancelXmodem();await s.destroy()}
+})
