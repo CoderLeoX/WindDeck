@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
-import {mkdir,mkdtemp,writeFile,readFile,rm,realpath} from 'node:fs/promises'
+import {mkdir,mkdtemp,writeFile,readFile,rm,realpath,open} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {resolve,join,dirname} from 'node:path'
 import {createServer} from 'node:net'
@@ -28,50 +28,89 @@ const user='synthetic-'+randomBytes(6).toString('hex'),password=randomBytes(20).
 let fixture,app,cdp,fixtureWatch,appWatch
 const firewallRules=[]
 let artifactPrograms=[],artifactExclusive=false,artifactStopped=false,report
+let phase='setup',normal=false
+const diagnosticTails={stdout:'',stderr:'',peer:''}
+const remember=(name,chunk)=>{diagnosticTails[name]=(diagnosticTails[name]+chunk.toString()).slice(-16384)}
 const status=async()=>{try{return JSON.parse(await readFile(state,'utf8'))}catch{return null}}
 async function reservePort(){const s=createServer();await new Promise((r,j)=>{s.once('error',j);s.listen(0,'127.0.0.1',r)});const p=s.address().port;await new Promise(r=>s.close(r));return p}
 function cleanEnv(){const e={...process.env};for(const k of Object.keys(e))if(/^(TABBY_|TERMINUS_|ELECTRON_|NODE_PATH$|NODE_OPTIONS$)/i.test(k))delete e[k];return e}
+async function boundedTail(file){
+ let h
+ try{h=await open(file,'r');const {size}=await h.stat(),n=Math.min(size,16384),buf=Buffer.alloc(n);const {bytesRead}=await h.read(buf,0,n,Math.max(0,size-n));return buf.subarray(0,bytesRead).toString()}
+ catch{return ''}finally{await h?.close()}
+}
+function diagnosticLines(raw){
+ let value=String(raw??'')
+ for(const synthetic of [user,password,nonce])for(const encoded of new Set([synthetic,encodeURIComponent(synthetic),Buffer.from(synthetic).toString('base64'),Buffer.from(synthetic).toString('base64url')]))value=value.split(encoded).join('[synthetic-redacted]')
+ return value.split(/\r?\n/).map(line=>line.replace(/^\[(\d+:\d+:[0-9/.:]+:(?:FATAL|ERROR|WARNING|INFO)(?::[^\]\r\n]{1,160})?)\]/i,'$1').replace(/^\[(\d{4}-\d{2}-\d{2}T[0-9:.+-]+Z?)\]/,'$1')).filter(line=>
+  /(?:fatal|check failed|error|exception|assert|crash|sandbox|gpu|devtools listening|independent application data|failed|timeout|exited|cannot find module|unhandled|^\s+at\s)/i.test(line)&&
+  !/(?:password|passphrase|private.?key|credential|secret|token|\b(?:config|profile|environment|env)\b|^\s*[{\[])/i.test(line)
+ ).slice(-20).map(line=>line.slice(0,350))
+}
+async function summarizeFailure(err){
+ console.error('PACKAGED_SMOKE_DIAGNOSTIC '+JSON.stringify({phase,normal,exitCode:app?.exitCode??null,signal:app?.signalCode??null,errorType:err?.name??'Error'}))
+ const sources={error:String(err?.message??err),...diagnosticTails}
+ if(markerCreated)for(const name of ['main-process-errors.log','log.txt','connection-chromium.log'])sources[name]=await boundedTail(join(portable,name))
+ for(const [name,raw] of Object.entries(sources))for(const line of diagnosticLines(raw))console.error('SMOKE_DIAGNOSTIC '+name+': '+line)
+}
 try{
+ phase='prepare-portable-marker'
  await mkdir(portable);markerCreated=true // fails rather than touching any pre-existing data
  for(const d of [roaming,local,home,newOverride,old,legacy,join(old,'plugins')])await mkdir(d,{recursive:true})
  await writeFile(join(old,'config.yaml'),'synthetic-old-tabby-sentinel\n');await writeFile(join(old,'plugins','sentinel.txt'),'synthetic old plugin')
  await writeFile(join(legacy,'config.yaml'),'synthetic-adjacent-terminus-sentinel\n')
  await writeFile(join(newOverride,'config.yaml'),'synthetic-new-env-override-sentinel\n')
  const beforeOld=await snapshot(old),beforeTerminus=await snapshot(legacy),beforeNewOverride=await snapshot(newOverride)
- fixture=spawn(a.python,[fileURLToPath(new URL('./ssh_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','ignore']})
+ phase='start-loopback-fixture'
+ fixture=spawn(a.python,[fileURLToPath(new URL('./ssh_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
+ fixture.stderr?.on('data',b=>remember('peer',b))
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
  await writeFile(fixturePaths.configFile,JSON.stringify(fixtureConfig({...info,user,password})))
  // Both external config envs are traps: actual portable userData must win.
- const env={...cleanEnv(),APPDATA:roaming,LOCALAPPDATA:local,HOME:home,USERPROFILE:home,...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1'}
+ const env={...cleanEnv(),APPDATA:roaming,LOCALAPPDATA:local,HOME:home,USERPROFILE:home,...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
+ phase='verify-scoped-firewall'
  artifactPrograms=await discoverPrograms(exe)
  assert.deepEqual(await artifactProcesses(artifactPrograms),[],'Selected test artifact already running')
  artifactExclusive=true
  await installOutboundGate(artifactPrograms,firewallRules)
  const debug=await reservePort()
+ phase='launch-packaged-profile'
  app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug,'profile','Synthetic package smoke'],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
  appWatch=watchChild(app,'package')
  // Do not store full application logs: may contain synthetic password in bootstrap config.
- let normal=false;for(const stream of [app.stdout,app.stderr]){let tail='';stream.on('data',b=>{tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
+ for(const [name,stream] of [['stdout',app.stdout],['stderr',app.stderr]]){let tail='';stream.on('data',b=>{remember(name,b);tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
+ phase='wait-owned-cdp-page'
  const page=await poll(async()=>{appWatch.check();fixtureWatch.check();if(!await checkListener(debug,app.pid,exe))return null;try{const r=await fetch('http://127.0.0.1:'+debug+'/json/list',{signal:AbortSignal.timeout(1000)});return(await r.json()).find(x=>x.type==='page'&&x.url.startsWith('file:')&&x.webSocketDebuggerUrl)}catch{return null}},30000)
+ phase='validate-owned-cdp-page'
  validatePage(page.url,dirname(exe))
  await checkListener(debug,app.pid,exe)
  const ws=new URL(page.webSocketDebuggerUrl);assert.equal(ws.hostname,'127.0.0.1');assert.equal(Number(ws.port),debug)
  cdp=new CDP(ws.toString());await cdp.call('Runtime.enable')
+ phase='wait-independent-renderer-identity'
  const identity=await poll(async()=>{appWatch.check();fixtureWatch.check();try{return await cdp.eval(`(()=>{if(!window.pluginModules||!document.querySelector('app-root'))return null;const a=require('@electron/remote').app;return {plugins:window.pluginModules.map(x=>x.pluginName),safeMode:!!window.safeModeReason,name:a.getName(),exe:a.getPath('exe'),userData:a.getPath('userData'),sessionData:a.getPath('sessionData'),resources:process.resourcesPath,configEnv:process.env[${JSON.stringify(a['runtime-config-env'])}],productConfigEnv:process.env[${JSON.stringify(a['config-env'])}]}})()`)}catch{return null}},45000)
  assert.equal(identity.safeMode,false);assert.equal(identity.name,a['expected-name']);assert.ok(samePath(identity.exe,exe));assert.ok(samePath(portable,identity.userData)&&inside(portable,identity.sessionData))
  assert.equal(identity.userData.split(/[\\/]/).at(-1).toLowerCase(),a['expected-userdata-leaf'].toLowerCase())
  assert.ok(samePath(identity.configEnv,portable)&&samePath(identity.productConfigEnv,portable));for(const p of ['ssh','serial'])assert.ok(identity.plugins.includes(p),'Missing actual plugin: '+p)
+ phase='wait-normal-bootstrap'
  await poll(()=>{appWatch.check();fixtureWatch.check();return normal||cdp.events.some(x=>x.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))},15000)
+ phase='actual-native-ssh-serial-enumeration'
  const native=await cdp.eval(`(async()=>{const r=require('russh'),b=require('@serialport/bindings-cpp');const ports=await b.autoDetect().list();return {sshPath:require.resolve('russh'),serialPath:require.resolve('@serialport/bindings-cpp'),kexCount:r.getSupportedKexAlgorithms().length,portCount:ports.length,portsArePaths:ports.every(p=>typeof p.path==='string')}})()`)
  assert.ok(inside(identity.resources,native.sshPath)&&inside(identity.resources,native.serialPath));assert.ok(native.kexCount>0);assert.ok(native.portsArePaths&&Number.isInteger(native.portCount))
+ phase='wait-real-loopback-auth-channel-pty'
  await poll(async()=>{appWatch.check();fixtureWatch.check();const s=await status();return s&&checkEventPrefix(s.events)>=5},30000)
+ phase='wait-real-xterm-focus'
  await poll(()=>cdp.eval(`(()=>{const el=document.querySelector('ssh-tab .xterm-helper-textarea');if(!el)return false;el.focus();return document.activeElement===el})()`),15000)
  // Real focused xterm input. The fixture echoes nonce bytes; never runs a shell command.
+ phase='real-xterm-nonce-and-peer-echo'
  await cdp.call('Input.insertText',{text:nonce})
  const result=await poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)
+ phase='verify-old-sentinels'
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
  report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:true,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true}
+ }catch(err){
+ try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
+ throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
  }finally{
  const errors=[]
  const cleanup=async fn=>{try{await fn()}catch(e){errors.push(e)}}
