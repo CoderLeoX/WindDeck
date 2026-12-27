@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
-import {mkdir,mkdtemp,writeFile,readFile,rm,realpath,open} from 'node:fs/promises'
+import {mkdir,mkdtemp,writeFile,readFile,rm,realpath,open,lstat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {resolve,join,dirname} from 'node:path'
+import {resolve,join,dirname,isAbsolute} from 'node:path'
 import {createServer} from 'node:net'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
@@ -24,6 +24,17 @@ const {portable,old,newOverride}=fixturePaths;let markerCreated=false
 assert.equal(a['expected-userdata-leaf'],'data-winddeck')
 const roaming=join(root,'roaming'),local=join(root,'local'),home=join(root,'home')
 const legacy=join(root,'terminus'),state=join(root,'fixture-state.json')
+// Do not forge the actual Windows user profile: Electron's native known-folder
+// lookup requires a valid disposable runner profile. Never open/read/delete old
+// real profile paths. Their presence is a hard error before and after this test.
+async function assertRealLegacyAbsent(){
+ const {APPDATA,LOCALAPPDATA}=process.env
+ assert.ok(APPDATA&&LOCALAPPDATA&&isAbsolute(APPDATA)&&isAbsolute(LOCALAPPDATA),'Missing valid disposable Windows profile folders')
+ for(const dir of [join(APPDATA,'Tabby'),join(APPDATA,'terminus'),join(LOCALAPPDATA,'Tabby')]){
+  try{await lstat(dir)}catch(e){if(e?.code==='ENOENT')continue;throw e}
+  throw Error('Real legacy terminal directory exists; refuse isolated package test')
+ }
+}
 const user='synthetic-'+randomBytes(6).toString('hex'),password=randomBytes(20).toString('hex'),nonce='SMOKE_'+randomBytes(8).toString('hex')
 let fixture,app,cdp,fixtureWatch,appWatch
 const firewallRules=[]
@@ -54,6 +65,8 @@ async function summarizeFailure(err){
  for(const [name,raw] of Object.entries(sources))for(const line of diagnosticLines(raw))console.error('SMOKE_DIAGNOSTIC '+name+': '+line)
 }
 try{
+ phase='verify-real-legacy-paths-absent'
+ await assertRealLegacyAbsent()
  phase='prepare-portable-marker'
  await mkdir(portable);markerCreated=true // fails rather than touching any pre-existing data
  for(const d of [roaming,local,home,newOverride,old,legacy,join(old,'plugins')])await mkdir(d,{recursive:true})
@@ -68,7 +81,7 @@ try{
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
  await writeFile(fixturePaths.configFile,JSON.stringify(fixtureConfig({...info,user,password})))
  // Both external config envs are traps: actual portable userData must win.
- const env={...cleanEnv(),APPDATA:roaming,LOCALAPPDATA:local,HOME:home,USERPROFILE:home,...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
+ const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='verify-scoped-firewall'
  artifactPrograms=await discoverPrograms(exe)
  assert.deepEqual(await artifactProcesses(artifactPrograms),[],'Selected test artifact already running')
@@ -106,8 +119,9 @@ try{
  await cdp.call('Input.insertText',{text:nonce})
  const result=await poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)
  phase='verify-old-sentinels'
+ await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
- report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:true,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true}
+ report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:true,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
  }catch(err){
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
  throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
@@ -120,6 +134,7 @@ try{
  await cleanup(()=>stopOwned(fixture,fixtureWatch))
  // Never remove isolation or files while owned application remains live.
  if(!artifactExclusive||artifactStopped){
+  await cleanup(()=>assertRealLegacyAbsent())
   await cleanup(()=>removeOutboundGate(firewallRules))
   if(markerCreated)await cleanup(()=>rm(portable,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
  }

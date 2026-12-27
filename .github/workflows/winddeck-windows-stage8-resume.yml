@@ -348,7 +348,7 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e31632014e24794bc18a325f38d6ac99e5d3eae4665842378b47eb0afa282fd6'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'smoke.mjs'='54510cd79a5cee9871e0b5ddfc8c95363841924dee4a930b600eb4bf7c5808e6'
+              'smoke.mjs'='986485237ed177c4f5fc4e9b5c0ca030efa00c1e7fc0b552956b87f3b7adc9f1'
               'ssh_fixture.py'='e06623624c89eb78e1fd19456bdf3f67aea89b69cdfd2c3d9d0e1f928787126e'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
           }
@@ -366,7 +366,7 @@ jobs:
           & node.exe (Join-Path $m3 'smoke.mjs') --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
           $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
-          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true){throw 'Missing actual packaged connectivity success evidence'}
+          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
           'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX display and physical COM still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - name: Preserve resumed connectivity and installer evidence
@@ -478,17 +478,54 @@ jobs:
           }
           @("SOURCE_COMMIT=$sourceCommit","SOURCE_TREE=$sourceTree","PRIOR_RUN=$runId","PRIOR_COMMIT=$priorCommit","PRIOR_ALL180_PASS=true","PRIOR_NATIVE_WEBPACK_PACKAGE_NORMAL_DOM_PASS=true","REUSED_EXACT_DIAGNOSTIC_ARTIFACT=17988451883","PACKAGE_OUTER_SHA256=720884324627b9b347f53f6794d54d3a06244140f4a4038c7cceb66f0dfdf053") | Set-Content -LiteralPath (Join-Path $evidence 'prior-exact-package.txt') -Encoding ASCII
           'Reused byte-identical previous RC1 package, all 180 source tests and official native/webpack/NSIS/normal renderer prerequisite gates verified against exact immutable prior evidence. No rebuild.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Verify actual NSIS independent install and uninstall co-existence
+      - name: Verify exact previous real NSIS acceptance evidence (no repeat install)
         shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
-          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $root='https://api.github.com/repos/CoderLeoX/WindDeck'
+          $headers=@{Authorization=("Bearer "+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $installRun=52145195651
+          $installJob=161243094132
+          $installCommit='5a9db9d4d65849312b9a61f567ab864067fd626a'
+          $artifactId=17990086858
+          $artifactDigest='a92ac34ffb313103b890f2f23b8ba8c8039ade95c84cc0fa2284a1f67aea73d7'
+          $artifactSize=2029
+          $r=Invoke-RestMethod -Uri "$root/actions/runs/$installRun" -Headers $headers
+          if($r.id -ne $installRun -or $r.head_sha -ne $installCommit -or $r.head_branch -ne 'rc1-windows-build' -or $r.status -ne 'completed'){throw 'Wrong previous real NSIS run'}
+          $job=Invoke-RestMethod -Uri "$root/actions/jobs/$installJob" -Headers $headers
+          if($job.id -ne $installJob -or $job.run_id -ne $installRun -or $job.name -ne 'installation' -or $job.conclusion -ne 'success'){throw 'Previous real NSIS installation job not green'}
+          foreach($required in 'Verify prior full build evidence and download exact unchanged package','Verify actual NSIS independent install and uninstall co-existence','Preserve resumed connectivity and installer evidence'){
+              $s=@($job.steps | Where-Object name -ceq $required)
+              if($s.Count -ne 1 -or $s[0].conclusion -ne 'success'){throw "Previous real installation prerequisite not green: $required"}
+          }
+          $a=Invoke-RestMethod -Uri "$root/actions/artifacts/$artifactId" -Headers $headers
+          if($a.id -ne $artifactId -or $a.name -ne 'winddeck-stage8-resume-installation-evidence' -or $a.expired -or $a.size_in_bytes -ne $artifactSize -or $a.digest -ne ('sha256:'+$artifactDigest) -or $a.workflow_run.id -ne $installRun -or $a.workflow_run.head_sha -ne $installCommit){throw 'Wrong previous exact NSIS evidence artifact'}
+          $zip=Join-Path $env:RUNNER_TEMP 'winddeck-prior-exact-installation-evidence.zip'
+          & curl.exe --fail --location --silent --show-error --retry 2 --header ("Authorization: Bearer "+$env:GH_ACTIONS_READ_TOKEN) --header 'Accept: application/vnd.github+json' --output $zip "$root/actions/artifacts/$artifactId/zip"
+          if($LASTEXITCODE -ne 0){throw 'Could not download previous installation evidence'}
+          if((Get-Item -LiteralPath $zip).Length -ne $artifactSize -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $artifactDigest){throw 'Previous installation evidence outer digest mismatch'}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $dir=Join-Path $env:RUNNER_TEMP 'winddeck-prior-installed-evidence'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $z=[IO.Compression.ZipFile]::OpenRead($zip)
+          try{
+              foreach($entry in $z.Entries){
+                  $path=$entry.FullName.Replace('\','/')
+                  if($path -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe prior installation evidence ZIP path'}
+              }
+          }finally{$z.Dispose()}
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip,$dir)
+          $proof=Get-Content -LiteralPath (Join-Path $dir 'prior-exact-package.txt') -Raw
+          foreach($fragment in 'SOURCE_COMMIT=928b8dd7803dd23c436d25afc02e282b3b04078a','SOURCE_TREE=fa202551e1159440c0818d8425b66713ae50fe1a','PRIOR_ALL180_PASS=true','REUSED_EXACT_DIAGNOSTIC_ARTIFACT=17988451883','PACKAGE_OUTER_SHA256=720884324627b9b347f53f6794d54d3a06244140f4a4038c7cceb66f0dfdf053'){
+              if(!$proof.Contains($fragment)){throw "Previous installation tested a different source/package: $fragment"}
+          }
+          if((Get-Content -LiteralPath (Join-Path $dir 'installed-result.txt') -Raw).Trim() -ne 'INSTALLED_IDENTITY_COEXISTENCE_PASS'){throw 'Previous actual NSIS acceptance marker missing'}
+          if((Get-Content -LiteralPath (Join-Path $dir 'installed-chromium.log') -Raw) -notmatch 'TABBY_NORMAL_BOOTSTRAP_COMPLETE'){throw 'Previous installed normal renderer marker missing'}
           $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
-          $setup=@(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
-          if($setup.Count -ne 1){throw 'Expected one installer'}
-          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
-          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.1' -Evidence $evidence
+          @("ACTUAL_INSTALL_RUN=$installRun","ACTUAL_INSTALL_JOB=$installJob","ACTUAL_INSTALL_COMMIT=$installCommit","ACTUAL_INSTALL_EVIDENCE_ARTIFACT=$artifactId","ACTUAL_INSTALL_EVIDENCE_SHA256=$artifactDigest","SAME_RC1_PACKAGE_OUTER_SHA256=720884324627b9b347f53f6794d54d3a06244140f4a4038c7cceb66f0dfdf053","INSTALLED_IDENTITY_COEXISTENCE_PASS") | Set-Content -LiteralPath (Join-Path $evidence 'prior-installation-exact-proof.txt') -Encoding ASCII
+          'Verified immutable actual NSIS install/launch/coexistence/uninstall PASS evidence for the same exact previously built RC1 package; not a repeated install.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - name: Preserve resumed connectivity and installer evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
