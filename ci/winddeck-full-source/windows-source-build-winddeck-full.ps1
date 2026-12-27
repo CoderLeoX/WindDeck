@@ -240,6 +240,16 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       finally { Remove-Item -LiteralPath $compilerProbe -Force }
       Tool template-compiler node.exe @('--test','--test-reporter=tap','tabby-serial/test/serialLogSettings.template.test.mjs')
       Assert-Tap template-compiler 2
+      # CI-only Windows ESM URL normalization for the already pinned identity test.
+      # A Windows drive-qualified path is not a valid import() URL; preserve
+      # the same actual compiler, assertions and exact 12-case acceptance.
+      $identityTest='build/test/independentIdentity.test.cjs'
+      $identityBefore=Get-Content -LiteralPath $identityTest -Raw
+      $oldImport="await import(require.resolve('@angular/compiler'))"
+      $newImport="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
+      if([regex]::Matches($identityBefore,[regex]::Escape($oldImport)).Count -ne 1){throw 'Pinned identity test import expression drift'}
+      [IO.File]::WriteAllText((Join-Path $work $identityTest),$identityBefore.Replace($oldImport,$newImport),[Text.UTF8Encoding]::new($false))
+      (git.exe diff -- $identityTest) | Set-Content -LiteralPath "$logs\build-only-identity-test-url.diff" -Encoding UTF8
       Tool independent-identity node.exe @('--test','--test-reporter=tap','build/test/independentIdentity.test.cjs')
       Assert-Tap independent-identity 12
       # Independent Python xmodem interoperability was already cloud-tested;

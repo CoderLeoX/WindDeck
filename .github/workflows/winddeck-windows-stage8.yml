@@ -4,6 +4,7 @@ on:
     branches: [rc1-windows-build]
     paths:
       - '.github/workflows/winddeck-windows-stage8.yml'
+      - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
   workflow_dispatch:
 permissions:
   contents: read
