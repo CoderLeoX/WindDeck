@@ -12,8 +12,18 @@ async function fill (cdp, selector, value) {
     await cdp.call('Input.insertText',{text:value})
 }
 async function openSelector (cdp) {
-    // Start-page link remains a real user entry when window size hides sidebar.
-    await poll(() => cdp.eval(`(()=>{for(const selector of ['profile-tree button','start-page a']){const el=[...document.querySelectorAll(selector)].find(x=>x.getClientRects().length&&['Quick connect','Profiles & connections'].includes(x.textContent.trim()));if(el){el.click();return true}}return false})()`),15000)
+    // The desktop runner can have a small default window; increase viewport
+    // to the same normal desktop size as the target, without altering app state.
+    await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setSize(1280,800);return true})()`)
+    const clicked = await cdp.eval(`(()=>{for(const selector of ['profile-tree button','start-page a']){const el=[...document.querySelectorAll(selector)].find(x=>x.getClientRects().length&&['Quick connect','Profiles & connections'].includes(x.textContent.trim()));if(el){el.click();return true}}return false})()`)
+    if(!clicked) {
+        // Real desktop shortcut for Profiles & connections; no direct calls
+        // to command/provider internals. Small/empty windows can use it too.
+        const key={key:'E',code:'KeyE',windowsVirtualKeyCode:69,nativeVirtualKeyCode:69,modifiers:10}
+        await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',...key})
+        await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...key})
+    }
+    console.error('WINDDECK_GUI_SELECTOR_ENTRY '+(clicked?'visible-button':'desktop-hotkey'))
     await poll(() => cdp.eval(`!!document.querySelector('selector-modal input.form-control')`),15000)
 }
 export async function openGuiSsh (cdp, {info, user, password, portPaths}) {
