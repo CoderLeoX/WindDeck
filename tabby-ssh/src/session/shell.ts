@@ -19,6 +19,7 @@ export class SSHShellSession extends BaseSession {
     private ssh: SSHSession|null
     private writing: Promise<void> = Promise.resolve()
     private rxSubscription?: { unsubscribe(): void }
+    private sshRefHeld = false
     readonly recordingEndpoint: string
     readonly quickCommandEndpoint: string|null
     private readonly quickCommandScriptsInitiallyEmpty: boolean
@@ -52,6 +53,7 @@ export class SSHShellSession extends BaseSession {
         }
 
         this.ssh.ref()
+        this.sshRefHeld = true
         this.ssh.willDestroy$.subscribe(() => {
             this.destroy()
         })
@@ -162,7 +164,12 @@ export class SSHShellSession extends BaseSession {
         this.logger.debug('Closing shell')
         this.serviceMessage.complete()
         this.kill()
-        ssh.unref()
+        // Close this shell even when another multiplexed tab owns the transport.
+        void this.shell?.close().catch(error => this.logger.debug('Could not close SSH shell channel', error))
+        if (this.sshRefHeld) {
+            this.sshRefHeld = false
+            ssh.unref()
+        }
         await super.destroy()
     }
 
