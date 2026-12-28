@@ -6,7 +6,7 @@ import * as shellQuote from 'shell-quote'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import { Injector } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, HostAppService } from 'tabby-core'
+import { ConfigService, FileProvidersService, NotificationsService, PromptModalComponent, LogService, Logger, TranslateService, Platform, PlatformService, HostAppService } from 'tabby-core'
 import { Socket } from 'net'
 import { Subject, Observable } from 'rxjs'
 import { HostKeyPromptModalComponent } from '../components/hostKeyPromptModal.component'
@@ -30,7 +30,7 @@ export interface Prompt {
 }
 
 type AuthMethod = {
-    type: 'none'|'prompt-password'|'hostbased'
+    type: 'none'|'prompt-password'|'hostbased'|'offer-local-identity'
 } | {
     type: 'keyboard-interactive',
     savedPassword?: string
@@ -63,7 +63,12 @@ function sshAuthTypeForMethod (m: AuthMethod): string {
         case 'keyboard-interactive': return 'keyboard-interactive'
         case 'publickey': return 'publickey'
         case 'agent': return 'publickey'
+        case 'offer-local-identity': return 'publickey'
     }
+}
+
+export class SSHIdentitySelectionCancelled extends Error {
+    constructor () { super('SSH identity selection cancelled') }
 }
 
 export class KeyboardInteractivePrompt {
@@ -258,6 +263,12 @@ export class SSHSession {
                 this.allAuthMethods.push({ type: 'saved-password', password: this.profile.options.password })
             }
         }
+        // Automatic never discovers local identities. Offer a one-time,
+        // target-bound choice only after the server advertises publickey.
+        if (this.profile.options.auth === null && !this.profile.options.privateKeys.length &&
+            this.hostApp.platform !== Platform.Web && this.config.store.ssh.verifyHostKeys === true) {
+            this.allAuthMethods.push({ type: 'offer-local-identity' })
+        }
         if (!this.profile.options.auth || this.profile.options.auth === 'keyboardInteractive') {
             if (typeof this.profile.options.password === 'string') {
                 this.allAuthMethods.push({ type: 'keyboard-interactive', savedPassword: this.profile.options.password })
@@ -283,7 +294,7 @@ export class SSHSession {
         if (!this.profile.options.auth || this.profile.options.auth === 'password') {
             const hasSavedPassword = this.allAuthMethods.some(method => method.type === 'saved-password' && method.password === storedPassword)
             if (!hasSavedPassword) {
-                const promptIndex = this.allAuthMethods.findIndex(method => method.type === 'prompt-password')
+                const promptIndex = this.allAuthMethods.findIndex(method => method.type === 'prompt-password' || method.type === 'offer-local-identity')
                 const insertIndex = promptIndex >= 0 ? promptIndex : this.allAuthMethods.length
                 this.allAuthMethods.splice(insertIndex, 0, { type: 'saved-password', password: storedPassword })
             }
@@ -709,6 +720,13 @@ export class SSHSession {
                 }
                 updateAuthPlan(result)
             }
+            if (method.type === 'offer-local-identity') {
+                if (!methodsLeft.includes('publickey')) continue
+                const result = await this.tryApprovedLocalIdentity()
+                if (result === 'cancel') throw new SSHIdentitySelectionCancelled()
+                if (result instanceof russh.AuthenticatedSSHClient) return result
+                if (result) updateAuthPlan(result)
+            }
             if (method.type === 'prompt-password') {
                 const modal = this.ngbModal.open(PromptModalComponent)
                 modal.componentInstance.prompt = `Password for ${this.authUsername}@${this.profile.options.host}`
@@ -814,6 +832,77 @@ export class SSHSession {
             }
         }
         return null
+    }
+
+    /**
+     * No implicit ~/.ssh scan, agent lookup, vault import, or key persistence.
+     * This executes only after the peer host key is accepted and publickey is
+     * advertised, for the exact current SSHClient/username/host.
+     */
+    private async tryApprovedLocalIdentity (): Promise<russh.AuthenticatedSSHClient|russh.AuthFailure|null|'cancel'> {
+        const client = this.ssh
+        const username = this.authUsername
+        const host = this.profile.options.host
+        const port = this.profile.options.port ?? 22
+        const current = () => !this.destroyed && !this.previouslyDisconnected && this.ssh === client &&
+            this.authUsername === username && this.profile.options.host === host && (this.profile.options.port ?? 22) === port
+        if (!(client instanceof russh.SSHClient) || !username || !current() || this.config.store.ssh.verifyHostKeys !== true) return 'cancel'
+        const platform = this.injector.get(PlatformService)
+        const choice = await platform.showMessageBox({
+            type: 'warning',
+            message: 'Choose an SSH identity for this connection',
+            detail: `${username}@${host}:${port}\nWindDeck does not scan your SSH folder. Choose a single local private key or explicitly use the SSH agent once. To remember the choice, configure Key or Agent in the saved profile.`,
+            buttons: ['Continue without local identity', 'Select private key', 'Use SSH agent', 'Cancel connection'],
+            defaultId: 0,
+            cancelId: 3,
+        }).catch(() => ({ response: 3 }))
+        if (!current() || choice.response === 3) return 'cancel'
+        if (choice.response === 0) return null
+        try {
+            if (choice.response === 2) {
+                const spec = await this.getAgentConnectionSpec()
+                if (!current()) return 'cancel'
+                if (!spec) return null
+                const result = await client.authenticateWithAgent(username, spec)
+                return current() ? result : 'cancel'
+            }
+            if (choice.response !== 1) return 'cancel'
+            // The native picker opens only the file explicitly chosen here.
+            // Do not use selectAndStoreFile: its Vault provider could store it.
+            const transfers = await platform.startUpload({ multiple: false })
+            try {
+                if (!current()) return 'cancel'
+                if (transfers.length !== 1) return 'cancel'
+                const file = transfers[0]
+                const size = file.getSize()
+                if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024 || file.isCancelled()) {
+                    this.emitServiceMessage('Selected SSH private key file is empty or too large.')
+                    return null
+                }
+                const bytes = await file.readAll()
+                try {
+                    if (!current() || file.isCancelled()) return 'cancel'
+                    const key = await this.loadPrivateKeyWithPassphraseMaybe(
+                        Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(),
+                        false,
+                        current,
+                    )
+                    if (!current()) return 'cancel'
+                    const result = await client.authenticateWithKeyPair(username, key, null)
+                    if (current() && result instanceof russh.AuthenticatedSSHClient) this.activePrivateKey = key
+                    return current() ? result : 'cancel'
+                } finally {
+                    bytes.fill(0)
+                }
+            } finally {
+                for (const file of transfers) file.close()
+            }
+        } catch (error) {
+            if (error instanceof SSHIdentitySelectionCancelled) return 'cancel'
+            // Never include key bytes, pathname or passphrase in logs.
+            if (current()) this.emitServiceMessage('Selected SSH identity could not be used. Choose a saved Key/Agent profile or another offered authentication method.')
+            return current() ? null : 'cancel'
+        }
     }
 
     async addPortForward (fw: ForwardedPort): Promise<void> {
@@ -949,19 +1038,20 @@ export class SSHSession {
         return this.activePrivateKey
     }
 
-    async loadPrivateKeyWithPassphraseMaybe (privateKey: string): Promise<russh.KeyPair> {
-        const keyHash = crypto.createHash('sha512').update(privateKey).digest('hex')
+    async loadPrivateKeyWithPassphraseMaybe (privateKey: string, allowSavedPassphrase = true, current = () => true): Promise<russh.KeyPair> {
+        const keyHash = allowSavedPassphrase ? crypto.createHash('sha512').update(privateKey).digest('hex') : null
 
         privateKey = privateKey.replaceAll('EC PRIVATE KEY', 'PRIVATE KEY')
 
-        let triedSavedPassphrase = false
+        let triedSavedPassphrase = !allowSavedPassphrase
         let passphrase: string|null = null
         while (true) {
+            if (!current()) throw new Error('SSH connection cancelled')
             try {
                 return await russh.KeyPair.parse(privateKey, passphrase ?? undefined)
             } catch (e) {
                 if (!triedSavedPassphrase) {
-                    passphrase = await this.passwordStorage.loadPrivateKeyPassword(keyHash)
+                    passphrase = await this.passwordStorage.loadPrivateKeyPassword(keyHash!)
                     triedSavedPassphrase = true
                     continue
                 }
@@ -971,23 +1061,24 @@ export class SSHSession {
                     'Error: Keys(SshKey(Ppk(IncorrectMac)))',
                     'Error: Keys(SshKey(Crypto))',
                 ].includes(e.toString())) {
-                    await this.passwordStorage.deletePrivateKeyPassword(keyHash)
+                    if (keyHash) await this.passwordStorage.deletePrivateKeyPassword(keyHash)
 
                     const modal = this.ngbModal.open(PromptModalComponent)
                     modal.componentInstance.prompt = 'Private key passphrase'
                     modal.componentInstance.password = true
-                    modal.componentInstance.showRememberCheckbox = true
+                    modal.componentInstance.showRememberCheckbox = allowSavedPassphrase
 
                     const result = await modal.result.catch(() => {
+                        if (!allowSavedPassphrase) throw new SSHIdentitySelectionCancelled()
                         throw new Error('Passphrase prompt cancelled')
                     })
 
                     passphrase = result?.value
-                    if (passphrase && result.remember) {
+                    if (keyHash && passphrase && result.remember) {
                         this.passwordStorage.savePrivateKeyPassword(keyHash, passphrase)
                     }
                 } else {
-                    this.notifications.error('Could not read the private key', e.toString())
+                    if (allowSavedPassphrase) this.notifications.error('Could not read the private key', e.toString())
                     throw e
                 }
             }

@@ -6,7 +6,7 @@ import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken, type WorkspaceConnectionPhase } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
-import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
+import { KeyboardInteractivePrompt, SSHSession, SSHIdentitySelectionCancelled } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
 import { SFTPPanelComponent } from './sftpPanel.component'
 import { SSHProfile } from '../api'
@@ -361,12 +361,22 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (!this.connectionIsCurrent(generation)) return
         try {
             await this.initializeSessionMaybeMultiplex(generation, true)
-        } catch {
+        } catch (e) {
             if (!this.connectionIsCurrent(generation)) return
+            if (e instanceof SSHIdentitySelectionCancelled) {
+                this.write('SSH identity selection cancelled.\r\n')
+                this.offerReconnection()
+                return
+            }
             try {
                 await this.initializeSessionMaybeMultiplex(generation, false)
             } catch (e) {
                 if (!this.connectionIsCurrent(generation)) return
+                if (e instanceof SSHIdentitySelectionCancelled) {
+                    this.write('SSH identity selection cancelled.\r\n')
+                    this.offerReconnection()
+                    return
+                }
                 console.error('SSH session initialization failed', e)
                 this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
             }

@@ -169,6 +169,8 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         i.far.fa-keyboard
                         .m-0(translate) Interactive
 
+            .small.text-muted.mb-3(*ngIf='!profile.options.auth', translate) Auto does not scan your SSH folder. Choose a local identity for this connection, or save an explicit Key or Agent profile for future connections.
+
             .form-line(*ngIf='profile.options.user && (!profile.options.auth || profile.options.auth === "password")')
                 .header
                     .title(translate) Password
