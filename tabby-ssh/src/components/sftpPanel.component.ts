@@ -244,6 +244,7 @@ export class SFTPPanelComponent {
             return
         }
         const remotePath = path.join(target.directory, name)
+        let transfer: FileUpload|undefined
         this.localTransferBusy = true
         try {
             const choice = await this.platform.showMessageBox({
@@ -255,12 +256,12 @@ export class SFTPPanelComponent {
                 cancelId: 0,
             })
             if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
-            const transfer = await this.platform.startLocalFileUpload(item.fullPath, item.identity, directoryIdentity)
+            transfer = await this.platform.startLocalFileUpload(item.fullPath, item.identity, directoryIdentity)
             if (!this.isLocalTargetCurrent(target)) { if (!transfer.isCancelled()) transfer.cancel(); return }
             await target.sftp.upload(remotePath, transfer, false)
             await this.refreshTarget(target)
         } catch (error) {
-            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the remote destination, or choose another name.')
+            this.notifications.error((transfer?.getStatus() || (error instanceof Error ? error.message : String(error))) + `\nRemote destination: ${target.session.profile.options.host}:${remotePath}`)
         } finally {
             this.localTransferBusy = false
         }
@@ -273,6 +274,7 @@ export class SFTPPanelComponent {
         const directoryIdentity = this.localListing?.identity
         const name = this.downloadName
         if (!target || !item || !directory || directoryIdentity === undefined || !this.canDownloadLocal) return
+        let destinationCreated = false
         this.localTransferBusy = true
         try {
             const choice = await this.platform.showMessageBox({
@@ -285,15 +287,16 @@ export class SFTPPanelComponent {
             })
             if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
             const transfer = await this.platform.startLocalFileDownload(directory, name, item.mode, item.size, directoryIdentity)
+            destinationCreated = true
             if (!this.isLocalTargetCurrent(target)) {
                 if (!transfer.isCancelled()) transfer.cancel()
-                this.notifications.notice('Download cancelled after destination selection. Check the possible incomplete file.')
+                this.notifications.notice(`Download cancelled. Check the possible incomplete file: ${directory} / ${name}`)
                 return
             }
             await target.sftp.download(item.fullPath, transfer)
             if (this.localListing?.path === directory && this.isLocalTargetCurrent(target)) await this.navigateLocal(directory)
         } catch (error) {
-            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the local destination.')
+            this.notifications.error((error instanceof Error ? error.message : String(error)) + `\nLocal destination: ${directory} / ${name}` + (destinationCreated ? '\nCheck for a possibly incomplete file before using it.' : ''))
         } finally {
             this.localTransferBusy = false
         }

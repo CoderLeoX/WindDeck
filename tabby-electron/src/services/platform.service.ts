@@ -258,6 +258,7 @@ export class ElectronPlatformService extends PlatformService {
 
     async startLocalFileUpload (filePath: string, fileIdentity: string, directoryIdentity: string): Promise<FileUpload> {
         const transfer = new ElectronFileUpload(await resolveLocalUpload(filePath, fileIdentity, directoryIdentity), this.electron, fileIdentity)
+        transfer.requireFinalization()
         try {
             await wrapPromise(this.zone, transfer.open())
         } catch (error) {
@@ -270,6 +271,7 @@ export class ElectronPlatformService extends PlatformService {
 
     async startLocalFileDownload (directory: string, name: string, mode: number, size: number, directoryIdentity: string): Promise<FileDownload> {
         const transfer = new ElectronFileDownload(await resolveLocalDownload(directory, name, directoryIdentity), mode, size, this.electron, directoryIdentity)
+        transfer.requireFinalization()
         try {
             await wrapPromise(this.zone, transfer.open())
         } catch (error) {
@@ -411,7 +413,7 @@ class ElectronFileUpload extends FileUpload {
     private file: fs.FileHandle
     private buffer: Uint8Array
     private powerSaveBlocker = 0
-    private closed = false
+    private closing?: Promise<void>
 
     constructor (private filePath: string, private electron: ElectronService, private expectedIdentity?: string) {
         super()
@@ -451,18 +453,22 @@ class ElectronFileUpload extends FileUpload {
         return this.buffer.slice(0, result.bytesRead)
     }
 
-    close (): void {
-        if (this.closed) return
-        this.closed = true
-        this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
-        void this.file?.close()
+    close (): Promise<void> {
+        if (!this.closing) {
+            this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
+            this.closing = this.file?.close() ?? Promise.resolve()
+            // Legacy cancellation does not await close; finalizeTransfer() still sees
+            // and propagates a failed close on a workbench transfer.
+            void this.closing.catch(() => null)
+        }
+        return this.closing
     }
 }
 
 class ElectronFileDownload extends FileDownload {
     private file: fs.FileHandle
     private powerSaveBlocker = 0
-    private closed = false
+    private closing?: Promise<void>
 
     constructor (
         private filePath: string,
@@ -503,11 +509,15 @@ class ElectronFileDownload extends FileDownload {
         }
     }
 
-    close (): void {
-        if (this.closed) return
-        this.closed = true
-        this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
-        void this.file?.close()
+    close (): Promise<void> {
+        if (!this.closing) {
+            this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
+            this.closing = this.file?.close() ?? Promise.resolve()
+            // Legacy cancellation does not await close; finalizeTransfer() still sees
+            // and propagates a failed close on a workbench transfer.
+            void this.closing.catch(() => null)
+        }
+        return this.closing
     }
 }
 

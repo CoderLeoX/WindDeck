@@ -23,7 +23,7 @@ export interface MessageBoxResult {
 export abstract class FileTransfer {
     abstract getName (): string
     abstract getSize (): number
-    abstract close (): void
+    abstract close (): void|Promise<void>
 
     getSpeed (): number {
         return this.lastChunkSpeed
@@ -42,7 +42,7 @@ export abstract class FileTransfer {
     }
 
     isComplete (): boolean {
-        return !this.cancelled && (this.completed || this.completedBytes >= this.getSize())
+        return !this.cancelled && (this.requiresFinalization ? this.finalized : this.completed || this.completedBytes >= this.getSize())
     }
 
     isCancelled (): boolean {
@@ -52,6 +52,21 @@ export abstract class FileTransfer {
     cancel (): void {
         this.cancelled = true
         this.close()
+    }
+
+    // SFTP workbench transfers are complete only after the peer and local
+    // handles have closed successfully, not merely after reading the last byte.
+    requireFinalization (): void {
+        this.requiresFinalization = true
+    }
+
+    async finalizeTransfer (): Promise<void> {
+        await this.close()
+        if (this.cancelled) throw new Error('Transfer cancelled')
+        if (this.requiresFinalization && this.completedBytes !== this.getSize()) {
+            throw new Error('File size changed or transfer ended early')
+        }
+        this.finalized = true
     }
 
     setStatus (status: string): void {
@@ -81,6 +96,8 @@ export abstract class FileTransfer {
     private lastChunkSpeed = 0
     private cancelled = false
     private completed = false
+    private requiresFinalization = false
+    private finalized = false
     private status = ''
 }
 

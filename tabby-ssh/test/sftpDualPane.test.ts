@@ -95,6 +95,7 @@ function transferFixture () {
         isCancelled () { return this.cancelled },
         cancel () { this.cancelled = true; this.closes++ },
         close () { this.closes++ },
+        async finalizeTransfer () { this.close() },
         read: async () => transfer.reads++ ? new Uint8Array(0) : new Uint8Array([1]),
         setStatus (s) { this.status = s },
     }

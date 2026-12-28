@@ -163,7 +163,7 @@ export class SFTPSession {
                 publishing = true
                 await publishUpload(this, tempPath, path, backupPath, (...args) => this.logger.warn(...args))
             }
-            transfer.close()
+            await transfer.finalizeTransfer()
         } catch (e) {
             if (handle && !publishing) {
                 await handle.close().catch(() => null)
@@ -209,7 +209,7 @@ export class SFTPSession {
                 }
             }
             checkCancelled()
-            transfer.close()
+            await transfer.finalizeTransfer()
         } catch (e) {
             transfer.setStatus(e instanceof Error ? e.message : String(e))
             if (!transfer.isCancelled()) transfer.cancel()

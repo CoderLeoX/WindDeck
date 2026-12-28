@@ -155,6 +155,7 @@ function downloadFixture (handleOverrides = {}) {
         isCancelled () { return this.cancelled },
         async write () { calls.push('local-write') },
         close () { calls.push('local-close') },
+        async finalizeTransfer () { this.close() },
         cancel () { this.cancelled = true; calls.push('local-cancel') },
         setStatus (s) { calls.push('status:' + s) },
     }
