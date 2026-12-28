@@ -33,6 +33,7 @@ class NotificationsService {}
 class NgZone {}
 const platform = { Windows: 'Windows', Web: 'Web' }
 const stubs = {
+    '@ng-bootstrap/ng-bootstrap': { ModalDismissReasons: { BACKDROP_CLICK: 0, ESC: 1 } },
     '@angular/core': { Injectable: () => identity, Component: () => identity, Injector: Dummy, NgZone },
     '@biesbjerg/ngx-translate-extract-marker': { marker: identity },
     'tabby-core': { Platform: platform, QuickConnectProfileProvider, LogService, NotificationsService },
@@ -86,6 +87,7 @@ const translate = { instant: x => x }
 function provider (service, selection = [], messages = []) {
     return new SerialProfilesService({ show: async (_title, options) => {
         const value = selection.shift()
+        if (value && typeof value === 'object' && 'dismiss' in value) throw value.dismiss
         assert.ok(options.some(option => option.result === value))
         return value
     } }, service, { platform: platform.Windows }, translate, { error: m => messages.push(m) })
@@ -221,4 +223,37 @@ test('actual SerialPortStream close disconnect error retains the original hot un
     assert.equal(f.session.open, false)
     assert.ok(f.logs.some(message => message.includes('Port disconnected: fixture USB unplugged')))
     await f.session.destroy()
+})
+
+
+test('second-level Serial selector user dismissal returns no tab and never changes saved Ask settings', async () => {
+    for (const reason of [0, 1, undefined]) {
+        for (const selectPort of [false, true]) {
+            const p = provider({ listPorts: async () => [{ name: 'COM9' }, { name: 'COM10' }] }, [
+                ...(selectPort ? ['COM10'] : []), { dismiss: reason },
+            ])
+            const { profile } = configProfile(p)
+            assert.equal(await p.getNewTabParameters(profile), null)
+            assert.equal(profile.options.port, null)
+            assert.equal(profile.options.baudrate, null)
+        }
+    }
+    const p = provider({ listPorts: async () => [{ name: 'COM9' }, { name: 'COM10' }] }, [{ dismiss: Error('real selector failure') }])
+    await assert.rejects(p.getNewTabParameters(configProfile(p).profile), /real selector failure/)
+})
+
+test('cancelled newTabParameters does not add a profile to recents', async () => {
+    const s = source('tabby-core/src/services/profiles.service.ts')
+    const start = s.indexOf('    async launchProfile (')
+    const end = s.indexOf('\n    }', start)
+    const window = { localStorage: { recentProfiles: '[]' } }
+    const body = 'async function launch (profile) {' + s.slice(s.indexOf('{', start) + 1, end) + '}'
+    const js = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText
+    const launch = new Function('window', js + '\nreturn launch')(window)
+    const self = { openNewTabForProfile: async () => null, config: { store: { terminal: { showRecentProfiles: 10 } } } }
+    await launch.call(self, { name: 'fixture', group: '' })
+    assert.equal(window.localStorage.recentProfiles, '[]')
+    self.openNewTabForProfile = async () => ({})
+    await launch.call(self, { name: 'fixture', group: '' })
+    assert.match(window.localStorage.recentProfiles, /fixture/)
 })

@@ -1,7 +1,8 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import slugify from 'slugify'
 import { Injectable } from '@angular/core'
-import { NewTabParameters, PartialProfile, SelectorService, HostAppService, Platform, TranslateService, QuickConnectProfileProvider, NotificationsService } from 'tabby-core'
+import { ModalDismissReasons } from '@ng-bootstrap/ng-bootstrap'
+import { NewTabParameters, PartialProfile, SelectorService, HostAppService, Platform, TranslateService, QuickConnectProfileProvider, NotificationsService, SelectorOption } from 'tabby-core'
 import { SerialProfileSettingsComponent } from './components/serialProfileSettings.component'
 import { SerialTabComponent } from './components/serialTab.component'
 import { SerialService } from './services/serial.service'
@@ -83,7 +84,18 @@ export class SerialProfilesService extends QuickConnectProfileProvider<SerialPro
         ]
     }
 
-    async getNewTabParameters (profile: SerialProfile): Promise<NewTabParameters<SerialTabComponent>> {
+    private async selectOrCancel<T> (name: string, options: SelectorOption<T>[]): Promise<T|null> {
+        try {
+            return await this.selector.show(name, options)
+        } catch (error) {
+            if (error === undefined || error === ModalDismissReasons.ESC || error === ModalDismissReasons.BACKDROP_CLICK) {
+                return null
+            }
+            throw error
+        }
+    }
+
+    async getNewTabParameters (profile: SerialProfile): Promise<NewTabParameters<SerialTabComponent>|null> {
         // No device set: ask. The web build picks its own port when the session starts.
         const askForPort = !profile.options.port && this.hostApp.platform !== Platform.Web
         if (askForPort || !profile.options.baudrate) {
@@ -101,7 +113,7 @@ export class SerialProfilesService extends QuickConnectProfileProvider<SerialPro
                 this.notifications.error(this.translate.instant('No serial ports found'))
                 throw new Error('No serial ports found')
             }
-            profile.options.port = ports.length === 1 ? ports[0].name : await this.selector.show(
+            const port = ports.length === 1 ? ports[0].name : await this.selectOrCancel(
                 this.translate.instant('Select a serial port'),
                 ports.map(p => ({
                     name: p.name,
@@ -109,15 +121,19 @@ export class SerialProfilesService extends QuickConnectProfileProvider<SerialPro
                     result: p.name,
                 })),
             )
+            if (port === null) return null
+            profile.options.port = port
         }
 
         if (!profile.options.baudrate) {
-            profile.options.baudrate = await this.selector.show(
+            const baudrate = await this.selectOrCancel(
                 this.translate.instant('Baud rate'),
                 BAUD_RATES.map(x => ({
                     name: x.toString(), result: x, weight: x,
                 })),
             )
+            if (baudrate === null) return null
+            profile.options.baudrate = baudrate
         }
         return {
             type: SerialTabComponent,
