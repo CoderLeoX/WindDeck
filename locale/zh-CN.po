@@ -2671,3 +2671,33 @@ msgstr "快捷命令配置包含不支持的条目，请先编辑原始配置。
 
 msgid "QuickBar changed while editing. Reopen the editor to avoid overwriting it."
 msgstr "编辑期间快捷命令配置已变更，请重新打开编辑器，避免覆盖现有配置。"
+
+msgid "Initializing"
+msgstr "初始化中"
+
+msgid "Disconnecting"
+msgstr "断开中"
+
+msgid "Closing"
+msgstr "关闭中"
+
+msgid "Recovering"
+msgstr "恢复中"
+
+msgid "Authenticating"
+msgstr "认证中"
+
+msgid "Transfer or I/O busy"
+msgstr "传输或 I/O 忙"
+
+msgid "CH340 recovery suggested"
+msgstr "建议尝试 CH340 恢复"
+
+msgid "Connected"
+msgstr "已连接"
+
+msgid "Disconnected"
+msgstr "未连接"
+
+msgid "Disconnect first to preserve this session-end behavior"
+msgstr "为保留当前会话结束策略，请先断开连接"

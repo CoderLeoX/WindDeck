@@ -3,7 +3,7 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector, HostListener } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken } from 'tabby-core'
+import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken, type WorkspaceConnectionPhase } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
@@ -319,7 +319,30 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }
     }
 
+    protected get workspaceConnectionBlocked (): WorkspaceConnectionPhase|null {
+        if (this.recordingClosingTab) { return 'Closing' }
+        if (this.activeKIPrompt) { return 'Authenticating' }
+        if (this.session?.middleware.blocksQuickCommands) { return 'Transfer or I/O busy' }
+        return null
+    }
+
+    protected get workspaceReconnectBlockedReason (): string|undefined {
+        // The legacy reconnect path destroys the current shell; the existing
+        // session-end hook may close or auto-reconnect it. Do not enable a new
+        // shortcut for that path when the profile has those behaviors.
+        const behavior = this.profile?.behaviorOnSessionEnd
+        if (this.session?.open && (behavior === 'close' || behavior === 'reconnect' ||
+            behavior === 'auto' && this.isSessionExplicitlyTerminated())) {
+            return 'Disconnect first to preserve this session-end behavior'
+        }
+        return undefined
+    }
+
     async initializeSession (): Promise<void> {
+        await this.trackWorkspaceConnectionInitialization(() => this.initializeSSHSession())
+    }
+
+    private async initializeSSHSession (): Promise<void> {
         if (this.recordingClosingTab) return
         const generation = ++this.connectionGeneration
         await super.initializeSession()

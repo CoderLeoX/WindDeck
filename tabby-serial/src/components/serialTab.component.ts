@@ -2,7 +2,7 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector } from '@angular/core'
-import { Platform, ProfilesService, SelectorService, type ClosePreparationOwner } from 'tabby-core'
+import { Platform, ProfilesService, SelectorService, type ClosePreparationOwner, type WorkspaceConnectionPhase } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, formatSerialQuickCommandEndpoint } from 'tabby-terminal'
 import { SerialService } from '../services/serial.service'
 import { recoverCH340 as recoverCH340Port } from '../services/ch340Recovery'
@@ -152,7 +152,27 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         return this.pendingClose ?? Promise.resolve()
     }
 
-    async initializeSession () {
+    protected get workspaceConnectionBlocked (): WorkspaceConnectionPhase|null {
+        if (this.recordingClosingTab || this.pendingClose) { return 'Closing' }
+        if (this.recovering || this.recoveryOperation) { return 'Recovering' }
+        if (this.changingBaud || this.xmodemBusy || this.session?.isTransferActive ||
+            this.session?.middleware.blocksQuickCommands) { return 'Transfer or I/O busy' }
+        return null
+    }
+
+    protected get workspaceConnectionLive (): boolean {
+        return this.session?.open === true && this.session.serial?.isOpen === true
+    }
+
+    protected get workspaceConnectionRecoverySuggested (): boolean {
+        return !this.workspaceConnectionLive && this.retryBaud !== null
+    }
+
+    async initializeSession (): Promise<void> {
+        await this.trackWorkspaceConnectionInitialization(() => this.initializeSerialSession())
+    }
+
+    private async initializeSerialSession (): Promise<void> {
         const generation = ++this.sessionGeneration
         this.retryBaud = null
         if (this.tabClosing) {

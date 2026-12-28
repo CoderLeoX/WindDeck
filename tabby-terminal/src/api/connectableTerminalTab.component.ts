@@ -6,7 +6,7 @@ import { first } from 'rxjs'
 
 import { ConnectableTerminalProfile } from './interfaces'
 import { BaseTerminalTabComponent } from './baseTerminalTab.component'
-import { GetRecoveryTokenOptions, ProfilesService, RecoveryToken } from 'tabby-core'
+import { GetRecoveryTokenOptions, ProfilesService, RecoveryToken, describeWorkspaceConnection, WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionPhase } from 'tabby-core'
 
 
 /**
@@ -17,6 +17,54 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
 
     protected reconnectOffered = false
     protected isDisconnectedByHand = false
+    private workspaceConnectionInitializers = 0
+    private workspaceConnectionAction: WorkspaceConnectionAction|null = null
+
+    protected get workspaceConnectionBlocked (): WorkspaceConnectionPhase|null { return null }
+    protected get workspaceConnectionLive (): boolean { return this.session?.open === true }
+    protected get workspaceConnectionRecoverySuggested (): boolean { return false }
+    protected get workspaceReconnectBlockedReason (): string|undefined { return undefined }
+
+    get workspaceConnection (): WorkspaceConnectionControl {
+        return describeWorkspaceConnection({
+            ready: !!this.frontend,
+            open: this.workspaceConnectionLive,
+            blocked: this.workspaceConnectionBlocked,
+            action: this.workspaceConnectionAction,
+            initializing: this.workspaceConnectionInitializers > 0,
+            recoverySuggested: this.workspaceConnectionRecoverySuggested,
+            reconnectBlockedReason: this.workspaceReconnectBlockedReason,
+        })
+    }
+
+    /** Observe existing protocol initialization without changing its ordering or leases. */
+    protected async trackWorkspaceConnectionInitialization (initialize: () => Promise<void>): Promise<void> {
+        ++this.workspaceConnectionInitializers
+        try {
+            await initialize()
+        } finally {
+            --this.workspaceConnectionInitializers
+        }
+    }
+
+    /** One explicit action, already bound to the focused pane. No transport bypass. */
+    async runWorkspaceConnectionAction (action: WorkspaceConnectionAction): Promise<void> {
+        if (action !== 'reconnect' && action !== 'disconnect') { return }
+        const state = this.workspaceConnection
+        if ((action === 'reconnect' && !state.canReconnect) || (action === 'disconnect' && !state.canDisconnect)) {
+            return
+        }
+        this.workspaceConnectionAction = action
+        try {
+            if (action === 'reconnect') {
+                await this.reconnect()
+            } else {
+                await this.disconnect()
+            }
+        } finally {
+            this.workspaceConnectionAction = null
+        }
+    }
 
     constructor (protected injector: Injector) {
         super(injector)

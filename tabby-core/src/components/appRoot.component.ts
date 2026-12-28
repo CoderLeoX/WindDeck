@@ -18,6 +18,7 @@ import { SafeModeModalComponent } from './safeModeModal.component'
 import { TabBodyComponent } from './tabBody.component'
 import { SplitTabComponent } from './splitTab.component'
 import { canShowWindowsProfileTree } from './profileTreeLayout'
+import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionTab } from '../api/workspaceConnection'
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
 import { AppService, Command, CommandLocation, FileTransfer, HostWindowService, PlatformService } from '../api'
@@ -328,6 +329,31 @@ export class AppRootComponent {
         const focused = root instanceof SplitTabComponent ? root.getFocusedTab() : root
         return describeWorkspaceSession(focused)
     }
+
+    private get currentConnectionTab (): (BaseTabComponent & Partial<WorkspaceConnectionTab>)|null {
+        const root = this.app.activeTab
+        const focused = root instanceof SplitTabComponent ? root.getFocusedTab() : root
+        return describeWorkspaceSession(focused) ? focused : null
+    }
+
+    get workspaceConnection (): WorkspaceConnectionControl|null {
+        return this.currentConnectionTab?.workspaceConnection ?? null
+    }
+
+    async runCurrentConnectionAction (action: WorkspaceConnectionAction): Promise<void> {
+        if (action !== 'reconnect' && action !== 'disconnect') { return }
+        const id = action === 'reconnect' ? 'terminal:reconnect' : 'terminal:disconnect'
+        const tab = this.currentConnectionTab
+        if (this.config.store.commandBlacklist.includes(id) || !tab?.runWorkspaceConnectionAction) { return }
+        // Capture the exact focused leaf synchronously. The protocol tab rechecks
+        // its own busy/closing state before acting, with no command-queue redirect.
+        try {
+            await tab.runWorkspaceConnectionAction(action)
+        } catch {
+            this.logger.warn('Current-session connection action failed')
+        }
+    }
+
 
     async toggleProfileTree (): Promise<void> {
         if (!this.showWindowsProfileControls) {

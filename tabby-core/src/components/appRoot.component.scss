@@ -67,6 +67,12 @@ $tab-border-radius: 4px;
         flex: 0 0 auto;
         white-space: nowrap;
     }
+
+    .workspace-session-state {
+        max-width: 65%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 }
 
 .content {

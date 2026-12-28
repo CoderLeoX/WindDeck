@@ -54,6 +54,23 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
     button.btn.workspace-action(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', [attr.aria-label]='"Split down"|translate')
         i.fas.fa-bars
         span(translate) Split down
+    ng-container(*ngIf='workspaceConnection as connection')
+        .workspace-divider
+        button.btn.workspace-action(
+            type='button',
+            [disabled]='!connection.canReconnect || config.store.commandBlacklist.includes("terminal:reconnect")',
+            [attr.title]='connection.reconnectBlockedReason ? (connection.reconnectBlockedReason|translate) : null',
+            (click)='runCurrentConnectionAction("reconnect")'
+        )
+            i.fas.fa-redo
+            span {{(sessionStatus?.open ? "Reconnect" : "Connect")|translate}}
+        button.btn.workspace-action(
+            type='button',
+            [disabled]='!connection.canDisconnect || config.store.commandBlacklist.includes("terminal:disconnect")',
+            (click)='runCurrentConnectionAction("disconnect")'
+        )
+            i.fas.fa-times
+            span(translate) Disconnect
     .workspace-toolbar-spacer
     button.btn.workspace-action(type='button', (click)='runWorkspaceAction("settings:open")', [attr.aria-label]='"Settings"|translate')
         i.fas.fa-cog
@@ -220,8 +237,12 @@ footer.workspace-session-status(*ngIf='showSessionStatusBar', [attr.aria-label]=
         span.workspace-session-live(*ngIf='status.serialDetails', [attr.title]='status.serialDetails') {{status.serialDetails}}
         span.workspace-session-state(role='status')
             i.fas.fa-circle.fa-xs.me-1([class.text-success]='status.open', [class.text-muted]='!status.open')
-            span(*ngIf='status.open', translate) Session open
-            span(*ngIf='!status.open', translate) Not connected
+            ng-container(*ngIf='workspaceConnection as connection; else simpleSessionStatus')
+                span {{connection.phase|translate}}
+                span.ms-1.text-warning(*ngIf='connection.reconnectBlockedReason', [attr.title]='connection.reconnectBlockedReason|translate') {{connection.reconnectBlockedReason|translate}}
+            ng-template(#simpleSessionStatus)
+                span(*ngIf='status.open', translate) Session open
+                span(*ngIf='!status.open', translate) Not connected
     ng-template(#noSessionStatus)
         span.text-muted(translate) No active serial or SSH session
 

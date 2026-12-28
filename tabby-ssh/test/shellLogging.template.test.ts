@@ -38,6 +38,7 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
         session = { open: true, destroy: async () => { events.push('native-close') } }
         stopSpinner () {}
         async initializeSession () {}
+        async trackWorkspaceConnectionInitialization (initialize: () => Promise<void>) { await initialize() }
         async reconnect () { events.push('base-reconnect') }
         attachSessionHandler () {}
         async destroy () { events.push('tab-destroy') }
