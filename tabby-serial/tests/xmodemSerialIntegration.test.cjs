@@ -16,7 +16,7 @@ const {guardWindowsBinding,normalizeWindowsPort,pendingWindowsClose}=windows,{re
 const sender=load('xmodemSender.ts'), controller=load('xmodemSession.ts',{'./xmodemSender':sender})
 const {SerialSession}=load('api.ts',{'./services/windowsBinding':windows,'./serialPayload':payload,'./xmodemSession':controller})
 function fake({close=()=>Promise.resolve(),open=()=>Promise.resolve(),vendor='1a86',product='7523',path='COM1',listGate}={}){const log=[];const binding=guardWindowsBinding({async list(){if(listGate)await listGate.promise;return [{path,vendorId:vendor,productId:product}]},async open(opts){log.push(['open',opts]);await open();return {isOpen:true,id:opts.path,async close(){log.push(['close']);this.isOpen=false;await close()},getId(){return this.id}}}});return {binding,log}}
-function fixture(name,{openGate,closeGate,closeError,noPort,updateGate,updateError,drainGate,drainHook}={}){MockBinding.createPort(name,{echo:false,record:true,vendorId:'1a86',productId:'7523'});const events=[],messages=[];const raw={list:()=>MockBinding.list(),async open(options){events.push('native open start');if(openGate)await openGate.promise;const port=await MockBinding.open(options);events.push('native open done');const drain=port.drain.bind(port);port.drain=async()=>{if(drainGate)await drainGate.promise;if(drainHook)await drainHook();return drain()};const update=port.update.bind(port);port.update=async opts=>{if(updateGate)await updateGate.promise;if(updateError)throw updateError;return update(opts)};const original=port.close.bind(port);port.close=async()=>{events.push('native close start');if(closeGate)await closeGate.promise;if(closeError)throw closeError;await original();events.push('native close done')};return port}};const binding=guardWindowsBinding(raw),services=new Map([[LogService,{create:()=>({info(){}})}],[NgZone,{run:cb=>cb()}],[NotificationsService,{error:msg=>messages.push(msg)}],[SerialService,{detectBinding:()=>binding,listPorts:async()=>[]}]]);const profile={options:{port:noPort?'':name,baudrate:115200,databits:8,stopbits:1,parity:'none',rtscts:false,xon:false,xoff:false,xany:false,input:{}}};const injector={get:x=>services.get(x)};return {session:()=>new SerialSession(injector,{options:{...profile.options}}),events,messages,injector,profile}}
+function fixture(name,{openGate,closeGate,closeError,noPort,updateGate,updateError,drainGate,drainHook,writeHook}={}){MockBinding.createPort(name,{echo:false,record:true,vendorId:'1a86',productId:'7523'});const events=[],messages=[];const raw={list:()=>MockBinding.list(),async open(options){events.push('native open start');if(openGate)await openGate.promise;const port=await MockBinding.open(options);events.push('native open done');const write=port.write.bind(port);port.write=async bytes=>{await write(bytes);if(writeHook)await writeHook(bytes)};const drain=port.drain.bind(port);port.drain=async()=>{if(drainGate)await drainGate.promise;if(drainHook)await drainHook();return drain()};const update=port.update.bind(port);port.update=async opts=>{if(updateGate)await updateGate.promise;if(updateError)throw updateError;return update(opts)};const original=port.close.bind(port);port.close=async()=>{events.push('native close start');if(closeGate)await closeGate.promise;if(closeError)throw closeError;await original();events.push('native close done')};return port}};const binding=guardWindowsBinding(raw),services=new Map([[LogService,{create:()=>({info(){}})}],[NgZone,{run:cb=>cb()}],[NotificationsService,{error:msg=>messages.push(msg)}],[SerialService,{detectBinding:()=>binding,listPorts:async()=>[]}]]);const profile={options:{port:noPort?'':name,baudrate:115200,databits:8,stopbits:1,parity:'none',rtscts:false,xon:false,xoff:false,xany:false,input:{}}};const injector={get:x=>services.get(x)};return {session:()=>new SerialSession(injector,{options:{...profile.options}}),events,messages,injector,profile}}
 class ConnectableComponent{static styles=[];constructor(injector){this.injector=injector;this.hostApp={platform:'Windows'};this.frontend={resetTerminalModes(){},clear(){}};this.translate={instant:x=>x};this.size={columns:80,rows:24};this.writes=[];this.notifications={error:m=>this.writes.push(m),notice:m=>this.writes.push(m)};this.zone={run:cb=>cb()};this.platform={showMessageBox:async()=>({response:0})}}getClosePreparationChildren(){return null}async canClose(){return true}get topmostParent(){return this.parent??null}async initializeSession(){this.isDisconnectedByHand=false;this.reconnectOffered=false}async trackWorkspaceConnectionInitialization(initialize){await initialize()}setSession(s){this.sub?.unsubscribe();this.session=s;this.sub=s?.destroyed$.subscribe(()=>this.onSessionDestroyed())}onSessionDestroyed(){this.setSession(null)}startSpinner(){this.spinning=true}stopSpinner(){this.spinning=false}offerReconnection(){this.reconnectOffered=true}write(m){this.writes.push(m)}async destroy(){this.frontend=undefined;await this.session?.destroy()}}
 const logCore=load('../../tabby-terminal/src/recording/dailySessionLog.ts'), recordingCore=load('../../tabby-terminal/src/recording/serialRecording.ts',{'./dailySessionLog':logCore})
 const identity=x=>x
@@ -267,14 +267,14 @@ test('MockBinding local cancel overtaken by ordinary prompt during drain never w
 const {spawn}=require('node:child_process')
 const {createHash}=require('node:crypto')
 const sha256=b=>createHash('sha256').update(b).digest('hex')
-async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx){
+async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx,transport){
  const path=join(dir,label+'.bin'),source=Buffer.from(Array.from({length},(_,i)=>(i*33+7)%256))
  source[source.length-1]=sender.SUB
  let child,stderr='',frames=0
- const original=s.serial.port.write
  const inject=b=>{const bytes=Buffer.from(b);rx.push(bytes);s.serial.port.emitData(bytes)}
- s.serial.port.write=async bytes=>{
-    await original(bytes)
+ // Attach the synthetic peer below the renderer's binding guard. Exercise
+ // the production guard as-is instead of monkeypatching its Proxy methods.
+ transport.write=async bytes=>{
     if(!bytes.length)return
     const data=Buffer.from(bytes)
     if(data[0]===SOH && frames++===0 && corrupt)data[12]^=1
@@ -310,13 +310,14 @@ async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx){
     return {frames,digest:sha256(source)}
  }finally{
     child?.kill()
-    s.serial.port.write=original
+    transport.write=undefined
  }
 }
 for(const recordProtocolRx of [true,false]){
  test('Independent Python peer through SerialSession, exact RX log and reconnect; protocol recording '+recordProtocolRx,
     {skip:!process.env.XMODEM_PEER_PATH,timeout:20000},async()=>{
-    const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-session-')),f=fixture(recordProtocolRx?'COM405':'COM406')
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-session-')),transport={}
+    const f=fixture(recordProtocolRx?'COM405':'COM406',{writeHook:bytes=>transport.write?.(bytes)})
     const c=new recordingCore.SerialRecordingController(),rx=[],ordinary=[]
     let s=null,old=null
     try{
@@ -328,7 +329,7 @@ for(const recordProtocolRx of [true,false]){
           if(old){old.write(Buffer.from('stale'));assert.equal(s.serial.port.recording.length,0)}
           const prelude=Buffer.from('ready '+i+'\n');rx.push(prelude);ordinary.push(prelude)
           s.serial.port.emitData(prelude);await until(()=>s.received.length)
-          const result=await runXmodemPeer(s,dir,'peer-'+i,i===0?32905:513,i===0?1:0,i===0,rx)
+          const result=await runXmodemPeer(s,dir,'peer-'+i,i===0?32905:513,i===0?1:0,i===0,rx,transport)
           ordinary.push(Buffer.from('=> '));await until(()=>Buffer.concat(s.received).equals(Buffer.concat([prelude,Buffer.from('=> ')])))
           assert.deepEqual(Buffer.concat(s.receiveBytes.data),Buffer.concat([prelude,Buffer.from('=> ')]))
           console.log('PEER SERIAL',JSON.stringify({recordProtocolRx,generation:i,bytes:i===0?32905:513,...result}))
@@ -346,13 +347,12 @@ for(const recordProtocolRx of [true,false]){
 
 test('Independent Python receiver sees genuine double CAN when Ctrl+C cancels an active handshake',
   {skip:!process.env.XMODEM_PEER_PATH,timeout:15000},async()=>{
- const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-cancel-')),d=deferred(),f=fixture('COM407',{drainGate:d}),s=f.session()
+ const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-cancel-')),d=deferred(),transport={}
+ const f=fixture('COM407',{drainGate:d,writeHook:bytes=>transport.write?.(bytes)}),s=f.session()
  let child
  try{
     await s.start()
-    const original=s.serial.port.write
-    s.serial.port.write=async bytes=>{
-       await original(bytes)
+    transport.write=async bytes=>{
        if(bytes.length)await new Promise((resolve,reject)=>child.stdin.write(Buffer.from(bytes),e=>e?reject(e):resolve()))
     }
     const transfer=s.sendXmodem(Buffer.from([1]),()=>{})
