@@ -1,0 +1,362 @@
+#requires -Version 5.1
+param([Parameter(Mandatory=$true)][ValidateSet('Package')][string]$Mode)
+$ErrorActionPreference = 'Stop'
+$initial = Get-Location
+$work = Join-Path $env:GITHUB_WORKSPACE 'source'
+$ci = Join-Path $env:GITHUB_WORKSPACE 'checkpoint'
+$logs = Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+New-Item -ItemType Directory -Path $logs | Out-Null
+function Tool([string]$Name, [string]$Program, [string[]]$Arguments) {
+    Write-Host "START $Name"
+    # Native tools often write ordinary progress to stderr on Windows.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = -1
+    try {
+        & $Program @Arguments 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath "$logs\$Name.log"
+        $exit = $global:LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev }
+    if ($exit -ne 0) { throw "$Name exit $exit" }
+    Write-Host "PASS $Name"
+}
+function Assert-Tap([string]$Name,[int]$Count) {
+    $tap=Get-Content -LiteralPath "$logs\$Name.log" -Raw
+    foreach($line in @("# tests $Count","# pass $Count",'# fail 0','# skipped 0')) {
+        if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')) { throw "$Name missing required TAP summary: $line" }
+    }
+    Write-Host "PASS $Name exact TAP $Count/$Count, zero fail/skip"
+}
+function Pin([string]$File,[string]$Hash) {
+    if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ne $Hash) { throw "SHA256 mismatch: $File" }
+}
+try {
+    Set-Location $ci
+    if(git.exe status --porcelain){throw 'Independent CI checkout is not clean'}
+    $ciHead=(git.exe rev-parse HEAD).Trim()
+    $ciWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
+    if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage13.yml'){throw 'Unexpected workflow inherited into independent build branch'}
+    Set-Location $work
+    $sourceCommit=(git.exe rev-parse HEAD).Trim()
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'a78df4f22825af9712ae9be6c3a4378f7e0ae750'){throw 'Wrong exact independent repository source commit'}
+    if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
+    $tree=(git.exe write-tree).Trim()
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2'){throw 'Wrong exact independent repository source tree'}
+    $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
+    if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
+    $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
+    Pin $manifest 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a'
+    $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
+    $entries=@(git.exe ls-tree -r HEAD)
+    if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
+    $projected=@($entries | Where-Object {($_ -split "`t",2)[1] -cnotmatch $docOnly})
+    $expected=@(Get-Content -LiteralPath $manifest)
+    if(($projected -join "`n") -cne ($expected -join "`n")){throw 'Functional source manifest mismatch; only listed document/metadata files may differ'}
+    if((Test-Path -LiteralPath (Join-Path $work 'tabby-web-demo/data/linux.iso')) -or (Test-Path -LiteralPath (Join-Path $work 'tabby-web-demo/data/v86state.bin'))){throw 'Unexpected optional web demo image in exact Windows source snapshot'}
+    foreach($omitted in 'tabby-web-demo/data/v86.wasm','extras/automator-workflows/Open Tabby here.workflow/Contents/_CodeSignature','extras/automator-workflows/Paste path into Tabby.workflow/Contents/_CodeSignature'){
+        if(Test-Path -LiteralPath (Join-Path $work $omitted)){throw 'Unexpected omitted legacy demo/signature data in independent Windows snapshot'}
+    }
+    Pin (Join-Path $work 'extras/automator-workflows/README.winddeck.md') 'cabff0abaa5801ad06b58ba805907867c9fe45e049b8a1b26664f1de1b9453fb'
+    Pin (Join-Path $work 'tabby-web-demo/data/README.winddeck.md') '6761b74854d99328e017729fcec543fe97317152386790a541a8a84cc8829b65'
+    Write-Host "FUNCTIONAL SOURCE PASS: $($projected.Count) tracked mode/blob/path entries, exact reviewed projection"
+    # Standalone snapshot has no inherited upstream tags. Keep the official
+    # vars.mjs git-describe mechanism using a local-only version tag. This is
+    # not pushed, signed or treated as a release; the artifact remains RC6.
+    $tag='v0.1.0-rc.6'
+    $existingTags=@(git.exe tag --list)
+    if($LASTEXITCODE -ne 0 -or $existingTags.Count){throw 'Unexpected pre-existing version tags in exact source checkout'}
+    Tool local-ci-version git.exe @('tag',$tag,$sourceCommit)
+    $describe=(git.exe describe --tags).Trim()
+    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC6 build version tag'}
+    $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
+    $checkpoint=$sourceCommit
+    Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '129dcaf0ecfc090cdfecf78fb3517b40df7fba54a01c6e9a683fa892211d3925'
+    Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '1c35726346258540bfb76f1ceddb95f7ab1ce1c73ff0c573e4343c1737d5093e'
+    Pin (Join-Path $work 'tabby-core/test/experimentalPrivacy.test.mjs') 'e107c19a609e99032dc3ea32e616552541ad730dd2fc4a17adeb31faf37be548'
+    Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '525af3a68587ec76f663b19a3d2a7e8c542bff89a0499137803faf32369517d0'
+    Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
+    Tool source-diff-check git.exe @('diff','--cached','--check')
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
+    # git-describe convention. Our actual version tag is a legitimate explicit
+    # semver RC. Preserve its exact value in this runner only (no product source
+    # change or remote tag), retain official build scripts and record the diff.
+    $versionScript='scripts/vars.mjs'
+    $versionBefore=Get-Content -LiteralPath $versionScript -Raw
+    $oldVersion=@'
+version = version.replace('-', '-c')
+
+if (version.includes('-c')) {
+    version = semver.inc(version, 'prepatch').replace('-0', `-nightly.${process.env.REV ?? 0}`)
+}
+'@
+    $newVersion=@'
+if (version !== '0.1.0-rc.6' || !semver.valid(version)) {
+    throw new Error('Unexpected independent WindDeck RC6 build version: ' + version)
+}
+'@
+    $oldVersion=$oldVersion.Replace("`r`n","`n")
+    $newVersion=$newVersion.Replace("`r`n","`n")
+    if([regex]::Matches($versionBefore,[regex]::Escape($oldVersion)).Count -ne 1){throw 'Official version calculation drift'}
+    [IO.File]::WriteAllText((Join-Path $work $versionScript),$versionBefore.Replace($oldVersion,$newVersion),[Text.UTF8Encoding]::new($false))
+    (git.exe diff -- $versionScript) | Set-Content -LiteralPath "$logs\build-only-rc-version.diff" -Encoding UTF8
+    # Only build-process adaptation to ensure nested Yarn installs are frozen.
+    # Product code and all dependency locks are left unchanged.
+    $nested='scripts/install-deps.mjs'
+    $before=Get-Content -LiteralPath $nested -Raw
+    $needle='yarn install --force --network-timeout 1000000'
+    if ([regex]::Matches($before,[regex]::Escape($needle)).Count -ne 3) { throw 'Nested install script drift' }
+    [IO.File]::WriteAllText((Join-Path $work $nested),$before.Replace($needle,'yarn install --force --frozen-lockfile --network-timeout 1000000'),[Text.UTF8Encoding]::new($false))
+    (git.exe diff -- $nested) | Set-Content -LiteralPath "$logs\build-only-frozen-install.diff" -Encoding UTF8
+    $env:RUST_TARGET_TRIPLE='x86_64-pc-windows-msvc'
+    $env:ARCH='x64'
+    $env:REV='5'
+    $env:npm_config_msvs_version='2022'
+    $env:CSC_IDENTITY_AUTO_DISCOVERY='false'
+    foreach($name in 'SM_KEYPAIR_ALIAS','SM_CODE_SIGNING_CERT_SHA1_HASH','KEYGEN_TOKEN','CSC_LINK','WIN_CSC_LINK','CSC_NAME','WIN_CSC_NAME','GH_TOKEN','GITHUB_TOKEN','SENTRY_AUTH_TOKEN'){
+      [Environment]::SetEnvironmentVariable($name,$null,'Process')
+    }
+    Tool node-version node.exe @('--version')
+    Tool rust-version rustc.exe @('-vV')
+    $tools=Join-Path $env:RUNNER_TEMP 'windterm-ci-tools'
+    Tool tools npm.cmd @('install','--prefix',$tools,'--no-audit','--no-fund','yarn@1.22.22','node-gyp@10.2.0')
+    $env:Path="$tools\node_modules\.bin;$env:Path"
+    $env:npm_config_node_gyp="$tools\node_modules\node-gyp\bin\node-gyp.js"
+    $yarn="$tools\node_modules\.bin\yarn.cmd"
+    Tool yarn-version $yarn @('--version')
+    Tool dependencies $yarn @('--frozen-lockfile','--network-timeout','1000000')
+    $versionProbe=Join-Path $work '.winddeck-ci-version.mjs'
+    @'
+import {version} from './scripts/vars.mjs'
+if (version !== '0.1.0-rc.6') throw Error('Wrong RC6 package version: '+version)
+console.log('WINDDECK_PACKAGE_VERSION='+version)
+'@ | Set-Content -LiteralPath $versionProbe -Encoding ASCII
+    try { Tool exact-package-version node.exe @($versionProbe) }
+    finally { Remove-Item -LiteralPath $versionProbe -Force }
+
+    # Electron 43 defers downloading the executable; stage1 exposed that
+    # npm/yarn success alone is not evidence of a usable Electron binary.
+    $electronInstaller=Join-Path $work 'node_modules\.bin\install-electron.cmd'
+    if (!(Test-Path -LiteralPath $electronInstaller -PathType Leaf)) { throw 'Electron package installer missing' }
+    Tool electron-install $electronInstaller @()
+    # Verify the upstream C++ patch is present in the installed source and
+    # explicitly rebuild it from source (stock N-API prebuild is insufficient).
+    # The locked 11.0.3 npm tar already ships the Unicode change. Its
+    # serialport_win.h differs from the patch's exact target by one known
+    # trailing space only, causing git apply --reverse --check to reject.
+    # Check entire canonical Git blobs, not a fuzzy hunk or a few symbols.
+    $verifyPatch=Join-Path $work '.mark42-serial-source-check.cjs'
+    @'
+const fs=require('node:fs'), crypto=require('node:crypto'), path=require('node:path');
+const target=path.resolve('app/node_modules/@serialport/bindings-cpp/src');
+const blob=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+const expected={
+  'serialport_win.cpp':'910023ea3c8692fb9cefda92aad5ca9d163b02b2',
+  'serialport_win.h':'739b5ddeba2dd02d456a9739748be8d41fe5a813'
+};
+for(const [file,want] of Object.entries(expected)){
+  let b=Buffer.from(fs.readFileSync(path.join(target,file),'utf8').replace(/\r\n/g,'\n'),'utf8');
+  const actual=blob(b);
+  if(file==='serialport_win.h'&&actual==='b5357373830f3705a892907c0e18e7e87bbb266a'){
+    const source=b.toString('utf8'), from='ListBaton"), \n';
+    if(source.split(from).length!==2)throw Error('Unexpected locked header whitespace');
+    b=Buffer.from(source.replace(from,'ListBaton"),\n'),'utf8');
+  }
+  const canonical=blob(b);
+  if(canonical!==want)throw Error(file+' actual='+actual+' canonical='+canonical+' expected='+want);
+  console.log(file+' exact canonical Git blob '+canonical+' (installed '+actual+')');
+}
+console.log('Locked upstream serial Unicode patch source PASS');
+'@ | Set-Content -LiteralPath $verifyPatch -Encoding ASCII
+    try { Tool serial-patch-check node.exe @($verifyPatch) }
+    finally { Remove-Item -LiteralPath $verifyPatch -Force }
+    $rebuildProbe=Join-Path $work '.mark42-rebuild.mjs'
+    $abiProbe=Join-Path $work '.mark42-electron-check.cjs'
+    $launchProbe=Join-Path $work '.mark42-electron-launch.cjs'
+    @'
+import path from 'node:path'
+import { rebuild } from '@electron/rebuild'
+let found=false,done=false
+const task=rebuild({buildPath:path.resolve('app'),electronVersion:'43.7.0',arch:'x64',force:true,onlyModules:['@serialport/bindings-cpp'],buildFromSource:true})
+task.lifecycle.on('module-found',name=>{ console.log('module-found',name); if(name==='@serialport/bindings-cpp')found=true })
+task.lifecycle.on('module-done',name=>{ console.log('module-done',name); if(name==='@serialport/bindings-cpp')done=true })
+await task
+if(!found||!done)throw Error('Patched serial binding was not rebuilt')
+'@ | Set-Content -LiteralPath $rebuildProbe -Encoding ASCII
+    @'
+const assert=require('node:assert/strict');
+const {createRequire}=require('node:module');
+const path=require('node:path');
+const req=createRequire(path.resolve('app/package.json'));
+const {SerialPort}=req('serialport');
+const russh=req('russh');
+(async()=>{
+  assert.equal(process.arch,'x64');
+  assert.equal(process.versions.electron,'43.7.0');
+  assert.equal(typeof russh.SSHClient.connect,'function');
+  assert.ok(Array.isArray(await SerialPort.list()));
+  const natives=Object.keys(require.cache).filter(p=>p.endsWith('.node'));
+  assert.ok(natives.some(p=>p.endsWith('russh.win32-x64-msvc.node')));
+  assert.ok(natives.some(p=>p.includes('bindings-cpp')&&/build[\\/]Release/i.test(p)), 'rebuilt serial source binding not loaded');
+  console.log('Electron patched serial and russh runtime PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});
+'@ | Set-Content -LiteralPath $abiProbe -Encoding ASCII
+    @'
+const {spawnSync}=require('node:child_process');
+const env={...process.env,ELECTRON_RUN_AS_NODE:'1'};
+delete env.RUST_TARGET_TRIPLE;
+const p=spawnSync(require('electron'),['.mark42-electron-check.cjs'],{env,encoding:'utf8',windowsHide:true,timeout:30000});
+process.stdout.write(p.stdout||'');
+process.stderr.write(p.stderr||'');
+if(p.error)throw p.error;
+if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched serial and russh runtime PASS'))throw Error('Electron runtime gate exit='+p.status);
+'@ | Set-Content -LiteralPath $launchProbe -Encoding ASCII
+    try {
+      Tool serial-rebuild node.exe @($rebuildProbe)
+      Tool electron-runtime node.exe @($launchProbe)
+    } finally { Remove-Item -LiteralPath $rebuildProbe,$abiProbe,$launchProbe -Force }
+    $lockChanges=@(git.exe diff --name-only | Where-Object {$_ -match '(?:^|/)yarn\.lock$'})
+    if ($lockChanges.Count) { throw 'Dependency installation unexpectedly changed tracked lockfiles' }
+    $env:NODE_PATH="$work\app\node_modules"
+    Tool payload-test node.exe @('--experimental-strip-types','--test','--test-reporter=tap','tabby-serial/test/serialPayload.test.ts')
+    Assert-Tap payload-test 11
+    Tool ssh-unit $yarn @('run','test:ssh-term')
+    Assert-Tap ssh-unit 82
+    if($Mode -ne 'Baseline'){
+      # Enable XMODEM interop with the same pinned independent Python peer.
+      # Only executable spelling is normalized for actual Windows runner.
+      $peer=Join-Path $env:RUNNER_TEMP 'winddeck-xmodem-peer'
+      Tool python-peer-dep python.exe @('-m','pip','install','--disable-pip-version-check','--target',$peer,'xmodem==0.4.7')
+      $env:XMODEM_PEER_PATH=$peer
+      $peerTest='tabby-serial/tests/xmodemSerialIntegration.test.cjs'
+      Pin (Join-Path $work $peerTest) 'c7d083413e280346b5c309315e41e6d3cdef0cceb23aa9d6e28abad672ab93c9'
+      $peerBefore=[IO.File]::ReadAllText((Join-Path $work $peerTest),[Text.UTF8Encoding]::new($false))
+      $peerOld="spawn('python3',"
+      $peerNew="spawn('python.exe',"
+      if([regex]::Matches($peerBefore,[regex]::Escape($peerOld)).Count -ne 2){throw 'Pinned Python executable normalization drift'}
+      [IO.File]::WriteAllText((Join-Path $work $peerTest),$peerBefore.Replace($peerOld,$peerNew),[Text.UTF8Encoding]::new($false))
+      (git.exe diff -- $peerTest) | Set-Content -LiteralPath "$logs\build-only-xmodem-python.diff" -Encoding UTF8
+      Tool candidate-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/closePreparation.test.ts','tabby-core/test/profileTreeWorkbench.test.mjs','tabby-serial/test/dailySessionLog.test.ts','tabby-serial/tests/serialLifecycle.test.cjs','tabby-serial/tests/xmodemRecovery.test.mjs','tabby-serial/tests/xmodemSerialIntegration.test.cjs','tabby-serial/tests/serialIntegratedStress.test.cjs','tabby-serial/tests/serialConfigStress.test.cjs','tabby-core/test/experimentalPrivacy.test.mjs','tabby-serial/tests/serialGuiProfiles.test.cjs','tabby-core/test/profileTreeSessionWorkflow.test.mjs','tabby-electron/test/localIdentityPicker.test.ts')
+      Assert-Tap candidate-tests 156
+
+      # New candidate tests use the exact pinned source tree. The QuickBar
+      # harness has the same Windows drive-qualified import issue as identity:
+      # normalize ONLY its module URL on the runner, preserve every assertion.
+      $quickTest='tabby-terminal/test/quickBar.test.cjs'
+      Pin (Join-Path $work $quickTest) '7e7943329cae7c32afb7f3f6bd07954aa78feeca6cf93c873b3ec67cac12da54'
+      $quickBefore=[IO.File]::ReadAllText((Join-Path $work $quickTest),[Text.UTF8Encoding]::new($false))
+      $quickOld="await import(require.resolve('@angular/compiler'))"
+      $quickNew="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
+      if([regex]::Matches($quickBefore,[regex]::Escape($quickOld)).Count -ne 2){throw 'Pinned QuickBar test import expression drift'}
+      [IO.File]::WriteAllText((Join-Path $work $quickTest),$quickBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
+      (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
+      Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs')
+      Assert-Tap next-enhancements 79
+      Tool split-layout-lifecycle node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/splitTabDropZoneLifecycle.test.mjs')
+      Assert-Tap split-layout-lifecycle 4
+
+      # Reuse the actual frozen upstream Pug and Angular compiler, not a
+      # text-only template regex; accept seven exact cases including new features.
+      $compilerProbe=Join-Path $work '.mark42-template-deps.mjs'
+      @'
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {VERSION} from '@angular/compiler'
+const require=createRequire(import.meta.url)
+assert.equal(VERSION.full,'15.2.10')
+assert.equal(require('pug/package.json').version,'3.0.4')
+console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
+'@ | Set-Content -LiteralPath $compilerProbe -Encoding ASCII
+      try { Tool template-deps node.exe @($compilerProbe) }
+      finally { Remove-Item -LiteralPath $compilerProbe -Force }
+      Tool template-compiler node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/test/serialLogSettings.template.test.mjs','tabby-core/test/profileTreeOpenSessions.template.test.mjs','tabby-core/test/workspaceSessionStatus.template.test.mjs','tabby-serial/test/currentLogOpener.template.test.mjs','tabby-core/test/winddeckWorkbench.template.test.mjs')
+      Assert-Tap template-compiler 10
+      Tool workspace-connection node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceConnection.test.mjs')
+      Assert-Tap workspace-connection 7
+      # CI-only Windows ESM URL normalization for the already pinned identity test.
+      # A Windows drive-qualified path is not a valid import() URL; preserve
+      # the same actual compiler, assertions and exact 12-case acceptance.
+      $identityTest='build/test/independentIdentity.test.cjs'
+      $identityBefore=[IO.File]::ReadAllText((Join-Path $work $identityTest),[Text.UTF8Encoding]::new($false))
+      $oldImport="await import(require.resolve('@angular/compiler'))"
+      $newImport="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
+      if([regex]::Matches($identityBefore,[regex]::Escape($oldImport)).Count -ne 1){throw 'Pinned identity test import expression drift'}
+      [IO.File]::WriteAllText((Join-Path $work $identityTest),$identityBefore.Replace($oldImport,$newImport),[Text.UTF8Encoding]::new($false))
+      (git.exe diff -- $identityTest) | Set-Content -LiteralPath "$logs\build-only-identity-test-url.diff" -Encoding UTF8
+      Tool independent-identity node.exe @('--test','--test-reporter=tap','build/test/independentIdentity.test.cjs')
+      Assert-Tap independent-identity 12
+      # The candidate gate includes three actual synthetic Python-peer cases on Windows.
+    }
+    Tool webpack $yarn @('run','build')
+    'Native dependencies, tests and the Angular/Electron webpack source build passed. No installer, GUI or physical-device acceptance.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+    if($Mode -ne 'Package'){return}
+    # Only later candidate packaging phase reaches this point.
+    $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vs=& $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.Component.MSBuild Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+    if(!$vs){throw 'Missing VS2022 v143'}
+    $msbuild="$vs\MSBuild\Current\Bin\MSBuild.exe"
+    $kits=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots').KitsRoot10.TrimEnd('\')
+    $sdk=Get-ChildItem "$kits\Include" -Directory -Filter '10.*' | Where-Object {(Test-Path "$($_.FullName)\um\Windows.h") -and (Test-Path "$kits\Lib\$($_.Name)\um\x64\kernel32.lib") -and (Test-Path "$kits\Lib\$($_.Name)\ucrt\x64\ucrt.lib")} | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1
+    if(!$sdk){throw 'Missing Windows SDK'}
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile 'build\vc_redist.exe' -TimeoutSec 300
+    $sig=Get-AuthenticodeSignature 'build\vc_redist.exe'
+    if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation(,|$)'){throw 'Invalid Microsoft redist signature'}
+    Get-FileHash 'build\vc_redist.exe' | Out-File "$logs\redist-hash.txt"
+    Tool uac $msbuild @('tabby-uac\UAC.sln','/p:Configuration=Release','/p:Platform=x64','/p:PlatformToolset=v143',"/p:WindowsTargetPlatformVersion=$($sdk.Name)",'/verbosity:minimal')
+    $helper=Get-ChildItem tabby-uac -Recurse -File -Filter UAC.exe | Where-Object FullName -Match '\\Release\\' | Select-Object -First 1
+    if(!$helper){throw 'UAC.exe missing'}
+    Copy-Item $helper.FullName extras\UAC.exe -Force
+    $prepackage='scripts/prepackage-plugins.mjs'
+    $source=Get-Content -LiteralPath $prepackage -Raw
+    $needle='yarn install --force --production'
+    if([regex]::Matches($source,[regex]::Escape($needle)).Count -ne 1){throw 'Prepackage script drift'}
+    [IO.File]::WriteAllText((Join-Path $work $prepackage),$source.Replace($needle,'yarn install --force --frozen-lockfile --production'),[Text.UTF8Encoding]::new($false))
+    (git.exe diff -- $prepackage) | Set-Content -LiteralPath "$logs\build-only-prepackage.diff" -Encoding UTF8
+    Tool prepackage node.exe @('scripts/prepackage-plugins.mjs')
+    Tool package node.exe @('scripts/build-windows.mjs')
+    $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+    New-Item -ItemType Directory -Path $out | Out-Null
+    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.6-setup-x64.exe' | Where-Object Length -GT 0)
+    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.6-portable-x64.zip' | Where-Object Length -GT 0)
+    if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Expected exactly one installer and portable ZIP'}
+    Copy-Item $setup[0].FullName $out
+    $target=Join-Path $out ($portable[0].BaseName+'-with-crt.zip')
+    Copy-Item $portable[0].FullName $target
+    $crt=Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT" -Directory | Sort-Object {[version]$_.Parent.Parent.Name} -Descending | Select-Object -First 1
+    if(!$crt){throw 'Missing VS2022 x64 CRT'}
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip=[IO.Compression.ZipFile]::Open($target,[IO.Compression.ZipArchiveMode]::Update)
+    try{
+      if(!$zip.GetEntry('WindDeck.exe')){throw 'Missing WindDeck.exe'}
+      foreach($dll in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll'){
+        foreach($entry in @($zip.Entries | Where-Object FullName -eq $dll)){$entry.Delete()}
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $crt.FullName $dll),$dll) | Out-Null
+      }
+    }finally{$zip.Dispose()}
+    # Preserve the exact upstream copyright/license and bundled Clink notices
+    # alongside the unsigned package. Do not rewrite the package binaries.
+    $noticeFiles=[ordered]@{
+      'LICENSE'=@('LICENSE-Tabby.txt','ac295694b9f56e90dce3cf58313ed891d0bd9178adec02d8503a0c07d9d34c68')
+      'extras/clink/LICENSE'=@('LICENSE-Clink-GPLv3.txt','5f631fae467c82b8cd28fd1ec425c816895a35f9d94e36bee0e0164570e8e0f6')
+      'extras/clink/CHANGES'=@('CHANGES-Clink.txt','79329e83a3a13526fbab8036d039ea87aa0e60f256f021b42736d4e7c48e3f7c')
+    }
+    foreach($src in $noticeFiles.Keys){
+      $from=Join-Path $work $src
+      $to=Join-Path $out ($noticeFiles[$src][0])
+      Pin $from ($noticeFiles[$src][1])
+      Copy-Item -LiteralPath $from -Destination $to
+      Pin $to ($noticeFiles[$src][1])
+    }
+    @"
+Experimental independent Tabby-derived Windows terminal candidate (not an official Tabby or WindTerm release).
+Original pinned Tabby source (MIT): https://github.com/Eugeny/tabby/tree/$base
+Exact public WindDeck complete source: https://github.com/CoderLeoX/WindDeck/tree/$sourceCommit
+Exact independent source snapshot tree: $tree
+Candidate package version: 0.1.0-rc.6 (runner-local version tag only; no public release/tag)
+Bundled Clink v1.7.6 source (GPLv3): https://github.com/chrisant996/clink/tree/d9907d63aa0badd094043e71daae2269c81d0ac2
+The accompanying exact upstream Tabby MIT text and Clink license/CHANGES are retained; Electron/Chromium notices remain in their archive.
+Unsigned engineering candidate for isolated evaluation only; no formal release and no assurance of legal compliance.
+"@ | Set-Content -LiteralPath "$out\NOTICE.txt" -Encoding ASCII
+    Get-ChildItem $out -File | ForEach-Object { $hash=Get-FileHash $_.FullName -Algorithm SHA256; "$($hash.Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content "$out\SHA256SUMS" -Encoding ASCII
+    'Unsigned installer and portable archive staged as Actions artifacts only. New independent app identity, actual installed co-existence smoke follows. No release or GUI/physical acceptance.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+} finally { Set-Location $initial }
