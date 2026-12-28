@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import pug from 'pug'
 import { parseTemplate } from '@angular/compiler'
 import ts from 'typescript'
-import { CurrentLogOpener } from '../src/currentLogOpener.ts'
-import { SerialRecordingController } from '../src/serialRecording.ts'
+import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener.ts'
+import { SerialRecordingController } from '../../tabby-terminal/src/recording/serialRecording.ts'
 
 test('real Pug and Angular parse the current-log button and the actual Angular adapter delegates it', async () => {
     const source=readFileSync(new URL('../src/components/serialRecordingPanel.component.pug',import.meta.url),'utf8')

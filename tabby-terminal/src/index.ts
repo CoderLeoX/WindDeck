@@ -104,3 +104,8 @@ export { MultifocusService } from './services/multifocus.service'
 export { TerminalColorScheme } from 'tabby-core' // was previously defined in this plugin
 
 export { formatSerialQuickCommandEndpoint, formatSSHQuickCommandEndpoint } from './quickCommands'
+
+export * from './recording/dailySessionLog'
+export * from './recording/serialRecording'
+export * from './recording/currentLogOpener'
+export * from './recording/serialDeadline'

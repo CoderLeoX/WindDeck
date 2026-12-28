@@ -25,6 +25,18 @@ terminal-toolbar([tab]='this')
         i.fas.fa-redo
         span(translate) Reconnect
 
+    .me-2(*ngIf='hostApp.platform !== Platform.Web', ngbDropdown, container='body')
+        button.btn.btn-sm.btn-link(ngbDropdownToggle)
+            i.fas.fa-circle([class.text-danger]='recording.status.state === "recording" || recording.status.state === "failed"')
+            |  Log
+        .bg-dark(ngbDropdownMenu)
+            button(ngbDropdownItem, (click)='startRecording()', [disabled]='!session?.open || !recording.canStart || recordingClosingTab') Start recording
+            button(ngbDropdownItem, (click)='stopRecording()', [disabled]='!recording.needsClose || recordingClosingTab') Stop recording and flush
+            button(ngbDropdownItem, (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog') {{currentLogLabel}}
+            .px-3.py-1.small(role='status') {{recording.status.state}}; {{recording.status.writtenRawBytes}} raw bytes
+            .px-3.py-1.small.text-danger(*ngIf='recording.status.error', role='alert') {{recording.status.error}}
+            .px-3.py-1.small.text-warning(*ngIf='openLogError', role='alert') {{openLogError}}
+
     button.btn.btn-sm.btn-link.me-2((click)='openSFTP()', *ngIf='session && session.open')
         i.far.fa-folder-open
         span SFTP

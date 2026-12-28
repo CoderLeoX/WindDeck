@@ -1,4 +1,4 @@
-import { ConnectableTerminalProfile, InputProcessingOptions, LoginScriptsOptions } from 'tabby-terminal'
+import { ConnectableTerminalProfile, InputProcessingOptions, LoginScriptsOptions, SerialRecordingSettings } from 'tabby-terminal'
 
 export enum SSHAlgorithmType {
     HMAC = 'hmac',
@@ -39,6 +39,7 @@ export interface SSHProfileOptions extends LoginScriptsOptions {
     input: InputProcessingOptions,
     cwd: string | null
     rememberCwd: boolean
+    recording?: SerialRecordingSettings
     term?: string
 }
 

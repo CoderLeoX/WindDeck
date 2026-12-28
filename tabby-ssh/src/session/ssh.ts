@@ -899,7 +899,7 @@ export class SSHSession {
         }
     }
 
-    async openShellChannel (options: SSHShellChannelOptions): Promise<russh.Channel> {
+    async openShellChannel (options: SSHShellChannelOptions, onReady?: (channel: russh.Channel) => void): Promise<russh.Channel> {
         if (!(this.ssh instanceof russh.AuthenticatedSSHClient)) {
             throw new Error('Cannot open shell channel before auth')
         }
@@ -916,8 +916,15 @@ export class SSHSession {
         if (this.profile.options.agentForward) {
             await ch.requestAgentForwarding()
         }
-        await ch.requestShell()
-        return ch
+        try {
+            // A server can send shell output before its success reply.
+            onReady?.(ch)
+            await ch.requestShell()
+            return ch
+        } catch (error) {
+            await ch.close().catch(() => undefined)
+            throw error
+        }
     }
 
     /**

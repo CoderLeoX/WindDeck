@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { DailySessionLog, type DailyLogStatus, type LogStorage } from '../src/dailySessionLog'
-import { SerialRecordingController, type SerialRecordingSettings } from '../src/serialRecording'
-import { CurrentLogOpener } from '../src/currentLogOpener'
+import { DailySessionLog, type DailyLogStatus, type LogStorage } from '../../tabby-terminal/src/recording/dailySessionLog'
+import { SerialRecordingController, type SerialRecordingSettings } from '../../tabby-terminal/src/recording/serialRecording'
+import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener'
 
 const deferred=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>resolve=r);return {resolve,promise}}
 const at=(day:number)=>new Date(2026,11,day,0,0,1)

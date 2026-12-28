@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp,readdir,readFile,writeFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DailySessionLog, type LogStorage } from '../src/dailySessionLog'
-import { SerialRecordingController, normalizeSerialRecordingSettings } from '../src/serialRecording'
+import { DailySessionLog, type LogStorage } from '../../tabby-terminal/src/recording/dailySessionLog'
+import { SerialRecordingController, normalizeSerialRecordingSettings } from '../../tabby-terminal/src/recording/serialRecording'
 
 const day=(d:number)=>new Date(2026,11,d,0,0,1)
 const temp=async(fn:(dir:string)=>Promise<void>)=>{const dir=await mkdtemp(join(tmpdir(),'serial-size-'));try{await fn(dir)}finally{await rm(dir,{recursive:true,force:true})}}

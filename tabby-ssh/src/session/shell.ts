@@ -5,6 +5,8 @@ import { LogService } from 'tabby-core'
 import { BaseSession, UTF8SplitterMiddleware, InputProcessor, formatSSHQuickCommandEndpoint } from 'tabby-terminal'
 import { SSHSession } from './ssh'
 import { openShellChannelForProfile } from './shellChannel'
+import { receiveSSHShellData } from './shellReceive'
+import type { SerialRecordingController } from 'tabby-terminal'
 import { SSHProfile } from '../api'
 import * as russh from 'russh'
 
@@ -16,6 +18,8 @@ export class SSHShellSession extends BaseSession {
     /** `null` once the shell is being torn down */
     private ssh: SSHSession|null
     private writing: Promise<void> = Promise.resolve()
+    private rxSubscription?: { unsubscribe(): void }
+    readonly recordingEndpoint: string
     readonly quickCommandEndpoint: string|null
     private readonly quickCommandScriptsInitiallyEmpty: boolean
 
@@ -28,10 +32,12 @@ export class SSHShellSession extends BaseSession {
         injector: Injector,
         ssh: SSHSession,
         private profile: SSHProfile,
+        private recording?: SerialRecordingController,
     ) {
         super(injector.get(LogService).create(`ssh-shell-${profile.options.host}-${profile.options.port}`))
         this.ssh = ssh
         // This is the authenticated connection's configured destination, not a live peer address.
+        this.recordingEndpoint = `${ssh.profile.options.host}:${ssh.profile.options.port ?? 22}`
         this.quickCommandEndpoint = formatSSHQuickCommandEndpoint(ssh.profile.options.host, ssh.profile.options.port)
         this.quickCommandScriptsInitiallyEmpty = Array.isArray(profile.options.scripts) && profile.options.scripts.length === 0
         this.setLoginScriptsOptions(this.profile.options)
@@ -53,8 +59,23 @@ export class SSHShellSession extends BaseSession {
         this.logger.debug('Opening shell')
 
         try {
-            this.shell = await openShellChannelForProfile(this.ssh, this.profile)
+            await this.recording?.prepareConnection(this.profile.options.recording, this.profile.name, this.recordingEndpoint)
+            if (!this.ssh) throw new Error('SSH session closed during initialization')
+            const shell = await openShellChannelForProfile(this.ssh, this.profile, channel => {
+                if (!this.ssh) throw new Error('SSH session closed during initialization')
+                this.shell = channel
+                this.rxSubscription = channel.data$.subscribe(data => {
+                    if (this.ssh) receiveSSHShellData(data, bytes => this.emitOutput(bytes), this.recording)
+                })
+            })
+            if (!this.ssh) {
+                await shell.close()
+                throw new Error('SSH session closed during initialization')
+            }
+            this.shell = shell
         } catch (err) {
+            this.rxSubscription?.unsubscribe()
+            this.rxSubscription = undefined
             if (err.toString().includes('Unable to request X11')) {
                 this.emitServiceMessage('    Make sure `xauth` is installed on the remote side')
             }
@@ -65,10 +86,6 @@ export class SSHShellSession extends BaseSession {
         this.logger.debug('Shell open')
 
         this.loginScriptProcessor?.executeUnconditionalScripts()
-
-        this.shell.data$.subscribe(data => {
-            this.emitOutput(Buffer.from(data))
-        })
 
         this.shell.eof$.subscribe(() => {
             this.logger.info('Shell session ended (EOF)')
@@ -139,6 +156,9 @@ export class SSHShellSession extends BaseSession {
             return
         }
         this.ssh = null
+        this.rxSubscription?.unsubscribe()
+        this.rxSubscription = undefined
+        void this.recording?.flush()
         this.logger.debug('Closing shell')
         this.serviceMessage.complete()
         this.kill()

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {DailySessionLog, type LogStorage} from '../src/dailySessionLog'
-import {SerialRecordingController,waitForSerialRecordingClose} from '../src/serialRecording'
+import {DailySessionLog, type LogStorage} from '../../tabby-terminal/src/recording/dailySessionLog'
+import {SerialRecordingController,waitForSerialRecordingClose} from '../../tabby-terminal/src/recording/serialRecording'
 const day=(d:number,h:number,m:number)=>new Date(2026,11,d,h,m)
 const opts=(directory:string)=>({directory,profile:'IPC',port:'COM6'})
 const deferred=()=>{let resolve!:()=>void;const promise=new Promise<void>(r=>{resolve=r});return {resolve,promise}}
@@ -120,7 +120,7 @@ test('slow close timeout does not cancel writes or release logger start',async()
     gate.resolve();assert.equal((await waitForSerialRecordingClose(c)).result,'closed');assert.equal(c.canStart,true)
 })
 
-import {SerialRecordingClosePreparation} from '../src/serialRecording'
+import {SerialRecordingClosePreparation} from '../../tabby-terminal/src/recording/serialRecording'
 import {runPreparedClose,type ClosePreparationOwner} from '../../tabby-core/src/closePreparation'
 test('actual recording close ownership keeps A freeze when independent B vetoes',()=>tmp(async dir=>{
     const a=new SerialRecordingController(),b=new SerialRecordingController()
@@ -149,7 +149,7 @@ test('actual recording close ownership keeps A freeze when independent B vetoes'
     await a.dispose();await b.dispose()
 }))
 
-import {normalizeSerialRecordingSettings} from '../src/serialRecording'
+import {normalizeSerialRecordingSettings} from '../../tabby-terminal/src/recording/serialRecording'
 test('malformed imported auto-start values never create a writer, open a path or record RX',()=>tmp(async dir=>{
     // Regression: the YAML value "false" was truthy and silently recorded
     // 12 synthetic bytes as though auto-record had been explicitly enabled.
