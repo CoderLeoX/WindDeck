@@ -237,3 +237,20 @@ test('Ctrl+C ordinary serial unaffected; multi-byte paste and direct write canno
     assert.equal(s.serial.port.recording[1],SOH);assert.equal(s.serial.port.recording[134],EOT)
  }finally{s.cancelXmodem();await s.destroy()}
 })
+
+test('MockBinding local cancel overtaken by ordinary prompt during drain never writes CAN into shell',async()=>{
+ const d=deferred(),f=fixture('COM404',{drainGate:d}),s=f.session();await s.start()
+ try{
+    const transfer=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+    s.cancelXmodem()
+    s.serial.port.emitData(Buffer.from('> '));await until(()=>s.received.length)
+    d.resolve();const result=await transfer
+    assert.equal(result.status,'cancelled')
+    assert.equal(result.requiresClose,false)
+    assert.deepEqual(s.serial.port.recording,Buffer.alloc(0))
+    assert.equal(Buffer.concat(s.received).toString(),'> ')
+    s.write(Buffer.from('x'));await until(()=>s.serial.port.recording.length===1)
+    assert.deepEqual(s.serial.port.recording,Buffer.from('x'))
+ }finally{d.resolve();s.cancelXmodem();await s.destroy()}
+})
