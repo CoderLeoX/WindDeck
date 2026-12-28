@@ -867,35 +867,12 @@ export class SSHSession {
                 return current() ? result : 'cancel'
             }
             if (choice.response !== 1) return 'cancel'
-            // The native picker opens only the file explicitly chosen here.
-            // Do not use selectAndStoreFile: its Vault provider could store it.
-            const transfers = await platform.startUpload({ multiple: false })
-            let bytes: Uint8Array|undefined
+            // Dedicated sensitive picker: no FileTransfer, vault import, or
+            // retained path. The selected file is closed before bytes return.
+            const bytes = await platform.pickLocalIdentity(1024 * 1024, current)
+            if (!bytes) return 'cancel'
             try {
                 if (!current()) return 'cancel'
-                if (transfers.length !== 1) return 'cancel'
-                const file = transfers[0]
-                const size = file.getSize()
-                if (!Number.isSafeInteger(size) || size < 1 || size > 1024 * 1024 || file.isCancelled()) {
-                    this.emitServiceMessage('Selected SSH private key file is empty or too large.')
-                    return null
-                }
-                bytes = await file.readAll()
-                if (file.isCancelled()) {
-                    bytes.fill(0)
-                    return 'cancel'
-                }
-            } finally {
-                // Close every admitted handle before parsing/signing. The
-                // asynchronous desktop close path can reject, so await all.
-                const closed = await Promise.allSettled(transfers.map(file => Promise.resolve().then(() => file.close())))
-                if (closed.some(result => result.status === 'rejected')) {
-                    bytes?.fill(0)
-                    throw new Error('Selected key handle could not be closed')
-                }
-            }
-            try {
-                if (!current() || !bytes) return 'cancel'
                 const key = await this.loadPrivateKeyWithPassphraseMaybe(
                     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(),
                     false,
@@ -906,7 +883,7 @@ export class SSHSession {
                 if (current() && result instanceof russh.AuthenticatedSSHClient) this.activePrivateKey = key
                 return current() ? result : 'cancel'
             } finally {
-                bytes?.fill(0)
+                bytes.fill(0)
             }
         } catch (error) {
             if (error instanceof SSHIdentitySelectionCancelled) return 'cancel'

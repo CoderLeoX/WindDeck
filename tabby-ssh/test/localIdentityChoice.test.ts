@@ -44,8 +44,7 @@ const deferred=()=>{let resolve:any;const promise=new Promise(r=>resolve=r);retu
 function fixture(choice=0){
     const s=new make(),calls:any[]=[],bytes=new Uint8Array(Buffer.from('synthetic-private-key'))
     const keyStorage={loadPrivateKeyPassword:async()=>{calls.push('keyring-read');return null},deletePrivateKeyPassword:async()=>calls.push('keyring-delete'),savePrivateKeyPassword:()=>calls.push('keyring-write'),loadPassword:async()=>null}
-    const file={getSize:()=>bytes.length,isCancelled:()=>false,readAll:async()=>{calls.push('read');return bytes},close:()=>calls.push('close')}
-    const platform={showMessageBox:async (o:any)=>{calls.push(['prompt',o]);return {response:choice}},startUpload:async (o:any)=>{calls.push(['pick',o]);return[file]}}
+    const platform={showMessageBox:async (o:any)=>{calls.push(['prompt',o]);return {response:choice}},pickLocalIdentity:async (max:number,current:()=>boolean)=>{calls.push(['sensitive-pick',max]);return current()?bytes:null}}
     Object.assign(s,{
         ssh:new SSHClient(),profile:{options:{host:'synthetic.invalid',port:2222,auth:null,privateKeys:[]}},authUsername:'tester',destroyed:false,previouslyDisconnected:false,activePrivateKey:null,
         hostApp:{platform:'windows'},config:{store:{ssh:{verifyHostKeys:true}}},privateKeyImporters:[],injector:{get:()=>platform},passwordStorage:keyStorage,emitServiceMessage:(v:string)=>calls.push(['notice',v]),
@@ -54,7 +53,7 @@ function fixture(choice=0){
         ngbModal:{open:()=>({componentInstance:{},result:Promise.resolve({value:'synthetic-passphrase',remember:true})})},
         allAuthMethods:[],
     })
-    return{s,calls,file,bytes,platform}
+    return{s,calls,bytes,platform}
 }
 test('Automatic admission only with desktop, verified host-key policy and empty explicit key list; no local discovery',async()=>{
     for(const [auth,desktop,verify,admitted] of [[null,'windows',true,true],[null,'web',true,false],[null,'windows',false,false],['password','windows',true,false],['publicKey','windows',true,false]] as const){
@@ -72,37 +71,34 @@ test('continue and cancel do not read local identities; exact target and default
         assert.equal(f.calls.length,1);assert.deepEqual(f.s.ssh.authCalls,[])
     }
 })
-test('selected key is ephemeral: one picker, one authentication, closed handle, buffer wiped, no credential store',async()=>{
+test('selected key is ephemeral: dedicated sensitive picker, one authentication, buffer wiped, no credential store',async()=>{
     const f=fixture(1);const before=parseCalls.length
     assert.ok(await f.s.tryApprovedLocalIdentity() instanceof AuthenticatedSSHClient)
     assert.equal(parseCalls.length,before+1);assert.deepEqual(parseCalls.at(-1),['synthetic-private-key',undefined])
     assert.deepEqual(f.s.ssh.authCalls,[['key','tester',{approvedKey:true},null]])
-    assert.equal(f.calls.filter(x=>x==='close').length,1)
+    assert.deepEqual(f.calls.filter(x=>Array.isArray(x)&&x[0]==='sensitive-pick'),[['sensitive-pick',1024*1024]])
     assert.ok(f.bytes.every(x=>x===0));assert.equal(f.calls.some(x=>typeof x==='string'&&x.startsWith('keyring-')),false)
 })
 test('agent access occurs only after the explicit selection and uses the same target',async()=>{
     const f=fixture(2);assert.ok(await f.s.tryApprovedLocalIdentity() instanceof AuthenticatedSSHClient)
     assert.equal(f.calls.filter(x=>x==='agent-spec').length,1);assert.deepEqual(f.s.ssh.authCalls,[['agent','tester',{kind:'named-pipe',path:'synthetic-only'}]])
-    assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='pick'),false)
+    assert.equal(f.calls.some(x=>Array.isArray(x)&&x[0]==='sensitive-pick'),false)
 })
-test('cancelled/oversize/multiple selected files never authenticate and close all admitted handles',async()=>{
-    for(const kind of ['cancel','oversize','multi'] as const){
-        const f=fixture(1)
-        if(kind==='cancel')f.platform.startUpload=async()=>[]
-        if(kind==='oversize')f.file.getSize=()=>1024*1024+1
-        if(kind==='multi')f.platform.startUpload=async()=>[f.file,f.file]
-        assert.equal(await f.s.tryApprovedLocalIdentity(),kind==='oversize'?null:'cancel')
-        assert.deepEqual(f.s.ssh.authCalls,[]);assert.equal(f.calls.includes('read'),false)
-        assert.equal(f.calls.filter(x=>x==='close').length,kind==='cancel'?0:kind==='multi'?2:1)
-    }
+test('cancelled or failed dedicated picker never authenticates',async()=>{
+    const f=fixture(1);f.platform.pickLocalIdentity=async()=>null
+    assert.equal(await f.s.tryApprovedLocalIdentity(),'cancel');assert.deepEqual(f.s.ssh.authCalls,[])
+    const g=fixture(1);g.platform.pickLocalIdentity=async()=>{throw Error('synthetic failure')}
+    assert.equal(await g.s.tryApprovedLocalIdentity(),null);assert.deepEqual(g.s.ssh.authCalls,[])
+    assert.ok(g.calls.some(x=>Array.isArray(x)&&x[0]==='notice'))
 })
 test('stale target while confirmation or picker is pending cannot access another identity or authenticate',async()=>{
     const f=fixture(1),choice=deferred();f.platform.showMessageBox=async()=>choice.promise
     const pending=f.s.tryApprovedLocalIdentity();f.s.profile.options.host='other.invalid';choice.resolve({response:1})
     assert.equal(await pending,'cancel');assert.deepEqual(f.calls,[]);assert.deepEqual(f.s.ssh.authCalls,[])
-    const g=fixture(1),selection=deferred();g.platform.startUpload=async()=>selection.promise
-    const opening=g.s.tryApprovedLocalIdentity();await Promise.resolve();await Promise.resolve();g.s.destroyed=true;selection.resolve([g.file])
-    assert.equal(await opening,'cancel');assert.equal(g.calls.filter(x=>x==='close').length,1);assert.equal(g.calls.includes('read'),false)
+    const g=fixture(1),selection=deferred();let guard:(()=>boolean)|undefined
+    g.platform.pickLocalIdentity=async (_max:number,current:()=>boolean)=>{guard=current;return selection.promise}
+    const opening=g.s.tryApprovedLocalIdentity();while(!guard)await Promise.resolve();g.s.destroyed=true;assert.equal(guard(),false);selection.resolve(g.bytes)
+    assert.equal(await opening,'cancel');assert.deepEqual(g.s.ssh.authCalls,[]);assert.ok(g.bytes.every(x=>x===0))
 })
 test('one-time encrypted key never reads/writes a keyring even if mock prompt returns remember=true',async()=>{
     const f=fixture();let component:any
@@ -131,14 +127,11 @@ test('SSH tab treats typed selection cancellation as terminal for current initia
     assert.match(method,/e instanceof SSHIdentitySelectionCancelled[\s\S]*?offerReconnection\(\)[\s\S]*?return/)
 })
 
-test('async file close is awaited before private key parsing; rejected close refuses authentication',async()=>{
-    const f=fixture(1),closed=deferred();let closeStarted=false
-    f.file.close=()=>{closeStarted=true;return closed.promise}
-    const pending=f.s.tryApprovedLocalIdentity()
-    while(!closeStarted)await Promise.resolve()
-    assert.deepEqual(f.s.ssh.authCalls,[])
-    closed.resolve(undefined);assert.ok(await pending instanceof AuthenticatedSSHClient)
-    const g=fixture(1);g.file.close=async()=>{throw Error('close failure')}
-    assert.equal(await g.s.tryApprovedLocalIdentity(),null)
-    assert.deepEqual(g.s.ssh.authCalls,[]);assert.ok(g.bytes.every(x=>x===0))
+
+test('dedicated picker must finish before key parsing or signing; stale return is wiped',async()=>{
+    const f=fixture(1),ready=deferred();let entered=false
+    f.platform.pickLocalIdentity=async()=>{entered=true;return ready.promise}
+    const pending=f.s.tryApprovedLocalIdentity();while(!entered)await Promise.resolve()
+    assert.deepEqual(f.s.ssh.authCalls,[]);ready.resolve(f.bytes)
+    assert.ok(await pending instanceof AuthenticatedSSHClient);assert.ok(f.bytes.every(x=>x===0))
 })
