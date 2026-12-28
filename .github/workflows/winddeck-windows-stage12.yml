@@ -1,0 +1,636 @@
+name: WindDeck Windows — RC5 integrated independent identity and installed co-existence acceptance
+on:
+  push:
+    branches: [rc5-integrated-windows]
+    paths:
+      - '.github/workflows/winddeck-windows-stage12.yml'
+      - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage12-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/rc5-integrated-windows'
+    runs-on: windows-2022
+    outputs:
+      candidate_id: ${{ steps.candidate.outputs.artifact-id }}
+      candidate_digest: ${{ steps.candidate.outputs.artifact-digest }}
+      evidence_id: ${{ steps.source_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.source_evidence.outputs.artifact-digest }}
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 120
+    steps:
+      - name: Checkout independent WindDeck CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact integrated workbench and layout fix source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          repository: CoderLeoX/WindDeck
+          ref: f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: RC5 integrated independent identity and installed co-existence acceptance
+        shell: powershell
+        run: .\checkpoint\ci\winddeck-full-source\windows-source-build-winddeck-full.ps1 -Mode Package
+      - name: Preserve candidate binaries for diagnostics (NOT verified)
+        id: candidate
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc5-integrated-candidate-unverified
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 3
+      - name: Preserve exact source build evidence
+        id: source_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-source-build-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: warn
+          retention-days: 7
+  gui:
+    needs: build
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ needs.build.outputs.candidate_id }}
+          CANDIDATE_DIGEST: ${{ needs.build.outputs.candidate_digest }}
+          SOURCE_EVIDENCE_ID: ${{ needs.build.outputs.evidence_id }}
+          SOURCE_EVIDENCE_DIGEST: ${{ needs.build.outputs.evidence_digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-artifacts.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '62a66a99cb02f7c8d9d9c7e29a1e736a7ccf8f1c4732b25bc819af53b01f13ca'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Control same runner normal DOM launch (not SSH acceptance)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence = Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $setup = @(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
+          $portable = @(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Missing unique setup or portable artifact'}
+          $sums = Get-Content -LiteralPath "$out\SHA256SUMS"
+          $noticeNames=@('LICENSE-Tabby.txt','LICENSE-Clink-GPLv3.txt','CHANGES-Clink.txt','NOTICE.txt')
+          $files=@($setup[0],$portable[0])
+          foreach($name in $noticeNames){$files+=Get-Item -LiteralPath (Join-Path $out $name)}
+          foreach($file in $files){
+              $actual=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              if($sums -notcontains "$actual  $($file.Name)"){throw "Artifact digest mismatch: $($file.Name)"}
+              Write-Host "$actual  $($file.Name) bytes=$($file.Length)"
+          }
+          if($sums.Count -ne $files.Count){throw 'Unexpected manifest entry count'}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip=[IO.Compression.ZipFile]::OpenRead($portable[0].FullName)
+          try{
+              $paths=@($zip.Entries | ForEach-Object {$_.FullName.Replace('\','/')})
+              foreach($path in $paths){
+                  if($path -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe archive path'}
+              }
+              foreach($name in 'WindDeck.exe','LICENSE.electron.txt','LICENSES.chromium.html','resources/app.asar','resources/extras/UAC.exe','vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll','resources/app.asar.unpacked/node_modules/node-pty/build/Release/conpty/conpty.dll','resources/app.asar.unpacked/node_modules/node-pty/build/Release/conpty/OpenConsole.exe'){
+                  if($paths -notcontains $name){throw "Missing portable archive entry $name"}
+              }
+              if(!($paths -match '^resources/app\.asar\.unpacked/node_modules/russh/russh\.win32-x64-msvc\.node$')){throw 'Missing packaged Windows SSH N-API binary'}
+              if(!($paths -match '^resources/app\.asar\.unpacked/node_modules/@serialport/bindings-cpp/build/Release/[^/]+\.node$')){throw 'Missing packaged source-built serial native module'}
+              if(!($paths -match '^resources/app\.asar\.unpacked/node_modules/node-pty/build/Release/[^/]+\.node$')){throw 'Missing packaged node-pty native module'}
+              foreach($plugin in 'tabby-core','tabby-terminal','tabby-electron','tabby-serial','tabby-ssh'){
+                  if($paths -notcontains "resources/builtin-plugins/$plugin/package.json"){throw "Missing packaged built-in plugin $plugin"}
+              }
+          }finally{$zip.Dispose()}
+          $smoke=Join-Path $env:RUNNER_TEMP ('windterm-portable-smoke-'+[guid]::NewGuid().ToString('N'))
+          [IO.Compression.ZipFile]::ExtractToDirectory($portable[0].FullName,$smoke)
+          function Assert-X64([string]$Path){
+              $stream=[IO.File]::OpenRead($Path)
+              $reader=[IO.BinaryReader]::new($stream)
+              try{
+                  if($reader.ReadUInt16() -ne 0x5A4D){throw "Not PE: $Path"}
+                  $stream.Position=0x3c; $offset=$reader.ReadUInt32(); $stream.Position=$offset
+                  if($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664){throw "Not x64 PE: $Path"}
+              }finally{$reader.Dispose();$stream.Dispose()}
+          }
+          $exe=Join-Path $smoke 'WindDeck.exe'
+          Assert-X64 $exe
+          Assert-X64 (Join-Path $smoke 'resources\extras\UAC.exe')
+          Assert-X64 (Join-Path $smoke 'resources\app.asar.unpacked\node_modules\node-pty\build\Release\conpty\conpty.dll')
+          Assert-X64 (Join-Path $smoke 'resources\app.asar.unpacked\node_modules\node-pty\build\Release\conpty\OpenConsole.exe')
+          foreach($dll in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll'){Assert-X64 (Join-Path $smoke $dll)}
+          Get-ChildItem "$smoke\resources\app.asar.unpacked\node_modules\node-pty\build\Release" -File -Filter '*.node' | ForEach-Object {Assert-X64 $_.FullName}
+          Write-Host "Setup Authenticode status: $((Get-AuthenticodeSignature -LiteralPath $setup[0].FullName).Status) (no user code-signing configured)"
+          Assert-X64 (Join-Path $smoke 'resources\app.asar.unpacked\node_modules\russh\russh.win32-x64-msvc.node')
+          Get-ChildItem "$smoke\resources\app.asar.unpacked\node_modules\@serialport\bindings-cpp\build\Release" -File -Filter '*.node' | ForEach-Object {Assert-X64 $_.FullName}
+          $data=Join-Path $smoke 'data-winddeck'
+          New-Item -ItemType Directory -Path $data | Out-Null
+          @'
+          version: 1
+          profiles:
+            - id: 'ssh:custom:wd-smoke-ssh'
+              name: WD-SMOKE-SSH
+              type: ssh
+              options: { host: '127.0.0.1', port: 65535, user: 'fixture-only' }
+            - id: 'serial:custom:wd-smoke-serial'
+              name: WD-SMOKE-SERIAL
+              type: serial
+              options: { port: 'COM65535', baudrate: 115200 }
+          groups: []
+          showProfileTree: true
+          showSessionStatusBar: true
+          terminal:
+            showQuickBarPanel: true
+            quickCommands:
+              - title: Fixture commands
+                commands:
+                  - title: Fixture harmless text
+                    text: SMOKE_NOT_SENT
+                    appendCR: false
+          recoverTabs: false
+          enableAnalytics: false
+          enableAutomaticUpdates: false
+          enableWelcomeTab: true
+          '@ | Set-Content -LiteralPath "$data\config.yaml" -Encoding ASCII
+          $legacy=Join-Path $smoke 'data'
+          New-Item -ItemType Directory -Path $legacy | Out-Null
+          'legacy-sentinel' | Set-Content -LiteralPath "$legacy\config.yaml" -Encoding ASCII
+          $legacyHash=(Get-FileHash -LiteralPath "$legacy\config.yaml").Hash
+          $env:TABBY_CONFIG_DIRECTORY=$legacy
+          $env:WINDDECK_CONFIG_DIRECTORY=$legacy
+          $env:TABBY_PLUGINS=''
+          # The packaged loader must use resources/builtin-plugins, NOT
+          # TABBY_DEV (which points it at a development source layout).
+          Remove-Item Env:TABBY_DEV,Env:RUST_TARGET_TRIPLE,Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+          $env:ELECTRON_ENABLE_LOGGING='1'
+          $env:ELECTRON_LOG_FILE=Join-Path $evidence 'portable-chromium.log'
+          # Isolated GitHub-hosted runner only. Block outbound for this exact
+          # extracted executable (and its Electron subprocesses), not build
+          # tools or any other app; remove the unique rule in finally.
+          $process=$null
+          $rulesCreated=@()
+          try{
+              $profiles=@(Get-NetFirewallProfile)
+              if(!$profiles.Count -or @($profiles | Where-Object { [string]$_.Enabled -ne 'True' }).Count){throw 'Runner firewall profile disabled; cannot guarantee isolated smoke egress'}
+              $programs=@($exe)
+              $crashpad=Join-Path $smoke 'chrome_crashpad_handler.exe'
+              if(Test-Path -LiteralPath $crashpad -PathType Leaf){$programs+=$crashpad}
+              foreach($program in $programs){
+                  $ruleName='WindTermPortableSmoke-'+[guid]::NewGuid().ToString('N')
+                  $rule=New-NetFirewallRule -Name $ruleName -DisplayName $ruleName -Direction Outbound -Program $program -Action Block -Enabled True -Profile Any
+                  $rulesCreated+=$ruleName
+                  $filter=Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule
+                  if($filter.Program -ne $program -or [string]$rule.Action -ne 'Block' -or [string]$rule.Enabled -ne 'True'){throw 'Scoped smoke firewall rule did not verify'}
+                  Write-Host "Isolated outbound blocked for $program"
+              }
+              # Reserve an ephemeral loopback-only CDP port; after launch
+              # independently verify the listener belongs to the launched app.
+              $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+              try{$listener.Start();$debugPort=([Net.IPEndPoint]$listener.LocalEndpoint).Port}
+              finally{$listener.Stop()}
+              $process = Start-Process -FilePath $exe -WorkingDirectory $smoke -ArgumentList @("--remote-debugging-port=$debugPort",'--remote-debugging-address=127.0.0.1') -PassThru -RedirectStandardOutput "$evidence\portable-stdout.txt" -RedirectStandardError "$evidence\portable-stderr.txt"
+              $ready=$false
+              $deadline=(Get-Date).AddSeconds(90)
+              do{
+                  Start-Sleep -Seconds 2
+                  $process.Refresh()
+                  if($process.HasExited){throw "Portable exited before renderer smoke: $($process.ExitCode)"}
+                  if((Test-Path "$data\main-process-errors.log") -and (Get-Item "$data\main-process-errors.log").Length -gt 0){throw 'Portable main process exception during startup'}
+                  if(Test-Path "$data\log.txt"){
+                      $rendererLog=Get-Content "$data\log.txt" -Raw
+                      if($rendererLog -match '(?m)^info:\s*v(?:\s|$)' -and $rendererLog -match 'CLI arguments received'){$ready=$true;break}
+                  }
+              }while((Get-Date) -lt $deadline)
+              if(!$ready){throw 'Portable renderer ready/CLI initialization log markers not observed'}
+              $listeners=@(Get-NetTCPConnection -LocalPort $debugPort -State Listen -ErrorAction Stop)
+              if(!$listeners.Count){throw 'No local DevTools listener'}
+              foreach($local in $listeners){
+                  if($local.LocalAddress -notin @('127.0.0.1','::1')){throw 'Non-loopback DevTools listener refused'}
+                  $owner=Get-Process -Id $local.OwningProcess -ErrorAction Stop
+                  if($owner.Path -ne $exe){throw 'DevTools listener belongs to another executable'}
+              }
+              # A real renderer DOM probe, read-only and restricted to local
+              # CDP/actual packaged file URL. No UI events or devices touched.
+              $probe=Join-Path $smoke 'verify-renderer.cjs'
+              @'
+          const assert=require('node:assert/strict');
+          const port=Number(process.argv[2]);
+          assert(Number.isInteger(port)&&port>0&&port<65536);
+          const pause=ms=>new Promise(r=>setTimeout(r,ms));
+          async function inspect(){
+            const targets=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)throw Error('CDP HTTP '+r.status);return r.json()});
+            const target=targets.find(t=>t.type==='page'&&t.url.startsWith('file:')&&t.url.replace(/\\/g,'/').includes('/resources/app.asar/'));
+            if(!target)throw Error('Missing packaged renderer page');
+            const u=new URL(target.webSocketDebuggerUrl);
+            assert.equal(u.protocol,'ws:');assert.equal(u.hostname,'127.0.0.1');assert.equal(Number(u.port),port);
+            const ws=new WebSocket(u);
+            try{
+              await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('CDP open timeout')),3000);ws.addEventListener('open',()=>{clearTimeout(t);resolve()},{once:true});ws.addEventListener('error',()=>{clearTimeout(t);reject(Error('CDP socket error'))},{once:true});});
+              const response=await new Promise((resolve,reject)=>{
+                const t=setTimeout(()=>reject(Error('CDP evaluate timeout')),3000);
+                ws.addEventListener('message',ev=>{const msg=JSON.parse(ev.data);if(msg.id===1){clearTimeout(t);resolve(msg)}});
+                ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:`(()=>{
+                  const visible=e=>{if(!e)return false;const s=getComputedStyle(e),r=e.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0};
+                  return {
+                    ready:document.readyState==='complete',
+                    normal:!window.safeModeReason,
+                    content:visible(document.querySelector('app-root .content.main')),
+                    tabBar:visible(document.querySelector('app-root .tab-bar')),
+                    toolbarButtons:[...document.querySelectorAll('app-root .btn-tab-bar')].filter(visible).length,
+                    welcomeControls:visible(document.querySelector('welcome-page select'))&&visible(document.querySelector('welcome-page button.btn-primary')),
+                    safeModeModal:visible(document.querySelector('.modal-body .alert.alert-danger'))
+                  }
+                })()`,returnByValue:true}}));
+              });
+              if(response.error||response.result?.exceptionDetails)throw Error('CDP renderer evaluation failed');
+              return response.result?.result?.value;
+            }finally{ws.close()}
+          }
+          (async()=>{
+            let latest;
+            for(let i=0;i<10;i++){
+              try{
+                latest=await inspect();
+                if(latest?.ready&&latest.normal&&latest.content&&latest.tabBar&&latest.toolbarButtons>0&&latest.welcomeControls&&!latest.safeModeModal){
+                  console.log('Normal renderer DOM PASS '+JSON.stringify(latest));return;
+                }
+              }catch(e){latest={error:e.message}}
+              await pause(500);
+            }
+            throw Error('Expected normal renderer controls missing: '+JSON.stringify(latest));
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          '@ | Set-Content -LiteralPath $probe -Encoding ASCII
+              & node.exe $probe $debugPort 2>&1 | Tee-Object -FilePath "$evidence\portable-dom-probe.log"
+              if($LASTEXITCODE -ne 0){throw 'Normal renderer DOM validation failed'}
+              if((Get-Content "$evidence\portable-dom-probe.log" -Raw) -notmatch 'Normal renderer DOM PASS'){throw 'Missing actual DOM success marker'}
+              $workbench=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\workbench-gui.mjs'
+              if((Get-FileHash -LiteralPath $workbench -Algorithm SHA256).Hash -ne 'c998114936eee921b6ca07c53cf551921521b9b53a14d9981da00860331d0c5f'){throw 'Wrong reviewed workbench fixture'}
+              & node.exe $workbench $debugPort $evidence (Join-Path $data 'config.yaml') normal 2>&1 | Tee-Object -FilePath "$evidence\workbench-gui.log"
+              if($LASTEXITCODE -ne 0){throw 'Actual integrated workbench GUI test failed'}
+              if((Get-Content "$evidence\workbench-gui.log" -Raw) -notmatch 'WORKBENCH_GUI_PASS'){throw 'Missing workbench GUI evidence marker'}
+              Start-Sleep -Seconds 5
+              $process.Refresh()
+              if($process.HasExited -or $process.MainWindowHandle -eq 0){throw 'Portable exited or no native main window after normal renderer initialization'}
+              if((Test-Path "$data\main-process-errors.log") -and (Get-Item "$data\main-process-errors.log").Length -gt 0){throw 'Portable main process exception after renderer initialization'}
+              if(!(Test-Path "$evidence\portable-chromium.log")){throw 'Missing complete Chromium renderer log'}
+              $chromium=Get-Content "$evidence\portable-chromium.log" -Raw
+              $allLogs=$chromium
+              foreach($name in 'portable-stdout.txt','portable-stderr.txt'){
+                  if(!(Test-Path "$evidence\$name")){throw "Missing captured startup log: $name"}
+                  $allLogs+="`n"+(Get-Content "$evidence\$name" -Raw)
+              }
+              if($allLogs -match '(?i)Angular bootstrapping error|Trying safe mode|Bootstrap failed|Invalid ICU message|Errors during JIT compilation|Unhandled exception:|Cannot find module'){
+                  throw 'Renderer startup errors/safe-mode found in complete startup logs'
+              }
+              foreach($marker in 'Starting with plugins','Found core in','Found serial in','Found ssh in','TABBY_NORMAL_BOOTSTRAP_COMPLETE'){
+                  if(!$chromium.Contains($marker)){throw "Missing normal-mode/plugin startup marker: $marker"}
+              }
+              if((Get-FileHash -LiteralPath "$legacy\config.yaml").Hash -ne $legacyHash){throw "Legacy data was modified"}
+              if(!(Get-Content "$evidence\portable-stdout.txt" -Raw).Contains("Independent application data: $data")){throw "Wrong independent portable data path"}
+
+              # Real process restart from the same portable config, not a re-seeded UI.
+              $firstPid=$process.Id
+              & taskkill.exe /PID $firstPid /T /F | Out-Null
+              if(!$process.WaitForExit(15000)){throw 'Initial owned portable process did not stop'}
+              $process=$null
+              $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+              try{$listener.Start();$debugPort=([Net.IPEndPoint]$listener.LocalEndpoint).Port}finally{$listener.Stop()}
+              $env:ELECTRON_LOG_FILE=Join-Path $evidence 'restart-chromium.log'
+              $process=Start-Process -FilePath $exe -WorkingDirectory $smoke -ArgumentList @("--remote-debugging-port=$debugPort",'--remote-debugging-address=127.0.0.1') -PassThru -RedirectStandardOutput "$evidence\restart-stdout.txt" -RedirectStandardError "$evidence\restart-stderr.txt"
+              if($process.Id -eq $firstPid){throw 'Expected distinct real application process'}
+              $deadline=(Get-Date).AddSeconds(90)
+              $ready=$false
+              do{
+                  Start-Sleep -Seconds 2
+                  $process.Refresh()
+                  if($process.HasExited){throw 'Restarted actual candidate exited early'}
+                  $listeners=@(Get-NetTCPConnection -LocalPort $debugPort -State Listen -ErrorAction SilentlyContinue)
+                  if($listeners.Count){
+                      foreach($local in $listeners){
+                          if($local.LocalAddress -notin @('127.0.0.1','::1')){throw 'Unsafe restart CDP listener'}
+                          $owner=Get-Process -Id $local.OwningProcess -ErrorAction Stop
+                          if($owner.Path -ne $exe){throw 'Restart CDP belongs to other application'}
+                      }
+                      $ready=$true;break
+                  }
+              }while((Get-Date) -lt $deadline)
+              if(!$ready){throw 'Restarted candidate CDP not ready'}
+              & node.exe $workbench $debugPort $evidence (Join-Path $data 'config.yaml') restart 2>&1 | Tee-Object -FilePath "$evidence\quickbar-restart.log"
+              if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\quickbar-restart.log" -Raw) -notmatch 'QUICKBAR_RESTART_PASS'){throw 'Real process restart did not preserve QuickBar editor config'}
+              Start-Sleep -Seconds 3
+              $process.Refresh()
+              if($process.HasExited -or $process.MainWindowHandle -eq 0){throw 'Restarted candidate lacks real desktop window'}
+              $restartLog=Get-Content "$evidence\restart-chromium.log" -Raw
+              if($restartLog -notmatch 'TABBY_NORMAL_BOOTSTRAP_COMPLETE' -or $restartLog -match 'Angular bootstrapping error|Trying safe mode|Bootstrap failed|Invalid ICU message|Errors during JIT compilation|Unhandled exception:|Cannot find module'){throw 'Restarted candidate normal renderer gate failed'}
+              if((Get-FileHash -LiteralPath "$legacy\config.yaml").Hash -ne $legacyHash){throw 'Legacy profile changed during restart'}
+              Write-Host "Normal portable smoke PASS: renderer DOM controls, full startup logs clean of bootstrap/safe-mode errors, process alive, MainWindowHandle=$($process.MainWindowHandle)"
+              'Normal portable basic smoke PASS: actual packaged DOM controls and full startup logs, no safe-mode/JIT errors, clean isolated config, x64 PE/native entries and process alive. No actual COM/SSH or installer interaction acceptance. Production mode, scoped outbound blocked.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+          }finally{
+              try{
+                  if($process){
+                      $process.Refresh()
+                      Write-Host "Smoke process PID=$($process.Id) HasExited=$($process.HasExited) MainWindowHandle=$($process.MainWindowHandle)"
+                      if(!$process.HasExited){& taskkill.exe /PID $process.Id /T /F | Out-Null}
+                  }
+                  foreach($name in 'log.txt','main-process-errors.log'){
+                      if(Test-Path "$data\$name"){Copy-Item -LiteralPath "$data\$name" -Destination "$evidence\portable-$name"}
+                  }
+              }finally{
+                  foreach($ruleName in $rulesCreated){Remove-NetFirewallRule -Name $ruleName -ErrorAction Stop}
+              }
+          }
+      - name: Verify actual package SSH loopback and native serial enumeration
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP for connectivity'}
+          $extract=Join-Path $env:RUNNER_TEMP ('independent-connectivity-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-connectivity-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
+              'smoke.mjs'='c0d2ceaa10f062a601b20c6b9e9a9772ff7c74f671a4abd6a3666b57e56caa11'
+              'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+              'workbench-gui.mjs'='c998114936eee921b6ca07c53cf551921521b9b53a14d9981da00860331d0c5f'
+              'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
+          }
+          foreach($name in $fixtureHashes.Keys){
+              if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong reviewed M3 fixture byte stream: $name"}
+          }
+          & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
+          if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
+          $tap=Get-Content -LiteralPath "$evidence\connectivity-helpers.log" -Raw
+          foreach($line in '# tests 11','# pass 11','# fail 0','# skipped 0'){
+              if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact M3 TAP summary: $line"}
+          }
+          & $python (Join-Path $m3 'host-fixture-test.py')
+          if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
+          & node.exe (Join-Path $m3 'smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
+          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
+          if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
+          if(!(Test-Path (Join-Path $evidence 'workbench-connected-ssh.png'))){throw 'Missing real connected workbench screenshot'}
+          if(!$r.gui.quickbarDirect.cancelledWithoutSending -or !$r.gui.quickbarDirect.confirmedSendExactlyOnce -or !$r.gui.quickbarDirect.nativeCancel.defaultCancel -or !$r.gui.receivedLog.rxExact -or !$r.gui.receivedLog.actualTabCloseDrained -or !$r.gui.receivedLog.txOnlyAbsent -or !$r.gui.receivedLog.passwordAbsent){throw 'Actual direct QuickBar and shared SSH logging gates failed'}
+          if(($r.gui.quickbarDirect.extendedEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent,tx-only-received,rx-proof-sent,quickbar-nonce-received,quickbar-echo-sent,quickbar-no-duplicate'){throw 'Wrong exact extended peer events'}
+          if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
+          'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Preserve independent acceptance evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-real-gui-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+  installation:
+    needs: build
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ needs.build.outputs.candidate_id }}
+          CANDIDATE_DIGEST: ${{ needs.build.outputs.candidate_digest }}
+          SOURCE_EVIDENCE_ID: ${{ needs.build.outputs.evidence_id }}
+          SOURCE_EVIDENCE_DIGEST: ${{ needs.build.outputs.evidence_digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-artifacts.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '62a66a99cb02f7c8d9d9c7e29a1e736a7ccf8f1c4732b25bc819af53b01f13ca'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Install -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Verify actual NSIS independent install and uninstall co-existence
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $setup=@(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
+          if($setup.Count -ne 1){throw 'Expected one installer'}
+          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
+          $installerTest=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\windows-winddeck-install-smoke.ps1'
+          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne 'a3be9dfe8c21d2ea59bb361eac86b2e27f7ffc18e44404c095c2ad9f756d1954'){throw 'Wrong exact installer smoke version fixture'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.5' -Evidence $evidence
+      - name: Preserve independent acceptance evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-real-install-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+  sftp:
+    needs: build
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ needs.build.outputs.candidate_id }}
+          CANDIDATE_DIGEST: ${{ needs.build.outputs.candidate_digest }}
+          SOURCE_EVIDENCE_ID: ${{ needs.build.outputs.evidence_id }}
+          SOURCE_EVIDENCE_DIGEST: ${{ needs.build.outputs.evidence_digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-artifacts.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '62a66a99cb02f7c8d9d9c7e29a1e736a7ccf8f1c4732b25bc819af53b01f13ca'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Test real dual-pane SFTP and current connection controls
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('sftp-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-sftp-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'sftp-smoke.mjs'='ab022bc216ed787535d029de9ce0a22efb108ef253c11685ae648f875adec088'
+              'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
+              'sftp_fixture.py'='04a28888905c68f7dbb73cd790eae670b0b13e087456ab10c42de34845e28a28'
+              'sftp-host-fixture-test.py'='4d023aeaf75e7612b77f3f7ffeb33d73e88a5cf4fad0b04eed35bfde5c0bebd0'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact SFTP fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'sftp-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'SFTP smoke syntax failed'}
+          & $python (Join-Path $m3 'sftp-host-fixture-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
+          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
+          & node.exe (Join-Path $m3 'sftp-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
+          $s=Get-Content -LiteralPath "$evidence\sftp-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
+          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
+      - name: Preserve SFTP evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc5-real-sftp-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+  final:
+    needs: [build, gui, installation, sftp]
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ needs.build.outputs.candidate_id }}
+          CANDIDATE_DIGEST: ${{ needs.build.outputs.candidate_digest }}
+          SOURCE_EVIDENCE_ID: ${{ needs.build.outputs.evidence_id }}
+          SOURCE_EVIDENCE_DIGEST: ${{ needs.build.outputs.evidence_digest }}
+          GUI_EVIDENCE_ID: ${{ needs.gui.outputs.evidence_id }}
+          GUI_EVIDENCE_DIGEST: ${{ needs.gui.outputs.evidence_digest }}
+          INSTALL_EVIDENCE_ID: ${{ needs.installation.outputs.evidence_id }}
+          INSTALL_EVIDENCE_DIGEST: ${{ needs.installation.outputs.evidence_digest }}
+          SFTP_EVIDENCE_ID: ${{ needs.sftp.outputs.evidence_id }}
+          SFTP_EVIDENCE_DIGEST: ${{ needs.sftp.outputs.evidence_digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-artifacts.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '62a66a99cb02f7c8d9d9c7e29a1e736a7ccf8f1c4732b25bc819af53b01f13ca'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Final -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Preserve exact final acceptance evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-final-validation-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish verified unsigned candidate artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc5-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
