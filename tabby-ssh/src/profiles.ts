@@ -6,6 +6,7 @@ import { PasswordStorageService } from './services/passwordStorage.service'
 import { SSHAlgorithmType, SSHProfile } from './api'
 import { SSHProfileImporter } from './api/importer'
 import { defaultAlgorithms } from './algorithms'
+import { normalizeSerialRecordingSettings } from 'tabby-terminal'
 
 @Injectable({ providedIn: 'root' })
 export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> {
@@ -47,6 +48,7 @@ export class SSHProfilesService extends QuickConnectProfileProvider<SSHProfile> 
             cwd: null,
             rememberCwd: false,
             term: 'xterm-256color',
+            recording: normalizeSerialRecordingSettings(),
         },
         clearServiceMessagesOnConnect: true,
     }

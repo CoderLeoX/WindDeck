@@ -5,6 +5,7 @@ import { FullyDefined, HostAppService, Platform, ProfileSettingsComponent } from
 import { SerialPortInfo, BAUD_RATES, SerialProfile } from '../api'
 import { SerialService } from '../services/serial.service'
 import { SerialProfilesService } from '../profiles'
+import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '../serialRecording'
 
 /** @hidden */
 @Component({
@@ -39,6 +40,17 @@ export class SerialProfileSettingsComponent implements ProfileSettingsComponent<
             return `${port} (${p.description})`
         }
         return port
+    }
+
+    updateRecording (settings: SerialRecordingSettings): void {
+        const current = normalizeSerialRecordingSettings(this.profile.options.recording)
+        // ConfigProxy has a structural getter for recording, not a writable
+        // object. Only change differing leaf values; the rest remain inherited.
+        for (const key of Object.keys(current) as (keyof SerialRecordingSettings)[]) {
+            if (current[key] !== settings[key]) {
+                this.profile.options.recording[key] = settings[key] as never
+            }
+        }
     }
 
     async ngOnInit () {

@@ -321,7 +321,7 @@ test('SSH shell captures authenticated connection configured destination without
     const {SSHShellSession}=loadTS('../../tabby-ssh/src/session/shell.ts',{
         rxjs:{Subject:class{}},'strip-ansi':x=>x,'@angular/core':{},'tabby-core':{LogService:class{}},
         'tabby-terminal':{BaseSession,UTF8SplitterMiddleware:class{},InputProcessor:class{},formatSSHQuickCommandEndpoint},
-        './shellChannel':{},russh:{}
+        './shellChannel':{},'./shellReceive':{},russh:{}
     })
     const safeOptions={host:'synthetic.invalid',port:2222,scripts:[],input:{}}
     for(const key of ['password','privateKeys','user','auth']) Object.defineProperty(safeOptions,key,{get(){throw Error('auth material read')}})

@@ -1,0 +1,79 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import pug from 'pug'
+import { parseTemplate } from '@angular/compiler'
+import ts from 'typescript'
+import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener'
+import { SerialRecordingClosePreparation } from '../../tabby-terminal/src/recording/serialRecording'
+
+function source (path: string) { return readFileSync(new URL('../src/components/' + path, import.meta.url), 'utf8') }
+
+test('SSH profile logging and toolbar parse as real Pug/Angular and expose opt-in and current-file controls', () => {
+    const profile = parseTemplate(pug.render(source('sshProfileSettings.component.pug')), 'profile')
+    assert.deepEqual(profile.errors ?? [], [])
+    // Existing legacy animation markup lies outside the changed toolbar.
+    const toolbar = parseTemplate(pug.render(source('sshTab.component.pug').split('\nsftp-panel.')[0]), 'toolbar')
+    assert.deepEqual(toolbar.errors ?? [], [])
+    const html = pug.render(source('sshTab.component.pug').split('\nsftp-panel.')[0])
+    assert.match(html, /startRecording\(\)/)
+    assert.match(html, /stopRecording\(\)/)
+    assert.match(html, /openCurrentLog\(\)/)
+    assert.match(html, /recording.status.error/)
+})
+
+test('actual SSH tab close preflight drains accepted RX before final destruction', async () => {
+    const { outputText } = ts.transpileModule(source('sshTab.component.ts'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, esModuleInterop: true },
+    })
+    let finish!: () => void
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    const events: string[] = []
+    class Base {
+        zone = { run: (fn: () => void) => fn() }
+        notifications = { error: (msg: string) => events.push(msg), notice: (msg: string) => events.push(msg) }
+        platform = { showMessageBox: async () => ({ response: 1 }) }
+        sessionChanged$ = { subscribe () {} }
+        setSession (value: any) { this.session = value }
+        session = { open: true, destroy: async () => { events.push('native-close') } }
+        async destroy () { events.push('tab-destroy') }
+    }
+    const fakeRecorder = {
+        status: { state: 'recording' },
+        needsClose: true,
+        recordingGeneration: {},
+        freezeStart () { events.push('freeze') },
+        resumeStart () {},
+        async stop () { await gate; events.push('drained'); return { state: 'closed' } },
+        async dispose () { events.push('dispose'); return { state: 'closed' } },
+    }
+    const modules: Record<string, any> = {
+        '@angular/core': { Component: () => (c: any) => c, HostListener: () => () => {} },
+        'tabby-core': { Platform: {} },
+        'tabby-terminal': {
+            BaseTerminalTabComponent: { template: '', styles: [], animations: [] },
+            ConnectableTerminalTabComponent: Base,
+            CurrentLogOpener, SerialRecordingController: class { constructor () { return fakeRecorder } },
+            SerialRecordingClosePreparation,
+        },
+        'ansi-colors': {}, 'russh': {}, '@biesbjerg/ngx-translate-extract-marker': {},
+        '@ng-bootstrap/ng-bootstrap': {}, './sshTab.component.pug': '', './sshTab.component.scss': '',
+    }
+    // Only construction/close are exercised; all other dependencies are inert.
+    const m = { exports: {} as { SSHTabComponent: any } }
+    new Function('require', 'module', 'exports', outputText)((name: string) => modules[name] ?? {}, m, m.exports)
+    const tab = new m.exports.SSHTabComponent({}, {}, {}, {}, {})
+    tab.session = { open: true, destroy: async () => { events.push('native-close') } }
+    const owner = {}
+    const preflight = tab.prepareForClose(owner)
+    await Promise.resolve()
+    assert.deepEqual(events, ['freeze', 'native-close'])
+    const competing = await tab.prepareForClose({})
+    assert.equal(competing, false)
+    await tab.destroy(false, {})
+    assert.ok(!events.includes('tab-destroy'))
+    finish()
+    assert.equal(await preflight, true)
+    await tab.destroy(false, owner)
+    assert.deepEqual(events, ['freeze', 'native-close', 'drained', 'dispose', 'tab-destroy'])
+})

@@ -323,4 +323,33 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
         ng-template(ngbNavContent)
             input-processing-settings([options]='profile.options.input')
 
+    li(ngbNavItem, *ngIf='hostApp.platform !== Platform.Web')
+        a(ngbNavLink) Logging
+        ng-template(ngbNavContent)
+            .form-line
+                .header
+                    .title Auto-start recording
+                    .description Record authenticated shell RX only. Remote output may still contain sensitive echoed data. Disabled by default.
+                input.form-check-input(type='checkbox', [ngModel]='recordingSettings.autoStart', (ngModelChange)='updateRecording("autoStart", $event)')
+            .form-line
+                .header
+                    .title Log directory
+                .d-flex.gap-2
+                    input.form-control([ngModel]='recordingSettings.directory', (ngModelChange)='updateRecording("directory", $event)', aria-label='SSH log directory')
+                    button.btn.btn-secondary(type='button', (click)='chooseRecordingDirectory()') Browse
+            .form-line
+                .header
+                    .title Log file name pattern
+                    .description {{ 'Use {profile}, {port}, {date}, and {session}. Port identifies the SSH host and port here.' }}
+                input.form-control([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecording("filenamePattern", $event)')
+            .form-line
+                .header
+                    .title Maximum raw log size (MiB)
+                    .description 0 disables size splitting. Local midnight splitting always applies.
+                input.form-control(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecording("maxFileSizeMiB", $event)')
+            .form-line
+                .header
+                    .title Timestamped text alongside raw
+                input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecording("timestampText", $event)')
+
 div([ngbNavOutlet]='nav')

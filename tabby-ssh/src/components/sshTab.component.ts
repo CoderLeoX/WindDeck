@@ -3,8 +3,8 @@ import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
 import { Component, Injector, HostListener } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken } from 'tabby-core'
-import { BaseTerminalTabComponent, ConnectableTerminalTabComponent } from 'tabby-terminal'
+import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken } from 'tabby-core'
+import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
@@ -34,6 +34,76 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     sftpPath = '/'
     enableToolbar = true
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    private lastRecordingError: string|null = null
+    readonly recording = new SerialRecordingController(status => this.zone.run(() => {
+        if (status.state === 'failed' && status.error !== this.lastRecordingError) {
+            this.lastRecordingError = status.error
+            this.notifications.error(status.error ?? 'SSH recording failed.')
+        } else if (status.state === 'recording') {
+            this.lastRecordingError = null
+        }
+    }))
+    private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recording)
+    private finalDestroy?: Promise<void>
+    private readonly recordingClose = new SerialRecordingClosePreparation(this.recording, {
+        closeNative: async () => {
+            const session = this.session
+            // Suppress auto-reconnect on deliberate close and detach obsolete callbacks.
+            this.isDisconnectedByHand = true
+            this.setSession(null)
+            await session?.destroy()
+        },
+        confirmIncomplete: async warning => (await this.platform.showMessageBox({
+            type: 'warning',
+            message: warning,
+            buttons: ['Close anyway', 'Cancel'],
+            defaultId: 1,
+            cancelId: 1,
+        })).response === 0,
+        cancelNotice: () => this.notifications.notice('Close cancelled. Reconnect manually if needed; the missed interval cannot be recovered.'),
+        error: error => this.notifications.error(String(error)),
+    })
+
+    get recordingClosingTab (): boolean { return this.recordingClose.pending || !!this.finalDestroy }
+    get currentLogLabel (): string { return this.logOpener.label }
+    get openingCurrentLog (): boolean { return this.logOpener.opening }
+    get openLogError (): string|null { return this.logOpener.error }
+
+    startRecording (): void {
+        if (this.hostApp.platform === Platform.Web || this.recordingClosingTab || !this.session?.open) return
+        const options = this.profile.options
+        this.logOpener.clearError()
+        this.recording.start(options.recording, this.profile.name, this.session.recordingEndpoint)
+    }
+
+    async stopRecording (): Promise<void> { await this.recording.stop() }
+    async openCurrentLog (): Promise<void> { await this.logOpener.open() }
+
+    prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
+        return this.recordingClose.prepare(owner)
+    }
+
+    cancelPreparedClose (owner: ClosePreparationOwner): void {
+        if (this.recordingClose.cancel(owner) && !this.session?.open) this.offerReconnection()
+    }
+
+    async destroy (_skipDestroyedEvent = false, owner?: ClosePreparationOwner): Promise<void> {
+        if (this.finalDestroy) return this.finalDestroy
+        const token = owner ?? {}
+        if (this.recordingClose.pending && !this.recordingClose.owns(token)) return
+        this.finalDestroy = Promise.resolve().then(async () => {
+            if (!await this.prepareForClose(token)) {
+                this.cancelPreparedClose(token)
+                this.finalDestroy = undefined
+                return
+            }
+            this.logOpener.destroy()
+            const close = this.recording.dispose()
+            if (!this.recordingClose.forceClose) await close
+            await super.destroy()
+        })
+        return this.finalDestroy
+    }
 
     constructor (
         injector: Injector,
@@ -161,7 +231,8 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     private async initializeSessionMaybeMultiplex (multiplex = true): Promise<void> {
         this.sshSession = await this.setupOneSession(this.injector, this.profile, multiplex)
-        const session = new SSHShellSession(this.injector, this.sshSession, this.profile)
+        const session = new SSHShellSession(this.injector, this.sshSession, this.profile,
+            this.hostApp.platform === Platform.Web ? undefined : this.recording)
 
         this.setSession(session)
         this.attachSessionHandler(session.serviceMessage$, msg => {
@@ -170,7 +241,14 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             session.resize(this.size.columns, this.size.rows)
         })
 
-        await session.start()
+        try {
+            await session.start()
+        } catch (error) {
+            // A failed shell request may already own a recorder/SSH reference.
+            if (this.session === session) this.setSession(null)
+            await session.destroy()
+            throw error
+        }
 
         this.session?.resize(this.size.columns, this.size.rows)
     }

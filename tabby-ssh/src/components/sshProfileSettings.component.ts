@@ -5,7 +5,7 @@ import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { firstBy } from 'thenby'
 
 import { FileProvidersService, Platform, PlatformService, HostAppService, PromptModalComponent, PartialProfile, ProfilesService, ProfileSettingsComponent, FullyDefined, ProxifiedConfig, TranslateService } from 'tabby-core'
-import { LoginScriptsSettingsComponent } from 'tabby-terminal'
+import { LoginScriptsSettingsComponent, normalizeSerialRecordingSettings, SerialRecordingSettings } from 'tabby-terminal'
 import { PasswordStorageService } from '../services/passwordStorage.service'
 import { ForwardedPortConfig, SSHAlgorithmType, SSHProfile } from '../api'
 import { supportedAlgorithms } from '../algorithms'
@@ -36,6 +36,21 @@ export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSH
         private platform: PlatformService,
         private translate: TranslateService,
     ) { }
+
+    get recordingSettings (): SerialRecordingSettings {
+        return normalizeSerialRecordingSettings(this.profile.options.recording)
+    }
+
+    updateRecording<K extends keyof SerialRecordingSettings> (key: K, value: SerialRecordingSettings[K]): void {
+        // Assign only the selected field, so other options continue to inherit
+        // from provider/group defaults via the existing structural ConfigProxy.
+        this.profile.options.recording[key] = value as never
+    }
+
+    async chooseRecordingDirectory (): Promise<void> {
+        const path = await this.platform.pickDirectory()
+        if (path) this.updateRecording('directory', path)
+    }
 
     async ngOnInit () {
         this.jumpHosts = (await this.profilesService.getProfiles({ includeBuiltin: false })).filter(x => x.type === 'ssh' && x !== this.profile)
