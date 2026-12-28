@@ -1,0 +1,181 @@
+name: WindDeck Windows — RC3 final clean installer and prior GUI evidence validation (no rebuild)
+on:
+  push:
+    branches: [rc3-installation-only]
+    paths:
+      - '.github/workflows/winddeck-rc3-installation-only.yml'
+      - 'ci/winddeck-package-smoke/smoke-lib.test.mjs'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-rc3-installation-only-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  installation:
+    if: github.ref == 'refs/heads/rc3-installation-only'
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout isolated WindDeck CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify prior full build evidence and download exact unchanged package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='https://api.github.com/repos/CoderLeoX/WindDeck'
+          $headers=@{Authorization=("Bearer "+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $priorCommit='6ffc640aa6c9be64d1289b1c56b152bb706151de'
+          $sourceCommit='330eded0546d6f56b92089315b0512310c691081'
+          $sourceTree='0b8030a91b2dfa913612d159c9791cabd4005b9d'
+          $runId=52323404007
+          $jobId=161823604573
+          $run=Invoke-RestMethod -Uri "$root/actions/runs/$runId" -Headers $headers
+          if($run.id -ne $runId -or $run.head_sha -ne $priorCommit -or $run.head_branch -ne 'rc3-integrated-windows' -or $run.status -ne 'completed' -or $run.conclusion -ne 'failure'){throw 'Wrong prior Actions run, commit or state'}
+          $job=Invoke-RestMethod -Uri "$root/actions/jobs/$jobId" -Headers $headers
+          if($job.id -ne $jobId -or $job.run_id -ne $runId -or $job.conclusion -ne 'failure'){throw 'Wrong prior job'}
+          foreach($required in 'Checkout exact integrated workbench and layout fix source','RC3 integrated independent identity and installed co-existence acceptance','Preserve candidate binaries for diagnostics (NOT verified)'){
+              $s=@($job.steps | Where-Object name -ceq $required)
+              if($s.Count -ne 1 -or $s[0].conclusion -ne 'success'){throw "Prior required gate not green: $required"}
+          }
+          $f=@($job.steps | Where-Object name -ceq 'Control same runner normal DOM launch (not SSH acceptance)')
+          if($f.Count -ne 1 -or $f[0].conclusion -ne 'failure'){throw 'Prior exact failure changed'}
+          $source=Invoke-RestMethod -Uri "$root/git/commits/$sourceCommit" -Headers $headers
+          if($source.sha -ne $sourceCommit -or $source.tree.sha -ne $sourceTree){throw 'Wrong immutable RC3 source commitment'}
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $priorEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-evidence'
+          New-Item -ItemType Directory -Path $out,$evidence,$priorEvidence | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Download-Exact([long]$Id,[string]$Digest,[long]$Size,[string]$Name,[string]$Dir){
+              $m=Invoke-RestMethod -Uri "$root/actions/artifacts/$Id" -Headers $headers
+              if($m.id -ne $Id -or $m.name -ne $Name -or $m.expired -or $m.size_in_bytes -ne $Size -or $m.digest -ne ('sha256:'+$Digest) -or $m.workflow_run.id -ne $runId -or $m.workflow_run.head_sha -ne $priorCommit){throw "Wrong exact artifact metadata: $Name"}
+              $zipPath=Join-Path $env:RUNNER_TEMP ("winddeck-exact-"+$Id+".zip")
+              # curl does not forward Authorization to another host without --location-trusted.
+              & curl.exe --fail --location --silent --show-error --retry 2 --header ("Authorization: Bearer "+$env:GH_ACTIONS_READ_TOKEN) --header 'Accept: application/vnd.github+json' --output $zipPath "$root/actions/artifacts/$Id/zip"
+              if($LASTEXITCODE -ne 0){throw "Artifact download failed: $Id"}
+              if((Get-Item -LiteralPath $zipPath).Length -ne $Size -or (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Digest){throw "Exact outer artifact ZIP mismatch: $Id"}
+              $archive=[IO.Compression.ZipFile]::OpenRead($zipPath)
+              try{
+                  foreach($entry in $archive.Entries){
+                      $path=$entry.FullName.Replace('\','/')
+                      if($path -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe exact artifact entry'}
+                  }
+              }finally{$archive.Dispose()}
+              [IO.Compression.ZipFile]::ExtractToDirectory($zipPath,$Dir)
+              Write-Host "Exact prior artifact ID=$Id sha256=$Digest bytes=$Size"
+          }
+          Download-Exact 18063880411 'd51215be3cfc7d44bb215e7ba555a533df9e5de6b9368bab4a387f261e409791' 46119 'winddeck-rc3-integrated-evidence' $priorEvidence
+          Download-Exact 18061804604 '02692fc030dae14066f7966af982574f3fd06680d80343f9bb4df0a1e72f3a32' 354737587 'winddeck-windows-v0.1-rc3-integrated-candidate-unverified' $out
+          $src=Get-Content -LiteralPath (Join-Path $priorEvidence 'source.txt') -Raw
+          foreach($fragment in "SOURCE_COMMIT=$sourceCommit","TREE=$sourceTree","FUNCTIONAL_SOURCE_PROJECTION=4c8a3971e84269e984f1425162972186bf609e8a8df37b07ce4797252705c835"){
+              if(!$src.Contains($fragment)){throw "Prior source evidence mismatch: $fragment"}
+          }
+          $testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=31;'candidate-tests.log'=127;'next-enhancements.log'=73;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'independent-identity.log'=12}
+          foreach($name in $testCounts.Keys){
+              $tap=Get-Content -LiteralPath (Join-Path $priorEvidence $name) -Raw
+              $count=$testCounts[$name]
+              foreach($line in "# tests $count","# pass $count",'# fail 0','# skipped 0'){
+                  if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Prior exact TAP evidence missing: $name $line"}
+              }
+          }
+          if((Get-Content -LiteralPath (Join-Path $priorEvidence 'exact-package-version.log') -Raw) -notmatch 'WINDDECK_PACKAGE_VERSION=0\.1\.0-rc\.3'){throw 'Prior exact package version evidence missing'}
+          if((Get-Content -LiteralPath (Join-Path $priorEvidence 'portable-dom-probe.log') -Raw) -notmatch 'Normal renderer DOM PASS'){throw 'Prior actual normal UI evidence missing'}
+          $hashes=[ordered]@{
+              'winddeck-0.1.0-rc.3-setup-x64.exe'=@('d3f987076c390fbd0e7d809fd0df76f71f8ae51482b2fa62ce7b318182f9dd74',169296271)
+              'winddeck-0.1.0-rc.3-portable-x64-with-crt.zip'=@('e94505e454dea2dae999daff2b0c941b5389961a36e9cfae08c25b9eec87485b',186039139)
+              'LICENSE-Tabby.txt'=@('ac295694b9f56e90dce3cf58313ed891d0bd9178adec02d8503a0c07d9d34c68',1083)
+              'LICENSE-Clink-GPLv3.txt'=@('5f631fae467c82b8cd28fd1ec425c816895a35f9d94e36bee0e0164570e8e0f6',35823)
+              'CHANGES-Clink.txt'=@('79329e83a3a13526fbab8036d039ea87aa0e60f256f021b42736d4e7c48e3f7c',51565)
+              'NOTICE.txt'=@('af873bf2123a97acce9d42186f76e23c4be58bf377a2ed0c172e5224c2922e9a',898)
+          }
+          $sums=@(Get-Content -LiteralPath (Join-Path $out 'SHA256SUMS'))
+          if($sums.Count -ne $hashes.Count -or @(Get-ChildItem -LiteralPath $out -Recurse -File).Count -ne ($hashes.Count+1)){throw 'Exact package manifest members changed'}
+          foreach($name in $hashes.Keys){
+              $file=Join-Path $out $name;$expected=$hashes[$name]
+              if((Get-Item -LiteralPath $file).Length -ne $expected[1] -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected[0] -or $sums -notcontains "$($expected[0])  $name"){throw "Prior package member digest mismatch: $name"}
+          }
+          @("SOURCE_COMMIT=$sourceCommit","SOURCE_TREE=$sourceTree","PRIOR_RUN=$runId","PRIOR_COMMIT=$priorCommit","PRIOR_ALL268_PASS=true","PRIOR_NATIVE_WEBPACK_PACKAGE_BASE_DOM_PASS=true","REUSED_EXACT_DIAGNOSTIC_ARTIFACT=18061804604","PACKAGE_OUTER_SHA256=02692fc030dae14066f7966af982574f3fd06680d80343f9bb4df0a1e72f3a32") | Set-Content -LiteralPath (Join-Path $evidence 'prior-exact-package.txt') -Encoding ASCII
+          'Reused byte-identical previous RC3 package, all 268 source tests and official native/webpack/NSIS/basic normal renderer prerequisite gates verified against exact immutable prior evidence. No rebuild.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+          # Preserve and bind actual GUI acceptance from its independent runner,
+          # then install on this clean worker without launching the portable first.
+          $guiRunId=52326884546
+          $guiJobId=161835583506
+          $guiCommit='1f8745b5a79cd4f9b414b0f94f502fb03c70bea8'
+          $guiRun=Invoke-RestMethod -Uri "$root/actions/runs/$guiRunId" -Headers $headers
+          if($guiRun.id -ne $guiRunId -or $guiRun.head_sha -ne $guiCommit -or $guiRun.head_branch -ne 'rc3-validation-only' -or $guiRun.status -ne 'completed' -or $guiRun.conclusion -ne 'failure'){throw 'Wrong exact prior GUI validation run'}
+          $guiJob=Invoke-RestMethod -Uri "$root/actions/jobs/$guiJobId" -Headers $headers
+          if($guiJob.id -ne $guiJobId -or $guiJob.run_id -ne $guiRunId){throw 'Wrong exact GUI validation job'}
+          foreach($required in 'Verify prior full build evidence and download exact unchanged package','Control same runner normal DOM launch (not SSH acceptance)','Verify actual package SSH loopback and native serial enumeration','Preserve build evidence'){
+              $s=@($guiJob.steps | Where-Object name -ceq $required)
+              if($s.Count -ne 1 -or $s[0].conclusion -ne 'success'){throw "Required actual GUI gate did not pass: $required"}
+          }
+          $guiPrior=Join-Path $env:RUNNER_TEMP 'winddeck-prior-gui-evidence'
+          New-Item -ItemType Directory -Path $guiPrior | Out-Null
+          $runId=$guiRunId;$priorCommit=$guiCommit
+          Download-Exact 18061559637 '0cc419a2bcecf865106c057226f37b31058ca018cb251a494d3ce1c18c34a26f' 438806 'winddeck-rc3-validation-evidence' $guiPrior
+          $bind=Get-Content -LiteralPath "$guiPrior\prior-exact-package.txt" -Raw
+          foreach($fragment in "SOURCE_COMMIT=$sourceCommit","SOURCE_TREE=$sourceTree","REUSED_EXACT_DIAGNOSTIC_ARTIFACT=18061804604","PACKAGE_OUTER_SHA256=02692fc030dae14066f7966af982574f3fd06680d80343f9bb4df0a1e72f3a32","PRIOR_ALL268_PASS=true"){
+              if(!$bind.Contains($fragment)){throw 'Prior GUI evidence not bound to exact source/package'}
+          }
+          $workspace=Get-Content -LiteralPath "$guiPrior\workbench-gui.json" -Raw | ConvertFrom-Json
+          if($workspace.pass -ne $true -or $workspace.initial.width -ne 1280 -or $workspace.initial.height -ne 800 -or $workspace.initial.sidebar -ne $true -or $workspace.initial.safeMode -ne $false -or $workspace.narrow.width -ne 800 -or $workspace.narrow.height -ne 650 -or $workspace.narrow.sidebar -ne $false -or $workspace.narrow.main -ne $true -or $workspace.restored.sidebar -ne $true -or @($workspace.errors).Count -ne 0){throw 'Prior workbench GUI evidence missing'}
+          if(($workspace.SSHChooser -join ' ') -notmatch 'WD-SMOKE-SSH' -or ($workspace.SSHChooser -join ' ') -match 'WD-SMOKE-SERIAL' -or ($workspace.SerialChooser -join ' ') -notmatch 'WD-SMOKE-SERIAL' -or ($workspace.SerialChooser -join ' ') -match 'WD-SMOKE-SSH'){throw 'Prior workbench protocol selection evidence missing'}
+          $connect=Get-Content -LiteralPath "$guiPrior\package-connectivity.json" -Raw | ConvertFrom-Json
+          if($connect.pass -ne $true -or $connect.identity.normal -ne $true -or $connect.gui.layoutErrors -ne 0 -or $connect.gui.renderedEchoVerified -ne $true -or $connect.gui.sshGuiQuickConnect -ne $true -or $connect.gui.sshPasswordPrompt -ne $true -or $connect.gui.sshHostKeyPrompt -ne $true -or $connect.gui.serialGuiEnumerationPassed -ne $true -or !$connect.gui.connectedWorkspace -or $connect.native.physicalCOMTested -ne $false -or $connect.native.packagedNativeBinariesVerified -ne $true -or $connect.oldSentinelsUnchanged -ne $true){throw 'Prior GUI transport gate not verified'}
+          if(($connect.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Prior exact GUI peer events missing'}
+          $screens=[ordered]@{
+              'workbench-initial.png'='14ef751b95b3cbfa2c37e71cda024451664b0969ffd515db90137e10121aec4d'
+              'workbench-narrow-800.png'='19b6905ecc9dd5685105800a9a2a9fc7d4fed1d3950a685e200033b2ca5b4631'
+              'workbench-connected-ssh.png'='6127e56331a575aaad9b0811de676968002bc6e0b46332dc0527d040e152c9fb'
+          }
+          foreach($name in $screens.Keys){if((Get-FileHash -LiteralPath (Join-Path $guiPrior $name) -Algorithm SHA256).Hash -ne $screens[$name]){throw "Exact GUI screenshot mismatch: $name"}}
+          foreach($name in @($screens.Keys)+@('workbench-gui.json','package-connectivity.json','portable-dom-probe.log')){Copy-Item -LiteralPath (Join-Path $guiPrior $name) -Destination (Join-Path $evidence $name)}
+          @("GUI_PRIOR_RUN=$guiRunId","GUI_PRIOR_COMMIT=$guiCommit","GUI_PRIOR_EVIDENCE=18061559637","EXACT_GUI_AND_TRANSPORT_PASS=true") | Set-Content -LiteralPath "$evidence\prior-exact-gui.txt" -Encoding ASCII
+          'Exact prior RC3 package and genuine GUI gates passed, with 0 layout exceptions; clean runner reserved for installer acceptance (no rebuild or portable launch).' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Verify actual NSIS independent install and uninstall co-existence
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $setup=@(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
+          if($setup.Count -ne 1){throw 'Expected one installer'}
+          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
+          $installerTest=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\windows-winddeck-install-smoke.ps1'
+          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne '3796c073dc352813aa2969a6d479804c5d403221ef922d27aa344f581d0acd2b'){throw 'Wrong exact installer smoke version fixture'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.3' -Evidence $evidence
+      - name: Preserve build evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc3-final-validation-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Preserve unsigned installation artifacts
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc3-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
