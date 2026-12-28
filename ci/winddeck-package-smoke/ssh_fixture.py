@@ -38,5 +38,5 @@ with socket.socket() as listener:
    if args.nonce.encode() in buf:
     add('nonce-received');channel.sendall(('ECHO:'+args.nonce+'\r\n').encode());add('echo-sent');break
   # Keep the terminal live long enough to confirm renderer state.
-  time.sleep(3)
+  time.sleep(10)
  finally:transport.close()
