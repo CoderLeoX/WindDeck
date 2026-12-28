@@ -46,7 +46,7 @@ function fixture(choice=0){
     const keyStorage={loadPrivateKeyPassword:async()=>{calls.push('keyring-read');return null},deletePrivateKeyPassword:async()=>calls.push('keyring-delete'),savePrivateKeyPassword:()=>calls.push('keyring-write'),loadPassword:async()=>null}
     const platform={showMessageBox:async (o:any)=>{calls.push(['prompt',o]);return {response:choice}},pickLocalIdentity:async (max:number,current:()=>boolean)=>{calls.push(['sensitive-pick',max]);return current()?bytes:null}}
     Object.assign(s,{
-        ssh:new SSHClient(),profile:{options:{host:'synthetic.invalid',port:2222,auth:null,privateKeys:[]}},authUsername:'tester',destroyed:false,previouslyDisconnected:false,activePrivateKey:null,
+        ssh:new SSHClient(),profile:{options:{host:'synthetic.invalid',port:2222,auth:null,privateKeys:[]}},authUsername:'tester',verifiedLocalIdentityTarget:{host:'synthetic.invalid',port:2222},destroyed:false,previouslyDisconnected:false,activePrivateKey:null,
         hostApp:{platform:'windows'},config:{store:{ssh:{verifyHostKeys:true}}},privateKeyImporters:[],injector:{get:()=>platform},passwordStorage:keyStorage,emitServiceMessage:(v:string)=>calls.push(['notice',v]),
         getAgentConnectionSpec:async()=>{calls.push('agent-spec');return {kind:'named-pipe',path:'synthetic-only'}},
         notifications:{error:()=>calls.push('notification')},translate:{instant:(x:string)=>x},
@@ -140,4 +140,13 @@ test('dedicated picker must finish before key parsing or signing; stale return i
 test('Automatic never invokes third-party private-key locators even if registered',async()=>{
     const f=fixture();let discoveries=0;f.s.privateKeyImporters=[{getKeys:async()=>{discoveries++;throw Error('unexpected scan')}}]
     await f.s.init();assert.equal(discoveries,0);assert.ok(f.s.allAuthMethods.some((m:any)=>m.type==='offer-local-identity'))
+})
+
+test('a changed verification setting cannot substitute for an actually verified target',async()=>{
+    const f=fixture(1);f.s.verifiedLocalIdentityTarget=null
+    assert.equal(await f.s.tryApprovedLocalIdentity(),null);assert.deepEqual(f.calls,[])
+    const g=fixture(1);g.s.verifiedLocalIdentityTarget={host:'other.invalid',port:2222}
+    assert.equal(await g.s.tryApprovedLocalIdentity(),'cancel');assert.deepEqual(g.calls,[])
+    const h=fixture(1);h.s.config.store.ssh.verifyHostKeys=false
+    assert.equal(await h.s.tryApprovedLocalIdentity(),'cancel');assert.deepEqual(h.calls,[])
 })

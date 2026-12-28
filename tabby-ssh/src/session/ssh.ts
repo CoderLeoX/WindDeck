@@ -134,6 +134,7 @@ export class SSHSession {
     private translate: TranslateService
     private knownHosts: SSHKnownHostsService
     private privateKeyImporters: AutoPrivateKeyLocator[]
+    private verifiedLocalIdentityTarget: { host: string; port: number }|null = null
     private previouslyDisconnected = false
     private destroyed = false
 
@@ -394,7 +395,11 @@ export class SSHSession {
     }
 
     async start (): Promise<void> {
+        this.verifiedLocalIdentityTarget = null
         await this.init()
+        const identityTarget = { host: this.profile.options.host, port: this.profile.options.port ?? 22 }
+        const identityTargetCurrent = () => this.profile.options.host === identityTarget.host &&
+            (this.profile.options.port ?? 22) === identityTarget.port && this.config.store.ssh.verifyHostKeys === true
 
         const algorithms = {}
         for (const key of Object.values(SSHAlgorithmType)) {
@@ -422,27 +427,29 @@ export class SSHSession {
             transport = await russh.SshTransport.newSocksProxy(
                 this.profile.options.socksProxyHost,
                 this.profile.options.socksProxyPort ?? 1080,
-                this.profile.options.host,
-                this.profile.options.port ?? 22,
+                identityTarget.host,
+                identityTarget.port,
             )
         } else if (this.profile.options.httpProxyHost) {
             this.emitServiceMessage(colors.bgBlue.black(' Proxy ') + ` Using ${this.profile.options.httpProxyHost}:${this.profile.options.httpProxyPort}`)
             transport = await russh.SshTransport.newHttpProxy(
                 this.profile.options.httpProxyHost,
                 this.profile.options.httpProxyPort ?? 8080,
-                this.profile.options.host,
-                this.profile.options.port ?? 22,
+                identityTarget.host,
+                identityTarget.port,
             )
         } else {
-            transport = await russh.SshTransport.newSocket(`${this.profile.options.host.trim()}:${this.profile.options.port ?? 22}`)
+            transport = await russh.SshTransport.newSocket(`${identityTarget.host.trim()}:${identityTarget.port}`)
         }
 
         this.ssh = await russh.SSHClient.connect(
             transport,
             async key => {
-                if (!await this.verifyHostKey(key)) {
+                const intendedTarget = identityTargetCurrent()
+                if (!await this.verifyHostKey(key, identityTarget)) {
                     return false
                 }
+                if (intendedTarget && identityTargetCurrent()) this.verifiedLocalIdentityTarget = identityTarget
                 this.logger.info('Host key verified')
                 return true
             },
@@ -616,21 +623,21 @@ export class SSHSession {
         })
     }
 
-    private async verifyHostKey (key: russh.SshPublicKey): Promise<boolean> {
+    private async verifyHostKey (key: russh.SshPublicKey, target: { host: string; port: number }): Promise<boolean> {
         this.emitServiceMessage('Host key fingerprint:')
         this.emitServiceMessage(colors.white.bgBlack(` ${key.algorithm()} `) + colors.bgBlackBright(' ' + key.fingerprint() + ' '))
         if (!this.config.store.ssh.verifyHostKeys) {
             return true
         }
         const selector = {
-            host: this.profile.options.host,
-            port: this.profile.options.port ?? 22,
+            host: target.host,
+            port: target.port,
             type: key.algorithm(),
         }
 
         const keyDigest = crypto.createHash('sha256').update(key.bytes()).digest('base64')
 
-        const knownHost = this.profile.options.host ? this.knownHosts.getFor(selector) : null
+        const knownHost = target.host ? this.knownHosts.getFor(selector) : null
         if (!knownHost || knownHost.digest !== keyDigest) {
             const modal = this.ngbModal.open(HostKeyPromptModalComponent)
             modal.componentInstance.selector = selector
@@ -846,9 +853,13 @@ export class SSHSession {
         const username = this.authUsername
         const host = this.profile.options.host
         const port = this.profile.options.port ?? 22
+        const verified = this.verifiedLocalIdentityTarget
+        // A setting toggled after connect is not historical host-key verification.
+        if (!verified) return null
         const current = () => !this.destroyed && !this.previouslyDisconnected && this.ssh === client &&
-            this.authUsername === username && this.profile.options.host === host && (this.profile.options.port ?? 22) === port
-        if (!(client instanceof russh.SSHClient) || !username || !current() || this.config.store.ssh.verifyHostKeys !== true) return 'cancel'
+            this.authUsername === username && this.profile.options.host === host && (this.profile.options.port ?? 22) === port &&
+            this.verifiedLocalIdentityTarget === verified && verified.host === host && verified.port === port && this.config.store.ssh.verifyHostKeys === true
+        if (!(client instanceof russh.SSHClient) || !username || !current()) return 'cancel'
         const platform = this.injector.get(PlatformService)
         const choice = await platform.showMessageBox({
             type: 'warning',
