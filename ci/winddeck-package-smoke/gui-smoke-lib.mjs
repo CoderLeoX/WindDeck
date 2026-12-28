@@ -13,6 +13,8 @@ async function fill (cdp, selector, value) {
 }
 async function openSelector (cdp, protocol) {
     // Integrated workbench accepts direct protocol entries only.
+    await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setSize(1280,800);return true})()`)
+    console.error('WINDDECK_GUI_PHASE workbench-'+protocol+'-direct-entry')
     await clickText(cdp,'.workspace-toolbar button.workspace-action',protocol)
     await poll(() => cdp.eval(`!!document.querySelector('selector-modal input.form-control')`),15000)
 }

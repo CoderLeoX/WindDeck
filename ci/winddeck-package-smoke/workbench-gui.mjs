@@ -34,7 +34,8 @@ try{
     await send('Runtime.enable');await send('Page.enable')
     // Set a native window bound when available; retain observed actual CSS
     // viewport if the hosted runner restricts desktop dimensions.
-    try{const w=await send('Browser.getWindowForTarget',{targetId:t.id});await send('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}});await send('Browser.setWindowBounds',{windowId:w.windowId,bounds:{left:0,top:0,width:1280,height:800}})}catch(e){evidence.windowResizeWarning=e.message}
+    await evaluate(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
+    await sleep(500);evidence.beforeInitial=await snapshot();console.log('WORKBENCH_BEFORE_INITIAL '+JSON.stringify(evidence.beforeInitial))
     evidence.initial=await wait('normal workbench',async()=>{const d=await snapshot();return d.menu.length===3&&d.sidebar&&d.tabs&&d.main&&d.status&&d.width>=840?d:null})
     assert.deepEqual(evidence.initial.menu,['Session','View','Tools'])
     for(const x of ['Connect','SSH','Serial','Sessions','Sidebar','Split','Settings'])assert.ok(evidence.initial.toolbar.includes(x),'missing toolbar '+x)
@@ -59,13 +60,13 @@ try{
     await wait('sidebar hides',async()=>!(await snapshot()).sidebar)
     await click('.workspace-toolbar button.workspace-action','Sidebar')
     await wait('sidebar restores',async()=>(await snapshot()).sidebar)
-    // Responsive layout is measured via CDP CSS viewport emulation, not
-    // represented as a physical device/DPI test.
-    await send('Emulation.setDeviceMetricsOverride',{width:800,height:650,deviceScaleFactor:1,mobile:false})
+    // Responsive layout is measured through native Electron window resize;
+    // it is not a physical device/DPI test.
+    await evaluate(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(800,650);return true})()`);await sleep(500)
     evidence.narrow=await wait('narrow viewport sidebar hides without obscuring workbench',async()=>{const d=await snapshot();return d.width===800&&!d.sidebar&&d.toolbar.includes('Connect')&&d.main&&d.tabs?d:null})
-    await screenshot('workbench-narrow-css800.png')
-    await send('Emulation.clearDeviceMetricsOverride')
+    await screenshot('workbench-narrow-800.png')
+    await evaluate(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`);await sleep(500)
     evidence.restored=await wait('original viewport sidebar restores',async()=>{const d=await snapshot();return d.width>=840&&d.sidebar?d:null})
     assert.deepEqual(errors,[],'renderer exceptions during workspace interaction')
     evidence.pass=true;console.log('WORKBENCH_GUI_PASS '+JSON.stringify(evidence))
-}finally{await writeFile(join(out,'workbench-gui.json'),JSON.stringify({...evidence,errors},null,2));ws.close()}
+}catch(e){evidence.failure=String(e.message);try{evidence.lastSnapshot=await snapshot();await screenshot('workbench-failure.png')}catch{}console.log('WORKBENCH_GUI_FAILURE '+JSON.stringify(evidence));process.exitCode=1}finally{await writeFile(join(out,'workbench-gui.json'),JSON.stringify({...evidence,errors},null,2));ws.close()}
