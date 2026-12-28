@@ -1,0 +1,67 @@
+name: WindDeck Windows — RC5 exact prior verified GUI/SFTP/install aggregation
+on:
+  push:
+    branches: [rc5-final-only]
+    paths:
+      - '.github/workflows/winddeck-rc5-final-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage12-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  final:
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18071838824'
+          CANDIDATE_DIGEST: 'sha256:4575ca39ff3cac3c8f9b6b08121dc86d2cb1094822b390f65495afc9690ca8f0'
+          SOURCE_EVIDENCE_ID: '18071434399'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:42c5870f7eb4f2a9440036d8c3e07cc20f1bc869d7a5941764f73188ae0408c6'
+          GUI_EVIDENCE_ID: '18070924504'
+          GUI_EVIDENCE_DIGEST: 'sha256:83e3ffca024c3863ab924eb46721ef72ffc69760cdde3661a7f92aaaf619bb12'
+          INSTALL_EVIDENCE_ID: '18071633570'
+          INSTALL_EVIDENCE_DIGEST: 'sha256:d6a59978f46badac9dce45a3a09787cf44434cdc690daa4a88180559f8b74cfc'
+          SFTP_EVIDENCE_ID: '18073430902'
+          SFTP_EVIDENCE_DIGEST: 'sha256:b9dcfa3ed6b365fcecd28e34c10bbb007e82914078060c9827333d293c31ffca'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-final-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '524a029a45435b6e23d8fd1365a162f3fc2cad7429448668d49464c8e182c752'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Final -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Preserve exact final acceptance evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-final-validation-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish verified unsigned candidate artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc5-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
