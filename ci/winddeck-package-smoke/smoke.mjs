@@ -122,7 +122,7 @@ try{
  phase='real-xterm-nonce-and-peer-echo'
  await cdp.call('Input.insertText',{text:nonce})
  const result=await poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)
- if(a.gui){phase='real-rendered-peer-echo';await waitRenderedText(cdp,'ECHO:'+nonce);guiEvidence.renderedEchoVerified=true;guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.log('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
+ if(a.gui){phase='real-rendered-peer-echo';await waitRenderedText(cdp,'ECHO:'+nonce);guiEvidence.renderedEchoVerified=true;guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
