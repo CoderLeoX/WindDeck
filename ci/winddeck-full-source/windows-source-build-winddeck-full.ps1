@@ -230,14 +230,14 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       # normalize ONLY its module URL on the runner, preserve every assertion.
       $quickTest='tabby-terminal/test/quickBar.test.cjs'
       Pin (Join-Path $work $quickTest) '40f6a0404b1b21a572a3a5cb2aa43e9c0a3162b1ef59f43630fa8b89688e8573'
-      $quickBefore=Get-Content -LiteralPath $quickTest -Raw
+      $quickBefore=[IO.File]::ReadAllText((Join-Path $work $quickTest),[Text.UTF8Encoding]::new($false))
       $quickOld="await import(require.resolve('@angular/compiler'))"
       $quickNew="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
       if([regex]::Matches($quickBefore,[regex]::Escape($quickOld)).Count -ne 1){throw 'Pinned QuickBar test import expression drift'}
       [IO.File]::WriteAllText((Join-Path $work $quickTest),$quickBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
       Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs')
-      Assert-Tap next-enhancements 72
+      Assert-Tap next-enhancements 73
 
       # Reuse the actual frozen upstream Pug and Angular compiler, not a
       # text-only template regex; accept seven exact cases including new features.
@@ -259,7 +259,7 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       # A Windows drive-qualified path is not a valid import() URL; preserve
       # the same actual compiler, assertions and exact 12-case acceptance.
       $identityTest='build/test/independentIdentity.test.cjs'
-      $identityBefore=Get-Content -LiteralPath $identityTest -Raw
+      $identityBefore=[IO.File]::ReadAllText((Join-Path $work $identityTest),[Text.UTF8Encoding]::new($false))
       $oldImport="await import(require.resolve('@angular/compiler'))"
       $newImport="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
       if([regex]::Matches($identityBefore,[regex]::Escape($oldImport)).Count -ne 1){throw 'Pinned identity test import expression drift'}
