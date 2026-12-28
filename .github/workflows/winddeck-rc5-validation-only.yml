@@ -1,0 +1,210 @@
+name: WindDeck Windows — RC5 exact prior artifact SFTP and clean install retry
+on:
+  push:
+    branches: [rc5-validation-only]
+    paths:
+      - '.github/workflows/winddeck-rc5-validation-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage12-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  installation:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18071838824'
+          CANDIDATE_DIGEST: 'sha256:4575ca39ff3cac3c8f9b6b08121dc86d2cb1094822b390f65495afc9690ca8f0'
+          SOURCE_EVIDENCE_ID: '18071434399'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:42c5870f7eb4f2a9440036d8c3e07cc20f1bc869d7a5941764f73188ae0408c6'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-resume-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'e92930c1e8eefb5b9d77dd1fcc033396ec138262b13cba9688cc16e243c921e2'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Install -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Verify actual NSIS independent install and uninstall co-existence
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $setup=@(Get-ChildItem $out -File -Filter '*-setup-x64.exe')
+          if($setup.Count -ne 1){throw 'Expected one installer'}
+          $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
+          $installerTest=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\windows-winddeck-install-smoke.ps1'
+          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne 'dc8548d60cc6a3e758f453ea356a9891b438939e515b2e3b19ee7f86f57fb937'){throw 'Wrong exact installer smoke version fixture'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.5' -Evidence $evidence
+      - name: Preserve independent acceptance evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-real-install-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+  sftp:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18071838824'
+          CANDIDATE_DIGEST: 'sha256:4575ca39ff3cac3c8f9b6b08121dc86d2cb1094822b390f65495afc9690ca8f0'
+          SOURCE_EVIDENCE_ID: '18071434399'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:42c5870f7eb4f2a9440036d8c3e07cc20f1bc869d7a5941764f73188ae0408c6'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-resume-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'e92930c1e8eefb5b9d77dd1fcc033396ec138262b13cba9688cc16e243c921e2'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Test real dual-pane SFTP and current connection controls
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('sftp-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-sftp-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'sftp-smoke.mjs'='971d845a02290b522034c9a7a915b9063bcf301e549fb6ea17cb0581f652f9a7'
+              'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
+              'sftp_fixture.py'='04a28888905c68f7dbb73cd790eae670b0b13e087456ab10c42de34845e28a28'
+              'sftp-host-fixture-test.py'='4d023aeaf75e7612b77f3f7ffeb33d73e88a5cf4fad0b04eed35bfde5c0bebd0'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact SFTP fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'sftp-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'SFTP smoke syntax failed'}
+          & $python (Join-Path $m3 'sftp-host-fixture-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
+          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
+          & node.exe (Join-Path $m3 'sftp-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
+          $s=Get-Content -LiteralPath "$evidence\sftp-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
+          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
+      - name: Preserve SFTP evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc5-real-sftp-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+  final:
+    needs: [installation, sftp]
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18071838824'
+          CANDIDATE_DIGEST: 'sha256:4575ca39ff3cac3c8f9b6b08121dc86d2cb1094822b390f65495afc9690ca8f0'
+          SOURCE_EVIDENCE_ID: '18071434399'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:42c5870f7eb4f2a9440036d8c3e07cc20f1bc869d7a5941764f73188ae0408c6'
+          GUI_EVIDENCE_ID: '18070924504'
+          GUI_EVIDENCE_DIGEST: 'sha256:83e3ffca024c3863ab924eb46721ef72ffc69760cdde3661a7f92aaaf619bb12'
+          INSTALL_EVIDENCE_ID: ${{ needs.installation.outputs.evidence_id }}
+          INSTALL_EVIDENCE_DIGEST: ${{ needs.installation.outputs.evidence_digest }}
+          SFTP_EVIDENCE_ID: ${{ needs.sftp.outputs.evidence_id }}
+          SFTP_EVIDENCE_DIGEST: ${{ needs.sftp.outputs.evidence_digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-resume-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'e92930c1e8eefb5b9d77dd1fcc033396ec138262b13cba9688cc16e243c921e2'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Final -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Preserve exact final acceptance evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc5-final-validation-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish verified unsigned candidate artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc5-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
