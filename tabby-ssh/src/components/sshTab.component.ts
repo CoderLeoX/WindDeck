@@ -1,13 +1,14 @@
 import * as russh from 'russh'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
-import { Component, Injector, HostListener } from '@angular/core'
+import { Component, Injector, HostListener, ViewChild } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken, type WorkspaceConnectionPhase } from 'tabby-core'
 import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
+import { SFTPPanelComponent } from './sftpPanel.component'
 import { SSHProfile } from '../api'
 import { SSHShellSession } from '../session/shell'
 import { SSHMultiplexerService } from '../services/sshMultiplexer.service'
@@ -30,6 +31,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     get canSendQuickCommand (): boolean {
         return super.canSendQuickCommand && this.session?.quickCommandInputAvailable === true && !this.activeKIPrompt
     }
+    @ViewChild(SFTPPanelComponent) private sftpPanel?: SFTPPanelComponent
     sftpPanelVisible = false
     sftpPath = '/'
     enableToolbar = true
@@ -47,9 +49,17 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     private finalDestroy?: Promise<void>
     private connectionGeneration = 0
 
+    private hideSFTPPanel (): void {
+        // A multiplexed SSH transport can stay open after this shell closes.
+        // Reject pending panel admissions synchronously, not on the next
+        // Angular change-detection pass.
+        this.sftpPanel?.invalidate()
+        this.sftpPanelVisible = false
+    }
+
     private invalidateConnection (): void {
         ++this.connectionGeneration
-        this.sftpPanelVisible = false
+        this.hideSFTPPanel()
         this.activeKIPrompt?.reject()
         this.activeKIPrompt = null
         this.stopSpinner()
@@ -142,7 +152,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     ) {
         super(injector)
         this.sessionChanged$.subscribe(() => {
-            this.sftpPanelVisible = false
+            this.hideSFTPPanel()
             this.activeKIPrompt = null
         })
     }
@@ -422,7 +432,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     @HostListener('click')
     onClick (): void {
-        this.sftpPanelVisible = false
+        this.hideSFTPPanel()
     }
 
     protected isSessionExplicitlyTerminated (): boolean {

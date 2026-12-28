@@ -74,6 +74,14 @@ export class SFTPPanelComponent {
     }
 
     ngOnDestroy (): void {
+        this.invalidate()
+    }
+
+    /** End admission immediately, without emitting a recursive close event.
+     * The owning SSH tab can detach its shell while the shared transport
+     * remains alive; Angular view destruction happens later. */
+    invalidate (): void {
+        if (this.destroyed) return
         this.destroyed = true
         ++this.navigationGeneration
         ++this.localNavigationGeneration
@@ -597,8 +605,7 @@ export class SFTPPanelComponent {
 
     close (): void {
         if (this.destroyed) return
-        this.destroyed = true
-        ++this.navigationGeneration
+        this.invalidate()
         this.closed.emit()
     }
 

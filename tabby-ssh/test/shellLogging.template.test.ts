@@ -53,7 +53,7 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
         async dispose () { events.push('dispose'); return { state: 'closed' } },
     }
     const modules: Record<string, any> = {
-        '@angular/core': { Component: () => (c: any) => c, HostListener: () => () => {} },
+        '@angular/core': { Component: () => (c: any) => c, HostListener: () => () => {}, ViewChild: () => () => {} },
         'tabby-core': { Platform: {} },
         'tabby-terminal': {
             BaseTerminalTabComponent: { template: '', styles: [], animations: [] },

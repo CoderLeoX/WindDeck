@@ -231,3 +231,85 @@ test('stale destination creation is cancelled without downloading from an old SS
     assert.equal(f.transfer.cancelled, true)
     assert.equal(f.transfer.closes, 1)
 })
+
+
+// Evaluate the actual parent methods, not a substitute that duplicates their
+// implementation. The case intentionally does not destroy the Angular view.
+const sshTabSource = source('../src/components/sshTab.component.ts')
+function parentMethod (signature: string) {
+    const start = sshTabSource.indexOf(signature)
+    assert.ok(start !== -1, signature)
+    return sshTabSource.slice(start, sshTabSource.indexOf('\n    }', start) + 6)
+}
+const Parent = new Function(stripTypeScriptTypes('class Parent {' +
+    parentMethod('    private hideSFTPPanel ()') +
+    parentMethod('    private invalidateConnection ()') +
+    parentMethod('    onClick ()') +
+    '}', { mode: 'transform' }) + '\nreturn Parent')()
+function shellOwner (panel) {
+    const parent = new Parent()
+    parent.sftpPanel = panel
+    parent.sftpPanelVisible = true
+    parent.connectionGeneration = 0
+    parent.session = { open: true }
+    parent.stopSpinner = () => {}
+    return parent
+}
+
+test('parent close/reconnect rejects delayed dual-pane confirmations on a still-live shared transport before view destruction', async () => {
+    for (const action of ['uploadSelectedLocal', 'downloadSelectedRemote']) {
+        const f = await panelFixture()
+        const owner = shellOwner(f.panel)
+        let closedEvents = 0
+        f.panel.closed.emit = () => { closedEvents++ }
+        const transferring = f.panel[action]()
+        owner.invalidateConnection()
+        assert.equal(owner.connectionGeneration, 1)
+        assert.equal(owner.sftpPanelVisible, false)
+        assert.equal(f.panel.session.open, true) // another multiplexed shell
+        assert.equal(f.panel.canShowLocalPane, false)
+        f.confirmed.resolve({ response: 1 })
+        f.selected.resolve(f.transfer)
+        await transferring
+        assert.deepEqual(f.calls, [])
+        assert.equal(closedEvents, 0)
+    }
+})
+
+test('parent hide while local handle opens cancels it exactly once, without remote I/O or recursive closed events', async () => {
+    const f = await panelFixture()
+    const owner = shellOwner(f.panel)
+    let closedEvents = 0
+    f.panel.closed.emit = () => { closedEvents++ }
+    const transferring = f.panel.uploadSelectedLocal()
+    f.confirmed.resolve({ response: 1 })
+    while (!f.calls.length) await Promise.resolve()
+    owner.onClick()
+    f.selected.resolve(f.transfer)
+    await transferring
+    assert.deepEqual(f.calls, [['local-upload', '/local/image.bin', 'file-id', 'dir-id']])
+    assert.equal(f.transfer.cancelled, true)
+    assert.equal(f.transfer.closes, 1)
+    assert.equal(closedEvents, 0)
+    f.panel.ngOnDestroy()
+    assert.equal(closedEvents, 0)
+})
+
+test('explicit close and session replacement emit one close event and invalidate both generations', async () => {
+    for (const replaceSession of [false, true]) {
+        const f = await panelFixture()
+        const owner = shellOwner(f.panel)
+        let closedEvents = 0
+        f.panel.closed.emit = () => { closedEvents++; owner.hideSFTPPanel() }
+        if (replaceSession) {
+            f.panel.session = { ...f.panel.session }
+            f.panel.ngOnChanges()
+        } else {
+            f.panel.close()
+        }
+        f.panel.close()
+        f.panel.ngOnDestroy()
+        assert.equal(closedEvents, 1)
+        assert.equal(owner.sftpPanelVisible, false)
+    }
+})
