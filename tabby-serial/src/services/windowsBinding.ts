@@ -39,8 +39,26 @@ export function guardWindowsBinding<T extends { open (options: any): Promise<any
                     throw error
                 }
                 let pendingUpdate: Promise<unknown> | undefined
+                const pendingIO = new Set<Promise<unknown>>()
                 const proxy = new Proxy(port, {
                     get (nativePort, member) {
+                        if (member === 'isOpen') {
+                            // A failed driver close can leave a native object reporting open.
+                            // Never let SerialPortStream restart reads on a revoked lease.
+                            return ports.get(key) === 'open' && !closing.has(proxy) && nativePort.isOpen
+                        }
+                        if ((member === 'read' || member === 'write' || member === 'drain') && typeof nativePort[member] === 'function') {
+                            return (...args: any[]) => {
+                                if (ports.get(key) !== 'open' || closing.has(proxy)) {
+                                    return Promise.reject(Object.assign(new Error(`${key}: Serial port is closing.`), { canceled: true }))
+                                }
+                                const operation = Promise.resolve(nativePort[member](...args))
+                                pendingIO.add(operation)
+                                const clear = () => pendingIO.delete(operation)
+                                void operation.then(clear, clear)
+                                return operation
+                            }
+                        }
                         if (member === 'update') {
                             return (options: unknown) => {
                                 if (ports.get(key) !== 'open' || closing.has(proxy) || pendingUpdate) {
@@ -73,7 +91,11 @@ export function guardWindowsBinding<T extends { open (options: any): Promise<any
                             // SetCommState is still outstanding. Wait for that operation here,
                             // not only in the higher-level SerialSession.destroy().
                             const readyToClose = pendingUpdate ? pendingUpdate.catch(() => undefined) : Promise.resolve()
-                            const promise = readyToClose.then(() => nativePort.close()).then(() => {
+                            const promise = readyToClose.then(() => nativePort.close()).then(async () => {
+                                // Close cancels native I/O; Windows may report its callback
+                                // before the old read/write completion callbacks. Keep the
+                                // lease until those settle, so a new stream cannot overtake old RX.
+                                await Promise.allSettled([...pendingIO])
                                 ports.delete(key)
                             }, error => {
                                 ports.set(key, 'uncertain')
