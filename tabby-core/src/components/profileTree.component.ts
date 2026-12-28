@@ -16,6 +16,7 @@ import { PartialProfileGroup, ProfileGroup, PartialProfile, Profile } from '../i
 import { BaseComponent } from './base.component'
 import { BaseTabComponent } from './baseTab.component'
 import { SplitTabComponent } from './splitTab.component'
+import { profileTreeEndpoint } from './profileTreeSearch'
 import { getOpenSessions, OpenSessionAdapter, OpenSessionEntry, selectOpenSession } from './profileTreeOpenSessions'
 
 interface CollapsableProfileGroup extends ProfileGroup {
@@ -56,6 +57,8 @@ export class ProfileTreeComponent extends BaseComponent {
     panelStartX = 0
     private treeGeneration = 0
     private filterGeneration = 0
+    private searchLaunchPending = false
+    private filteredQuery = ''
     private profileTreeDestroyed = false
 
     constructor (
@@ -95,6 +98,49 @@ export class ProfileTreeComponent extends BaseComponent {
         return this.isWindowsProfileTree && typeof window['nodeRequire'] === 'function'
     }
 
+    canCreateProfile (type: 'ssh'|'serial'): boolean {
+        return this.canManageProfiles && this.config.enabledServices(this.profilesService.getProviders()).some(provider => provider.id === type)
+    }
+
+    async createProfile (type: 'ssh'|'serial', groupId = ''): Promise<void> {
+        if ((type !== 'ssh' && type !== 'serial') || !this.canCreateProfile(type)) { return }
+        if (groupId && !this.profilesService.resolveProfileGroup(groupId)) { return }
+        const provider = this.config.enabledServices(this.profilesService.getProviders()).find(p => p.id === type)
+        if (!provider) { return }
+
+        // Start from a blank profile, not imported, recent or existing profiles.
+        // The same settings editor resolves this provider's configured defaults.
+        const draft: PartialProfile<Profile> = {
+            type, name: '', group: groupId, options: {},
+            icon: type === 'ssh' ? 'fas fa-desktop' : 'fas fa-microchip',
+        }
+        const result = await this.showProfileEditor(draft, provider)
+        if (!result || this.profileTreeDestroyed || !this.canCreateProfile(type)) { return }
+        if (result.group && !this.profilesService.resolveProfileGroup(result.group)) {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('The selected session folder no longer exists. Create the session again.'),
+                buttons: [this.translate.instant('OK')],
+            })
+            return
+        }
+        delete result.id
+        result.type = type
+        result.isBuiltin = false
+        result.isTemplate = false
+        if (!result.name?.trim()) {
+            result.name = provider.getSuggestedName(this.profilesService.getConfigProxyForProfile(result)) ||
+                this.translate.instant(type === 'ssh' ? 'SSH connection' : 'Serial connection')
+        }
+        await this.profilesService.newProfile(result)
+        await this.config.save()
+    }
+
+    async createProfileGroup (parentGroupId = ''): Promise<void> {
+        if (!this.canManageProfiles || (parentGroupId && !this.profilesService.resolveProfileGroup(parentGroupId))) { return }
+        await this.editProfileGroup({ id: 'new', name: '', icon: 'far fa-folder', parentGroupId: parentGroupId || undefined })
+    }
+
     async openConnectionSelector (): Promise<void> {
         if (this.canQuickConnect) {
             await this.commands.run('core:profile-selector', {})
@@ -120,6 +166,7 @@ export class ProfileTreeComponent extends BaseComponent {
     private async loadTreeItems (): Promise<void> {
         if (this.profileTreeDestroyed) { return }
         const generation = ++this.treeGeneration
+        this.resetSearchResults()
         try {
             let groups = await this.profilesService.getProfileGroups({ includeNonUserGroup: true, includeProfiles: true })
             if (this.profileTreeDestroyed || generation !== this.treeGeneration) { return }
@@ -149,24 +196,21 @@ export class ProfileTreeComponent extends BaseComponent {
         }
     }
 
-    private async editProfile (profile: PartialProfile<Profile>): Promise<void> {
+    private async showProfileEditor (profile: PartialProfile<Profile>, provider: ProfileProvider<Profile>): Promise<PartialProfile<Profile>|null> {
         const { EditProfileModalComponent } = window['nodeRequire']('tabby-settings')
-        const modal = this.ngbModal.open(
-            EditProfileModalComponent,
-            { size: 'lg' },
-        )
-
-        const provider = this.profilesService.providerForProfile(profile)
-        if (!provider) { throw new Error('Cannot edit a profile without a provider') }
-
+        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
         modal.componentInstance.partialProfile = deepClone({ ...profile })
         modal.componentInstance.profileProvider = provider
-
         const result = await modal.result.catch(() => null)
+        if (result) { result.type = provider.id }
+        return result
+    }
+
+    private async editProfile (profile: PartialProfile<Profile>): Promise<void> {
+        const provider = this.profilesService.providerForProfile(profile)
+        if (!provider) { throw new Error('Cannot edit a profile without a provider') }
+        const result = await this.showProfileEditor(profile, provider)
         if (!result) { return }
-
-        result.type = provider.id
-
         await this.profilesService.writeProfile(result)
         await this.config.save()
     }
@@ -245,7 +289,20 @@ export class ProfileTreeComponent extends BaseComponent {
 
     async groupContextMenu (group: PartialProfileGroup<CollapsableProfileGroup>, event: MouseEvent): Promise<void> {
         event.preventDefault()
+        const realGroup = group.editable && !!this.profilesService.resolveProfileGroup(group.id)
         this.platform.popupContextMenu([
+            ...(realGroup && this.canCreateProfile('ssh') ? [{
+                type: 'normal' as const, label: this.translate.instant('New SSH session'),
+                click: () => this.createProfile('ssh', group.id),
+            }] : []),
+            ...(realGroup && this.canCreateProfile('serial') ? [{
+                type: 'normal' as const, label: this.translate.instant('New serial session'),
+                click: () => this.createProfile('serial', group.id),
+            }] : []),
+            ...(realGroup && this.canManageProfiles ? [{
+                type: 'normal' as const, label: this.translate.instant('New session folder'),
+                click: () => this.createProfileGroup(group.id),
+            }, { type: 'separator' as const }] : []),
             {
                 type: 'normal',
                 label: group.collapsed ? this.translate.instant('Expand group') : this.translate.instant('Collapse group'),
@@ -299,9 +356,24 @@ export class ProfileTreeComponent extends BaseComponent {
         return this.profilesService.launchProfile(profile)
     }
 
+    private resetSearchResults (): number {
+        const generation = ++this.filterGeneration
+        this.filteredProfiles = []
+        this.filteredQuery = ''
+        // Invalidate on both query and configuration changes, before any
+        // provider enumeration can leave old targets clickable.
+        if (this.filter.trim()) {
+            this.rootGroups = [{
+                id: 'search', editable: false, name: this.translate.instant('Filter results'),
+                icon: 'fas fa-magnifying-glass', profiles: [],
+            }]
+        }
+        return generation
+    }
+
     async onFilterChange (): Promise<void> {
         if (this.profileTreeDestroyed) { return }
-        const generation = ++this.filterGeneration
+        const generation = this.resetSearchResults()
         try {
             const q = this.filter.trim().toLowerCase()
 
@@ -309,18 +381,31 @@ export class ProfileTreeComponent extends BaseComponent {
                 this.rootGroups = this.profilesService.buildGroupTree(this.profileGroups)
                 return
             }
-
             const profiles = await this.profilesService.getProfiles({
                 includeBuiltin: this.config.store.terminal.showBuiltinProfiles,
                 clone: true,
             })
 
             if (this.profileTreeDestroyed || generation !== this.filterGeneration) { return }
-            const matches = new FuzzySearch(
-                profiles.filter(p => !p.isTemplate && p.id && !this.config.store.profileBlacklist.includes(p.id)),
-                ['name', 'description'],
-                { sort: false },
-            ).search(q)
+            const indexed = profiles.filter(p => !p.isTemplate && p.id && !this.config.store.profileBlacklist.includes(p.id))
+                .map(profile => {
+                    let endpoint = ''
+                    if (profile.type === 'ssh' || profile.type === 'serial') {
+                        try {
+                            endpoint = profileTreeEndpoint(profile.type, this.profilesService.getConfigProxyForProfile(profile).options)
+                        } catch { /* Keep the named profile searchable even if its endpoint is malformed. */ }
+                    }
+                    return {
+                        profile,
+                        name: profile.name,
+                        endpoint,
+                        groupPath: this.profilesService.resolveProfileGroupPath(profile.group ?? '').join(' / '),
+                    }
+                })
+            const matches = new FuzzySearch(indexed, ['name', 'endpoint', 'groupPath'], { sort: false }).search(q)
+                .map(item => item.profile)
+            this.filteredProfiles = matches
+            this.filteredQuery = q
 
             this.rootGroups = [
                 {
@@ -336,6 +421,31 @@ export class ProfileTreeComponent extends BaseComponent {
                 console.error('Error occurred during search:', error)
             }
         }
+    }
+
+    async openUniqueSearchResult (event: KeyboardEvent): Promise<void> {
+        const target = event.currentTarget as HTMLInputElement|null
+        if (event.isComposing || event.repeat || !target || target !== document.activeElement || target.value !== this.filter) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        if (this.profileTreeDestroyed || !this.filter.trim() || this.filteredQuery !== this.filter.trim().toLowerCase() ||
+            this.filteredProfiles.length !== 1 || this.searchLaunchPending) { return }
+        // The array is cleared before each asynchronous search. Only the most
+        // recent completed single match is eligible for the explicit Enter.
+        this.searchLaunchPending = true
+        try {
+            await this.launchProfile(this.filteredProfiles[0])
+        } finally {
+            this.searchLaunchPending = false
+        }
+    }
+
+    clearSessionSearch (event: KeyboardEvent): void {
+        if (event.isComposing || event.currentTarget !== document.activeElement || !this.filter) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        this.filter = ''
+        void this.onFilterChange()
     }
 
     ////// RESIZING //////
