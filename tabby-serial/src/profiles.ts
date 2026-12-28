@@ -1,6 +1,5 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import slugify from 'slugify'
-import deepClone from 'clone-deep'
 import { Injectable } from '@angular/core'
 import { NewTabParameters, PartialProfile, SelectorService, HostAppService, Platform, TranslateService, QuickConnectProfileProvider, NotificationsService } from 'tabby-core'
 import { SerialProfileSettingsComponent } from './components/serialProfileSettings.component'
@@ -88,11 +87,16 @@ export class SerialProfilesService extends QuickConnectProfileProvider<SerialPro
         // No device set: ask. The web build picks its own port when the session starts.
         const askForPort = !profile.options.port && this.hostApp.platform !== Platform.Web
         if (askForPort || !profile.options.baudrate) {
-            profile = deepClone({ ...profile })
+            // ConfigProxy is a class, so clone-deep retains its nested instances.
+            // Materialize this one-off connection without changing saved defaults.
+            profile = JSON.parse(JSON.stringify(profile)) as SerialProfile
         }
 
         if (askForPort) {
-            const ports = await this.serial.listPorts()
+            const ports = await this.serial.listPorts(true).catch(error => {
+                this.notifications.error(error.message)
+                throw error
+            })
             if (!ports.length) {
                 this.notifications.error(this.translate.instant('No serial ports found'))
                 throw new Error('No serial ports found')

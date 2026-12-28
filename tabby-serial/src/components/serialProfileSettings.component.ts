@@ -13,7 +13,8 @@ import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '
 })
 export class SerialProfileSettingsComponent implements ProfileSettingsComponent<SerialProfile, SerialProfilesService> {
     profile: FullyDefined<SerialProfile>
-    foundPorts: SerialPortInfo[]
+    foundPorts: SerialPortInfo[] = []
+    portsError = ''
     Platform = Platform
 
     constructor (
@@ -54,6 +55,10 @@ export class SerialProfileSettingsComponent implements ProfileSettingsComponent<
     }
 
     async ngOnInit () {
-        this.foundPorts = await this.serial.listPorts()
+        try {
+            this.foundPorts = await this.serial.listPorts(true)
+        } catch (error) {
+            this.portsError = error instanceof Error ? error.message : String(error)
+        }
     }
 }

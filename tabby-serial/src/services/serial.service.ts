@@ -20,7 +20,7 @@ export class SerialService {
         return this.hostApp.platform === Platform.Windows ? guardWindowsBinding(binding) : binding
     }
 
-    async listPorts (): Promise<SerialPortInfo[]> {
+    async listPorts (throwOnError = false): Promise<SerialPortInfo[]> {
         try {
             return (await this.detectBinding().list()).map(x => ({
                 name: x.path,
@@ -28,6 +28,11 @@ export class SerialService {
             }))
         } catch (err) {
             console.error('Failed to list serial ports', err)
+            // The shared profile picker remains usable even if serial listing fails;
+            // explicit serial selection distinguishes a native failure from no ports.
+            if (throwOnError) {
+                throw new Error('Could not enumerate serial ports: ' + (err instanceof Error ? err.message : String(err)))
+            }
             return []
         }
     }
