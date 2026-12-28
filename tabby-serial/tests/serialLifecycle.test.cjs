@@ -46,3 +46,32 @@ test('baud deadline retains native update before close/reconnect, profile remain
 test('manual recovery duplicate clicks ignored; temporary close precedes reconnect',async()=>{const f=tabFixture('COM113'),t=f.tab;t.retryBaud=9600;await Promise.all([t.recoverCH340(),t.recoverCH340()]);assert.deepEqual(f.events,['native open start','native open done','native close start','native close done','native open start','native open done']);assert.equal(t.profile.options.baudrate,115200);assert.equal(t.session.serial.baudRate,115200);await t.destroy()})
 test('cancel recovery while temporary open pending: no reconnect and no leak',async()=>{const d=deferred(),f=tabFixture('COM114',{openGate:d}),t=f.tab;t.retryBaud=9600;const r=t.recoverCH340();for(let n=0;n<20&&!f.events.includes('native open start');n++)await tick();assert.ok(f.events.includes('native open start'));const p=t.disconnect();d.resolve();await Promise.all([r,p]);assert.equal(t.session,null);assert.deepEqual(f.events,['native open start','native open done','native close start','native close done']);await t.destroy()})
 test('existing HEX capture and payload path preserved',async()=>{const f=tabFixture('COM115'),t=f.tab;t.setReceiveHexDump(true);await t.initializeSession();const s=t.session,bytes=Buffer.from([0,255,13]);assert.equal(s.queuePayload(bytes).accepted,true);for(let n=0;n<20&&!s.received.length;n++)await tick();assert.deepEqual(Buffer.concat(s.received),bytes);assert.deepEqual(Buffer.concat(s.receiveBytes.data),bytes);assert.notEqual(s.receiveBytes.data[0],s.received[0]);await t.destroy();assert.equal(s.queuePayload(bytes).accepted,false)})
+
+test('Windows native receives canonical COM1 / COM10+ once, including explicit Win32 alias; other paths stay intact',async()=>{
+ const a=fake()
+ // bindings-cpp 11.0.3 prefixes Windows COM names itself before CreateFile.
+ for(const [requested,canonical] of [
+    ['COM1','COM1'],['COM10','COM10'],['COM257','COM257'],
+    ['com10','COM10'],[String.raw`\\.\com10`,'COM10'],
+    ['/dev/ttyUSB0','/dev/ttyUSB0'],[String.raw`\\?\USB#special`,String.raw`\\?\USB#special`],
+ ]){
+    const options={path:requested,baudRate:115200,dataBits:8,stopBits:1,parity:'none',rtscts:false,xon:false,xoff:false}
+    const h=await a.binding.open(options)
+    try{
+       assert.deepEqual(a.log.at(-1),['open',{...options,path:canonical}])
+       assert.equal(options.path,requested)
+    }finally{await h.close()}
+ }
+})
+test('actual SerialSession opens explicit Win32 COM alias using canonical native path',async()=>{
+ const f=fixture('COM120');f.profile.options.port=String.raw`\\.\com120`
+ const s=f.session()
+ try{
+    await s.start();assert.equal(s.open,true)
+    const data=Buffer.from([0,255,13]);s.write(data)
+    for(let n=0;n<20&&!s.received.length;n++)await tick()
+    assert.deepEqual(Buffer.concat(s.received),data)
+    assert.deepEqual(s.serial.port.recording,data)
+    assert.equal(s.profile.options.port,String.raw`\\.\com120`)
+ }finally{await s.destroy()}
+})

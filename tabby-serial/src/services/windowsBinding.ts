@@ -31,7 +31,9 @@ export function guardWindowsBinding<T extends { open (options: any): Promise<any
                 ports.set(key, 'open')
                 let port
                 try {
-                    port = await target.open(options)
+                    // bindings-cpp adds the Win32 device prefix itself. Pass a bare
+                    // canonical COM name, but leave any other device path untouched.
+                    port = await target.open(/^COM[0-9]+$/.test(key) ? { ...options, path: key } : options)
                 } catch (error) {
                     ports.delete(key)
                     throw error
