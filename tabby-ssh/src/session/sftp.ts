@@ -172,19 +172,38 @@ export class SFTPSession {
     async download (path: string, transfer: FileDownload): Promise<void> {
         this.logger.info('Downloading', path)
         try {
-            const handle = await this.open(path, russh.OPEN_READ)
-            while (true) {
-                const chunk = await handle.read()
-                if (!chunk.length) {
-                    break
-                }
-                await transfer.write(chunk)
+            const checkCancelled = (): void => {
+                if (transfer.isCancelled()) throw new Error('Download cancelled')
             }
+            checkCancelled()
+            const handle = await this.open(path, russh.OPEN_READ)
+            let readFailed = false
+            try {
+                while (true) {
+                    checkCancelled()
+                    const chunk = await handle.read()
+                    checkCancelled()
+                    if (!chunk.length) break
+                    await transfer.write(chunk)
+                }
+            } catch (error) {
+                readFailed = true
+                throw error
+            } finally {
+                // Close the remote handle on cancellation and write/read
+                // failures, and await shutdown before declaring success.
+                try {
+                    await handle.close()
+                } catch (error) {
+                    if (!readFailed) throw error
+                    this.logger.warn('Could not close failed download handle', error)
+                }
+            }
+            checkCancelled()
             transfer.close()
-            handle.close()
         } catch (e) {
             transfer.setStatus(e instanceof Error ? e.message : String(e))
-            transfer.cancel()
+            if (!transfer.isCancelled()) transfer.cancel()
             throw e
         }
     }
