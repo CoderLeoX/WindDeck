@@ -7,7 +7,14 @@ events=[]; lock=threading.Lock(); port=0
 key=paramiko.ECDSAKey.generate()
 def report():
  with lock:
-  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'port':port,'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'events':events}));os.replace(tmp,state)
+  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'port':port,'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'events':events}))
+  # Windows readers may briefly deny replacing an open state file. Preserve
+  # atomic publication, and bound retries instead of killing the SSH peer.
+  for attempt in range(50):
+   try:os.replace(tmp,state);break
+   except PermissionError:
+    if attempt == 49:raise
+    time.sleep(.02)
 def add(event):
  events.append(event);report()
 class Server(paramiko.ServerInterface):
