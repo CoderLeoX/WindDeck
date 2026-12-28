@@ -13,7 +13,28 @@
         flex: none;
     }
 
-    > .body {
+    > .workbench {
+        display: flex;
+        flex: 1 1 0;
+        min-height: 0;
+        min-width: 0;
+    }
+
+    .local-pane {
+        flex: 0 1 44%;
+        min-width: 220px;
+        padding: 10px;
+        border-right: 1px solid var(--bs-border-color);
+        overflow: auto;
+    }
+
+    .workbench.dual-pane .body {
+        min-width: 0;
+        .date, .mode { display: none; }
+        .list-group-item > div:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+
+    .workbench > .body {
         padding: 10px 20px;
         flex: 1 1 0;
         overflow-y: auto;
@@ -54,6 +75,11 @@
     .date {
         width: 200px;
     }
+}
+
+@media (max-width: 800px) {
+    :host .workbench.dual-pane { flex-direction: column; }
+    :host .local-pane { min-width: 0; border-right: 0; border-bottom: 1px solid var(--bs-border-color); }
 }
 
 .btn-link svg {

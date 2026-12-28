@@ -5,12 +5,13 @@ import * as os from 'os'
 import promiseIpc, { RendererProcessType } from 'electron-promise-ipc'
 import { execFile } from 'mz/child_process'
 import { Injectable, NgZone } from '@angular/core'
-import { PlatformService, ClipboardContent, Platform, MenuItemOptions, MessageBoxOptions, MessageBoxResult, DirectoryUpload, FileUpload, FileDownload, DirectoryDownload, FileUploadOptions, wrapPromise, TranslateService, FileTransfer, PlatformTheme } from 'tabby-core'
+import { PlatformService, ClipboardContent, Platform, MenuItemOptions, MessageBoxOptions, MessageBoxResult, DirectoryUpload, FileUpload, FileDownload, DirectoryDownload, FileUploadOptions, wrapPromise, TranslateService, FileTransfer, PlatformTheme, LocalDirectoryListing } from 'tabby-core'
 import { ElectronService } from '../services/electron.service'
 import { ElectronHostWindow } from './hostWindow.service'
 import { ShellIntegrationService } from './shellIntegration.service'
 import { ElectronHostAppService } from './hostApp.service'
 import { configPath } from '../../../app/lib/config'
+import { readLocalDirectory, resolveLocalUpload, resolveLocalDownload, localFileIdentity, verifyLocalDownload } from './localFileBrowser'
 const fontManager = require('fontmanager-redux') // eslint-disable-line
 
 /* eslint-disable block-scoped-var */
@@ -38,6 +39,7 @@ export function resolveInsideBase (basePath: string, relativePath: string): stri
 @Injectable({ providedIn: 'root' })
 export class ElectronPlatformService extends PlatformService {
     supportsWindowControls = true
+    supportsLocalFileBrowser = true
     private safeExternalSchemes = new Set(['http', 'https', 'ftp', 'mailto'])
     private configPath: string
 
@@ -250,6 +252,35 @@ export class ElectronPlatformService extends PlatformService {
         this.electron.app.exit(0)
     }
 
+    async listLocalFiles (directory: string, expectedIdentity?: string): Promise<LocalDirectoryListing> {
+        return readLocalDirectory(directory, expectedIdentity)
+    }
+
+    async startLocalFileUpload (filePath: string, fileIdentity: string, directoryIdentity: string): Promise<FileUpload> {
+        const transfer = new ElectronFileUpload(await resolveLocalUpload(filePath, fileIdentity, directoryIdentity), this.electron, fileIdentity)
+        try {
+            await wrapPromise(this.zone, transfer.open())
+        } catch (error) {
+            transfer.close()
+            throw error
+        }
+        this.fileTransferStarted.next(transfer)
+        return transfer
+    }
+
+    async startLocalFileDownload (directory: string, name: string, mode: number, size: number, directoryIdentity: string): Promise<FileDownload> {
+        const transfer = new ElectronFileDownload(await resolveLocalDownload(directory, name, directoryIdentity), mode, size, this.electron, directoryIdentity)
+        try {
+            await wrapPromise(this.zone, transfer.open())
+        } catch (error) {
+            transfer.close()
+            if (error.code === 'EEXIST') throw new Error('Destination already exists. Choose another name.')
+            throw error
+        }
+        this.fileTransferStarted.next(transfer)
+        return transfer
+    }
+
     async startUpload (options?: FileUploadOptions, paths?: string[]): Promise<FileUpload[]> {
         options ??= { multiple: false }
 
@@ -380,8 +411,9 @@ class ElectronFileUpload extends FileUpload {
     private file: fs.FileHandle
     private buffer: Uint8Array
     private powerSaveBlocker = 0
+    private closed = false
 
-    constructor (private filePath: string, private electron: ElectronService) {
+    constructor (private filePath: string, private electron: ElectronService, private expectedIdentity?: string) {
         super()
         this.buffer = new Uint8Array(256 * 1024)
         this.powerSaveBlocker = electron.powerSaveBlocker.start('prevent-app-suspension')
@@ -393,6 +425,9 @@ class ElectronFileUpload extends FileUpload {
         this.mode = stat.mode
         this.setTotalSize(this.size)
         this.file = await fs.open(this.filePath, 'r')
+        if (this.expectedIdentity && localFileIdentity(await this.file.stat({ bigint: true })) !== this.expectedIdentity) {
+            throw new Error('Local file changed. Select it again.')
+        }
     }
 
     getName (): string {
@@ -417,20 +452,24 @@ class ElectronFileUpload extends FileUpload {
     }
 
     close (): void {
+        if (this.closed) return
+        this.closed = true
         this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
-        this.file.close()
+        void this.file?.close()
     }
 }
 
 class ElectronFileDownload extends FileDownload {
     private file: fs.FileHandle
     private powerSaveBlocker = 0
+    private closed = false
 
     constructor (
         private filePath: string,
         private mode: number,
         private size: number,
         private electron: ElectronService,
+        private directoryIdentity?: string,
     ) {
         super()
         this.powerSaveBlocker = electron.powerSaveBlocker.start('prevent-app-suspension')
@@ -438,7 +477,10 @@ class ElectronFileDownload extends FileDownload {
     }
 
     async open (): Promise<void> {
-        this.file = await fs.open(this.filePath, 'w', this.mode)
+        this.file = await fs.open(this.filePath, this.directoryIdentity !== undefined ? 'wx' : 'w', this.mode)
+        if (this.directoryIdentity !== undefined) {
+            await verifyLocalDownload(this.filePath, this.directoryIdentity, localFileIdentity(await this.file.stat({ bigint: true })))
+        }
     }
 
     getName (): string {
@@ -462,8 +504,10 @@ class ElectronFileDownload extends FileDownload {
     }
 
     close (): void {
+        if (this.closed) return
+        this.closed = true
         this.electron.powerSaveBlocker.stop(this.powerSaveBlocker)
-        this.file.close()
+        void this.file?.close()
     }
 }
 

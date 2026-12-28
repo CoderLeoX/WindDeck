@@ -1,7 +1,7 @@
 import * as C from 'constants'
 import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter } from '@angular/core'
-import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService, CommandService, CommandLocation } from 'tabby-core'
+import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService, CommandService, CommandLocation, LocalFileEntry, LocalDirectoryListing } from 'tabby-core'
 import { SFTPSession, SFTPFile } from '../session/sftp'
 import { SSHSession } from '../session/ssh'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
@@ -10,6 +10,12 @@ import { SFTPCreateDirectoryModalComponent } from './sftpCreateDirectoryModal.co
 interface PathSegment {
     name: string
     path: string
+}
+
+interface SFTPTarget {
+    session: SSHSession
+    sftp: SFTPSession
+    directory: string
 }
 
 @Component({
@@ -31,6 +37,17 @@ export class SFTPPanelComponent {
     showFilter = false
     filterText = ''
     private navigationGeneration = 0
+    private boundSession?: SSHSession
+    private destroyed = false
+    showLocalPane = false
+    localPathInput = ''
+    localListing: LocalDirectoryListing|null = null
+    localSelected: LocalFileEntry|null = null
+    remoteSelected: SFTPFile|null = null
+    uploadName = ''
+    downloadName = ''
+    localTransferBusy = false
+    private localNavigationGeneration = 0
 
     constructor (
         private ngbModal: NgbModal,
@@ -40,23 +57,61 @@ export class SFTPPanelComponent {
     ) { }
 
     async ngOnInit (): Promise<void> {
-        this.sftp = await this.session.openSFTP()
+        const session = this.boundSession = this.session
         try {
+            const sftp = await session.openSFTP()
+            if (this.destroyed || this.session !== session) return
+            this.sftp = sftp
             await this.navigate(this.path)
         } catch (error) {
-            console.warn('Could not navigate to', this.path, ':', error)
-            this.notifications.error(error.message)
-            await this.navigate('/')
+            if (this.destroyed || this.session !== session) return
+            this.notifications.error(error instanceof Error ? error.message : String(error))
+        }
+    }
+
+    ngOnChanges (): void {
+        if (this.boundSession && this.boundSession !== this.session) this.close()
+    }
+
+    ngOnDestroy (): void {
+        this.destroyed = true
+        ++this.navigationGeneration
+        ++this.localNavigationGeneration
+    }
+
+    // The destination belongs to the action, not to the navigable panel.
+    private captureTarget (): SFTPTarget|null {
+        if (this.destroyed || this.boundSession !== this.session || !this.sftp) return null
+        return { session: this.session, sftp: this.sftp, directory: this.path }
+    }
+
+    private isCurrentTarget (target: SFTPTarget): boolean {
+        return !this.destroyed && this.session === target.session && this.boundSession === target.session && this.sftp === target.sftp
+    }
+
+    private async refreshTarget (target: SFTPTarget): Promise<void> {
+        if (this.isCurrentTarget(target) && this.path === target.directory) {
+            await this.navigate(target.directory)
+        }
+    }
+
+    private cancelFolder (transfer: DirectoryUpload, attempted?: ReadonlySet<FileUpload>): void {
+        for (const child of transfer.getChildrens()) {
+            if (child instanceof DirectoryUpload) this.cancelFolder(child, attempted)
+            else if (!attempted?.has(child) && !child.isCancelled()) child.cancel()
         }
     }
 
     async navigate (newPath: string, fallbackOnError = true): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         const generation = ++this.navigationGeneration
         const previousPath = this.path
         this.path = newPath
         this.pathChange.next(this.path)
 
         this.clearFilter()
+        this.remoteSelected = null
 
         let p = newPath
         this.pathSegments = []
@@ -75,13 +130,13 @@ export class SFTPPanelComponent {
         this.fileList = null
         this.filteredFileList = []
         try {
-            const files = await this.sftp.readdir(this.path)
-            if (generation !== this.navigationGeneration) {
+            const files = await target.sftp.readdir(newPath)
+            if (generation !== this.navigationGeneration || !this.isCurrentTarget(target)) {
                 return
             }
             this.fileList = files
         } catch (error) {
-            if (generation !== this.navigationGeneration) {
+            if (generation !== this.navigationGeneration || !this.isCurrentTarget(target)) {
                 return
             }
             this.notifications.error(error instanceof Error ? error.message : String(error))
@@ -101,6 +156,139 @@ export class SFTPPanelComponent {
             a.name.localeCompare(b.name))
 
         this.updateFilteredList()
+    }
+
+    private isLocalTargetCurrent (target: SFTPTarget): boolean {
+        return this.platform.supportsLocalFileBrowser && target.session.open && this.isCurrentTarget(target)
+    }
+
+    get canShowLocalPane (): boolean {
+        const target = this.captureTarget()
+        return !!target && this.isLocalTargetCurrent(target)
+    }
+
+    toggleLocalPane (): void {
+        if (this.canShowLocalPane) this.showLocalPane = !this.showLocalPane
+    }
+
+    async chooseLocalDirectory (): Promise<void> {
+        const target = this.captureTarget()
+        if (!target || !this.canShowLocalPane) return
+        const directory = await this.platform.pickDirectory()
+        if (directory && this.isLocalTargetCurrent(target)) await this.navigateLocal(directory)
+    }
+
+    async navigateLocal (directory: string, expectedIdentity?: string): Promise<void> {
+        const target = this.captureTarget()
+        if (!target || !this.canShowLocalPane) return
+        const generation = ++this.localNavigationGeneration
+        this.localListing = null
+        this.localSelected = null
+        try {
+            const listing = await this.platform.listLocalFiles(directory, expectedIdentity)
+            if (generation !== this.localNavigationGeneration || !this.isLocalTargetCurrent(target)) return
+            this.localListing = listing
+            this.localPathInput = listing.path
+        } catch (error) {
+            if (generation === this.localNavigationGeneration && this.isLocalTargetCurrent(target)) {
+                this.notifications.error(error instanceof Error ? error.message : String(error))
+            }
+        }
+    }
+
+    async selectLocal (item: LocalFileEntry): Promise<void> {
+        if (!this.localListing?.entries.includes(item)) return
+        if (item.isDirectory) {
+            await this.navigateLocal(item.fullPath, item.identity)
+        } else {
+            this.localSelected = item
+            this.uploadName = item.name
+        }
+    }
+
+    async selectRemote (item: SFTPFile): Promise<void> {
+        if (!this.showLocalPane || !this.canShowLocalPane || item.isDirectory) {
+            await this.open(item)
+            return
+        }
+        this.remoteSelected = !item.isSymlink && this.fileList?.includes(item) ? item : null
+        this.downloadName = this.remoteSelected?.name ?? ''
+    }
+
+    get canUploadLocal (): boolean {
+        return this.canShowLocalPane && this.showLocalPane && !this.localTransferBusy &&
+            !!this.localSelected && !this.localSelected.isDirectory && !!this.localListing?.entries.includes(this.localSelected) && !!this.uploadName
+    }
+
+    get canDownloadLocal (): boolean {
+        return this.canShowLocalPane && this.showLocalPane && !this.localTransferBusy &&
+            !!this.localListing && !!this.remoteSelected && !this.remoteSelected.isDirectory && !this.remoteSelected.isSymlink && !!this.fileList?.includes(this.remoteSelected) && !!this.downloadName
+    }
+
+    async uploadSelectedLocal (): Promise<void> {
+        const target = this.captureTarget()
+        const item = this.localSelected
+        const directoryIdentity = this.localListing?.identity
+        const name = this.uploadName
+        if (!target || !item || directoryIdentity === undefined || !this.canUploadLocal) return
+        if (!name || name === '.' || name === '..' || /[/\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(name)) {
+            this.notifications.error('Choose a single remote filename')
+            return
+        }
+        const remotePath = path.join(target.directory, name)
+        this.localTransferBusy = true
+        try {
+            const choice = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Upload file without overwriting?',
+                detail: `${item.fullPath}\n→ ${target.session.profile.options.host}:${remotePath}`,
+                buttons: ['Cancel', 'Upload'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
+            const transfer = await this.platform.startLocalFileUpload(item.fullPath, item.identity, directoryIdentity)
+            if (!this.isLocalTargetCurrent(target)) { if (!transfer.isCancelled()) transfer.cancel(); return }
+            await target.sftp.upload(remotePath, transfer, false)
+            await this.refreshTarget(target)
+        } catch (error) {
+            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the remote destination, or choose another name.')
+        } finally {
+            this.localTransferBusy = false
+        }
+    }
+
+    async downloadSelectedRemote (): Promise<void> {
+        const target = this.captureTarget()
+        const item = this.remoteSelected
+        const directory = this.localListing?.path
+        const directoryIdentity = this.localListing?.identity
+        const name = this.downloadName
+        if (!target || !item || !directory || directoryIdentity === undefined || !this.canDownloadLocal) return
+        this.localTransferBusy = true
+        try {
+            const choice = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Download file without overwriting?',
+                detail: `${target.session.profile.options.host}:${item.fullPath}\n→ ${directory} / ${name}`,
+                buttons: ['Cancel', 'Download'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
+            const transfer = await this.platform.startLocalFileDownload(directory, name, item.mode, item.size, directoryIdentity)
+            if (!this.isLocalTargetCurrent(target)) {
+                if (!transfer.isCancelled()) transfer.cancel()
+                this.notifications.notice('Download cancelled after destination selection. Check the possible incomplete file.')
+                return
+            }
+            await target.sftp.download(item.fullPath, transfer)
+            if (this.localListing?.path === directory && this.isLocalTargetCurrent(target)) await this.navigateLocal(directory)
+        } catch (error) {
+            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the local destination.')
+        } finally {
+            this.localTransferBusy = false
+        }
     }
 
     getFileType (fileExtension: string): string {
@@ -205,83 +393,121 @@ export class SFTPPanelComponent {
     }
 
     async openCreateDirectoryModal (): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         const modal = this.ngbModal.open(SFTPCreateDirectoryModalComponent)
         const directoryName = await modal.result.catch(() => null)
-        if (directoryName?.trim()) {
-            this.sftp.mkdir(path.join(this.path, directoryName)).then(() => {
+        if (directoryName?.trim() && this.isCurrentTarget(target)) {
+            const destination = path.join(target.directory, directoryName)
+            try {
+                await target.sftp.mkdir(destination)
                 this.notifications.notice('The directory was created successfully')
-                this.navigate(path.join(this.path, directoryName))
-            }).catch(() => {
+                if (this.isCurrentTarget(target) && this.path === target.directory) {
+                    await this.navigate(destination)
+                }
+            } catch {
                 this.notifications.error('The directory could not be created')
-            })
+            }
         }
     }
 
     async upload (): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         const transfers = await this.platform.startUpload({ multiple: true })
-        await Promise.all(transfers.map(t => this.uploadOne(t)))
+        await Promise.all(transfers.map(t => this.uploadOne(t, target)))
     }
 
     async uploadFolder (): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         const transfer = await this.platform.startUploadDirectory()
-        await this.uploadOneFolder(transfer)
+        await this.uploadOneFolder(transfer, '', target)
     }
 
-    async uploadOneFolder (transfer: DirectoryUpload, accumPath = ''): Promise<void> {
-        const savedPath = this.path
-        for(const t of transfer.getChildrens()) {
-            if (t instanceof DirectoryUpload) {
-                try {
-                    await this.sftp.mkdir(path.posix.join(this.path, accumPath, t.getName()))
-                } catch {
-                    // Intentionally ignoring errors from making duplicate dirs.
+    async uploadOneFolder (transfer: DirectoryUpload, accumPath = '', target = this.captureTarget()): Promise<void> {
+        if (!target || !this.isCurrentTarget(target)) {
+            this.cancelFolder(transfer)
+            return
+        }
+
+        // An admitted batch keeps its original SFTP connection/directory. A
+        // navigation after one file completes must not redirect later files.
+        const attempted = new Set<FileUpload>()
+        const uploadContents = async (folder: DirectoryUpload, relative: string): Promise<void> => {
+            for (const child of folder.getChildrens()) {
+                if (child instanceof DirectoryUpload) {
+                    const directory = path.join(relative, child.getName())
+                    try {
+                        await target.sftp.mkdir(path.join(target.directory, directory))
+                    } catch {
+                        // Preserve the existing duplicate-directory handling.
+                    }
+                    await uploadContents(child, directory)
+                } else {
+                    attempted.add(child)
+                    await target.sftp.upload(path.join(target.directory, relative, child.getName()), child)
                 }
-                await this.uploadOneFolder(t, path.posix.join(accumPath, t.getName()))
-            } else {
-                await this.sftp.upload(path.posix.join(this.path, accumPath, t.getName()), t)
             }
         }
-        if (this.path === savedPath) {
-            await this.navigate(this.path)
+        try {
+            await uploadContents(transfer, accumPath)
+            await this.refreshTarget(target)
+        } catch (error) {
+            // The desktop picker already opened these files. Do not leave
+            // the never-attempted members open if an earlier upload fails.
+            this.cancelFolder(transfer, attempted)
+            throw error
         }
     }
 
-    async uploadOne (transfer: FileUpload): Promise<void> {
-        const savedPath = this.path
-        await this.sftp.upload(path.join(this.path, transfer.getName()), transfer)
-        if (this.path === savedPath) {
-            await this.navigate(this.path)
+    async uploadOne (transfer: FileUpload, target = this.captureTarget()): Promise<void> {
+        if (!target || !this.isCurrentTarget(target)) {
+            if (!transfer.isCancelled()) transfer.cancel()
+            return
         }
+        await target.sftp.upload(path.join(target.directory, transfer.getName()), transfer)
+        await this.refreshTarget(target)
     }
 
     async download (itemPath: string, mode: number, size: number): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         const transfer = await this.platform.startDownload(path.basename(itemPath), mode, size)
-        if (!transfer) {
+        if (!transfer) return
+        if (!this.isCurrentTarget(target)) {
+            if (!transfer.isCancelled()) transfer.cancel()
             return
         }
-        this.sftp.download(itemPath, transfer)
+        await target.sftp.download(itemPath, transfer)
     }
 
     async downloadFolder (folder: SFTPFile): Promise<void> {
+        const target = this.captureTarget()
+        if (!target) return
         try {
             const transfer = await this.platform.startDownloadDirectory(folder.name, 0)
             if (!transfer) {
                 return
             }
 
+            if (!this.isCurrentTarget(target)) {
+                if (!transfer.isCancelled()) transfer.cancel()
+                return
+            }
             // Start background size calculation and download simultaneously
-            const sizeCalculationPromise = this.calculateFolderSizeAndUpdate(folder, transfer)
-            const downloadPromise = this.downloadFolderRecursive(folder, transfer, '')
+            const sizeCalculationPromise = this.calculateFolderSizeAndUpdate(target.sftp, folder, transfer)
+            const downloadPromise = this.downloadFolderRecursive(target.sftp, folder, transfer, '')
 
             try {
                 await Promise.all([sizeCalculationPromise, downloadPromise])
                 transfer.setStatus('')
                 transfer.setCompleted(true)
             } catch (error) {
-                transfer.cancel()
+                if (!transfer.isCancelled()) transfer.cancel()
                 throw error
             } finally {
-                transfer.close()
+                if (!transfer.isCancelled()) transfer.close()
             }
         } catch (error) {
             this.notifications.error(`Failed to download folder: ${error.message}`)
@@ -289,12 +515,12 @@ export class SFTPPanelComponent {
         }
     }
 
-    private async calculateFolderSizeAndUpdate (folder: SFTPFile, transfer: DirectoryDownload) {
+    private async calculateFolderSizeAndUpdate (sftp: SFTPSession, folder: SFTPFile, transfer: DirectoryDownload) {
         let totalSize = 0
-        const items = await this.sftp.readdir(folder.fullPath)
+        const items = await sftp.readdir(folder.fullPath)
         for (const item of items) {
             if (item.isDirectory) {
-                totalSize += await this.calculateFolderSizeAndUpdate(item, transfer)
+                totalSize += await this.calculateFolderSizeAndUpdate(sftp, item, transfer)
             } else {
                 totalSize += item.size
             }
@@ -303,8 +529,8 @@ export class SFTPPanelComponent {
         return totalSize
     }
 
-    private async downloadFolderRecursive (folder: SFTPFile, transfer: DirectoryDownload, relativePath: string): Promise<void> {
-        const items = await this.sftp.readdir(folder.fullPath)
+    private async downloadFolderRecursive (sftp: SFTPSession, folder: SFTPFile, transfer: DirectoryDownload, relativePath: string): Promise<void> {
+        const items = await sftp.readdir(folder.fullPath)
 
         for (const item of items) {
             if (transfer.isCancelled()) {
@@ -316,10 +542,10 @@ export class SFTPPanelComponent {
             transfer.setStatus(itemRelativePath)
             if (item.isDirectory) {
                 await transfer.createDirectory(itemRelativePath)
-                await this.downloadFolderRecursive(item, transfer, itemRelativePath)
+                await this.downloadFolderRecursive(sftp, item, transfer, itemRelativePath)
             } else {
                 const fileDownload = await transfer.createFile(itemRelativePath, item.mode, item.size)
-                await this.sftp.download(item.fullPath, fileDownload)
+                await sftp.download(item.fullPath, fileDownload)
             }
         }
     }
@@ -370,6 +596,9 @@ export class SFTPPanelComponent {
     }
 
     close (): void {
+        if (this.destroyed) return
+        this.destroyed = true
+        ++this.navigationGeneration
         this.closed.emit()
     }
 
