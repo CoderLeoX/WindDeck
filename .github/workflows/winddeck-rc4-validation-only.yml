@@ -1,0 +1,112 @@
+name: WindDeck RC4 exact native confirmation and received log revalidation
+on:
+  push:
+    branches: [rc4-validation-only]
+    paths:
+      - '.github/workflows/winddeck-rc4-validation-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-rc4-validation-only-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validation:
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact isolated validation branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify immutable prior source, workbench, clean installation and same package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18068044142'
+          CANDIDATE_DIGEST: 'b9b4e03b3c8faf5d3f62e5bbf7d33c902d330c0b2b47fc58ccb5c044d1481fef'
+          SOURCE_EVIDENCE_ID: '18068049212'
+          SOURCE_EVIDENCE_DIGEST: 'c1d98470445ca5121228e9a636d9d5d3ff0e5ee67331c2a001cfdd823304274d'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc4-resume-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '894977d31c431fbc3d0433d6f9b3dac0b111b31f3e7bcefa96d7eb1f93896ff3'){throw 'Wrong exact resume verification script'}
+          & $fixture -Mode Gui -SourceCommit '797fff1c7c15d7eecde844d9f4e79412de59ad1d' -SourceTree 'a674f8063e234b9b94d1744f51c388e4cd4b0d75' -SourceProjection 'afabe7fa7d08a644fd07a875068beb5f09e0314bb83b43aa06b222b35951a50e' -SshCount 38
+      - name: Verify actual package SSH loopback and native serial enumeration
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP for connectivity'}
+          $extract=Join-Path $env:RUNNER_TEMP ('independent-connectivity-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-connectivity-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
+              'smoke.mjs'='9cd42cee79c261aee23da2e856d03b513246524a6f3c071fb327ca122640f916'
+              'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+              'workbench-gui.mjs'='c998114936eee921b6ca07c53cf551921521b9b53a14d9981da00860331d0c5f'
+              'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
+          }
+          foreach($name in $fixtureHashes.Keys){
+              if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong reviewed M3 fixture byte stream: $name"}
+          }
+          & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
+          if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
+          $tap=Get-Content -LiteralPath "$evidence\connectivity-helpers.log" -Raw
+          foreach($line in '# tests 11','# pass 11','# fail 0','# skipped 0'){
+              if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact M3 TAP summary: $line"}
+          }
+          & $python (Join-Path $m3 'host-fixture-test.py')
+          if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
+          & node.exe (Join-Path $m3 'smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
+          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
+          if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
+          if(!(Test-Path (Join-Path $evidence 'workbench-connected-ssh.png'))){throw 'Missing real connected workbench screenshot'}
+          if(!$r.gui.quickbarDirect.cancelledWithoutSending -or !$r.gui.quickbarDirect.confirmedSendExactlyOnce -or !$r.gui.quickbarDirect.nativeCancel.defaultCancel -or !$r.gui.receivedLog.rxExact -or !$r.gui.receivedLog.actualTabCloseDrained -or !$r.gui.receivedLog.txOnlyAbsent -or !$r.gui.receivedLog.passwordAbsent){throw 'Actual direct QuickBar and shared SSH logging gates failed'}
+          if(($r.gui.quickbarDirect.extendedEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent,tx-only-received,rx-proof-sent,quickbar-nonce-received,quickbar-echo-sent,quickbar-no-duplicate'){throw 'Wrong exact extended peer events'}
+          if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
+          'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Preserve actual resumed evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc4-validation-only-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload exact fully verified candidate
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc4-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7

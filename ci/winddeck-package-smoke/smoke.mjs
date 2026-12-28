@@ -77,9 +77,16 @@ async function actualQuickBarAndRx(cdp,info){
  await poll(()=>exact(prefix),15000)
  await waitRenderedText(cdp,'WD_RX_RAW_PROOF:')
  const target=await poll(()=>cdp.eval(`(()=>{const e=document.querySelector('.quickbar-target');const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');return e?.innerText.includes('127.0.0.1:'+ ${JSON.stringify(info.port)})&&b?.getClientRects().length&&!b.disabled?e.innerText:false})()`),15000)
- const click=()=>poll(()=>cdp.eval(`(()=>{const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');if(!b?.getClientRects().length||b.disabled)return false;b.click();return true})()`),15000)
+ const click=async()=>{
+  const position=await poll(()=>cdp.eval(`(()=>{const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');if(!b?.getClientRects().length||b.disabled)return false;const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`),15000)
+  await cdp.call('Input.dispatchMouseEvent',{...position,type:'mousePressed',button:'left',clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{...position,type:'mouseReleased',button:'left',clickCount:1})
+  await delay(200)
+  const state=await cdp.eval(`(()=>{const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');return {buttonExists:!!b,disabled:b?.disabled,activeWindow:document.hasFocus(),notifications:[...document.querySelectorAll('.toast,.notification,.alert')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim().slice(0,120)),visibleModal:!!document.querySelector('ngb-modal-window')}})()`)
+  console.error('WINDDECK_DIRECT_GUI_POSTCLICK '+JSON.stringify(state))
+ }
  const native=async action=>{
-  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',quickbarNonce,'-Endpoint','127.0.0.1:'+info.port,'-Action',action],{windowsHide:true,timeout:25000})
+  let stdout;try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',quickbarNonce,'-Endpoint','127.0.0.1:'+info.port,'-Action',action],{windowsHide:true,timeout:25000}));}catch(e){console.error('NATIVE_DIALOG_ERROR '+String(e.stderr??'').slice(0,4000));throw e}
   const report=JSON.parse(stdout.trim());assert.ok(report.pass&&report.action===action&&report.defaultCancel&&report.matchingCommandText&&report.matchingEndpoint);return report
  }
  await click();const cancelled=await native('Cancel');await delay(500);assert.ok(await exact(prefix),'Cancelled direct QuickBar sent data')

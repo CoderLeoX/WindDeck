@@ -14,50 +14,91 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Text;
 public static class WindDeckDialogNative {
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
+ public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr param);
+ [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWnd, EnumProc proc, IntPtr param);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint pid);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd,StringBuilder b,int count);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd,StringBuilder b,int count);
+ public static string Text(IntPtr h){var b=new StringBuilder(4096);GetWindowText(h,b,b.Capacity);return b.ToString();}
+ public static string Class(IntPtr h){var b=new StringBuilder(256);GetClassName(h,b,b.Capacity);return b.ToString();}
+ public static IntPtr[] Windows(){var list=new List<IntPtr>();EnumWindows((h,l)=>{list.Add(h);return true;},IntPtr.Zero);return list.ToArray();}
+ public static IntPtr[] Children(IntPtr parent){var list=new List<IntPtr>();EnumChildWindows(parent,(h,l)=>{list.Add(h);return true;},IntPtr.Zero);return list.ToArray();}
+ public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
 }
 '@
-$root=[System.Windows.Automation.AutomationElement]::RootElement
-$condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$OwnerPid)
+# Enumerate real Win32 windows rather than assuming every owned native dialog
+# appears as a direct UIAutomation root child on a noninteractive CI desktop.
+$processRows=@(Get-CimInstance Win32_Process)
+$owned=[System.Collections.Generic.HashSet[int]]::new()
+$null=$owned.Add($OwnerPid)
+do{
+ $changed=$false
+ foreach($p in $processRows){
+  if($owned.Contains([int]$p.ParentProcessId) -and $p.Name -ieq 'WindDeck.exe' -and $owned.Add([int]$p.ProcessId)){$changed=$true}
+ }
+}while($changed)
 $deadline=(Get-Date).AddSeconds(15)
+$last=@()
 do {
- $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
- foreach($window in $windows){
-  $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-  $names=@($window.Current.Name)
-  $cancel=$null;$send=$null
-  foreach($el in $elements){
-   try{
-    $name=$el.Current.Name
-    $names+=$name
-    if($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button){
-     if($name -ceq 'Cancel'){$cancel=$el}
-     if($name -ceq 'Send'){$send=$el}
-    }
-   }catch{}
+ $diagnostic=@()
+ foreach($h in [WindDeckDialogNative]::Windows()){
+  $windowPid=[int][WindDeckDialogNative]::Pid($h)
+  if(!$owned.Contains($windowPid) -or ![WindDeckDialogNative]::IsWindowVisible($h)){continue}
+  $names=@([WindDeckDialogNative]::Text($h))
+  $nativeButtons=@{}
+  foreach($child in [WindDeckDialogNative]::Children($h)){
+   $txt=[WindDeckDialogNative]::Text($child)
+   $names+=$txt
+   if([WindDeckDialogNative]::Class($child) -eq 'Button'){$nativeButtons[($txt.Replace('&','').Trim())]=$child}
   }
-  if(!$cancel -or !$send){continue}
-  $all=$names -join "`n"
-  if(!$all.Contains($CommandText) -or !$all.Contains($Endpoint) -or !$all.Contains('Send text without Enter?')){continue}
-  if(!$all.Contains('Confirm the terminal is ready at the intended prompt')){throw 'Missing real confirmation safety prompt'}
-  $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
-  $focusedCancel=($focused.Current.ProcessId -eq $OwnerPid -and $focused.Current.Name -ceq 'Cancel')
+  $cancel=$null;$send=$null;$window=$null
+  try{
+   $window=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+   $elements=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+   $names+=@($window.Current.Name)
+   foreach($el in $elements){
+    try{
+     $name=$el.Current.Name
+     $names+=$name
+     if($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button){
+      if($name.Replace('&','').Trim() -ceq 'Cancel'){$cancel=$el}
+      if($name.Replace('&','').Trim() -ceq 'Send'){$send=$el}
+     }
+    }catch{}
+   }
+  }catch{}
+  $all=$names -join "\`n"
+  $hasCommand=$all.Contains($CommandText);$hasEndpoint=$all.Contains($Endpoint);$hasPrompt=$all.Contains('Send text without Enter?');$hasWarning=$all.Contains('Confirm the terminal is ready at the intended prompt')
+  $diagnostic+=@([ordered]@{pid=$windowPid;class=[WindDeckDialogNative]::Class($h);titleMatchesWindDeck=([WindDeckDialogNative]::Text($h) -match 'WindDeck');namesCount=$names.Count;nativeButtons=@($nativeButtons.Keys);uiaCancel=($null -ne $cancel);uiaSend=($null -ne $send);hasCommand=$hasCommand;hasEndpoint=$hasEndpoint;hasPrompt=$hasPrompt;hasWarning=$hasWarning})
+  if(!$hasCommand -or !$hasEndpoint -or !$hasPrompt -or !$hasWarning){continue}
+  if((!$cancel -or !$send) -and (!$nativeButtons.ContainsKey('Cancel') -or !$nativeButtons.ContainsKey('Send'))){continue}
+  $focusedCancel=$false
+  try{$focused=[System.Windows.Automation.AutomationElement]::FocusedElement;$focusedCancel=($owned.Contains([int]$focused.Current.ProcessId) -and $focused.Current.Name.Replace('&','').Trim() -ceq 'Cancel')}catch{}
+  $cancelHandle=[IntPtr]::Zero
+  if($cancel){$cancelHandle=[IntPtr]$cancel.Current.NativeWindowHandle}
+  if($cancelHandle -eq [IntPtr]::Zero -and $nativeButtons.ContainsKey('Cancel')){$cancelHandle=$nativeButtons['Cancel']}
   $nativeDefaultCancel=$false
-  $dialog=[IntPtr]$window.Current.NativeWindowHandle;$cancelHandle=[IntPtr]$cancel.Current.NativeWindowHandle
-  if($dialog -ne [IntPtr]::Zero -and $cancelHandle -ne [IntPtr]::Zero){
-   $result=[WindDeckDialogNative]::SendMessage($dialog,0x400,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
-   $nativeDefaultCancel=(($result -shr 16) -band 0xffff) -eq 0x534b -and ($result -band 0xffff) -eq [WindDeckDialogNative]::GetDlgCtrlID($cancelHandle)
+  if($cancelHandle -ne [IntPtr]::Zero){
+   $result=[WindDeckDialogNative]::SendMessage($h,0x400,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
+   $nativeDefaultCancel=((($result -shr 16) -band 0xffff) -eq 0x534b) -and (($result -band 0xffff) -eq [WindDeckDialogNative]::GetDlgCtrlID($cancelHandle))
   }
   $defaultCancel=$focusedCancel -or $nativeDefaultCancel
-  if(!$defaultCancel){throw 'Real native prompt default Cancel not established by UIA focus or WM_GETDEFID'}
+  if(!$defaultCancel){throw 'Matching native prompt found but default Cancel was not established'}
   $selected=if($Action -eq 'Cancel'){$cancel}else{$send}
-  $pattern=$selected.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-  $pattern.Invoke()
+  if($selected){$selected.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
+  else{$null=[WindDeckDialogNative]::SendMessage($nativeButtons[$Action],0xF5,[IntPtr]::Zero,[IntPtr]::Zero)}
   [ordered]@{pass=$true;action=$Action;matchingCommandText=$true;matchingEndpoint=$true;defaultCancel=$defaultCancel;uiaFocusCancel=$focusedCancel;nativeDefaultButtonCancel=$nativeDefaultCancel}|ConvertTo-Json -Compress
   exit 0
  }
+ $last=$diagnostic
  Start-Sleep -Milliseconds 200
 }while((Get-Date) -lt $deadline)
+[Console]::Error.WriteLine('NATIVE_DIALOG_ERROR '+($last|ConvertTo-Json -Depth 5 -Compress))
 throw 'Exact owned native QuickBar confirmation not located'
