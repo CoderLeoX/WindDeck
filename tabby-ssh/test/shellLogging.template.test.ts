@@ -36,6 +36,10 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
         sessionChanged$ = { subscribe () {} }
         setSession (value: any) { this.session = value }
         session = { open: true, destroy: async () => { events.push('native-close') } }
+        stopSpinner () {}
+        async initializeSession () {}
+        async reconnect () { events.push('base-reconnect') }
+        attachSessionHandler () {}
         async destroy () { events.push('tab-destroy') }
     }
     const fakeRecorder = {
@@ -56,6 +60,7 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
             CurrentLogOpener, SerialRecordingController: class { constructor () { return fakeRecorder } },
             SerialRecordingClosePreparation,
         },
+        '../session/shell': { SSHShellSession: class { constructor () { events.push('unexpected-new-shell') } } },
         'ansi-colors': {}, 'russh': {}, '@biesbjerg/ngx-translate-extract-marker': {},
         '@ng-bootstrap/ng-bootstrap': {}, './sshTab.component.pug': '', './sshTab.component.scss': '',
     }
@@ -64,10 +69,26 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
     new Function('require', 'module', 'exports', outputText)((name: string) => modules[name] ?? {}, m, m.exports)
     const tab = new m.exports.SSHTabComponent({}, {}, {}, {}, {})
     tab.session = { open: true, destroy: async () => { events.push('native-close') } }
+    let releaseSetup!: () => void
+    const setupGate = new Promise<void>(resolve => { releaseSetup = resolve })
+    const leased = { unref: () => events.push('release-late-lease') }
+    let setupCalls = 0
+    tab.setupOneSession = async () => {
+        setupCalls++
+        await setupGate
+        return leased
+    }
+    const initialConnection = tab.initializeSession()
+    await Promise.resolve()
+    assert.equal(setupCalls, 1)
     const owner = {}
     const preflight = tab.prepareForClose(owner)
     await Promise.resolve()
     assert.deepEqual(events, ['freeze', 'native-close'])
+    await tab.reconnect()
+    await tab.initializeSession()
+    assert.equal(setupCalls, 1)
+    assert.ok(!events.includes('base-reconnect'))
     const competing = await tab.prepareForClose({})
     assert.equal(competing, false)
     await tab.destroy(false, {})
@@ -76,4 +97,11 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
     assert.equal(await preflight, true)
     await tab.destroy(false, owner)
     assert.deepEqual(events, ['freeze', 'native-close', 'drained', 'dispose', 'tab-destroy'])
+    releaseSetup()
+    await initialConnection
+    // Auth/lookup completing after actual tab destruction cannot attach a
+    // shell or execute scripts. It releases only its own lease.
+    assert.deepEqual(events, ['freeze', 'native-close', 'drained', 'dispose', 'tab-destroy', 'release-late-lease'])
+    await tab.reconnect()
+    assert.equal(setupCalls, 1)
 })

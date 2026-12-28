@@ -45,6 +45,31 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     }))
     private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recording)
     private finalDestroy?: Promise<void>
+    private connectionGeneration = 0
+
+    private invalidateConnection (): void {
+        ++this.connectionGeneration
+        this.activeKIPrompt?.reject()
+        this.activeKIPrompt = null
+        this.stopSpinner()
+        // An opening shell must never finish its request and run login scripts
+        // after close preflight starts, even if no log writer exists yet.
+        if (this.session && !this.session.open) {
+            const pending = this.session
+            this.setSession(null)
+            void pending.destroy()
+        }
+    }
+
+    private connectionIsCurrent (generation: number): boolean {
+        return generation === this.connectionGeneration && !this.recordingClosingTab
+    }
+
+    async reconnect (): Promise<void> {
+        if (this.recordingClosingTab) return
+        this.invalidateConnection()
+        await super.reconnect()
+    }
     private readonly recordingClose = new SerialRecordingClosePreparation(this.recording, {
         closeNative: async () => {
             const session = this.session
@@ -80,6 +105,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     async openCurrentLog (): Promise<void> { await this.logOpener.open() }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
+        if (!this.recordingClose.pending) this.invalidateConnection()
         return this.recordingClose.prepare(owner)
     }
 
@@ -91,6 +117,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (this.finalDestroy) return this.finalDestroy
         const token = owner ?? {}
         if (this.recordingClose.pending && !this.recordingClose.owns(token)) return
+        if (!this.recordingClose.pending) this.invalidateConnection()
         this.finalDestroy = Promise.resolve().then(async () => {
             if (!await this.prepareForClose(token)) {
                 this.cancelPreparedClose(token)
@@ -136,88 +163,114 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         super.ngOnInit()
     }
 
-    async setupOneSession (injector: Injector, profile: SSHProfile, multiplex = true): Promise<SSHSession> {
+    async setupOneSession (injector: Injector, profile: SSHProfile, multiplex = true, generation = this.connectionGeneration): Promise<SSHSession> {
         let session = await this.sshMultiplexer.getSession(profile)
-        if (!multiplex || !session || !profile.options.reuseSession) {
-            session = new SSHSession(injector, profile)
+        const check = () => {
+            if (!this.connectionIsCurrent(generation)) throw new Error('SSH connection cancelled')
+        }
+        check()
+        const create = !multiplex || !session || !profile.options.reuseSession
+        if (create) session = new SSHSession(injector, profile)
+        // Hold a temporary reference for all async setup, including reused
+        // transports. The caller receives this lease only on success.
+        const leased = session!
+        leased.ref()
+        try {
+            if (create) {
 
-            if (profile.options.jumpHost) {
-                const jumpConnection = (await this.profilesService.getProfiles()).find(x => x.id === profile.options.jumpHost)
+                if (profile.options.jumpHost) {
+                    const jumpConnection = (await this.profilesService.getProfiles()).find(x => x.id === profile.options.jumpHost)
 
-                if (!jumpConnection) {
-                    throw new Error(`${profile.options.host}: jump host "${profile.options.jumpHost}" not found in your config`)
-                }
-
-                // The non-multiplexed retry must not pick the same (possibly dead) jump connection from the cache again
-                const jumpSession = await this.setupOneSession(
-                    this.injector,
-                    this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection),
-                    multiplex,
-                )
-
-                jumpSession.ref()
-                session.willDestroy$.subscribe(() => jumpSession.unref())
-                jumpSession.willDestroy$.subscribe(() => {
-                    if (session?.open) {
-                        session.destroy()
+                    check()
+                    if (!jumpConnection) {
+                        throw new Error(`${profile.options.host}: jump host "${profile.options.jumpHost}" not found in your config`)
                     }
-                })
 
-                if (!(jumpSession.ssh instanceof russh.AuthenticatedSSHClient)) {
-                    throw new Error('Jump session is not authenticated yet somehow')
+                    // The non-multiplexed retry must not pick the same (possibly dead) jump connection from the cache again
+                    const jumpSession = await this.setupOneSession(
+                        this.injector,
+                        this.profilesService.getConfigProxyForProfile<SSHProfile>(jumpConnection),
+                        multiplex,
+                        generation,
+                    )
+
+                    // The recursive return transfers its existing lease.
+                    leased.willDestroy$.subscribe(() => jumpSession.unref())
+                    check()
+                    jumpSession.willDestroy$.subscribe(() => {
+                        if (leased.open) {
+                            leased.destroy()
+                        }
+                    })
+
+                    if (!(jumpSession.ssh instanceof russh.AuthenticatedSSHClient)) {
+                        throw new Error('Jump session is not authenticated yet somehow')
+                    }
+
+                    try {
+                        leased.jumpChannel = await jumpSession.ssh.openTCPForwardChannel({
+                            addressToConnectTo: profile.options.host,
+                            portToConnectTo: profile.options.port ?? 22,
+                            originatorAddress: '127.0.0.1',
+                            originatorPort: 0,
+                        })
+                        check()
+                    } catch (err) {
+                        // A failure on a reused connection is retried on a fresh one first
+                        if (!multiplex && this.connectionIsCurrent(generation)) {
+                            this.notifications.error(
+                                this.translate.instant(_('Could not set up port forward on {host}'), { host: jumpConnection.name }),
+                                err.toString(),
+                            )
+                        }
+                        throw err
+                    }
                 }
+            }
+
+            this.attachSessionHandler(leased.serviceMessage$, msg => {
+                if (!this.connectionIsCurrent(generation)) return
+                msg = msg.replace(/\n/g, '\r\n      ')
+                this.write(`\r${colors.black.bgWhite(' SSH ')} ${msg}\r\n`)
+            })
+
+            this.attachSessionHandler(leased.willDestroy$, () => {
+                if (!this.connectionIsCurrent(generation)) return
+                this.activeKIPrompt = null
+            })
+
+            this.attachSessionHandler(leased.keyboardInteractivePrompt$, prompt => {
+                if (!this.connectionIsCurrent(generation)) {
+                    prompt.reject()
+                    return
+                }
+                this.activeKIPrompt = prompt
+                setTimeout(() => {
+                    if (this.connectionIsCurrent(generation)) this.frontend?.scrollToBottom()
+                })
+            })
+
+            if (!leased.open) {
+                this.write('\r\n' + colors.black.bgWhite(' SSH ') + ` Connecting to ${leased.profile.name}\r\n`)
+
+                this.startSpinner(this.translate.instant(_('Connecting')))
 
                 try {
-                    session.jumpChannel = await jumpSession.ssh.openTCPForwardChannel({
-                        addressToConnectTo: profile.options.host,
-                        portToConnectTo: profile.options.port ?? 22,
-                        originatorAddress: '127.0.0.1',
-                        originatorPort: 0,
-                    })
-                } catch (err) {
-                    // A failure on a reused connection is retried on a fresh one first
-                    if (!multiplex) {
-                        this.notifications.error(
-                            this.translate.instant(_('Could not set up port forward on {host}'), { host: jumpConnection.name }),
-                            err.toString(),
-                        )
-                    }
-                    throw err
+                    await leased.start()
+                    check()
+                } finally {
+                    if (this.connectionIsCurrent(generation)) this.stopSpinner()
                 }
-            }
-        }
 
-        this.attachSessionHandler(session.serviceMessage$, msg => {
-            msg = msg.replace(/\n/g, '\r\n      ')
-            this.write(`\r${colors.black.bgWhite(' SSH ')} ${msg}\r\n`)
-        })
-
-        this.attachSessionHandler(session.willDestroy$, () => {
-            this.activeKIPrompt = null
-        })
-
-        this.attachSessionHandler(session.keyboardInteractivePrompt$, prompt => {
-            this.activeKIPrompt = prompt
-            setTimeout(() => {
-                this.frontend?.scrollToBottom()
-            })
-        })
-
-        if (!session.open) {
-            this.write('\r\n' + colors.black.bgWhite(' SSH ') + ` Connecting to ${session.profile.name}\r\n`)
-
-            this.startSpinner(this.translate.instant(_('Connecting')))
-
-            try {
-                await session.start()
-            } finally {
-                this.stopSpinner()
+                void this.sshMultiplexer.addSession(leased).catch(error => this.logger.debug('SSH multiplex registration failed', error))
             }
 
-            this.sshMultiplexer.addSession(session)
+            check()
+            return leased
+        } catch (error) {
+            leased.unref()
+            throw error
         }
-
-        return session
     }
 
     protected onSessionDestroyed (): void {
@@ -229,41 +282,58 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }
     }
 
-    private async initializeSessionMaybeMultiplex (multiplex = true): Promise<void> {
-        this.sshSession = await this.setupOneSession(this.injector, this.profile, multiplex)
-        const session = new SSHShellSession(this.injector, this.sshSession, this.profile,
-            this.hostApp.platform === Platform.Web ? undefined : this.recording)
-
-        this.setSession(session)
-        this.attachSessionHandler(session.serviceMessage$, msg => {
-            msg = msg.replace(/\n/g, '\r\n      ')
-            this.write(`\r${colors.black.bgWhite(' SSH ')} ${msg}\r\n`)
-            session.resize(this.size.columns, this.size.rows)
-        })
-
+    private async initializeSessionMaybeMultiplex (generation: number, multiplex = true): Promise<void> {
+        const ssh = await this.setupOneSession(this.injector, this.profile, multiplex, generation)
+        // setupOneSession owns one reference. Release it even on stale setup,
+        // constructor failure or shell startup failure; a running shell owns
+        // its separate reference.
+        let session: SSHShellSession|undefined
         try {
-            await session.start()
-        } catch (error) {
-            // A failed shell request may already own a recorder/SSH reference.
-            if (this.session === session) this.setSession(null)
-            await session.destroy()
-            throw error
-        }
+            if (!this.connectionIsCurrent(generation)) return
+            session = new SSHShellSession(this.injector, ssh, this.profile,
+                this.hostApp.platform === Platform.Web ? undefined : this.recording)
+            this.sshSession = ssh
+            this.setSession(session)
+            const shell = session
+            this.attachSessionHandler(shell.serviceMessage$, msg => {
+                if (!this.connectionIsCurrent(generation)) return
+                msg = msg.replace(/\n/g, '\r\n      ')
+                this.write(`\r${colors.black.bgWhite(' SSH ')} ${msg}\r\n`)
+                shell.resize(this.size.columns, this.size.rows)
+            })
 
-        this.session?.resize(this.size.columns, this.size.rows)
+            await shell.start()
+            if (!this.connectionIsCurrent(generation) || this.session !== shell) {
+                await shell.destroy()
+                return
+            }
+            shell.resize(this.size.columns, this.size.rows)
+        } catch (error) {
+            if (session) {
+                if (this.session === session) this.setSession(null)
+                await session.destroy()
+            }
+            throw error
+        } finally {
+            ssh.unref()
+        }
     }
 
     async initializeSession (): Promise<void> {
+        if (this.recordingClosingTab) return
+        const generation = ++this.connectionGeneration
         await super.initializeSession()
+        if (!this.connectionIsCurrent(generation)) return
         try {
-            await this.initializeSessionMaybeMultiplex(true)
+            await this.initializeSessionMaybeMultiplex(generation, true)
         } catch {
+            if (!this.connectionIsCurrent(generation)) return
             try {
-                await this.initializeSessionMaybeMultiplex(false)
+                await this.initializeSessionMaybeMultiplex(generation, false)
             } catch (e) {
+                if (!this.connectionIsCurrent(generation)) return
                 console.error('SSH session initialization failed', e)
                 this.write(colors.black.bgRed(' X ') + ' ' + colors.red(e.message) + '\r\n')
-                return
             }
         }
     }
