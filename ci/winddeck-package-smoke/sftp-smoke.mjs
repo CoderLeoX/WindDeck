@@ -65,6 +65,8 @@ function diagnosticLines(raw){
 }
 async function summarizeFailure(err){
  console.error('PACKAGED_SMOKE_DIAGNOSTIC '+JSON.stringify({phase,normal,exitCode:app?.exitCode??null,signal:app?.signalCode??null,errorType:err?.name??'Error'}))
+ console.error('SFTP_REAL_FAILURE '+String(err?.message??err).slice(0,300))
+ try{if(cdp&&phase.startsWith('sftp-')){const observed=await cdp.eval(`(()=>{const p=document.querySelector('sftp-panel');const active=document.activeElement;const simple=e=>{const r=e.getBoundingClientRect();return{tag:e.tagName,label:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),text:e.tagName==='BUTTON'?e.innerText.slice(0,80):'',visible:!!e.getClientRects().length,disabled:e.disabled??false,rect:[r.x,r.y,r.width,r.height],active:e===active}};return{panel:!!p,localPane:!!p?.querySelector('.local-pane'),localRows:p?.querySelectorAll('.local-list button').length??0,remoteRows:p?.querySelectorAll('.body .list-group-item').length??0,activeTag:active?.tagName,activeLabel:active?.getAttribute('aria-label'),controls:p?[...p.querySelectorAll('button,input')].map(simple):[],notifications:[...document.querySelectorAll('.toast,.alert,.notification')].filter(e=>e.getClientRects().length).map(e=>e.innerText.slice(0,200)),width:innerWidth,height:innerHeight}})()`);console.error('SFTP_ACTUAL_DOM '+JSON.stringify(observed));if(a.evidence){await writeFile(join(a.evidence,'sftp-diagnostic.json'),JSON.stringify(observed,null,2));await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-failed-window.png'),Buffer.from(shot.data,'base64'))}}}catch(e){console.error('SFTP_DIAGNOSTIC_FAILURE '+e.name)}
  const sources={error:String(err?.message??err),...diagnosticTails}
  if(markerCreated)for(const name of ['main-process-errors.log','log.txt','connection-chromium.log'])sources[name]=await boundedTail(join(portable,name))
  for(const [name,raw] of Object.entries(sources))for(const line of diagnosticLines(raw))console.error('SMOKE_DIAGNOSTIC '+name+': '+line)
@@ -79,25 +81,31 @@ async function runSftpAndConnection(cdp,info){
   await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mouseReleased',button:'left',clickCount:1})
  }
  const fill=async(selector,value)=>{
-  await poll(()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});if(!e?.getClientRects().length||e.disabled)return false;e.focus();e.select();return document.activeElement===e})()`),10000)
+  const pos=await poll(()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});if(!e?.getClientRects().length||e.disabled)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:false})()`),15000)
+  await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mousePressed',button:'left',clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mouseReleased',button:'left',clickCount:1})
+  await poll(()=>cdp.eval(`document.activeElement===document.querySelector(${js(selector)})`),10000)
+  await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2})
   await cdp.call('Input.insertText',{text:value})
+  await poll(()=>cdp.eval(`document.querySelector(${js(selector)})?.value===${js(value)}`),5000)
  }
  const button=(label)=>visibleText('sftp-panel .local-pane button',label)
  const remoteRow=name=>click('sftp-panel .body .list-group-item',name,'contains')
  const localRow=name=>click('sftp-panel .local-list button',name,'contains')
  const fileHash=async f=>{try{return createHash('sha256').update(await readFile(f)).digest('hex')}catch(e){if(e.code==='ENOENT')return null;throw e}}
  const expectedHash=b=>createHash('sha256').update(b).digest('hex')
- const phaseLog=x=>console.error('SFTP_GUI_PHASE '+x)
+ const phaseLog=x=>{phase='sftp-'+x;console.error('SFTP_GUI_PHASE '+x)}
  const connection=async (wanted)=>poll(()=>cdp.eval(`(()=>{const e=document.querySelector('footer.workspace-session-status');const bs=[...document.querySelectorAll('.workspace-toolbar button')];const dis=bs.find(x=>x.innerText.trim()==='Disconnect');const b=bs.filter(x=>x.innerText.trim()==='Connect'||x.innerText.trim()==='Reconnect');return e?.innerText.includes(${js(wanted)})&&dis&&b.length>1?{phase:${js(wanted)},disconnectEnabled:!dis.disabled,reconnectEnabled:!b.at(-1).disabled}:false})()`),20000)
  const initial=await connection('Connected');assert.equal(initial.disconnectEnabled,true)
  phaseLog('local-remote-listing')
- await click('ssh-tab terminal-toolbar button','SFTP')
- await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .body .list-group')&&document.querySelector('sftp-panel .body').innerText.includes('remote-source.bin')`),20000)
- await click('sftp-panel .header button','Local files')
- await fill('sftp-panel input[aria-label="Local directory"]',sftpLocal)
- await click('sftp-panel .local-pane button','Go')
- await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)
- await localRow('source-local.bin');await remoteRow('remote-source.bin')
+ phaseLog('open-sftp-toolbar');await click('ssh-tab terminal-toolbar button','SFTP')
+ phaseLog('wait-remote-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .body .list-group')&&document.querySelector('sftp-panel .body').innerText.includes('remote-source.bin')`),20000)
+ phaseLog('open-local-pane');await click('sftp-panel .header button','Local files')
+ phaseLog('fill-local-directory');await fill('sftp-panel input[aria-label="Local directory"]',sftpLocal)
+ phaseLog('navigate-local-directory');await click('sftp-panel .local-pane button','Go')
+ phaseLog('wait-local-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)
+ phaseLog('select-local-remote-source');await localRow('source-local.bin');await remoteRow('remote-source.bin')
  if(a.evidence){
   await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-two-pane.png'),Buffer.from(shot.data,'base64'))
  }
