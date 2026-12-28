@@ -39,7 +39,7 @@ export async function snapshot(root){
 export class CDP {
  constructor(url){this.ws=new WebSocket(url);this.next=0;this.waiting=new Map();this.events=[]
   this.ready=new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('CDP connection timeout')),5000);const done=fn=>()=>{clearTimeout(t);fn()};this.ws.addEventListener('open',done(resolve),{once:true});this.ws.addEventListener('error',done(()=>reject(Error('CDP connection failed'))),{once:true});this.ws.addEventListener('close',done(()=>reject(Error('CDP closed'))),{once:true})});this.ready.catch(()=>{})
-  this.ws.addEventListener('message',e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.id){const cb=this.waiting.get(m.id);if(cb){this.waiting.delete(m.id);m.error?cb.reject(Error('CDP command failed')):cb.resolve(m.result)}}else if(m.method==='Runtime.consoleAPICalled'){this.events.push(m.params.args?.map(v=>v.value??'').join(' ')??'')}})
+  this.ws.addEventListener('message',e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.id){const cb=this.waiting.get(m.id);if(cb){this.waiting.delete(m.id);m.error?cb.reject(Error('CDP command failed')):cb.resolve(m.result)}}else if(m.method==='Runtime.consoleAPICalled'){this.events.push(m.params.args?.map(v=>v.value??v.description??'').join(' ')??'')}else if(m.method==='Runtime.exceptionThrown'){const d=m.params.exceptionDetails;this.events.push(d.exception?.description??d.text??'Renderer exception')}})
  }
  async call(method,params={}){
    await this.ready;const id=++this.next
