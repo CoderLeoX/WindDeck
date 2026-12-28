@@ -1,0 +1,99 @@
+name: WindDeck RC5 exact Windows multi-pane stress and privacy diagnostics
+on:
+  push:
+    branches: [rc5-windows-stress-v2]
+    paths: ['.github/workflows/winddeck-rc5-windows-stress-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windows-stress-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  stress:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Exact prior source and original package binding
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18071838824'
+          CANDIDATE_DIGEST: 'sha256:4575ca39ff3cac3c8f9b6b08121dc86d2cb1094822b390f65495afc9690ca8f0'
+          SOURCE_EVIDENCE_ID: '18071434399'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:42c5870f7eb4f2a9440036d8c3e07cc20f1bc869d7a5941764f73188ae0408c6'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc5-final-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '524a029a45435b6e23d8fd1365a162f3fc2cad7429448668d49464c8e182c752'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330' -SourceTree '7276e667527c1590c0161620d1617221c953cdae' -SourceProjection '455b50d34541d26b7b4fb884d9615c4d98a6664ed7b3f24ac4a7a6d3ec69a55f' -SshCount 65
+      - name: Verify privacy-limited diagnostic collector against exact executable
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $zip=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($zip.Count -ne 1){throw 'Expected one exact archive'}
+          $extract=Join-Path $env:RUNNER_TEMP 'stress-portable'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $extract
+          $collector=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\tools\winddeck-diagnostic.ps1'
+          if((Get-FileHash -LiteralPath $collector -Algorithm SHA256).Hash -ne '91fd87440c17423ae5a0a4b1f8713c6bf32d29ca0c08e684b6ad3d3150fec899'){throw 'Wrong collector'}
+          & $collector -ExePath (Join-Path $extract 'WindDeck.exe') -OutputPath (Join-Path $evidence 'diagnostic-synthetic.json') -Symptom 'serial-connect' -ErrorMarker 'serial-port-busy'
+          $d=Get-Content (Join-Path $evidence 'diagnostic-synthetic.json') -Raw | ConvertFrom-Json
+          $keys=@($d.PSObject.Properties.Name)
+          $allowed=@('schema','collectedAtUtc','osVersion','os64Bit','productVersion','fileVersion','exeSha256','exeBytes','serialEnumeration','portCount','ports','reportedSymptoms','sanitizedLogMarkers','privacy')
+          if($keys.Count -ne $allowed.Count -or @($keys|Where-Object {$_ -notin $allowed}).Count){throw 'Unapproved diagnostic fields'}
+          if($d.schema -ne 'winddeck-diagnostic-v1' -or $d.exeSha256 -ne (Get-FileHash (Join-Path $extract 'WindDeck.exe')).Hash.ToLowerInvariant() -or $d.portCount -ne @($d.ports).Count -or @($d.ports | Where-Object {$_ -cnotmatch '^COM[0-9]{1,5}$'}).Count -or $d.reportedSymptoms[0] -ne 'serial-connect' -or $d.sanitizedLogMarkers[0] -ne 'serial-port-busy'){throw 'Diagnostic schema mismatch'}
+          Write-Host 'PRIVACY_DIAGNOSTIC_PASS'
+      - name: Real three-pane SSH lifecycle and 180-second continuous recording
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $extract=Join-Path $env:RUNNER_TEMP 'stress-portable'
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $hashes=[ordered]@{
+            'stress-smoke.mjs'='ed22ef2012a613cb2cf9b90568ebfb716b830de4160dbcb8505554f296173235'
+            'stress_fixture.py'='b0efc14228bd22d44a4d9745992ce8c0e55e4ddca5d9d68e8dc67c65ac156210'
+            'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+            'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+            'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($n in $hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $m3 $n) -Algorithm SHA256).Hash -ne $hashes[$n]){throw 'Wrong exact fixture'}}
+          & node.exe --check (Join-Path $m3 'stress-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'JS fixture syntax failed'}
+          $venv=Join-Path $env:RUNNER_TEMP 'stress-peer-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python peer dependencies failed'}
+          & node.exe (Join-Path $m3 'stress-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object (Join-Path $evidence 'stress-result.json')
+          if($LASTEXITCODE -ne 0){throw 'Actual stress gate failed'}
+          $r=Get-Content (Join-Path $evidence 'stress-result.json') -Raw | ConvertFrom-Json
+          $s=$r.gui.stress
+          if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or $r.gui.layoutErrors -ne 0 -or !$s.pass -or $s.concurrentPanes -ne 3 -or $s.cycles.Count -ne 10 -or $s.durationMs -lt 180000 -or !$s.noMissingOrDuplicateHeartbeat -or !$s.exclusiveReadAllClosed -or $s.rawFiles -ne 3 -or $s.textFiles -ne 3 -or !$s.noCrossPaneLog -or $s.totalHeartbeats -lt 750 -or $s.maxResponseMs -gt 15000){throw 'Missing strict continuous stress evidence'}
+          Write-Host 'WINDDECK_ACTUAL_MULTI_PANE_STRESS_PASS'
+      - name: Preserve synthetic evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc5-actual-windows-stress-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
