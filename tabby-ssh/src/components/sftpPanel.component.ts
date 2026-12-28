@@ -1,7 +1,7 @@
 import * as C from 'constants'
 import { posix as path } from 'path'
 import { Component, Input, Output, EventEmitter } from '@angular/core'
-import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService, CommandService, CommandLocation } from 'tabby-core'
+import { FileUpload, DirectoryUpload, DirectoryDownload, MenuItemOptions, NotificationsService, PlatformService, CommandService, CommandLocation, LocalFileEntry, LocalDirectoryListing } from 'tabby-core'
 import { SFTPSession, SFTPFile } from '../session/sftp'
 import { SSHSession } from '../session/ssh'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
@@ -39,6 +39,15 @@ export class SFTPPanelComponent {
     private navigationGeneration = 0
     private boundSession?: SSHSession
     private destroyed = false
+    showLocalPane = false
+    localPathInput = ''
+    localListing: LocalDirectoryListing|null = null
+    localSelected: LocalFileEntry|null = null
+    remoteSelected: SFTPFile|null = null
+    uploadName = ''
+    downloadName = ''
+    localTransferBusy = false
+    private localNavigationGeneration = 0
 
     constructor (
         private ngbModal: NgbModal,
@@ -67,6 +76,7 @@ export class SFTPPanelComponent {
     ngOnDestroy (): void {
         this.destroyed = true
         ++this.navigationGeneration
+        ++this.localNavigationGeneration
     }
 
     // The destination belongs to the action, not to the navigable panel.
@@ -101,6 +111,7 @@ export class SFTPPanelComponent {
         this.pathChange.next(this.path)
 
         this.clearFilter()
+        this.remoteSelected = null
 
         let p = newPath
         this.pathSegments = []
@@ -145,6 +156,139 @@ export class SFTPPanelComponent {
             a.name.localeCompare(b.name))
 
         this.updateFilteredList()
+    }
+
+    private isLocalTargetCurrent (target: SFTPTarget): boolean {
+        return this.platform.supportsLocalFileBrowser && target.session.open && this.isCurrentTarget(target)
+    }
+
+    get canShowLocalPane (): boolean {
+        const target = this.captureTarget()
+        return !!target && this.isLocalTargetCurrent(target)
+    }
+
+    toggleLocalPane (): void {
+        if (this.canShowLocalPane) this.showLocalPane = !this.showLocalPane
+    }
+
+    async chooseLocalDirectory (): Promise<void> {
+        const target = this.captureTarget()
+        if (!target || !this.canShowLocalPane) return
+        const directory = await this.platform.pickDirectory()
+        if (directory && this.isLocalTargetCurrent(target)) await this.navigateLocal(directory)
+    }
+
+    async navigateLocal (directory: string, expectedIdentity?: string): Promise<void> {
+        const target = this.captureTarget()
+        if (!target || !this.canShowLocalPane) return
+        const generation = ++this.localNavigationGeneration
+        this.localListing = null
+        this.localSelected = null
+        try {
+            const listing = await this.platform.listLocalFiles(directory, expectedIdentity)
+            if (generation !== this.localNavigationGeneration || !this.isLocalTargetCurrent(target)) return
+            this.localListing = listing
+            this.localPathInput = listing.path
+        } catch (error) {
+            if (generation === this.localNavigationGeneration && this.isLocalTargetCurrent(target)) {
+                this.notifications.error(error instanceof Error ? error.message : String(error))
+            }
+        }
+    }
+
+    async selectLocal (item: LocalFileEntry): Promise<void> {
+        if (!this.localListing?.entries.includes(item)) return
+        if (item.isDirectory) {
+            await this.navigateLocal(item.fullPath, item.identity)
+        } else {
+            this.localSelected = item
+            this.uploadName = item.name
+        }
+    }
+
+    async selectRemote (item: SFTPFile): Promise<void> {
+        if (!this.showLocalPane || !this.canShowLocalPane || item.isDirectory) {
+            await this.open(item)
+            return
+        }
+        this.remoteSelected = !item.isSymlink && this.fileList?.includes(item) ? item : null
+        this.downloadName = this.remoteSelected?.name ?? ''
+    }
+
+    get canUploadLocal (): boolean {
+        return this.canShowLocalPane && this.showLocalPane && !this.localTransferBusy &&
+            !!this.localSelected && !this.localSelected.isDirectory && !!this.localListing?.entries.includes(this.localSelected) && !!this.uploadName
+    }
+
+    get canDownloadLocal (): boolean {
+        return this.canShowLocalPane && this.showLocalPane && !this.localTransferBusy &&
+            !!this.localListing && !!this.remoteSelected && !this.remoteSelected.isDirectory && !this.remoteSelected.isSymlink && !!this.fileList?.includes(this.remoteSelected) && !!this.downloadName
+    }
+
+    async uploadSelectedLocal (): Promise<void> {
+        const target = this.captureTarget()
+        const item = this.localSelected
+        const directoryIdentity = this.localListing?.identity
+        const name = this.uploadName
+        if (!target || !item || directoryIdentity === undefined || !this.canUploadLocal) return
+        if (!name || name === '.' || name === '..' || /[/\\\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(name)) {
+            this.notifications.error('Choose a single remote filename')
+            return
+        }
+        const remotePath = path.join(target.directory, name)
+        this.localTransferBusy = true
+        try {
+            const choice = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Upload file without overwriting?',
+                detail: `${item.fullPath}\n→ ${target.session.profile.options.host}:${remotePath}`,
+                buttons: ['Cancel', 'Upload'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
+            const transfer = await this.platform.startLocalFileUpload(item.fullPath, item.identity, directoryIdentity)
+            if (!this.isLocalTargetCurrent(target)) { if (!transfer.isCancelled()) transfer.cancel(); return }
+            await target.sftp.upload(remotePath, transfer, false)
+            await this.refreshTarget(target)
+        } catch (error) {
+            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the remote destination, or choose another name.')
+        } finally {
+            this.localTransferBusy = false
+        }
+    }
+
+    async downloadSelectedRemote (): Promise<void> {
+        const target = this.captureTarget()
+        const item = this.remoteSelected
+        const directory = this.localListing?.path
+        const directoryIdentity = this.localListing?.identity
+        const name = this.downloadName
+        if (!target || !item || !directory || directoryIdentity === undefined || !this.canDownloadLocal) return
+        this.localTransferBusy = true
+        try {
+            const choice = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Download file without overwriting?',
+                detail: `${target.session.profile.options.host}:${item.fullPath}\n→ ${directory} / ${name}`,
+                buttons: ['Cancel', 'Download'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (choice.response !== 1 || !this.isLocalTargetCurrent(target)) return
+            const transfer = await this.platform.startLocalFileDownload(directory, name, item.mode, item.size, directoryIdentity)
+            if (!this.isLocalTargetCurrent(target)) {
+                if (!transfer.isCancelled()) transfer.cancel()
+                this.notifications.notice('Download cancelled after destination selection. Check the possible incomplete file.')
+                return
+            }
+            await target.sftp.download(item.fullPath, transfer)
+            if (this.localListing?.path === directory && this.isLocalTargetCurrent(target)) await this.navigateLocal(directory)
+        } catch (error) {
+            this.notifications.error((error instanceof Error ? error.message : String(error)) + '. Check the local destination.')
+        } finally {
+            this.localTransferBusy = false
+        }
     }
 
     getFileType (fileExtension: string): string {

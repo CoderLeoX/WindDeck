@@ -116,11 +116,11 @@ export class SFTPSession {
         await this.sftp.chmod(p, mode)
     }
 
-    async upload (path: string, transfer: FileUpload): Promise<void> {
+    async upload (path: string, transfer: FileUpload, overwrite = true): Promise<void> {
         // Uploads to the same path run one after another, so that the last one started wins
         const key = posixPath.normalize(path)
         const previous = this.uploads.get(key) ?? Promise.resolve()
-        const current = previous.catch(() => null).then(() => this.uploadNow(path, transfer))
+        const current = previous.catch(() => null).then(() => this.uploadNow(path, transfer, overwrite))
         this.uploads.set(key, current)
         try {
             await current
@@ -131,17 +131,21 @@ export class SFTPSession {
         }
     }
 
-    private async uploadNow (path: string, transfer: FileUpload): Promise<void> {
+    private async uploadNow (path: string, transfer: FileUpload, overwrite: boolean): Promise<void> {
         this.logger.info('Uploading into', path)
         const directory = posixPath.dirname(path)
         const suffix = crypto.randomBytes(16).toString('hex')
-        const tempPath = posixPath.join(directory, `.tabby-upload-${suffix}`)
+        // Existing uploads retain their temporary publish path. A direct
+        // workbench upload reserves the final name atomically (no stat/rename race).
+        const tempPath = overwrite ? posixPath.join(directory, `.tabby-upload-${suffix}`) : path
         const backupPath = posixPath.join(directory, `.tabby-backup-${suffix}`)
         let handle: SFTPFileHandle | undefined = undefined
         let publishing = false
         try {
+            if (transfer.isCancelled()) throw new Error('Upload cancelled')
             handle = await this.open(tempPath, russh.OPEN_WRITE | russh.OPEN_CREATE | OPEN_EXCLUSIVE)
             while (true) {
+                if (transfer.isCancelled()) throw new Error('Upload cancelled')
                 const chunk = await transfer.read()
                 if (transfer.isCancelled()) {
                     throw new Error('Upload cancelled')
@@ -155,16 +159,21 @@ export class SFTPSession {
             if (transfer.isCancelled()) {
                 throw new Error('Upload cancelled')
             }
-            publishing = true
-            await publishUpload(this, tempPath, path, backupPath, (...args) => this.logger.warn(...args))
+            if (overwrite) {
+                publishing = true
+                await publishUpload(this, tempPath, path, backupPath, (...args) => this.logger.warn(...args))
+            }
             transfer.close()
         } catch (e) {
             if (handle && !publishing) {
                 await handle.close().catch(() => null)
-                await this.unlink(tempPath).catch(() => null)
+                if (overwrite) await this.unlink(tempPath).catch(() => null)
             }
-            transfer.setStatus(e instanceof Error ? e.message : String(e))
-            transfer.cancel()
+            const message = e instanceof Error ? e.message : String(e)
+            // Do not delete a final-name reservation: another client could have
+            // replaced that path while it was open. Report the incomplete file.
+            transfer.setStatus(!overwrite && handle ? message + '. Check possible incomplete file: ' + path : message)
+            if (!transfer.isCancelled()) transfer.cancel()
             throw e
         }
     }

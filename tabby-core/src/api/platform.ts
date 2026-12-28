@@ -139,7 +139,38 @@ export class DirectoryUpload {
 
 export type PlatformTheme = 'light'|'dark'
 
+export interface LocalFileEntry {
+    name: string
+    fullPath: string
+    identity: string
+    isDirectory: boolean
+    size: number
+    modified: Date
+}
+
+export interface LocalDirectoryListing {
+    path: string
+    identity: string
+    parent: string|null
+    entries: LocalFileEntry[]
+}
+
 export abstract class PlatformService {
+    // Native desktop only; never expose local filesystem listing to Web.
+    supportsLocalFileBrowser = false
+
+    async listLocalFiles (_directory: string, _expectedIdentity?: string): Promise<LocalDirectoryListing> {
+        throw new Error('Local file browser is unavailable')
+    }
+
+    async startLocalFileUpload (_filePath: string, _fileIdentity: string, _directoryIdentity: string): Promise<FileUpload> {
+        throw new Error('Local file browser is unavailable')
+    }
+
+    async startLocalFileDownload (_directory: string, _name: string, _mode: number, _size: number, _directoryIdentity: string): Promise<FileDownload> {
+        throw new Error('Local file browser is unavailable')
+    }
+
     supportsWindowControls = false
 
     get fileTransferStarted$ (): Observable<FileTransfer> { return this.fileTransferStarted }
