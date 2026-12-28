@@ -10,7 +10,7 @@ RC5 exact source f72b1a0be88e0521e1d7e7cbf12ae8d1bf48d330, tree 7276e667527c1590
 | GUI | 1280 and 800 width, normal renderer (no safe mode/JIT), actual SSH/serial entry | screenshots, renderer exceptions |
 | SSH | isolated loopback host-key/password/PTY/echo, focus-safe QuickBar | peer events, raw receive only, exact log close |
 | SFTP | independent local/remote SHA, exclusive no overwrite, cancel, focus disconnect/connect | actual native confirmation and exact byte evidence |
-| multi-session stress | at least 3 real split panes, 10 disconnect/reconnect cycles keeping other panes live, >=180-second 3-pane continuous heartbeat | per-shell monotonic raw sequence, cutoff, exclusive log reads, CDP response, screenshots |
+| multi-session stress | at least 3 real split panes, 10 disconnect/reconnect cycles keeping other panes live, >=180-second 3-pane continuous heartbeat | per-shell monotonic raw sequence in three continuous per-pane writers, cutoff, exclusive log reads, CDP response, screenshots |
 | physical acceptance | real Win10/11, real CH340/COM receive/send, U-Boot XMODEM, midnight/24h logger | manual separate schedule; never treat CI enumeration or loopback as physical pass |
 
 Same-package incremental validation: use a new workflow branch with exact candidate/source evidence IDs and SHA checks; rerun only the affected GUI/installer/stress fixture. Keep previous job artifacts bound to identical package member hashes and source, and aggregate independently. Source changes instead require a fresh build and exact CI source-lock update. Do not weaken version or package identity gates.

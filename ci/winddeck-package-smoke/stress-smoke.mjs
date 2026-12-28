@@ -142,13 +142,25 @@ async function runStress(cdp,info){
  await poll(()=>cdp.eval(`[...document.querySelectorAll('ssh-tab .xterm-rows')].filter(x=>x.getClientRects().length).length===0`),15000)
  logPhase('verify-recording-closed')
  const entries=await readdir(recordingDir),raw=entries.filter(n=>n.endsWith('.raw')),textFiles=entries.filter(n=>n.endsWith('.log'))
- assert.ok(raw.length>=13&&raw.length===textFiles.length,'Every real shell must get isolated raw and text log')
- const counts={},duplicates={},fileByShell={};let bytes=0
- for(const name of raw){const data=await readFile(join(recordingDir,name));bytes+=data.length;const matches=[...data.toString('latin1').matchAll(/WDHB:(\d{3}):(\d{6})\r\n/g)];assert.ok(matches.length>0,'Empty or non-heartbeat raw file');const fileIds=[...new Set(matches.map(m=>m[1]))];assert.equal(fileIds.length,1,'Raw log mixed independent shell identities');const id=fileIds[0];assert.ok(!fileByShell[id],'Unexpected duplicate per-session log with no rotation');fileByShell[id]=name;counts[id]=matches.length;for(let j=0;j<matches.length;j++)assert.equal(Number(matches[j][2]),j+1,'Missing or repeated heartbeat for shell '+id)}
- assert.equal(Object.keys(counts).length,13);for(const [id,cutoff] of Object.entries(cutoffs))assert.ok(counts[id]>=cutoff,'Raw log misses acknowledged peer heartbeat cutoff for '+id)
+ console.error('STRESS_RECORDING_FILE_COUNTS '+JSON.stringify({raw:raw.length,text:textFiles.length}))
+ // A same-endpoint reconnect intentionally retains the per-pane writer.
+ // This means 3 logical files, not 13 connection-specific files.
+ assert.equal(raw.length,3,'Each logical pane must retain one writer')
+ assert.equal(textFiles.length,3)
+ const owner=new Map([['001','pane1'],['002','pane2'],['003','pane3']])
+ for(const cycle of cycles){assert.ok(owner.has(cycle.closed));assert.ok(!owner.has(cycle.opened));owner.set(cycle.opened,owner.get(cycle.closed))}
+ const counts={},logicalFiles={},shellFile={};let bytes=0
+ for(const name of raw){
+  const data=await readFile(join(recordingDir,name));bytes+=data.length;assert.ok(textFiles.includes(name.slice(0,-4)+'.log'),'Missing matching text sidecar')
+  const matches=[...data.toString('latin1').matchAll(/WDHB:(\d{3}):(\d{6})\r\n/g)];assert.ok(matches.length>0,'Empty or non-heartbeat raw file')
+  const fileIds=[...new Set(matches.map(m=>m[1]))];const logical=owner.get(fileIds[0]);assert.ok(logical&&fileIds.every(id=>owner.get(id)===logical),'Raw log crossed independent pane lineages')
+  assert.ok(!logicalFiles[logical],'Unexpected writer rotation within one pane');logicalFiles[logical]=fileIds
+  for(const m of matches){const id=m[1];if(shellFile[id])assert.equal(shellFile[id],logical,'One shell appeared in multiple log writers');else shellFile[id]=logical;const seq=(counts[id]??0)+1;assert.equal(Number(m[2]),seq,'Missing or repeated heartbeat for shell '+id);counts[id]=seq}
+ }
+ assert.equal(Object.keys(logicalFiles).length,3);assert.equal(Object.keys(counts).length,13);for(const [id,cutoff] of Object.entries(cutoffs))assert.ok(counts[id]>=cutoff,'Raw log misses acknowledged peer heartbeat cutoff for '+id)
  // Real Win32 deny-sharing proof of every log file while app stays alive.
  const checkExclusive=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$ErrorActionPreference='Stop'; $p=${"'"+recordingDir.replaceAll("'","''")+"'"}; Get-ChildItem -LiteralPath $p -File | Where-Object {$_.Extension -in '.raw','.log'} | ForEach-Object {$h=[IO.File]::Open($_.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None); $h.Dispose()}; 'EXCLUSIVE_READ_PASS'`],{windowsHide:true,timeout:25000});assert.ok(checkExclusive.stdout.includes('EXCLUSIVE_READ_PASS'))
- check();return {pass:true,cycles,concurrentPanes:3,durationMs,samples,rawFiles:raw.length,textFiles:textFiles.length,rawBytes:bytes,heartbeats:counts,minimumPeerCutoffs:cutoffs,totalHeartbeats:Object.values(counts).reduce((a,b)=>a+b,0),noMissingOrDuplicateHeartbeat:true,exclusiveReadAllClosed:true,maxResponseMs:Math.max(...samples.map(s=>s.responseMs))}
+ check();return {pass:true,cycles,concurrentPanes:3,durationMs,samples,rawFiles:raw.length,textFiles:textFiles.length,logicalFiles,rawBytes:bytes,heartbeats:counts,minimumPeerCutoffs:cutoffs,totalHeartbeats:Object.values(counts).reduce((a,b)=>a+b,0),noMissingOrDuplicateHeartbeat:true,noCrossPaneLog:true,exclusiveReadAllClosed:true,maxResponseMs:Math.max(...samples.map(s=>s.responseMs))}
 }
 
 try{
