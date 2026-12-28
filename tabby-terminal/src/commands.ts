@@ -46,6 +46,15 @@ export class TerminalCommandProvider extends CommandProvider {
             })
         }
         if (tab instanceof BaseTerminalTabComponent) {
+            if (tab.workspaceQuickBar && tab.canSendQuickCommand) {
+                commands.push({
+                    id: 'terminal:quickbar',
+                    group: 'terminal:misc',
+                    label: 'QuickBar',
+                    locations: [],
+                    run: async () => tab.workspaceQuickBar?.(),
+                })
+            }
             commands.push({
                 id: 'terminal:copy-current-path',
                 group: 'terminal:misc',

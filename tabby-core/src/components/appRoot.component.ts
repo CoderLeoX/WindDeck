@@ -10,6 +10,7 @@ import { Logger, LogService } from '../services/log.service'
 import { ConfigService } from '../services/config.service'
 import { ThemesService } from '../services/themes.service'
 import { UpdaterService } from '../services/updater.service'
+import { ProfilesService } from '../services/profiles.service'
 import { CommandService } from '../services/commands.service'
 
 import { BaseTabComponent } from './baseTab.component'
@@ -83,6 +84,7 @@ export class AppRootComponent {
     constructor (
         private hotkeys: HotkeysService,
         private commands: CommandService,
+        private profiles: ProfilesService,
         public updater: UpdaterService,
         public hostWindow: HostWindowService,
         public hostApp: HostAppService,
@@ -237,6 +239,58 @@ export class AppRootComponent {
         this.viewportWidth = window.innerWidth
     }
 
+    get showWorkbench (): boolean {
+        return this.ready && this.hostApp.platform === Platform.Windows && !this.hostWindow.isFullscreen
+    }
+
+    hasProtocol (type: string): boolean {
+        return this.config.enabledServices(this.profiles.getProviders()).some(provider => provider.id === type)
+    }
+
+    async openProtocol (type?: string): Promise<void> {
+        if (this.config.store.commandBlacklist.includes('core:profile-selector')) {
+            return
+        }
+        const profile = await this.profiles.showProfileSelector(type).catch(() => null)
+        if (profile) {
+            await this.profiles.launchProfile(profile)
+        }
+    }
+
+    async openProfileManager (): Promise<void> {
+        // Reuse the existing settings editor; no second profile store.
+        try {
+            const { SettingsTabComponent } = window['nodeRequire']('tabby-settings')
+            const existing = this.app.tabs.find(tab => tab instanceof SettingsTabComponent)
+            if (existing) {
+                this.app.selectTab(existing)
+                Object.assign(existing, { activeTab: 'profiles' })
+            } else {
+                this.app.openNewTabRaw({ type: SettingsTabComponent, inputs: { activeTab: 'profiles' } })
+            }
+        } catch {
+            await this.openProtocol()
+        }
+    }
+
+    async runWorkspaceAction (id: string): Promise<void> {
+        if (this.config.store.commandBlacklist.includes(id)) {
+            return
+        }
+        const contexts = this.commands.getActiveContexts()
+        const command = (await this.commands.getCommandsWithContexts(contexts)).find(item => item.id === id)
+        await command?.run?.()
+    }
+
+    showCommands (): void {
+        void this.commands.showSelector()
+    }
+
+    get canSplitWorkspace (): boolean {
+        return this.app.activeTab instanceof SplitTabComponent
+            && !!this.app.activeTab.getFocusedTab()
+    }
+
     get showWindowsProfileControls (): boolean {
         return this.hostApp.platform === Platform.Windows
             && canShowWindowsProfileTree(this.viewportWidth, this.hostWindow.isFullscreen)
@@ -273,6 +327,7 @@ export class AppRootComponent {
     protected isTitleBarNeeded (): boolean {
         return (
             this.config.store.appearance.frame === 'full'
+            || this.showWorkbench && this.config.store.appearance.frame === 'thin'
             ||
                 this.hostApp.platform !== Platform.macOS
                 && this.config.store.appearance.frame === 'thin'

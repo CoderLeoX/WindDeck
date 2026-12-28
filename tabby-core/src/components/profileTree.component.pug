@@ -1,6 +1,6 @@
 .p-2.h-100.d-flex.flex-column
     .d-flex.align-items-center.mb-2.profile-heading(*ngIf='isWindowsProfileTree')
-        span.fw-semibold(translate) Profiles & connections
+        span.fw-semibold(translate) Session tree
     .profile-actions.mb-2(*ngIf='canQuickConnect || canManageProfiles')
         button.btn.btn-secondary.btn-sm(
             type='button',
@@ -19,7 +19,7 @@
     input.form-control.form-control-sm.mb-1(
         type='text',
         [(ngModel)]='filter',
-        [placeholder]='"Filter"|translate',
+        [placeholder]='"Search sessions"|translate',
         (ngModelChange)='onFilterChange()'
     )
 
@@ -55,7 +55,7 @@
 
             ng-template(#recursiveGroup let-group let-depth='depth')
                 a.tree-item(
-                    (click)='toggleGroupCollapse(group)',
+                    (click)='$event.preventDefault(); toggleGroupCollapse(group)',
                     [style.paddingLeft.px]='depth * 20',
                     (contextmenu)='groupContextMenu(group, $event)',
                     href='#'
@@ -71,6 +71,8 @@
                     ng-container(*ngFor='let profile of group.profiles')
                         a.tree-item(
                             (dblclick)='launchProfile(profile)',
+                            (keydown.enter)='$event.preventDefault(); launchProfile(profile)',
+                            (click)='$event.preventDefault()',
                             [style.paddingLeft.px]='(depth + 1) * 20',
                             (contextmenu)='profileContextMenu(profile, $event)',
                             href='#'
@@ -80,7 +82,7 @@
                             span.ms-2.no-wrap {{ profile.name }}
 
                             .actions
-                                .action((click)='launchProfile(profile)')
+                                .action((click)='$event.preventDefault(); $event.stopPropagation(); launchProfile(profile)', (dblclick)='$event.stopPropagation()')
                                     .fa.fa-fw.fas.fa-play
 
                     ng-container(*ngFor='let child of group.children')

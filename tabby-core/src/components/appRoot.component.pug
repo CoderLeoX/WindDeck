@@ -5,6 +5,60 @@ title-bar(
   [class.inset]='hostApp.platform == Platform.macOS && !hostWindow.isFullscreen'
 )
 
+nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"|translate')
+    .workspace-menu(ngbDropdown, placement='bottom-start')
+        button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) Session
+        .dropdown-menu(ngbDropdownMenu)
+            button(ngbDropdownItem, (click)='openProtocol()', translate) Quick connect
+            button(ngbDropdownItem, (click)='openProtocol("ssh")', *ngIf='hasProtocol("ssh")') SSH
+            button(ngbDropdownItem, (click)='openProtocol("serial")', *ngIf='hasProtocol("serial")', translate) Serial
+            .dropdown-divider
+            button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
+            button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
+    .workspace-menu(ngbDropdown, placement='bottom-start')
+        button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View
+        .dropdown-menu(ngbDropdownMenu)
+            button(ngbDropdownItem, [disabled]='!showWindowsProfileControls', (click)='toggleProfileTree()')
+                i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar')
+                span(translate) Session tree
+            button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', translate) Split to the right
+            button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', translate) Split down
+            button(ngbDropdownItem, (click)='runWorkspaceAction("core:toggle-fullscreen")', translate) Toggle fullscreen mode
+    .workspace-menu(ngbDropdown, placement='bottom-start')
+        button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) Tools
+        .dropdown-menu(ngbDropdownMenu)
+            button(ngbDropdownItem, (click)='showCommands()', translate) Commands
+            button(ngbDropdownItem, (click)='runWorkspaceAction("settings:open")', translate) Settings
+
+.workspace-toolbar(*ngIf='showWorkbench', role='toolbar', [attr.aria-label]='"Connection toolbar"|translate')
+    button.btn.workspace-action(type='button', (click)='openProtocol()', [attr.aria-label]='"Quick connect"|translate')
+        i.fas.fa-plus
+        span(translate) Connect
+    button.btn.workspace-action(type='button', *ngIf='hasProtocol("ssh")', (click)='openProtocol("ssh")', aria-label='SSH')
+        i.fas.fa-terminal
+        span SSH
+    button.btn.workspace-action(type='button', *ngIf='hasProtocol("serial")', (click)='openProtocol("serial")', [attr.aria-label]='"Serial"|translate')
+        i.fas.fa-microchip
+        span(translate) Serial
+    .workspace-divider
+    button.btn.workspace-action(type='button', (click)='openProfileManager()', [attr.aria-label]='"Manage profiles"|translate')
+        i.fas.fa-folder-open
+        span(translate) Sessions
+    button.btn.workspace-action(type='button', (click)='toggleProfileTree()', [disabled]='!showWindowsProfileControls', [attr.aria-pressed]='showProfileSidebar')
+        i.fas.fa-table-columns
+        span(translate) Sidebar
+    .workspace-divider
+    button.btn.workspace-action(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', [attr.aria-label]='"Split to the right"|translate')
+        i.fas.fa-columns
+        span(translate) Split
+    button.btn.workspace-action(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', [attr.aria-label]='"Split down"|translate')
+        i.fas.fa-bars
+        span(translate) Split down
+    .workspace-toolbar-spacer
+    button.btn.workspace-action(type='button', (click)='runWorkspaceAction("settings:open")', [attr.aria-label]='"Settings"|translate')
+        i.fas.fa-cog
+        span(translate) Settings
+
 .window.d-flex
     profile-tree(
         *ngIf='ready && showProfileSidebar',
@@ -50,7 +104,7 @@ title-bar(
 
             .btn-group.background
                 button.btn.btn-secondary.btn-tab-bar(
-                    *ngIf='showWindowsProfileControls',
+                    *ngIf='showWindowsProfileControls && !showWorkbench',
                     type='button',
                     [ngbTooltip]='(config.store.showProfileTree ? "Hide profile sidebar" : "Show profile sidebar")|translate',
                     [attr.aria-label]='(config.store.showProfileTree ? "Hide profile sidebar" : "Show profile sidebar")|translate',
@@ -113,7 +167,7 @@ title-bar(
             )
 
             div.window-controls-spacer(
-                *ngIf='config.store.appearance.frame == "thin" && (hostApp.platform == Platform.Windows) && (config.store.appearance.tabsLocation == "top")',
+                *ngIf='!showWorkbench && config.store.appearance.frame == "thin" && (hostApp.platform == Platform.Windows) && (config.store.appearance.tabsLocation == "top")',
             )
         .content
             start-page.content-tab.content-tab-active(*ngIf='ready && app.tabs.length == 0')
@@ -125,6 +179,15 @@ title-bar(
                 [active]='tab == app.activeTab',
                 [tab]='tab',
             )
+
+// A shortcut strip is separate from the read-only active-session status.
+.workspace-quick-actions(*ngIf='showWorkbench', [attr.aria-label]='"Workspace shortcuts"|translate')
+    button.btn.workspace-action(type='button', (click)='showCommands()')
+        i.fas.fa-list
+        span(translate) Commands
+    button.btn.workspace-action(type='button', [disabled]='!sessionStatus?.open', (click)='runWorkspaceAction("terminal:quickbar")', *ngIf='config.store.terminal.quickCommands?.length')
+        i.fas.fa-bolt
+        span QuickBar
 
 footer.workspace-session-status(*ngIf='showSessionStatusBar', [attr.aria-label]='"Session status"|translate')
     ng-container(*ngIf='sessionStatus as status; else noSessionStatus')

@@ -13,6 +13,7 @@ import { captureQuickCommandTarget, normalizeQuickCommands, QuickCommand, quickC
 export class TerminalToolbarComponent {
     @Input() tab: BaseTerminalTabComponent<any>
     private quickBarOpen = false
+    private readonly workspaceQuickBar = () => this.openQuickBar()
 
     constructor (
         private app: AppService,
@@ -22,6 +23,16 @@ export class TerminalToolbarComponent {
         private translate: TranslateService,
         private notifications: NotificationsService,
     ) { }
+
+    ngOnInit (): void {
+        this.tab.workspaceQuickBar = this.workspaceQuickBar
+    }
+
+    ngOnDestroy (): void {
+        if (this.tab.workspaceQuickBar === this.workspaceQuickBar) {
+            this.tab.workspaceQuickBar = undefined
+        }
+    }
 
     get quickCommands (): QuickCommand[] {
         return normalizeQuickCommands(this.config.store.terminal.quickCommands)

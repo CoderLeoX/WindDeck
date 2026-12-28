@@ -2587,3 +2587,39 @@ msgstr "隐藏会话侧栏"
 #: tabby-core/src/components/appRoot.component.pug
 msgid "Show profile sidebar"
 msgstr "显示会话侧栏"
+
+msgid "Session tree"
+msgstr "会话树"
+
+msgid "Search sessions"
+msgstr "搜索会话"
+
+msgid "Session"
+msgstr "会话"
+
+msgid "View"
+msgstr "视图"
+
+msgid "Tools"
+msgstr "工具"
+
+msgid "Connect"
+msgstr "连接"
+
+msgid "Sessions"
+msgstr "会话"
+
+msgid "Sidebar"
+msgstr "侧栏"
+
+msgid "Split down"
+msgstr "向下分屏"
+
+msgid "Connection toolbar"
+msgstr "连接工具栏"
+
+msgid "Workspace menu"
+msgstr "工作台菜单"
+
+msgid "Workspace shortcuts"
+msgstr "工作台快捷操作"

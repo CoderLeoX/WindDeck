@@ -269,3 +269,70 @@ hotkey-hint {
     text-align: center;
     font-weight: bold;
 }
+
+// Windows workbench chrome is separate from the terminal tab strip. All
+// colours come from the existing theme so follow-system/light/dark still work.
+.workspace-menubar,
+.workspace-toolbar,
+.workspace-quick-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 8px;
+    min-width: 0;
+    background: var(--theme-bg-more-2);
+    border-bottom: 1px solid var(--theme-secondary);
+}
+
+.workspace-menubar {
+    height: 28px;
+}
+
+.workspace-toolbar {
+    min-height: 36px;
+    overflow-x: auto;
+}
+
+.workspace-menu-button,
+.workspace-action {
+    color: inherit;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    font-size: 12px;
+    padding: 4px 8px;
+
+    &:hover,
+    &:focus-visible {
+        background: var(--theme-secondary);
+        color: inherit;
+    }
+}
+
+.workspace-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    height: 28px;
+}
+
+.workspace-divider {
+    height: 20px;
+    border-left: 1px solid var(--theme-secondary);
+    margin: 0 3px;
+}
+
+.workspace-toolbar-spacer {
+    flex: 1 1 auto;
+}
+
+.workspace-quick-actions {
+    min-height: 26px;
+    border-top: 1px solid var(--theme-secondary);
+    border-bottom: 0;
+    .workspace-action {
+        height: 24px;
+    }
+}

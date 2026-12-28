@@ -73,7 +73,7 @@ test('Windows-specific controls are gated at their actual template entry points'
     const profile = read('../src/components/profileTree.component.pug')
     const controller = read('../src/components/profileTree.component.ts')
     assert.match(template, /\*ngIf='ready && showProfileSidebar'/)
-    assert.match(template, /\*ngIf='showWindowsProfileControls'/)
+    assert.match(template, /\*ngIf='showWindowsProfileControls && !showWorkbench'/)
     assert.match(root, /this.hostApp.platform === Platform.Windows\s*&& canShowWindowsProfileTree\(/)
     assert.match(root, /this.hostApp.platform !== Platform.Windows \|\| this.showWindowsProfileControls/)
     assert.match(profile, /\*ngIf='isWindowsProfileTree'/)

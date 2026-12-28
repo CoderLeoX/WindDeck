@@ -97,6 +97,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     @HostBinding('style.background-color') backgroundColor: string|null = null
 
     /** @hidden */
+    // Owned by the live terminal toolbar; the workbench has no raw-input bypass.
+    workspaceQuickBar?: () => Promise<void>
+
     @HostBinding('class.toolbar-enabled') enableToolbar = false
 
     /** @hidden */

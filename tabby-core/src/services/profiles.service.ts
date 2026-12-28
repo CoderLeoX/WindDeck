@@ -91,14 +91,21 @@ export class ProfilesService {
     * arg: includeBuiltin (default: true) -> include BuiltinProfiles
     * arg: clone (default: false) -> return deepclone Array
     */
-    async getProfiles (options?: { includeBuiltin?: boolean, clone?: boolean }): Promise<PartialProfile<Profile>[]> {
+    async getProfiles (options?: { includeBuiltin?: boolean, clone?: boolean, protocol?: string }): Promise<PartialProfile<Profile>[]> {
+        const protocol = options?.protocol
         let list = this.config.store.profiles ?? []
         if (options?.includeBuiltin ?? true) {
-            const lists = await Promise.all(this.config.enabledServices(this.profileProviders).map(x => x.getBuiltinProfiles()))
+            const providers = this.config.enabledServices(this.profileProviders).filter(x => !protocol || x.id === protocol)
+            // A protocol-specific entry must not enumerate the other transport.
+            const lists = await Promise.all(providers.map(x => x.getBuiltinProfiles()))
             list = [
                 ...this.config.store.profiles ?? [],
                 ...lists.reduce((a, b) => a.concat(b), []),
             ]
+        }
+
+        if (protocol) {
+            list = list.filter(x => x.type === protocol)
         }
 
         // Resolve each profile's group name once, not on every comparison
@@ -299,14 +306,14 @@ export class ProfilesService {
         return roots
     }
 
-    showProfileSelector (): Promise<PartialProfile<Profile> | null> {
+    showProfileSelector (protocol?: string): Promise<PartialProfile<Profile> | null> {
         if (this.selector.active) {
             return Promise.resolve(null)
         }
 
         return new Promise<PartialProfile<Profile>|null>(async (resolve, reject) => {
             try {
-                const recentProfiles = this.getRecentProfiles()
+                const recentProfiles = this.getRecentProfiles().filter(profile => !protocol || profile.type === protocol)
 
                 let options: SelectorOption<void>[] = recentProfiles.map((p, i) => ({
                     ...this.selectorOptionForProfile(p),
@@ -316,12 +323,12 @@ export class ProfilesService {
                     weight: i - (recentProfiles.length + 1),
                     callback: async () => {
                         if (p.id) {
-                            p = (await this.getProfiles()).find(x => x.id === p.id) ?? p
+                            p = (await this.getProfiles({ protocol })).find(x => x.id === p.id) ?? p
                         }
                         resolve(p)
                     },
                 }))
-                if (recentProfiles.length) {
+                if (recentProfiles.length && !protocol) {
                     options.push({
                         name: this.translate.instant('Clear recent profiles'),
                         group: this.translate.instant('Recent'),
@@ -335,7 +342,7 @@ export class ProfilesService {
                     })
                 }
 
-                let profiles = await this.getProfiles()
+                let profiles = await this.getProfiles({ protocol })
 
                 if (!this.config.store.terminal.showBuiltinProfiles) {
                     profiles = profiles.filter(x => !x.isBuiltin)
@@ -347,7 +354,7 @@ export class ProfilesService {
                     })
                 }
 
-                profiles = profiles.filter(x => !x.isTemplate)
+                profiles = profiles.filter(x => !x.isTemplate && (!protocol || x.type === protocol))
 
                 profiles = profiles.filter(x => x.id && !this.config.store.profileBlacklist.includes(x.id))
 
@@ -367,7 +374,7 @@ export class ProfilesService {
                     }
                     return false
                 }
-                for (const group of this.getSyncProfileGroups()) {
+                for (const group of protocol ? [] : this.getSyncProfileGroups()) {
                     const members = profiles.filter(p => !p.isBuiltin && isInGroup(p.group, group.id))
                     if (members.length > 1) {
                         options.push({
@@ -401,7 +408,7 @@ export class ProfilesService {
                 } catch { }
 
                 this.getProviders().forEach(provider => {
-                    if (provider instanceof QuickConnectProfileProvider) {
+                    if (provider instanceof QuickConnectProfileProvider && (!protocol || provider.id === protocol)) {
                         options.push({
                             name: this.translate.instant('Quick connect'),
                             freeInputPattern: this.translate.instant('Connect to "%s"...'),
