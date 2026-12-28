@@ -67,7 +67,15 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
     // Only construction/close are exercised; all other dependencies are inert.
     const m = { exports: {} as { SSHTabComponent: any } }
     new Function('require', 'module', 'exports', outputText)((name: string) => modules[name] ?? {}, m, m.exports)
-    const tab = new m.exports.SSHTabComponent({}, {}, {}, {}, {})
+    let sharedRefs = 1 // another live tab owns a multiplexed SSH transport
+    const shared = { open: true, ref: () => { sharedRefs++ }, unref: () => { sharedRefs-- } }
+    const tab = new m.exports.SSHTabComponent({}, {}, {}, {}, { getSession: async () => shared })
+    const profile = { options: { reuseSession: true } }
+    const sharedLease = await tab.setupOneSession({}, profile)
+    assert.equal(sharedLease, shared)
+    assert.equal(sharedRefs, 2)
+    sharedLease.unref()
+    assert.equal(sharedRefs, 1) // release only the temporary setup lease
     tab.session = { open: true, destroy: async () => { events.push('native-close') } }
     let releaseSetup!: () => void
     const setupGate = new Promise<void>(resolve => { releaseSetup = resolve })
