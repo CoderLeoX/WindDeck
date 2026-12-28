@@ -130,3 +130,15 @@ test('SSH tab treats typed selection cancellation as terminal for current initia
     assert.ok(first>0&&first<method.indexOf('initializeSessionMaybeMultiplex(generation, false)'))
     assert.match(method,/e instanceof SSHIdentitySelectionCancelled[\s\S]*?offerReconnection\(\)[\s\S]*?return/)
 })
+
+test('async file close is awaited before private key parsing; rejected close refuses authentication',async()=>{
+    const f=fixture(1),closed=deferred();let closeStarted=false
+    f.file.close=()=>{closeStarted=true;return closed.promise}
+    const pending=f.s.tryApprovedLocalIdentity()
+    while(!closeStarted)await Promise.resolve()
+    assert.deepEqual(f.s.ssh.authCalls,[])
+    closed.resolve(undefined);assert.ok(await pending instanceof AuthenticatedSSHClient)
+    const g=fixture(1);g.file.close=async()=>{throw Error('close failure')}
+    assert.equal(await g.s.tryApprovedLocalIdentity(),null)
+    assert.deepEqual(g.s.ssh.authCalls,[]);assert.ok(g.bytes.every(x=>x===0))
+})

@@ -17,7 +17,8 @@ input {
     gap: .25rem;
     flex-wrap: wrap;
 
-    button {
+    > button,
+    .profile-new-menu {
         flex: 1 1 auto;
     }
 }

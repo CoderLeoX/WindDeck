@@ -237,3 +237,140 @@ test('Ctrl+C ordinary serial unaffected; multi-byte paste and direct write canno
     assert.equal(s.serial.port.recording[1],SOH);assert.equal(s.serial.port.recording[134],EOT)
  }finally{s.cancelXmodem();await s.destroy()}
 })
+
+test('MockBinding local cancel overtaken by ordinary prompt during drain never writes CAN into shell',async()=>{
+ const d=deferred(),f=fixture('COM404',{drainGate:d}),s=f.session();await s.start()
+ try{
+    const transfer=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await sleep(10)
+    s.cancelXmodem()
+    s.serial.port.emitData(Buffer.from('> '));await until(()=>s.received.length)
+    d.resolve();const result=await transfer
+    assert.equal(result.status,'cancelled')
+    assert.equal(result.requiresClose,false)
+    assert.deepEqual(s.serial.port.recording,Buffer.alloc(0))
+    assert.equal(Buffer.concat(s.received).toString(),'> ')
+    s.write(Buffer.from('x'));await until(()=>s.serial.port.recording.length===1)
+    assert.deepEqual(s.serial.port.recording,Buffer.from('x'))
+    // A new transfer on the same live serial stream owns its own generation.
+    const next=s.sendXmodem(Buffer.from([7]),()=>{})
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===134)
+    s.serial.port.emitData(Buffer.from([ACK]));await until(()=>s.serial.port.recording.length===135)
+    s.serial.port.emitData(Buffer.from([ACK]));assert.equal((await next).status,'success')
+    assert.equal(s.serial.port.recording[1],SOH);assert.equal(s.serial.port.recording[134],EOT)
+ }finally{d.resolve();s.cancelXmodem();await s.destroy()}
+})
+
+// End-to-end test: production SerialSession and recorder, locked upstream
+// MockBinding in place of hardware, independent Python xmodem 0.4.7 peer.
+// The peer runs only against anonymous pipes; no device paths or commands.
+const {spawn}=require('node:child_process')
+const {createHash}=require('node:crypto')
+const sha256=b=>createHash('sha256').update(b).digest('hex')
+async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx){
+ const path=join(dir,label+'.bin'),source=Buffer.from(Array.from({length},(_,i)=>(i*33+7)%256))
+ source[source.length-1]=sender.SUB
+ let child,stderr='',frames=0
+ const original=s.serial.port.write
+ const inject=b=>{const bytes=Buffer.from(b);rx.push(bytes);s.serial.port.emitData(bytes)}
+ s.serial.port.write=async bytes=>{
+    await original(bytes)
+    if(!bytes.length)return
+    const data=Buffer.from(bytes)
+    if(data[0]===SOH && frames++===0 && corrupt)data[12]^=1
+    await new Promise((resolve,reject)=>child.stdin.write(data,e=>e?reject(e):resolve()))
+ }
+ try{
+    const result=s.sendXmodem(source,()=>{})
+    child=spawn('python3',[join(__dirname,'pythonXmodemPeer.py'),path,String(crcMode)],{
+       stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONPATH:process.env.XMODEM_PEER_PATH}
+    })
+    child.stdout.on('data',inject)
+    child.stderr.on('data',b=>stderr+=b)
+    child.stdin.on('error',()=>{}) // write callback is the product-visible error
+    const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}))})
+    // The independent receiver can exit early on an environment error.
+    // Observe a nonzero child exit immediately rather than waiting 60s for a handshake.
+    const failedExit=exited.then(({code,signal})=>{
+       if(code!==0)throw new Error('Python peer exited '+code+'/'+signal+': '+stderr)
+       return new Promise(()=>{})
+    })
+    const transfer=await Promise.race([result,failedExit])
+    assert.equal(transfer.status,'success',JSON.stringify(transfer))
+    assert.equal(transfer.bytesAcknowledged,length)
+    child.stdin.end()
+    assert.equal((await exited).code,0,stderr)
+    const received=await readFile(path)
+    assert.equal(received.length,Math.ceil(length/128)*128)
+    assert.equal(sha256(received.subarray(0,length)),sha256(source))
+    assert.ok(received.subarray(length).every(b=>b===sender.SUB))
+    assert.equal(frames,Math.ceil(length/128)+(corrupt?1:0))
+    // Receiver completed; this is a simulated bootloader shell prompt.
+    inject(Buffer.from('=> '))
+    return {frames,digest:sha256(source)}
+ }finally{
+    child?.kill()
+    s.serial.port.write=original
+ }
+}
+for(const recordProtocolRx of [true,false]){
+ test('Independent Python peer through SerialSession, exact RX log and reconnect; protocol recording '+recordProtocolRx,
+    {skip:!process.env.XMODEM_PEER_PATH,timeout:20000},async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-session-')),f=fixture(recordProtocolRx?'COM405':'COM406')
+    const c=new recordingCore.SerialRecordingController(),rx=[],ordinary=[]
+    let s=null,old=null
+    try{
+       for(let i=0;i<2;i++){
+          s=f.session()
+          s.profile.name='peer-fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx}
+          s.setRecordingController(c);await s.start()
+          s.setReceiveHexDump(true)
+          if(old){old.write(Buffer.from('stale'));assert.equal(s.serial.port.recording.length,0)}
+          const prelude=Buffer.from('ready '+i+'\n');rx.push(prelude);ordinary.push(prelude)
+          s.serial.port.emitData(prelude);await until(()=>s.received.length)
+          const result=await runXmodemPeer(s,dir,'peer-'+i,i===0?32905:513,i===0?1:0,i===0,rx)
+          ordinary.push(Buffer.from('=> '));await until(()=>Buffer.concat(s.received).equals(Buffer.concat([prelude,Buffer.from('=> ')])))
+          assert.deepEqual(Buffer.concat(s.receiveBytes.data),Buffer.concat([prelude,Buffer.from('=> ')]))
+          console.log('PEER SERIAL',JSON.stringify({recordProtocolRx,generation:i,bytes:i===0?32905:513,...result}))
+          await s.destroy();old=s
+       }
+       const ended=await c.stop(),expected=Buffer.concat(recordProtocolRx?rx:ordinary),plain=Buffer.concat(ordinary)
+       const raw=await readFile(ended.rawPath),rendered=await readFile(ended.textPath,'utf8')
+       assert.deepEqual(raw,expected)
+       assert.equal(rendered.replace(/\[[^\]]+\] /g,''),plain.toString())
+       assert.equal(c.protocolExcludedBytes,recordProtocolRx?0:Buffer.concat(rx).length-plain.length)
+       console.log('PEER LOG',JSON.stringify({recordProtocolRx,bytes:raw.length,sha:sha256(raw),protocolExcludedBytes:c.protocolExcludedBytes}))
+    }finally{await s?.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+ })
+}
+
+test('Independent Python receiver sees genuine double CAN when Ctrl+C cancels an active handshake',
+  {skip:!process.env.XMODEM_PEER_PATH,timeout:15000},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-cancel-')),d=deferred(),f=fixture('COM407',{drainGate:d}),s=f.session()
+ let child
+ try{
+    await s.start()
+    const original=s.serial.port.write
+    s.serial.port.write=async bytes=>{
+       await original(bytes)
+       if(bytes.length)await new Promise((resolve,reject)=>child.stdin.write(Buffer.from(bytes),e=>e?reject(e):resolve()))
+    }
+    const transfer=s.sendXmodem(Buffer.from([1]),()=>{})
+    child=spawn('python3',[join(__dirname,'pythonXmodemPeer.py'),join(dir,'cancelled.bin'),'1'],{
+       stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONPATH:process.env.XMODEM_PEER_PATH}
+    })
+    let handshake=false,stderr=''
+    child.stderr.on('data',b=>stderr+=b)
+    child.stdin.on('error',()=>{})
+    const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}))})
+    child.stdout.on('data',b=>{if(b.includes(CRC_REQUEST))handshake=true;s.serial.port.emitData(b)})
+    await until(()=>handshake);await sleep(10)
+    // The native drain remains gated, so no data frame can be committed yet.
+    s.feedFromTerminal(Buffer.from([3]))
+    d.resolve()
+    assert.equal((await transfer).status,'cancelled')
+    assert.deepEqual(s.serial.port.recording,Buffer.from([CAN,CAN]))
+    assert.equal((await exited).code,1,stderr)
+    assert.equal((await readFile(join(dir,'cancelled.bin'))).length,0)
+ }finally{d.resolve();child?.kill();await s.destroy();await rm(dir,{recursive:true,force:true})}
+})

@@ -2701,3 +2701,21 @@ msgstr "未连接"
 
 msgid "Disconnect first to preserve this session-end behavior"
 msgstr "为保留当前会话结束策略，请先断开连接"
+
+msgid "New session"
+msgstr "新建会话"
+
+msgid "New SSH session"
+msgstr "新建 SSH 会话"
+
+msgid "New serial session"
+msgstr "新建串口会话"
+
+msgid "New session folder"
+msgstr "新建会话文件夹"
+
+msgid "Search by name, SSH address, COM port or folder"
+msgstr "按名称、SSH 地址、COM 端口或文件夹搜索"
+
+msgid "The selected session folder no longer exists. Create the session again."
+msgstr "所选会话文件夹已不存在，请重新创建会话。"

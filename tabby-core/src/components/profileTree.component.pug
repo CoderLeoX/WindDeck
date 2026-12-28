@@ -9,18 +9,24 @@
         )
             i.fas.fa-plus.me-1
             span(translate) Quick connect
-        button.btn.btn-secondary.btn-sm(
-            type='button',
-            *ngIf='canManageProfiles',
-            (click)='openProfileManager()'
-        )
-            i.fas.fa-gear.me-1
-            span(translate) Manage profiles
+        .profile-new-menu(ngbDropdown, container='body', *ngIf='canManageProfiles')
+            button.btn.btn-secondary.btn-sm.w-100(type='button', ngbDropdownToggle)
+                i.fas.fa-plus.me-1
+                span(translate) New session
+            .dropdown-menu(ngbDropdownMenu)
+                button(ngbDropdownItem, *ngIf='canCreateProfile("ssh")', (click)='createProfile("ssh")', translate) New SSH session
+                button(ngbDropdownItem, *ngIf='canCreateProfile("serial")', (click)='createProfile("serial")', translate) New serial session
+                button(ngbDropdownItem, (click)='createProfileGroup()', translate) New session folder
+                .dropdown-divider
+                button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
     input.form-control.form-control-sm.mb-1(
         type='text',
         [(ngModel)]='filter',
         [placeholder]='"Search sessions"|translate',
-        (ngModelChange)='onFilterChange()'
+        [attr.title]='"Search by name, SSH address, COM port or folder"|translate',
+        (ngModelChange)='onFilterChange()',
+        (keydown.enter)='openUniqueSearchResult($event)',
+        (keydown.escape)='clearSessionSearch($event)'
     )
 
     .profile-tree.flex-grow-1

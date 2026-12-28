@@ -223,3 +223,17 @@ test('remote CAN echo after local CAN committed preserves local cancellation out
     assert.equal((await begin(f,[1])).status,'cancelled')
     assert.deepEqual(f.sent.at(-1),[CAN,CAN])
 })
+
+test('local cancel overtaken by ordinary prompt during prior drain never sends CAN into shell',async()=>{
+    let release
+    const f=fixture(()=>{}, {beforeFirstFrame:()=>new Promise(r=>release=r)})
+    const result=begin(f,[1]);await tick()
+    f.sender.cancel()
+    // The peer ended its receive mode without emitting a double CAN.
+    // Once ordinary output has been returned, we must not commit protocol TX.
+    assert.equal(f.sender.receive(Uint8Array.of(62,32)),0)
+    assert.equal(f.sender.ownsReceive,false)
+    release()
+    assert.equal((await result).status,'cancelled')
+    assert.deepEqual(f.sent,[])
+})

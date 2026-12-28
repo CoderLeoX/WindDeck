@@ -221,8 +221,9 @@ export class XModemSender {
                 if (this.ownsReceive) this.state = 'cleanup'
                 try {
                     await this.transportDeadline(() => {
-                        // Recheck immediately before native TX, not just before scheduling it.
-                        if (!this.canWrite || this.stop === 'remote-cancelled' || this.stop === 'disconnected') return Promise.resolve()
+                        // Ordinary RX can relinquish protocol ownership while a cancelled write/drain settles.
+                        // Recheck before committing CAN so that it cannot reach the restored shell.
+                        if (!this.ownsReceive || !this.canWrite || this.stop === 'remote-cancelled' || this.stop === 'disconnected') return Promise.resolve()
                         this.localCancelCommitted = true
                         return this.opts.write(Uint8Array.of(CAN, CAN))
                     })
