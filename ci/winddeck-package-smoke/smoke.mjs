@@ -9,8 +9,9 @@ import {createServer} from 'node:net'
 import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {poll,delay,fixtureConfig,snapshot,CDP,samePath,inside,SSH_EVENTS,checkEventPrefix,validatePage,watchChild,stopOwned,portableFixturePaths} from './smoke-lib.mjs'
+import {openGuiSsh,waitRenderedText,layoutErrorCount} from './gui-smoke-lib.mjs'
 import {discoverPrograms,installOutboundGate,removeOutboundGate,checkListener,artifactProcesses} from './win-isolation.mjs'
-const {values:a}=parseArgs({options:{exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
+const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
 assert.equal(process.platform,'win32','Only run installed-package smoke on disposable Windows runner')
 assert.ok(process.env.GITHUB_ACTIONS==='true'||process.env.ALLOW_DISPOSABLE_SMOKE==='yes','Require isolated runner acknowledgement')
 for(const k of ['exe','expected-name','config-env'])assert.ok(a[k],k+' required')
@@ -39,7 +40,7 @@ const user='synthetic-'+randomBytes(6).toString('hex'),password=randomBytes(20).
 let fixture,app,cdp,fixtureWatch,appWatch
 const firewallRules=[]
 let artifactPrograms=[],artifactExclusive=false,artifactStopped=false,report
-let phase='setup',normal=false
+let phase='setup',normal=false,guiEvidence=null
 const diagnosticTails={stdout:'',stderr:'',peer:''}
 const remember=(name,chunk)=>{diagnosticTails[name]=(diagnosticTails[name]+chunk.toString()).slice(-16384)}
 const status=async()=>{try{return JSON.parse(await readFile(state,'utf8'))}catch{return null}}
@@ -79,7 +80,7 @@ try{
  fixture.stderr?.on('data',b=>remember('peer',b))
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
- await writeFile(fixturePaths.configFile,JSON.stringify(fixtureConfig({...info,user,password})))
+ await writeFile(fixturePaths.configFile,JSON.stringify(a.gui?{profiles:[],ssh:{verifyHostKeys:true,knownHosts:[]},appearance:{frame:'native'},hacks:{disableGPU:true},terminal:{frontend:'xterm'}}:fixtureConfig({...info,user,password})))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='verify-scoped-firewall'
@@ -88,8 +89,8 @@ try{
  artifactExclusive=true
  await installOutboundGate(artifactPrograms,firewallRules)
  const debug=await reservePort()
- phase='launch-packaged-profile'
- app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug,'profile','Synthetic package smoke'],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
+ phase=a.gui?'launch-packaged-gui':'launch-packaged-profile'
+ app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug,...(a.gui?[]:['profile','Synthetic package smoke'])],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
  appWatch=watchChild(app,'package')
  // Do not store full application logs: may contain synthetic password in bootstrap config.
  for(const [name,stream] of [['stdout',app.stdout],['stderr',app.stderr]]){let tail='';stream.on('data',b=>{remember(name,b);tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
@@ -108,21 +109,24 @@ try{
  phase='wait-normal-bootstrap'
  await poll(()=>{appWatch.check();fixtureWatch.check();return normal||cdp.events.some(x=>x.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))},15000)
  phase='actual-native-ssh-serial-enumeration'
- const native=await cdp.eval(`(async()=>{let step='renderer-russh-require';try{const r=require('russh');step='renderer-serial-require';const b=require('@serialport/bindings-cpp');step='package-createRequire';const req=require('node:module').createRequire(require('node:path').join(require('@electron/remote').app.getAppPath(),'package.json'));step='package-module-resolve';const sshPath=req.resolve('russh'),serialPath=req.resolve('@serialport/bindings-cpp'),sameModules=req('russh')===r&&req('@serialport/bindings-cpp')===b;step='native-serial-list';const ports=await b.autoDetect().list();step='russh-kex';const kexCount=r.getSupportedKexAlgorithms().length;step='packaged-native-module-cache';const nodes=Object.keys(req.cache).filter(p=>p.endsWith('.node')),sshBinary=nodes.find(p=>p.endsWith('russh.win32-x64-msvc.node')),serialBinary=nodes.find(p=>p.replaceAll(String.fromCharCode(92),'/').toLowerCase().includes('/@serialport/bindings-cpp/build/release/'));return {sshPath,serialPath,sameModules,sshBinary,serialBinary,rendererRequireResolveType:typeof require.resolve,kexCount,portCount:ports.length,portsArePaths:ports.every(p=>typeof p.path==='string')}}catch(e){return {nativeProbeFailure:step,errorType:String(e?.name??'Error'),errorText:String(e?.message??e).slice(0,300)}}})()`)
+ const native=await cdp.eval(`(async()=>{let step='renderer-russh-require';try{const r=require('russh');step='renderer-serial-require';const b=require('@serialport/bindings-cpp');step='package-createRequire';const req=require('node:module').createRequire(require('node:path').join(require('@electron/remote').app.getAppPath(),'package.json'));step='package-module-resolve';const sshPath=req.resolve('russh'),serialPath=req.resolve('@serialport/bindings-cpp'),sameModules=req('russh')===r&&req('@serialport/bindings-cpp')===b;step='native-serial-list';const ports=await b.autoDetect().list();step='russh-kex';const kexCount=r.getSupportedKexAlgorithms().length;step='packaged-native-module-cache';const nodes=Object.keys(req.cache).filter(p=>p.endsWith('.node')),sshBinary=nodes.find(p=>p.endsWith('russh.win32-x64-msvc.node')),serialBinary=nodes.find(p=>p.replaceAll(String.fromCharCode(92),'/').toLowerCase().includes('/@serialport/bindings-cpp/build/release/'));return {sshPath,serialPath,sameModules,sshBinary,serialBinary,rendererRequireResolveType:typeof require.resolve,kexCount,portCount:ports.length,portPaths:ports.map(p=>p.path),portsArePaths:ports.every(p=>typeof p.path==='string')}}catch(e){return {nativeProbeFailure:step,errorType:String(e?.name??'Error'),errorText:String(e?.message??e).slice(0,300)}}})()`)
  if(native?.nativeProbeFailure)throw Error('Packaged native '+native.nativeProbeFailure+' '+native.errorType+': '+native.errorText)
  assert.ok(native.sameModules,'Actual rendered modules differ from package-resolved modules');assert.ok(inside(identity.resources,native.sshPath)&&inside(identity.resources,native.serialPath));assert.ok(typeof native.sshBinary==='string'&&typeof native.serialBinary==='string'&&inside(identity.resources,native.sshBinary)&&inside(identity.resources,native.serialBinary),'Actual packaged native binaries not loaded');assert.ok(native.kexCount>0);assert.ok(native.portsArePaths&&Number.isInteger(native.portCount))
+ if(a.gui){phase='real-gui-connect-auth';guiEvidence=await openGuiSsh(cdp,{info,user,password,portPaths:native.portPaths})}
  phase='wait-real-loopback-auth-channel-pty'
  await poll(async()=>{appWatch.check();fixtureWatch.check();const s=await status();return s&&checkEventPrefix(s.events)>=5},30000)
+ if(a.gui){phase='real-rendered-ready';await waitRenderedText(cdp,'SYNTHETIC-SSH-READY')}
  phase='wait-real-xterm-focus'
  await poll(()=>cdp.eval(`(()=>{const el=document.querySelector('ssh-tab .xterm-helper-textarea');if(!el)return false;el.focus();return document.activeElement===el})()`),15000)
  // Real focused xterm input. The fixture echoes nonce bytes; never runs a shell command.
  phase='real-xterm-nonce-and-peer-echo'
  await cdp.call('Input.insertText',{text:nonce})
  const result=await poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)
+ if(a.gui){phase='real-rendered-peer-echo';await waitRenderedText(cdp,'ECHO:'+nonce);guiEvidence.renderedEchoVerified=true;guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.log('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
- report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:true,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
+ report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
  }catch(err){
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
  throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
