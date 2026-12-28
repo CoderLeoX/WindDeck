@@ -26,6 +26,7 @@ export class SplitTabDropZoneComponent extends SelfPositioningComponent {
     @Output() tabDropped = new EventEmitter<BaseTabComponent>()
     @HostBinding('class.active') isActive = false
     @HostBinding('class.highlighted') isHighlighted = false
+    private draggedTab: BaseTabComponent|null = null
 
     // eslint-disable-next-line @typescript-eslint/no-useless-constructor
     constructor (
@@ -34,12 +35,15 @@ export class SplitTabDropZoneComponent extends SelfPositioningComponent {
     ) {
         super(element)
         this.subscribeUntilDestroyed(app.tabDragActive$, tab => {
-            this.isActive = !!tab && this.canActivateFor(tab)
-            this.layout()
+            this.draggedTab = tab
+            this.updateLayout()
         })
     }
 
     canActivateFor (tab: BaseTabComponent): boolean {
+        if (!this.parent || !this.dropZone) {
+            return false
+        }
         const allTabs = this.parent.getAllTabs()
         return !(
             tab === this.parent ||
@@ -50,10 +54,19 @@ export class SplitTabDropZoneComponent extends SelfPositioningComponent {
     }
 
     ngOnChanges () {
+        this.updateLayout()
+    }
+
+    private updateLayout () {
+        this.isActive = !!this.draggedTab && this.canActivateFor(this.draggedTab)
         this.layout()
     }
 
     layout () {
+        // A BehaviorSubject emits synchronously before Angular assigns inputs.
+        if (!this.dropZone) {
+            return
+        }
         this.setDimensions(
             this.dropZone.x,
             this.dropZone.y,
