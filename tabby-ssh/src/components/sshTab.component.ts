@@ -49,6 +49,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     private invalidateConnection (): void {
         ++this.connectionGeneration
+        this.sftpPanelVisible = false
         this.activeKIPrompt?.reject()
         this.activeKIPrompt = null
         this.stopSpinner()
@@ -141,6 +142,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     ) {
         super(injector)
         this.sessionChanged$.subscribe(() => {
+            this.sftpPanelVisible = false
             this.activeKIPrompt = null
         })
     }
@@ -382,9 +384,16 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     }
 
     async openSFTP (): Promise<void> {
-        this.sftpPath = await this.session?.getWorkingDirectory() ?? this.sftpPath
+        const session = this.session
+        const generation = this.connectionGeneration
+        if (!session?.open || !this.connectionIsCurrent(generation)) return
+        const cwd = await session.getWorkingDirectory()
+        if (this.session !== session || !session.open || !this.connectionIsCurrent(generation)) return
+        this.sftpPath = cwd ?? this.sftpPath
         setTimeout(() => {
-            this.sftpPanelVisible = true
+            if (this.session === session && session.open && this.connectionIsCurrent(generation)) {
+                this.sftpPanelVisible = true
+            }
         }, 100)
     }
 
