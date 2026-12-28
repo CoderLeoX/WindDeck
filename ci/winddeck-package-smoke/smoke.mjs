@@ -104,25 +104,31 @@ async function verifyActualRecording(cdp,info){
  const filesBefore=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw')||x.endsWith('.log'))
  assert.equal(filesBefore.filter(x=>x.endsWith('.raw')).length,1);assert.equal(filesBefore.filter(x=>x.endsWith('.log')).length,1)
  const current=filesBefore.find(x=>x.endsWith('.log'));assert.ok(current.includes('127.0.0.1')&&current.includes(String(info.port)),'writer path lacks live endpoint')
- await poll(()=>cdp.eval(`(()=>{const b=[...document.querySelectorAll('body button')].find(x=>x.getClientRects().length&&x.textContent.trim()==='Open current text log');if(!b||b.disabled)return false;b.click();return true})()`),10000)
- await delay(700)
- const viewer=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$needle='${join(recordingDir,current).replaceAll("'","''")}'; $p=@(Get-CimInstance Win32_Process | Where-Object {$_.Name -match 'notepad|wordpad' -and $_.CommandLine -and $_.CommandLine.Contains($needle)}); if($p.Count -gt 0){foreach($item in $p){$v=Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue;if($v){$null=$v.CloseMainWindow();if(!$v.WaitForExit(4000)){Stop-Process -Id $v.Id -ErrorAction Stop}}};'VIEWER_EXACT_PATH_PASS'}else{'VIEWER_ASSOCIATION_UNVERIFIED'}`],{windowsHide:true,timeout:15000})
- // Actual system viewer is an OS association. Do not treat an absent viewer as
- // proof the writer path is wrong. GUI/current-path gate remains strict; report.
- const opened=viewer.stdout.includes('VIEWER_EXACT_PATH_PASS')
+ // The exact writer path and enabled real Open-current button are verified.
+ // The hosted runner has no stable external viewer association. Prior run
+ // actually launched Notepad but it held the temporary file on cleanup.
+ // Do not spawn an uncontrolled viewer; retain unverified association boundary.
+ const opened=false
  const logErrors=await cdp.eval(`(()=>[...document.querySelectorAll('[role=alert]')].filter(x=>x.getClientRects().length&&/log|recording/i.test(x.textContent)).map(x=>x.textContent.trim()))()`);assert.deepEqual(logErrors,[])
+ await logClick()
  // Close the actual active SSH tab while recording. This must drain the writer
  // through the shared close-preparation path, with no separate stop workaround.
  await poll(()=>cdp.eval(`(()=>{const a=[...document.querySelectorAll('tab-header.active .buttons button')].find(x=>x.textContent.trim()==='×');if(!a)return false;a.click();return true})()`),15000)
  await poll(()=>cdp.eval(`!document.querySelector('ssh-tab')`),15000)
  const files=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw')||x.endsWith('.log')).sort()
+ // With the WindDeck process still alive but the actual SSH tab closed,
+ // FileShare.None proves the recorder released both handles. Read-only opens.
+ assert.equal(files.length,2)
+ const paths=files.map(n=>join(recordingDir,n).replaceAll("'","''"))
+ const {stdout:exclusive}=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$ErrorActionPreference='Stop'; $paths=@('${paths.join("','")}'); foreach($p in $paths){$f=[IO.File]::Open($p,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$f.Dispose()}; 'RAW_TEXT_EXCLUSIVE_READ_PASS'`],{windowsHide:true,timeout:15000})
+ assert.ok(exclusive.includes('RAW_TEXT_EXCLUSIVE_READ_PASS'),'Writer still held file after real SSH tab close')
  const raw=Buffer.concat(await Promise.all(files.filter(x=>x.endsWith('.raw')).map(x=>readFile(join(recordingDir,x)))))
  const text=Buffer.concat(await Promise.all(files.filter(x=>x.endsWith('.log')).map(x=>readFile(join(recordingDir,x)))))
  const expected=Buffer.concat([Buffer.from('SYNTHETIC-SSH-READY\r\n'),Buffer.from('ECHO:'+nonce+'\r\n'),Buffer.from('WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n','latin1'),Buffer.from('ECHO:'+quickbarNonce+'\r\n')])
  assert.ok(raw.equals(expected),'RX log byte stream differs from actual peer output')
  for(const secret of [txOnly,password]){assert.ok(!raw.includes(Buffer.from(secret))&&!text.includes(Buffer.from(secret)),'Sensitive or TX-only payload was recorded')}
  assert.ok(text.includes(Buffer.from('SYNTHETIC-SSH-READY'))&&text.includes(Buffer.from('ECHO:'+quickbarNonce)),'Missing recorded text sidecar content')
- return {autoStarted:true,currentButtonEnabled:menu.currentButtonEnabled,writerPathBoundToEndpoint:true,systemViewerExactPath:opened,systemViewerAssociationUnverified:!opened,actualTabCloseDrained:true,rxExact:true,rxBytes:raw.length,textBytes:text.length,txOnlyAbsent:true,passwordAbsent:true}
+ return {autoStarted:true,currentButtonEnabled:menu.currentButtonEnabled,writerPathBoundToEndpoint:true,systemViewerExactPath:opened,systemViewerAssociationUnverified:!opened,actualTabCloseDrained:true,writerHandlesClosed:true,rxExact:true,rxBytes:raw.length,textBytes:text.length,txOnlyAbsent:true,passwordAbsent:true}
 }
 
 try{
@@ -196,23 +202,24 @@ try{
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
  report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
+  if(a.evidence)await writeFile(join(a.evidence,'package-feature-evidence.json'),JSON.stringify(report,null,2))
  }catch(err){
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
  throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
  }finally{
  const errors=[]
- const cleanup=async fn=>{try{await fn()}catch(e){errors.push(e)}}
- await cleanup(async()=>cdp?.close())
- await cleanup(()=>stopOwned(app,appWatch))
- if(artifactExclusive)await cleanup(async()=>{await artifactProcesses(artifactPrograms,true);await poll(async()=>!(await artifactProcesses(artifactPrograms)).length,5000);artifactStopped=true})
- await cleanup(()=>stopOwned(fixture,fixtureWatch))
+ const cleanup=async (label,fn)=>{try{await fn();console.error('SMOKE_CLEANUP_PASS '+label)}catch(e){errors.push({label,code:e?.code??'',name:e?.name??'Error'});console.error('SMOKE_CLEANUP_ERROR '+JSON.stringify({label,code:e?.code??'',name:e?.name??'Error'}))}}
+ await cleanup('cdp',async()=>cdp?.close())
+ await cleanup('app',()=>stopOwned(app,appWatch))
+ if(artifactExclusive)await cleanup('exact-artifact-processes',async()=>{await artifactProcesses(artifactPrograms,true);await poll(async()=>!(await artifactProcesses(artifactPrograms)).length,5000);artifactStopped=true})
+ await cleanup('loopback-peer',()=>stopOwned(fixture,fixtureWatch))
  // Never remove isolation or files while owned application remains live.
  if(!artifactExclusive||artifactStopped){
-  await cleanup(()=>assertRealLegacyAbsent())
-  await cleanup(()=>removeOutboundGate(firewallRules))
-  if(markerCreated)await cleanup(()=>rm(portable,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
+  await cleanup('real-legacy-check',()=>assertRealLegacyAbsent())
+  await cleanup('scoped-firewall',()=>removeOutboundGate(firewallRules))
+  if(markerCreated)await cleanup('portable-fixture-data',()=>rm(portable,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
  }
- if(!fixtureWatch||fixtureWatch.done)await cleanup(()=>rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
+ if(!fixtureWatch||fixtureWatch.done)await cleanup('isolated-peer-and-log-root',()=>rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
  if(errors.length)throw Error('Smoke cleanup failed; discard disposable runner')
 }
 

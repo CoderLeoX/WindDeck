@@ -66,7 +66,7 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'smoke.mjs'='9cd42cee79c261aee23da2e856d03b513246524a6f3c071fb327ca122640f916'
+              'smoke.mjs'='b77a9c003c3313359a1045bc8815cc0d0e8173ec38916916c6909003ed2ef046'
               'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -90,7 +90,7 @@ jobs:
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!(Test-Path (Join-Path $evidence 'workbench-connected-ssh.png'))){throw 'Missing real connected workbench screenshot'}
-          if(!$r.gui.quickbarDirect.cancelledWithoutSending -or !$r.gui.quickbarDirect.confirmedSendExactlyOnce -or !$r.gui.quickbarDirect.nativeCancel.defaultCancel -or !$r.gui.receivedLog.rxExact -or !$r.gui.receivedLog.actualTabCloseDrained -or !$r.gui.receivedLog.txOnlyAbsent -or !$r.gui.receivedLog.passwordAbsent){throw 'Actual direct QuickBar and shared SSH logging gates failed'}
+          if(!$r.gui.quickbarDirect.cancelledWithoutSending -or !$r.gui.quickbarDirect.confirmedSendExactlyOnce -or !$r.gui.quickbarDirect.nativeCancel.defaultCancel -or !$r.gui.receivedLog.rxExact -or !$r.gui.receivedLog.actualTabCloseDrained -or !$r.gui.receivedLog.writerHandlesClosed -or !$r.gui.receivedLog.txOnlyAbsent -or !$r.gui.receivedLog.passwordAbsent){throw 'Actual direct QuickBar and shared SSH logging gates failed'}
           if(($r.gui.quickbarDirect.extendedEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent,tx-only-received,rx-proof-sent,quickbar-nonce-received,quickbar-echo-sent,quickbar-no-duplicate'){throw 'Wrong exact extended peer events'}
           if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
           'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
