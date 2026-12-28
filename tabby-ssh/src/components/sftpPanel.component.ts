@@ -61,10 +61,7 @@ export class SFTPPanelComponent {
     }
 
     ngOnChanges (): void {
-        if (this.boundSession && this.boundSession !== this.session) {
-            ++this.navigationGeneration
-            this.close()
-        }
+        if (this.boundSession && this.boundSession !== this.session) this.close()
     }
 
     ngOnDestroy (): void {
@@ -88,10 +85,10 @@ export class SFTPPanelComponent {
         }
     }
 
-    private cancelFolder (transfer: DirectoryUpload): void {
+    private cancelFolder (transfer: DirectoryUpload, attempted?: ReadonlySet<FileUpload>): void {
         for (const child of transfer.getChildrens()) {
-            if (child instanceof DirectoryUpload) this.cancelFolder(child)
-            else if (!child.isCancelled()) child.cancel()
+            if (child instanceof DirectoryUpload) this.cancelFolder(child, attempted)
+            else if (!attempted?.has(child) && !child.isCancelled()) child.cancel()
         }
     }
 
@@ -274,10 +271,6 @@ export class SFTPPanelComponent {
         const target = this.captureTarget()
         if (!target) return
         const transfers = await this.platform.startUpload({ multiple: true })
-        if (!this.isCurrentTarget(target)) {
-            transfers.forEach(transfer => { if (!transfer.isCancelled()) transfer.cancel() })
-            return
-        }
         await Promise.all(transfers.map(t => this.uploadOne(t, target)))
     }
 
@@ -319,13 +312,7 @@ export class SFTPPanelComponent {
         } catch (error) {
             // The desktop picker already opened these files. Do not leave
             // the never-attempted members open if an earlier upload fails.
-            const cancelUnattempted = (folder: DirectoryUpload): void => {
-                for (const child of folder.getChildrens()) {
-                    if (child instanceof DirectoryUpload) cancelUnattempted(child)
-                    else if (!attempted.has(child) && !child.isCancelled()) child.cancel()
-                }
-            }
-            cancelUnattempted(transfer)
+            this.cancelFolder(transfer, attempted)
             throw error
         }
     }
@@ -361,7 +348,7 @@ export class SFTPPanelComponent {
             }
 
             if (!this.isCurrentTarget(target)) {
-                transfer.cancel()
+                if (!transfer.isCancelled()) transfer.cancel()
                 return
             }
             // Start background size calculation and download simultaneously
@@ -465,6 +452,9 @@ export class SFTPPanelComponent {
     }
 
     close (): void {
+        if (this.destroyed) return
+        this.destroyed = true
+        ++this.navigationGeneration
         this.closed.emit()
     }
 
