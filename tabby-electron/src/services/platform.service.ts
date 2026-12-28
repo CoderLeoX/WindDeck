@@ -11,6 +11,7 @@ import { ElectronHostWindow } from './hostWindow.service'
 import { ShellIntegrationService } from './shellIntegration.service'
 import { ElectronHostAppService } from './hostApp.service'
 import { configPath } from '../../../app/lib/config'
+import { readLocalIdentityFile, validateLocalIdentityLimit } from './localIdentityFile'
 import { readLocalDirectory, resolveLocalUpload, resolveLocalDownload, localFileIdentity, verifyLocalDownload } from './localFileBrowser'
 const fontManager = require('fontmanager-redux') // eslint-disable-line
 
@@ -254,6 +255,24 @@ export class ElectronPlatformService extends PlatformService {
 
     async listLocalFiles (directory: string, expectedIdentity?: string): Promise<LocalDirectoryListing> {
         return readLocalDirectory(directory, expectedIdentity)
+    }
+
+    async pickLocalIdentity (maxBytes: number, isCurrent: () => boolean = () => true): Promise<Uint8Array|null> {
+        validateLocalIdentityLimit(maxBytes)
+        if (!isCurrent()) return null
+        try {
+            const selected = await this.electron.dialog.showOpenDialog(this.hostWindow.getWindow(), {
+                title: this.translate.instant('Select a private SSH key for this connection'),
+                properties: ['openFile', 'showHiddenFiles'],
+            })
+            if (!isCurrent() || selected.canceled || selected.filePaths.length !== 1) return null
+            return await readLocalIdentityFile(selected.filePaths[0], maxBytes, isCurrent)
+        } catch {
+            // Never log a native filesystem exception: it may expose the name
+            // or path of the explicitly selected private identity.
+            if (!isCurrent()) return null
+            throw new Error('Could not read the selected SSH identity')
+        }
     }
 
     async startLocalFileUpload (filePath: string, fileIdentity: string, directoryIdentity: string): Promise<FileUpload> {

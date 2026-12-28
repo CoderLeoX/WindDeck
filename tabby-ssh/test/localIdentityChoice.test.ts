@@ -76,6 +76,7 @@ test('selected key is ephemeral: dedicated sensitive picker, one authentication,
     assert.ok(await f.s.tryApprovedLocalIdentity() instanceof AuthenticatedSSHClient)
     assert.equal(parseCalls.length,before+1);assert.deepEqual(parseCalls.at(-1),['synthetic-private-key',undefined])
     assert.deepEqual(f.s.ssh.authCalls,[['key','tester',{approvedKey:true},null]])
+    assert.equal(f.s.activePrivateKey,null) // no retained one-time KeyPair
     assert.deepEqual(f.calls.filter(x=>Array.isArray(x)&&x[0]==='sensitive-pick'),[['sensitive-pick',1024*1024]])
     assert.ok(f.bytes.every(x=>x===0));assert.equal(f.calls.some(x=>typeof x==='string'&&x.startsWith('keyring-')),false)
 })
@@ -134,4 +135,9 @@ test('dedicated picker must finish before key parsing or signing; stale return i
     const pending=f.s.tryApprovedLocalIdentity();while(!entered)await Promise.resolve()
     assert.deepEqual(f.s.ssh.authCalls,[]);ready.resolve(f.bytes)
     assert.ok(await pending instanceof AuthenticatedSSHClient);assert.ok(f.bytes.every(x=>x===0))
+})
+
+test('Automatic never invokes third-party private-key locators even if registered',async()=>{
+    const f=fixture();let discoveries=0;f.s.privateKeyImporters=[{getKeys:async()=>{discoveries++;throw Error('unexpected scan')}}]
+    await f.s.init();assert.equal(discoveries,0);assert.ok(f.s.allAuthMethods.some((m:any)=>m.type==='offer-local-identity'))
 })

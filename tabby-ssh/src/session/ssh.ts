@@ -250,7 +250,9 @@ export class SSHSession {
 
                     this.addPublicKeyAuthMethod(pk, contents)
                 }
-            } else {
+            } else if (this.profile.options.auth === 'publicKey') {
+                // An installed third-party locator is not consent to scan local
+                // identities during Automatic authentication.
                 for (const importer of this.privateKeyImporters) {
                     for (const [name, contents] of await importer.getKeys()) {
                         this.addPublicKeyAuthMethod(name, contents)
@@ -880,7 +882,6 @@ export class SSHSession {
                 )
                 if (!current()) return 'cancel'
                 const result = await client.authenticateWithKeyPair(username, key, null)
-                if (current() && result instanceof russh.AuthenticatedSSHClient) this.activePrivateKey = key
                 return current() ? result : 'cancel'
             } finally {
                 bytes.fill(0)

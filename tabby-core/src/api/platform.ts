@@ -180,6 +180,13 @@ export abstract class PlatformService {
         throw new Error('Local file browser is unavailable')
     }
 
+    /** One-time explicitly selected private identity. Desktop implementations must
+     * not publish file transfers, save the path or credentials, or return
+     * unbounded bytes. The caller owns and must wipe the returned array. */
+    async pickLocalIdentity (_maxBytes: number, _isCurrent: () => boolean = () => true): Promise<Uint8Array|null> {
+        return null
+    }
+
     async startLocalFileUpload (_filePath: string, _fileIdentity: string, _directoryIdentity: string): Promise<FileUpload> {
         throw new Error('Local file browser is unavailable')
     }
