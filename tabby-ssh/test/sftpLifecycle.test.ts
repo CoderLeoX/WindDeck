@@ -99,12 +99,14 @@ test('stale file and directory selections after session change or panel destroy 
         })
         const uploading = kind === 'file' ? panel.upload() : panel.uploadFolder()
         if (kind === 'file') {
+            const original = panel.session
             panel.session = { openSFTP: async () => ({}) }
             panel.ngOnChanges()
+            panel.session = original // Switching away/back never revives a stale picker.
             assert.equal(panel.closed.values.length, 1)
             selected.resolve([f, g])
         } else {
-            panel.ngOnDestroy()
+            panel.close() // Explicit close is stale before Angular invokes ngOnDestroy.
             selected.resolve(new DirectoryUpload([f, new DirectoryUpload([g], 'nested')]))
         }
         await uploading
