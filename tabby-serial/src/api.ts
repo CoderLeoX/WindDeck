@@ -131,12 +131,15 @@ export class SerialSession extends BaseSession {
         if (this.closingRequested) {
             return Promise.reject(new Error('Serial connection cancelled'))
         }
-        return this.opening ??= this.openSerial()
+        return this.opening ??= this.openSerial().catch(error => {
+            this.logger.info('Serial open failed:', error instanceof Error ? error.message : String(error))
+            throw error
+        })
     }
 
     private async openSerial (): Promise<void> {
         if (!this.profile.options.port) {
-            const ports = await this.serialService.listPorts()
+            const ports = await this.serialService.listPorts(true)
             if (this.closingRequested) {
                 return
             }
@@ -154,6 +157,7 @@ export class SerialSession extends BaseSession {
         }
         // Recording admission is synchronous; do not insert a native-open scheduling gap.
         void this.recording?.prepareConnection(this.profile.options.recording, this.profile.name, this.profile.options.port).catch(error => this.notifications.error(String(error)))
+        this.logger.info('Opening serial port at', baudRate, 'baud')
         const serial = this.serial = new SerialPortStream({
             binding: this.serialService.detectBinding(),
             path: this.profile.options.port,
@@ -169,15 +173,16 @@ export class SerialSession extends BaseSession {
         })
         serial.on('error', error => this.zone.run(() => {
             if (!this.closingRequested) {
+                this.emitServiceMessage('Serial I/O failed: ' + error.message)
                 this.notifications.error(error.message)
                 void this.destroy().catch(() => undefined)
             }
         }))
         serial.on('drain', () => this.payloadQueueGate.onDrain())
-        serial.on('close', () => {
+        serial.on('close', disconnectError => {
             this.payloadQueueGate.onClose()
             if (!this.closingRequested) {
-                this.emitServiceMessage('Port closed')
+                this.emitServiceMessage(disconnectError ? 'Port disconnected: ' + disconnectError.message : 'Port closed')
                 void this.destroy().catch(() => undefined)
             }
         })
