@@ -9,6 +9,8 @@ import { CommandProvider, Command, CommandLocation, TranslateService, CommandCon
 import { ConnectableTerminalTabComponent } from './api/connectableTerminalTab.component'
 import { BaseTerminalTabComponent } from './api/baseTerminalTab.component'
 import { TerminalContextMenuItemProvider } from './api/contextMenuProvider'
+import { QuickBarEditorModalComponent } from './components/quickBarEditorModal.component'
+import { parseEditableQuickCommandGroups } from './quickCommands'
 import { MultifocusService } from './services/multifocus.service'
 
 /** @hidden */
@@ -27,10 +29,34 @@ export class TerminalCommandProvider extends CommandProvider {
     }
 
     async provide (context: CommandContext): Promise<Command[]> {
-        const commands: Command[] = []
+        const commands: Command[] = [{
+            id: 'terminal:manage-quickbar',
+            label: this.translate.instant('Edit QuickBar'),
+            locations: [],
+            run: async () => {
+                const groups = parseEditableQuickCommandGroups(this.config.store.terminal.quickCommands)
+                if (!groups) {
+                    this.notifications.error(this.translate.instant('QuickBar configuration contains unsupported entries. Edit the raw configuration first.'))
+                    return
+                }
+                const initial = JSON.stringify(groups)
+                const modal = this.ngbModal.open(QuickBarEditorModalComponent, { size: 'lg', scrollable: true })
+                modal.componentInstance.groups = groups
+                const result = await modal.result.catch(() => null)
+                const validated = parseEditableQuickCommandGroups(result)
+                if (validated) {
+                    if (JSON.stringify(parseEditableQuickCommandGroups(this.config.store.terminal.quickCommands)) !== initial) {
+                        this.notifications.notice(this.translate.instant('QuickBar changed while editing. Reopen the editor to avoid overwriting it.'))
+                        return
+                    }
+                    this.config.store.terminal.quickCommands = validated
+                    await this.config.save()
+                }
+            },
+        }]
         const tab = context.tab
         if (!tab) {
-            return []
+            return commands
         }
 
         if (tab instanceof BaseTerminalTabComponent && tab.enableToolbar && !tab.pinToolbar) {

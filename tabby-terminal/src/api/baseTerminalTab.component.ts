@@ -99,6 +99,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     /** @hidden */
     // Owned by the live terminal toolbar; the workbench has no raw-input bypass.
     workspaceQuickBar?: () => Promise<void>
+    workspaceQuickBarCommand?: (command: import('../quickCommands').QuickCommand) => Promise<void>
 
     @HostBinding('class.toolbar-enabled') enableToolbar = false
 

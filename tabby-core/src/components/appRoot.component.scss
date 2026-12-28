@@ -336,3 +336,45 @@ hotkey-hint {
         height: 24px;
     }
 }
+
+.workspace-quickbar-panel {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 36px;
+    padding: 2px 8px;
+    gap: 2px;
+    background: var(--theme-bg-more-2);
+    border-top: 1px solid var(--theme-secondary);
+    font-size: 12px;
+    .quickbar-target {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .quickbar-groups {
+        display: flex;
+        align-items: center;
+        overflow-x: auto;
+        gap: 8px;
+    }
+    .quickbar-group {
+        display: inline-flex;
+        gap: 3px;
+        align-items: center;
+        flex: 0 0 auto;
+        border-right: 1px solid var(--theme-secondary);
+        padding-right: 8px;
+    }
+    .quickbar-group-name {
+        font-weight: 600;
+    }
+    .quickbar-command {
+        height: 25px;
+        border-color: var(--theme-secondary);
+    }
+    .quickbar-empty {
+        opacity: .75;
+    }
+}

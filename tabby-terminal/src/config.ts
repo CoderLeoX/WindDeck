@@ -17,6 +17,7 @@ export class TerminalConfigProvider extends ConfigProvider {
         },
         terminal: {
             quickCommands: [],
+            showQuickBarPanel: true,
             frontend: 'xterm-webgl',
             fontSize: 14,
             fontWeight: 400,

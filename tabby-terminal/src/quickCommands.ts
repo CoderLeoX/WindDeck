@@ -10,6 +10,47 @@ const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const validText = (value: unknown, length: number): value is string => typeof value === 'string' && value.length <= length && !!value.trim() && !unsafeText.test(value)
 
+export interface EditableQuickCommand {
+    title: string
+    text: string
+    appendCR: boolean
+}
+
+export interface EditableQuickCommandGroup {
+    title: string
+    commands: EditableQuickCommand[]
+}
+
+/** Strict detached editor snapshot. Never silently drop malformed or unknown config. */
+export function parseEditableQuickCommandGroups (groups: unknown): EditableQuickCommandGroup[]|null {
+    if (!Array.isArray(groups) || groups.length > 32) {
+        return null
+    }
+    const result: EditableQuickCommandGroup[] = []
+    for (const group of groups) {
+        if (!isRecord(group) || !validText(group.title, 80) || !Array.isArray(group.commands) ||
+            group.commands.length > 64 || Object.keys(group).some(key => !['title', 'commands'].includes(key))) {
+            return null
+        }
+        const commands: EditableQuickCommand[] = []
+        for (const command of group.commands) {
+            if (!isRecord(command) || !validText(command.title, 80) || !validText(command.text, 1024) ||
+                Object.keys(command).some(key => !['title', 'text', 'appendCR'].includes(key)) ||
+                (command.appendCR !== undefined && typeof command.appendCR !== 'boolean')) {
+                return null
+            }
+            commands.push({ title: command.title, text: command.text, appendCR: command.appendCR === true })
+        }
+        result.push({ title: group.title, commands })
+    }
+    return result
+}
+
+export function matchingQuickCommand (commands: readonly QuickCommand[], selection: QuickCommand): QuickCommand|undefined {
+    return commands.find(command => command.group === selection.group && command.title === selection.title &&
+        command.text === selection.text && command.appendCR === selection.appendCR)
+}
+
 export function normalizeQuickCommands (groups: unknown): QuickCommand[] {
     const result: QuickCommand[] = []
     if (!Array.isArray(groups) || groups.length > 32) {

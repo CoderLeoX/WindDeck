@@ -59,7 +59,7 @@ const q = normalizeQuickCommands(groups)
 function setup (selected = 0) {
     const a = new Tab('A'), b = new Tab('B')
     const app = { activeTab: a, tabs: [a,b], activeTabChange$: new Event() }
-    const config = { store: { terminal: { quickCommands: groups } } }
+    const config = { changed$: new Event(), store: { terminal: { quickCommands: groups } } }
     const ui = { choices: null, confirmation: null, selectCalls: 0, confirmCalls: 0, notices: [], errors: [] }
     const selector = { active: false, show: async (name, choices) => { ui.selectCalls++; ui.choices = { name, choices }; return choices[selected]?.result } }
     const platform = { showMessageBox: async options => { ui.confirmCalls++; ui.confirmation = options; return { response: 1 } } }
@@ -345,4 +345,141 @@ test('production middleware stack propagates dynamic blockers without changing i
     m.blocked=true;assert.equal(stack.blocksQuickCommands,true)
     m.blocked=false;assert.equal(stack.blocksQuickCommands,false)
     m.blocked=true;stack.remove(m);assert.equal(stack.blocksQuickCommands,false)
+})
+
+test('strict editor snapshot keeps empty groups, detaches drafts and rejects unsafe or future entries', () => {
+    const parse = api.parseEditableQuickCommandGroups
+    const original = [{title:'Empty',commands:[]},{title:'Storage',commands:[{title:'Read',text:'cat /proc/meminfo'}]}]
+    const draft = parse(original)
+    assert.deepEqual(draft,[{title:'Empty',commands:[]},{title:'Storage',commands:[{title:'Read',text:'cat /proc/meminfo',appendCR:false}]}])
+    draft[1].commands[0].text='new'
+    assert.equal(original[1].commands[0].text,'cat /proc/meminfo')
+    for(const value of [null,{},[{title:'',commands:[]}],[{title:'G',commands:[{title:'C',text:'a\nb'}]}],[{title:'G',commands:[{title:'C',text:'a',appendCR:'true'}]}],[{title:'G',commands:[],future:'x'}],Array(33).fill(original[0])]) {
+        assert.equal(parse(value),null)
+    }
+    assert.equal(parse([{title:'G',commands:[{title:'C',text:'a',encoding:'hex'}]}]),null)
+})
+
+test('persistent grouped panel calls actual toolbar only at explicit active target', async () => {
+    class Provider {}
+    const { TerminalWorkspaceQuickBar } = loadTS('../src/services/workspaceQuickBar.service.ts', {
+        '@angular/core': { Injectable: decorator },
+        'tabby-core': { WorkspaceQuickBarProvider: Provider, SplitTabComponent: Split },
+        '../api/baseTerminalTab.component': { BaseTerminalTabComponent: Tab },
+        '../quickCommands': api,
+    })
+    const x = setup()
+    x.toolbar.ngOnInit()
+    const panel = new TerminalWorkspaceQuickBar(x.app,x.config)
+    assert.deepEqual(panel.groups.map(g=>[g.title,g.commands.map(c=>c.title)]),[['Read-only',['First','Second']],['Storage',['Literal']]])
+    assert.match(panel.target,/Tab 1.*a.invalid/)
+    assert.equal(panel.available,true)
+    await panel.activate(panel.groups[0].commands[1])
+    assert.equal(x.ui.selectCalls,0)
+    assert.equal(x.ui.confirmCalls,1)
+    assert.deepEqual(x.a.sent,['echo NEXT\r'])
+    assert.deepEqual(x.b.sent,[])
+    x.app.activeTab=x.b
+    assert.equal(panel.available,false)
+    assert.equal(panel.target,null)
+    await panel.activate(q[0])
+    assert.equal(x.ui.confirmCalls,1)
+    x.toolbar.ngOnDestroy()
+    assert.equal(x.a.workspaceQuickBarCommand,undefined)
+})
+
+test('direct saved button retains confirmation and fail-closed configuration/endpoint/focus changes', async () => {
+    const x=setup()
+    x.platform.showMessageBox=async()=>({response:0})
+    await x.toolbar.openQuickBar(q[0]);assert.deepEqual(x.a.sent,[])
+    await x.toolbar.openQuickBar({...q[0],text:'different'})
+    assert.deepEqual(x.a.sent,[])
+    for(const change of [
+        y=>{y.config.store.terminal.quickCommands=[]},
+        y=>{y.app.activeTab=y.b},
+        y=>{y.a.session={open:true}},
+        y=>{y.a.canSendQuickCommand=false},
+        y=>{y.a.blurred$.emit()},
+        y=>{y.a.quickCommandEndpoint='SSH configured destination at shell creation: other.invalid:22'},
+    ]){
+        const y=setup()
+        y.platform.showMessageBox=async()=>{change(y);return {response:1}}
+        await y.toolbar.openQuickBar(q[0])
+        assert.deepEqual(y.a.sent,[]);assert.deepEqual(y.b.sent,[])
+    }
+    const z=setup()
+    z.a.profile.type='serial';z.a.quickCommandEndpoint='Serial open port: COM47'
+    await z.toolbar.openQuickBar(q[1])
+    assert.match(z.ui.confirmation.detail,/COM47/)
+    assert.deepEqual(z.a.sent,['echo NEXT\r'])
+})
+
+test('real editor component: add/group/edit/remove, explicit save takes detached valid snapshot', () => {
+    const { QuickBarEditorModalComponent } = loadTS('../src/components/quickBarEditorModal.component.ts', {
+        '@angular/core': { Component: decorator },
+        '../quickCommands': api,
+    })
+    const saved=[]
+    const editor=new QuickBarEditorModalComponent({close:x=>saved.push(x)})
+    editor.addGroup()
+    assert.equal(editor.valid,false)
+    editor.save();assert.deepEqual(saved,[])
+    editor.groups[0].title='Read only'
+    editor.addCommand(editor.groups[0])
+    const action=editor.groups[0].commands[0]
+    action.title='Check';action.text='echo CHECK';action.appendCR=true
+    assert.equal(editor.valid,true)
+    editor.save()
+    assert.deepEqual(saved,[[{title:'Read only',commands:[{title:'Check',text:'echo CHECK',appendCR:true}]}]])
+    action.text='changed'
+    assert.equal(saved[0][0].commands[0].text,'echo CHECK')
+    editor.removeCommand(editor.groups[0],0)
+    editor.removeGroup(0)
+    assert.equal(editor.groups.length,0)
+})
+
+test('actual QuickBar panel and editor Pug compile with Angular bindings', async () => {
+    const pug=require('pug'),{parseTemplate}=await import(require.resolve('@angular/compiler'))
+    const rootPath=resolve(__dirname,'../../tabby-core/src/components/appRoot.component.pug')
+    const rootHtml=pug.render(readFileSync(rootPath,'utf8'),{require:p=>readFileSync(resolve(rootPath,'..',p),'utf8')})
+    assert.deepEqual(parseTemplate(rootHtml,'root.html').errors??[],[])
+    assert.match(rootHtml,/workspace-quickbar-panel/)
+    assert.match(rootHtml,/activateQuickBarItem\(item\)/)
+    assert.match(rootHtml,/terminal:manage-quickbar/)
+    const editorHtml=pug.render(readFileSync(resolve(__dirname,'../src/components/quickBarEditorModal.component.pug'),'utf8'))
+    assert.deepEqual(parseTemplate(editorHtml,'editor.html').errors??[],[])
+    assert.match(editorHtml,/command.appendCR/)
+    assert.match(editorHtml,/command.text/)
+    assert.match(editorHtml,/\(click\)="save\(\)"/)
+})
+
+test('actual management command persists only confirmed validated detached data, including empty groups', async () => {
+    const { TerminalCommandProvider } = loadTS('../src/commands.ts', {
+        '@angular/core': { Injectable: decorator, Inject: decorator, Optional: decorator },
+        'slugify': x=>x,
+        'uuid': {v4:()=>''},
+        'tabby-core': { CommandProvider:class{}, CommandLocation:{}, SplitTabComponent:Split },
+        './api/connectableTerminalTab.component': { ConnectableTerminalTabComponent:Tab },
+        './api/baseTerminalTab.component': { BaseTerminalTabComponent:Tab },
+        './api/contextMenuProvider': { TerminalContextMenuItemProvider:class{} },
+        './components/quickBarEditorModal.component': { QuickBarEditorModalComponent:class{} },
+        './quickCommands':api,
+    })
+    const config={store:{terminal:{quickCommands:[{title:'G',commands:[{title:'C',text:'echo ORIGINAL'}]}]}},saves:0,async save(){this.saves++}}
+    const notices=[];const notifications={notice:x=>notices.push(x),error:x=>notices.push(x)}
+    let decision
+    const modal={open(){const ref={componentInstance:{}};ref.result=Promise.resolve().then(()=>decision(ref.componentInstance));return ref}}
+    const commands=new TerminalCommandProvider(config,modal,notifications,{instant:x=>x},null,null,null)
+    const manage=(await commands.provide({})).find(c=>c.id==='terminal:manage-quickbar')
+    assert.ok(manage)
+    decision=instance=>{instance.groups[0].commands[0].text='changed';return null}
+    await manage.run();assert.equal(config.saves,0);assert.equal(config.store.terminal.quickCommands[0].commands[0].text,'echo ORIGINAL')
+    decision=instance=>{instance.groups[0].commands[0].text='echo SAVED';instance.groups.push({title:'Empty',commands:[]});return instance.groups}
+    await manage.run();assert.equal(config.saves,1);assert.equal(config.store.terminal.quickCommands[0].commands[0].text,'echo SAVED')
+    assert.deepEqual(config.store.terminal.quickCommands[1],{title:'Empty',commands:[]})
+    decision=instance=>{config.store.terminal.quickCommands=[{title:'Concurrent',commands:[]}];return instance.groups}
+    await manage.run();assert.equal(config.saves,1);assert.equal(config.store.terminal.quickCommands[0].title,'Concurrent')
+    assert.ok(notices.some(x=>x.includes('changed while editing')))
+    config.store.terminal.quickCommands=[{title:'G',commands:[],future:true}]
+    await manage.run();assert.equal(config.saves,1);assert.ok(notices.some(x=>x.includes('unsupported')))
 })

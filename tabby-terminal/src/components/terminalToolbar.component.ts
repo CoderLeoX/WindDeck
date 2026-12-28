@@ -2,7 +2,7 @@
 import { Component, HostListener, Input } from '@angular/core'
 import { AppService, ConfigService, NotificationsService, PlatformService, SelectorService, SplitTabComponent, TranslateService } from 'tabby-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
-import { captureQuickCommandTarget, normalizeQuickCommands, QuickCommand, quickCommandTargetLabel } from '../quickCommands'
+import { captureQuickCommandTarget, matchingQuickCommand, normalizeQuickCommands, QuickCommand, quickCommandTargetLabel } from '../quickCommands'
 
 /** @hidden */
 @Component({
@@ -14,6 +14,7 @@ export class TerminalToolbarComponent {
     @Input() tab: BaseTerminalTabComponent<any>
     private quickBarOpen = false
     private readonly workspaceQuickBar = () => this.openQuickBar()
+    private readonly workspaceQuickBarCommand = (command: QuickCommand) => this.openQuickBar(command)
 
     constructor (
         private app: AppService,
@@ -26,11 +27,15 @@ export class TerminalToolbarComponent {
 
     ngOnInit (): void {
         this.tab.workspaceQuickBar = this.workspaceQuickBar
+        this.tab.workspaceQuickBarCommand = this.workspaceQuickBarCommand
     }
 
     ngOnDestroy (): void {
         if (this.tab.workspaceQuickBar === this.workspaceQuickBar) {
             this.tab.workspaceQuickBar = undefined
+        }
+        if (this.tab.workspaceQuickBarCommand === this.workspaceQuickBarCommand) {
+            this.tab.workspaceQuickBarCommand = undefined
         }
     }
 
@@ -56,7 +61,7 @@ export class TerminalToolbarComponent {
         return !this.quickBarOpen && this.tab?.canSendQuickCommand === true && this.currentTerminal() === this.tab
     }
 
-    async openQuickBar (): Promise<void> {
+    async openQuickBar (selection?: QuickCommand): Promise<void> {
         if (!this.quickBarAvailable || this.selector.active) {
             return
         }
@@ -77,7 +82,7 @@ export class TerminalToolbarComponent {
             tab.destroyed$.subscribe(() => { stale = true }),
         ]
         try {
-            const command = await this.selector.show<QuickCommand>(`QuickBar: ${label}`, commands.map(item => ({
+            const command = selection ? matchingQuickCommand(commands, selection) : await this.selector.show<QuickCommand>(`QuickBar: ${label}`, commands.map(item => ({
                 name: item.title,
                 group: item.group,
                 result: item,
@@ -98,6 +103,10 @@ export class TerminalToolbarComponent {
                 cancelId: 0,
             }).catch(() => null)
             if (choice?.response === 1) {
+                if (!matchingQuickCommand(this.quickCommands, command)) {
+                    this.notifications.notice('QuickBar cancelled: the saved command changed.')
+                    return
+                }
                 try {
                     if (!target.send(command, true)) {
                         this.notifications.notice('QuickBar cancelled: the selected terminal is no longer ready.')

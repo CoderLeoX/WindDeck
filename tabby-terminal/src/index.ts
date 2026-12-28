@@ -5,7 +5,7 @@ import { NgbModule } from '@ng-bootstrap/ng-bootstrap'
 import { ToastrModule } from 'ngx-toastr'
 import { NgxColorsModule } from 'ngx-colors'
 
-import TabbyCorePlugin, { ConfigProvider, HotkeyProvider, CLIHandler, CommandProvider } from 'tabby-core'
+import TabbyCorePlugin, { ConfigProvider, HotkeyProvider, CLIHandler, CommandProvider, WorkspaceQuickBarProvider } from 'tabby-core'
 import { SettingsTabProvider } from 'tabby-settings'
 
 import { AppearanceSettingsTabComponent } from './components/appearanceSettingsTab.component'
@@ -16,6 +16,8 @@ import { ColorSchemePreviewComponent } from './components/colorSchemePreview.com
 import { SearchPanelComponent } from './components/searchPanel.component'
 import { StreamProcessingSettingsComponent } from './components/streamProcessingSettings.component'
 import { LoginScriptsSettingsComponent } from './components/loginScriptsSettings.component'
+import { QuickBarEditorModalComponent } from './components/quickBarEditorModal.component'
+import { TerminalWorkspaceQuickBar } from './services/workspaceQuickBar.service'
 import { TerminalToolbarComponent } from './components/terminalToolbar.component'
 import { ColorSchemeSelectorComponent } from './components/colorSchemeSelector.component'
 import { InputProcessingSettingsComponent } from './components/inputProcessingSettings.component'
@@ -57,6 +59,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         { provide: TerminalDecorator, useClass: DebugDecorator, multi: true },
 
         { provide: CommandProvider, useExisting: TerminalCommandProvider, multi: true },
+        { provide: WorkspaceQuickBarProvider, useExisting: TerminalWorkspaceQuickBar },
 
         { provide: CLIHandler, useClass: TerminalCLIHandler, multi: true },
         { provide: TerminalColorSchemeProvider, useClass: DefaultColorSchemes, multi: true },
@@ -72,6 +75,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         StreamProcessingSettingsComponent,
         LoginScriptsSettingsComponent,
         TerminalToolbarComponent,
+        QuickBarEditorModalComponent,
         InputProcessingSettingsComponent,
         ColorSchemeSettingsForModeComponent,
     ],

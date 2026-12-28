@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild } from '@angular/core'
+import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild, Optional, Inject } from '@angular/core'
 import { trigger, style, animate, transition, state } from '@angular/animations'
 import { NgbDropdown, NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { CdkDragDrop } from '@angular/cdk/drag-drop'
@@ -18,6 +18,7 @@ import { SafeModeModalComponent } from './safeModeModal.component'
 import { TabBodyComponent } from './tabBody.component'
 import { SplitTabComponent } from './splitTab.component'
 import { canShowWindowsProfileTree } from './profileTreeLayout'
+import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
 import { AppService, Command, CommandLocation, FileTransfer, HostWindowService, PlatformService } from '../api'
 
@@ -94,6 +95,7 @@ export class AppRootComponent {
         log: LogService,
         ngbModal: NgbModal,
         _themes: ThemesService,
+        @Optional() @Inject(WorkspaceQuickBarProvider) public quickBarProvider: WorkspaceQuickBarProvider|null,
     ) {
         // document.querySelector('app-root')?.remove()
         this.logger = log.create('main')
@@ -284,6 +286,21 @@ export class AppRootComponent {
 
     showCommands (): void {
         void this.commands.showSelector()
+    }
+
+    async toggleQuickBarPanel (): Promise<void> {
+        this.config.store.terminal.showQuickBarPanel = !this.config.store.terminal.showQuickBarPanel
+        await this.config.save()
+    }
+
+    trackQuickBarIndex (index: number): number {
+        return index
+    }
+
+    async activateQuickBarItem (item: WorkspaceQuickBarItem): Promise<void> {
+        if (!this.config.store.commandBlacklist.includes('terminal:quickbar')) {
+            await this.quickBarProvider?.activate(item)
+        }
     }
 
     get canSplitWorkspace (): boolean {

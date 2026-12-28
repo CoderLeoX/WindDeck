@@ -188,6 +188,30 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
     button.btn.workspace-action(type='button', [disabled]='!sessionStatus?.open', (click)='runWorkspaceAction("terminal:quickbar")', *ngIf='config.store.terminal.quickCommands?.length')
         i.fas.fa-bolt
         span QuickBar
+    ng-container(*ngIf='quickBarProvider')
+        button.btn.workspace-action(type='button', (click)='toggleQuickBarPanel()', [attr.aria-expanded]='config.store.terminal.showQuickBarPanel')
+            i.fas([class.fa-chevron-down]='config.store.terminal.showQuickBarPanel', [class.fa-chevron-up]='!config.store.terminal.showQuickBarPanel')
+            span(translate) Saved commands
+        button.btn.workspace-action(type='button', (click)='runWorkspaceAction("terminal:manage-quickbar")')
+            i.fas.fa-pencil-alt
+            span(translate) Edit QuickBar
+.workspace-quickbar-panel(*ngIf='showWorkbench && quickBarProvider && config.store.terminal.showQuickBarPanel', [attr.aria-label]='"Saved command groups"|translate')
+    .quickbar-target([attr.title]='quickBarProvider.target')
+        i.fas.fa-crosshairs.me-1
+        span(*ngIf='quickBarProvider.target; else quickBarNoTarget') {{quickBarProvider.target}}
+        ng-template(#quickBarNoTarget)
+            span(translate) No eligible active terminal
+    .quickbar-groups
+        .quickbar-group(*ngFor='let group of quickBarProvider.groups; trackBy: trackQuickBarIndex')
+            span.quickbar-group-name {{group.title}}
+            button.btn.workspace-action.quickbar-command(
+                *ngFor='let item of group.commands; trackBy: trackQuickBarIndex',
+                type='button',
+                [disabled]='!quickBarProvider.available || config.store.commandBlacklist.includes("terminal:quickbar")',
+                [attr.aria-label]='group.title + ": " + item.title',
+                (click)='activateQuickBarItem(item)'
+            ) {{item.title}}
+        span.quickbar-empty(*ngIf='!quickBarProvider.groups.length', translate) Add a saved command using Edit QuickBar
 
 footer.workspace-session-status(*ngIf='showSessionStatusBar', [attr.aria-label]='"Session status"|translate')
     ng-container(*ngIf='sessionStatus as status; else noSessionStatus')

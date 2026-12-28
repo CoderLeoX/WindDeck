@@ -43,3 +43,5 @@ export * from '../utils'
 export { UTF8Splitter } from '../utfSplitter'
 
 export * from './applicationIdentity'
+
+export * from './workspaceQuickBar'

@@ -2623,3 +2623,51 @@ msgstr "工作台菜单"
 
 msgid "Workspace shortcuts"
 msgstr "工作台快捷操作"
+
+msgid "Saved commands"
+msgstr "收藏命令"
+
+msgid "Edit QuickBar"
+msgstr "编辑快捷命令栏"
+
+msgid "Saved command groups"
+msgstr "收藏命令分组"
+
+msgid "No eligible active terminal"
+msgstr "当前无可发送命令的终端"
+
+msgid "Add a saved command using Edit QuickBar"
+msgstr "使用“编辑快捷命令栏”添加收藏命令"
+
+msgid "Saved text is sent only to the active SSH or serial session after confirmation. Do not store passwords."
+msgstr "收藏文本仅在确认后发送到当前 SSH 或串口会话。请勿保存密码。"
+
+msgid "Group name"
+msgstr "分组名称"
+
+msgid "Remove group"
+msgstr "删除分组"
+
+msgid "Command name"
+msgstr "命令名称"
+
+msgid "Command text (single line)"
+msgstr "命令文本（单行）"
+
+msgid "Append Enter"
+msgstr "附加回车"
+
+msgid "Add command"
+msgstr "添加命令"
+
+msgid "Add group"
+msgstr "添加分组"
+
+msgid "Each name and command must be non-empty single-line text."
+msgstr "名称和命令必须为非空单行文本。"
+
+msgid "QuickBar configuration contains unsupported entries. Edit the raw configuration first."
+msgstr "快捷命令配置包含不支持的条目，请先编辑原始配置。"
+
+msgid "QuickBar changed while editing. Reopen the editor to avoid overwriting it."
+msgstr "编辑期间快捷命令配置已变更，请重新打开编辑器，避免覆盖现有配置。"
