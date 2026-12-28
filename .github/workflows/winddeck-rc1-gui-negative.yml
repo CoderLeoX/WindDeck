@@ -1,0 +1,89 @@
+name: WindDeck exact RC1 GUI negative control (no rebuild)
+on:
+  push:
+    branches: [gui-package-smoke-rc1]
+    paths:
+      - '.github/workflows/winddeck-rc1-gui-negative.yml'
+      - 'ci/winddeck-package-smoke/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gui-negative-control:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Download and verify exact immutable RC1 artifact
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='https://api.github.com/repos/CoderLeoX/WindDeck'
+          $id=17991271830
+          $digest='22b0227fee6ba05e3b585ef65e11abc731d73e212ebcfa07041e7d4049676fd2'
+          $headers=@{Authorization=("Bearer "+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $m=Invoke-RestMethod -Uri "$root/actions/artifacts/$id" -Headers $headers
+          if($m.id -ne $id -or $m.expired -or $m.size_in_bytes -ne 354612237 -or $m.digest -ne ('sha256:'+$digest) -or $m.workflow_run.id -ne 52147369699 -or $m.workflow_run.head_sha -ne 'efa870e2598540bc448d8cb0d89926c71bca5cdf'){throw 'Wrong exact RC1 artifact metadata'}
+          $zip=Join-Path $env:RUNNER_TEMP 'exact-rc1.zip'
+          & curl.exe --fail --location --silent --show-error --retry 2 --header ("Authorization: Bearer "+$env:GH_ACTIONS_READ_TOKEN) --header 'Accept: application/vnd.github+json' --output $zip "$root/actions/artifacts/$id/zip"
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Exact artifact download mismatch'}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Expand-Safe([string]$zip,[string]$dest){
+              $a=[IO.Compression.ZipFile]::OpenRead($zip)
+              try{foreach($entry in $a.Entries){if($entry.FullName.Replace('\','/') -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe archive member'}}}finally{$a.Dispose()}
+              [IO.Compression.ZipFile]::ExtractToDirectory($zip,$dest)
+          }
+          $out=Join-Path $env:RUNNER_TEMP 'exact-rc1'
+          Expand-Safe $zip $out
+          $portable=Join-Path $out 'winddeck-0.1.0-rc.1-portable-x64-with-crt.zip'
+          if((Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'c226cbbd9eea0a553e37feb441b024487363b8151235a76e094b172145b99ff6'){throw 'Portable member hash mismatch'}
+          Expand-Safe $portable (Join-Path $env:RUNNER_TEMP 'exact-rc1-portable')
+      - name: Prepare source-reviewed synthetic SSH fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $venv=Join-Path $env:RUNNER_TEMP 'gui-fixture-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'fixture dependency failed'}
+          & node.exe --test ci/winddeck-package-smoke/smoke-lib.test.mjs
+          if($LASTEXITCODE -ne 0){throw 'fixture helper tests failed'}
+          & $python ci/winddeck-package-smoke/host-fixture-test.py
+          if($LASTEXITCODE -ne 0){throw 'loopback peer test failed'}
+      - name: Exercise actual GUI and verify the known RC1 layout failure only
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\gui-evidence"
+          node.exe ci\winddeck-package-smoke\smoke.mjs --gui --exe "%RUNNER_TEMP%\exact-rc1-portable\WindDeck.exe" --expected-name WindDeck --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python "%RUNNER_TEMP%\gui-fixture-venv\Scripts\python.exe" > "%RUNNER_TEMP%\gui-evidence\stdout.json" 2> "%RUNNER_TEMP%\gui-evidence\stderr.log"
+          echo %ERRORLEVEL% > "%RUNNER_TEMP%\gui-evidence\exitcode.txt"
+      - name: Assert exact expected renderer layout exception after successful GUI transport
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'gui-evidence'
+          $err=Get-Content -LiteralPath (Join-Path $dir 'stderr.log') -Raw
+          $exitcode=[int](Get-Content -LiteralPath (Join-Path $dir 'exitcode.txt') -Raw).Trim()
+          if($exitcode -eq 0){throw 'RC1 unexpectedly passed layout gate; inspect negative control'}
+          $line=@(Get-Content -LiteralPath (Join-Path $dir 'stderr.log') | Where-Object {$_.StartsWith('WINDDECK_GUI_EVIDENCE ')})
+          if($line.Count -ne 1){throw 'Missing actual GUI transport evidence before intended failure'}
+          $r=$line[0].Substring('WINDDECK_GUI_EVIDENCE '.Length)|ConvertFrom-Json
+          if(!$r.serialGuiEnumerationPassed -or !$r.sshGuiQuickConnect -or !$r.sshHostKeyPrompt -or !$r.sshPasswordPrompt -or !$r.renderedEchoVerified -or $r.layoutErrors -lt 1 -or $err -notmatch 'real-gui-layout-errors'){throw 'Failure was not the exact known RC1 GUI layout exception after successful transport'}
+          'RC1 negative control: GUI transport works; layout exception reproduced. This is NOT a candidate package pass.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: rc1-gui-negative-control-evidence
+          path: ${{ runner.temp }}/gui-evidence
+          if-no-files-found: warn
+          retention-days: 7
