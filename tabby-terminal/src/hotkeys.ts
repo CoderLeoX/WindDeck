@@ -71,7 +71,7 @@ export class TerminalHotkeyProvider extends HotkeyProvider {
         },
         {
             id: 'log-browse-mode',
-            name: this.translate.instant('Toggle read-only log browsing'),
+            name: this.translate.instant('Toggle manual input lock for log browsing'),
         },
         {
             id: 'search',

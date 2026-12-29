@@ -1,7 +1,7 @@
 .terminal-toolbar-spacer
 .content(#content, [style.opacity]='frontendIsReady ? 1 : 0')
 button.btn.btn-sm.btn-warning.log-browse-resume(*ngIf='logBrowseMode', type='button', (click)='toggleLogBrowseMode()')
-    span(translate) Read-only log browsing · Resume input
+    span(translate) Log browsing · Manual input locked · Resume input
 search-panel(
     *ngIf='showSearchPanel && frontend',
     [class.d-none]='!hasFocus',

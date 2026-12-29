@@ -77,7 +77,7 @@ export class TerminalCommandProvider extends CommandProvider {
                     id: 'terminal:log-browse-mode',
                     group: 'terminal:misc',
                     weight: 1.005,
-                    label: this.translate.instant(tab.logBrowseMode ? 'Resume interactive terminal' : 'Browse logs without sending input'),
+                    label: this.translate.instant(tab.logBrowseMode ? 'Resume interactive terminal' : 'Browse logs with manual input locked'),
                     locations: [CommandLocation.TabBodyMenu],
                     hotkey: 'log-browse-mode',
                     run: async () => tab.toggleLogBrowseMode(),

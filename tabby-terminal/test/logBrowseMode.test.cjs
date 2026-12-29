@@ -158,5 +158,12 @@ test('actual terminal and serial control templates compile as Angular and expose
         const html=pug.render(readFileSync(resolve(__dirname,path),'utf8'),{doctype:'html'})
         assert.deepEqual(parseTemplate(html,path).errors??[],[])
         assert.match(html,/logBrowseMode/)
+        if(path.includes('baseTerminalTab')) assert.match(html,/Manual input locked/)
     }
+    const commands=readFileSync(resolve(__dirname,'../src/commands.ts'),'utf8')
+    assert.match(commands,/Browse logs with manual input locked/)
+    const docs=readFileSync(resolve(__dirname,'../../docs/read-only-log-browse.md'),'utf8')
+    assert.match(docs,/not a physical zero-TX switch/)
+    assert.match(docs,/automatic login scripts, automatic reconnect and connection maintenance can continue/)
+    assert.match(docs,/Previously queued bytes are not recalled/)
 })
