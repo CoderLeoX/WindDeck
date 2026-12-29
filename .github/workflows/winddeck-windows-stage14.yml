@@ -1,7 +1,7 @@
-name: WindDeck RC8 real GUI interaction rendered-history retest on exact package
+name: WindDeck RC8 diagnostic probe after known End navigation failure (NOT acceptance)
 on:
   push:
-    branches: [rc8-interaction-package-retest2]
+    branches: [rc8-interaction-package-probe]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
   workflow_dispatch:
@@ -45,7 +45,9 @@ jobs:
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact-retest.ps1'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '2a5e900a1a89a3b5c2e1b0d1f915b7ffc4feedb8512b19a277ed0cc52e0a8211'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
-      - name: Actual saved-profile pane targeting and read-only log browsing
+      - name: Diagnostic only: remaining paths after known End failure
+        env:
+          WD_RC8_KNOWN_END_FAILURE_PROBE: '1'
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -64,7 +66,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='4248af4c19a0e3f2c60f4b6a18982da5915c63e592dbac793f1f58c50e878b13'
-              'interaction-gui.mjs'='223b9dd994479a648ca101fe297cde0d2fc8938b77fb3bb13f69c185db46d81d'
+              'interaction-gui.mjs'='3acf8085242f8f4b88babcd13439738470401e6bca427306d828f24e8a22df51'
               'interaction-smoke.mjs'='fc10aa41d9d7cdc53b8cef0ca5e98935bb832792fd366c58bc9c564183197299'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
