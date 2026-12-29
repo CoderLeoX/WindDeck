@@ -63,7 +63,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'logging-v2-smoke.mjs'='3ae58e1c38073c716de4366d94a4caedccc7b23ca411403f379fff720fd79991'
+              'logging-v2-smoke.mjs'='23c64bf395be7b6cc69bed1fffa5d4650f0c1b07c618a1c886f396dc568dd002'
               'logging-v2-gui.mjs'='4310b7fbf0b2d830579bb8525e326681b722f64d320e8d780f3d41f7e608cd6f'
               'logging-peer.py'='9934453b057cb2b2804c556beeaaefd2c1d963c3c2dc366935c34232079e2ca3'
               'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
