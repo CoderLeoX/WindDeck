@@ -93,8 +93,10 @@ try{
  artifactExclusive=true
  await installOutboundGate(artifactPrograms,firewallRules)
  const debug=await reservePort()
+ const mainDebug=await reservePort()
+ assert.notEqual(debug,mainDebug)
  phase='launch-packaged-gui'
- app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
+ app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug,'--inspect=127.0.0.1:'+mainDebug],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
  appWatch=watchChild(app,'package')
  // Do not store full application logs: may contain synthetic password in bootstrap config.
  for(const [name,stream] of [['stdout',app.stdout],['stderr',app.stderr]]){let tail='';stream.on('data',b=>{remember(name,b);tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
@@ -116,8 +118,28 @@ try{
  const native=await cdp.eval(`(async()=>{let step='renderer-russh-require';try{const r=require('russh');step='renderer-serial-require';const b=require('@serialport/bindings-cpp');step='package-createRequire';const req=require('node:module').createRequire(require('node:path').join(require('@electron/remote').app.getAppPath(),'package.json'));step='package-module-resolve';const sshPath=req.resolve('russh'),serialPath=req.resolve('@serialport/bindings-cpp'),sameModules=req('russh')===r&&req('@serialport/bindings-cpp')===b;step='native-serial-list';const ports=await b.autoDetect().list();step='russh-kex';const kexCount=r.getSupportedKexAlgorithms().length;step='packaged-native-module-cache';const nodes=Object.keys(req.cache).filter(p=>p.endsWith('.node')),sshBinary=nodes.find(p=>p.endsWith('russh.win32-x64-msvc.node')),serialBinary=nodes.find(p=>p.replaceAll(String.fromCharCode(92),'/').toLowerCase().includes('/@serialport/bindings-cpp/build/release/'));return {sshPath,serialPath,sameModules,sshBinary,serialBinary,rendererRequireResolveType:typeof require.resolve,kexCount,portCount:ports.length,portPaths:ports.map(p=>p.path),portsArePaths:ports.every(p=>typeof p.path==='string')}}catch(e){return {nativeProbeFailure:step,errorType:String(e?.name??'Error'),errorText:String(e?.message??e).slice(0,300)}}})()`)
  if(native?.nativeProbeFailure)throw Error('Packaged native '+native.nativeProbeFailure+' '+native.errorType+': '+native.errorText)
  assert.ok(native.sameModules,'Actual rendered modules differ from package-resolved modules');assert.ok(inside(identity.resources,native.sshPath)&&inside(identity.resources,native.serialPath));assert.ok(typeof native.sshBinary==='string'&&typeof native.serialBinary==='string'&&inside(identity.resources,native.sshBinary)&&inside(identity.resources,native.serialBinary),'Actual packaged native binaries not loaded');assert.ok(native.kexCount>0);assert.ok(native.portsArePaths&&Number.isInteger(native.portCount))
+ phase='actual-owned-main-inspector'
+ const mainPage=await poll(async()=>{appWatch.check();if(!await checkListener(mainDebug,app.pid,exe))return null;try{const r=await fetch('http://127.0.0.1:'+mainDebug+'/json/list',{signal:AbortSignal.timeout(1000)});return(await r.json()).find(x=>x.type==='node'&&x.webSocketDebuggerUrl)}catch{return null}},15000)
+ const mainWs=new URL(mainPage.webSocketDebuggerUrl);assert.equal(mainWs.hostname,'127.0.0.1');assert.equal(Number(mainWs.port),mainDebug)
+ const mainCdp=new CDP(mainWs.toString());await mainCdp.call('Runtime.enable')
+ try {
+ const mainIdentity=await mainCdp.eval(`({pid:process.pid,exe:process.execPath,type:process.type})`)
+ assert.equal(mainIdentity.pid,app.pid);assert.ok(samePath(mainIdentity.exe,exe));assert.equal(mainIdentity.type,'browser')
+ const mainRawKey='__wdMainSyntheticArgv'
+ await mainCdp.eval(`(()=>{const a=process.mainModule.require('electron').app,k=${JSON.stringify(mainRawKey)},nonce=${JSON.stringify(nonce)};const rows=[];const listener=(_event,argv)=>{const values=Array.from(argv,String);if(values.some(x=>x.includes(nonce)))rows.push(values)};a.prependListener('second-instance',listener);globalThis[k]={rows,dispose:()=>a.removeListener('second-instance',listener)};return true})()`)
  phase='actual-paste-gui-and-cli'
  guiEvidence=await verifyPasteGui(cdp,{info,user,password,portPaths:native.portPaths,status,control,app,exe,env,run,nonce,evidenceDir:a.evidence})
+  }finally{
+ try{
+ const raw=await mainCdp.eval(`globalThis.__wdMainSyntheticArgv?.rows??[]`)
+ console.error('RC7_MAIN_ACTUAL_SYNTHETIC_SECOND_INSTANCE_ARGV '+JSON.stringify(raw))
+ if(a.evidence)await writeFile(join(a.evidence,'paste-main-rawargv-diagnostic.json'),JSON.stringify(raw,null,2))
+ assert.ok(raw.length>0,'Main inspector received no actual synthetic argv')
+ }finally{
+ try{await mainCdp.eval(`(()=>{globalThis.__wdMainSyntheticArgv?.dispose();delete globalThis.__wdMainSyntheticArgv})()`)}catch{}
+ mainCdp.close()
+ }
+ }
  assert.ok(guiEvidence.pass);guiEvidence.layoutErrors=layoutErrorCount(cdp.events);assert.equal(guiEvidence.layoutErrors,0)
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
