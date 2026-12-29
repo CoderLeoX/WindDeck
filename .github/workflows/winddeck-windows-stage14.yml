@@ -1,7 +1,7 @@
-name: WindDeck Windows — RC7 integrated source and binary build (unverified until package acceptance)
+name: WindDeck Windows — RC7 CLI-corrected integrated source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc7-integrated-windows]
+    branches: [rc7-cli-normalized-windows]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc7-integrated-windows'
+    if: github.ref == 'refs/heads/rc7-cli-normalized-windows'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: dbd7b44241f7107e92e989c61204bc64e7ef0fa5
+          ref: b26b0409985552b2caab6d28254cc4bdbf9e3382
           path: source
           fetch-depth: 1
           persist-credentials: false
