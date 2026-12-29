@@ -1,7 +1,7 @@
-name: WindDeck RC7 exact package CLI raw argv diagnostic
+name: WindDeck RC7 exact package main process raw argv diagnostic
 on:
   push:
-    branches: [rc7-paste-argv-diagnostic]
+    branches: [rc7-cli-main-argv-diagnostic]
     paths:
       - '.github/workflows/winddeck-rc7-paste-argv-diagnostic.yml'
   workflow_dispatch:
@@ -68,8 +68,8 @@ jobs:
           $fixtureHashes=[ordered]@{
               'paste-peer.py'='b61552538c1d04fae7cb2565381a02230489170fbc3fbe2bb516094023457db8'
               'paste-native-confirm.ps1'='2678b1841d95dcd02990418ef2ed855c3bd5acedfe0815039da01fa5e4169290'
-              'paste-gui.mjs'='f657763ec1d43369ae587dfc3b412750a279c8ac970ed598a9c5f509f928f109'
-              'paste-smoke.mjs'='a36b7d586dca5ab5a23cd8bd0f4bd91bc02d5c77dd772feb056396ab741e2fe9'
+              'paste-gui.mjs'='9a3a4b00dabaafeb66058e1bba16821f5f12d1edb86a1366dd73794af4447614'
+              'paste-smoke.mjs'='c81a80237b7f9017951b764ad8c999c729f4b35e2bc032eec053be2d42401a06'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
