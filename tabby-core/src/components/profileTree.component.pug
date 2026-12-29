@@ -1,6 +1,22 @@
 .p-2.h-100.d-flex.flex-column
     .d-flex.align-items-center.mb-2.profile-heading(*ngIf='isWindowsProfileTree')
-        span.fw-semibold(translate) Session tree
+        span.fw-semibold.me-auto(translate) Session tree
+        button.btn.btn-sm.px-1.py-0(
+            type='button',
+            [disabled]='!canChangeAllGroups',
+            [attr.title]='"Expand all folders"|translate',
+            [attr.aria-label]='"Expand all folders"|translate',
+            (click)='setAllGroupsCollapsed(false)'
+        )
+            i.fas.fa-angles-down(aria-hidden='true')
+        button.btn.btn-sm.px-1.py-0(
+            type='button',
+            [disabled]='!canChangeAllGroups',
+            [attr.title]='"Collapse all folders"|translate',
+            [attr.aria-label]='"Collapse all folders"|translate',
+            (click)='setAllGroupsCollapsed(true)'
+        )
+            i.fas.fa-angles-up(aria-hidden='true')
     .profile-actions.mb-2(*ngIf='canQuickConnect || canManageProfiles')
         button.btn.btn-secondary.btn-sm(
             type='button',

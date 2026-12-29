@@ -136,7 +136,7 @@ export class ProfileTreeComponent extends BaseComponent {
         try {
             let groups = await this.profilesService.getProfileGroups({ includeNonUserGroup: true, includeProfiles: true })
             if (this.profileTreeDestroyed || generation !== this.treeGeneration) { return }
-            const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+            const profileGroupCollapsed = this.readProfileGroupCollapse()
 
             for (const group of groups) {
                 if (group.profiles?.length) {
@@ -153,7 +153,7 @@ export class ProfileTreeComponent extends BaseComponent {
             groups.sort((a, b) => a.name.localeCompare(b.name))
             groups.sort((a, b) => (a.id === 'built-in' || !a.editable ? 1 : 0) - (b.id === 'built-in' || !b.editable ? 1 : 0))
             groups.sort((a, b) => (a.id === 'ungrouped' ? 0 : 1) - (b.id === 'ungrouped' ? 0 : 1))
-            this.profileGroups = groups.map(g => ProfileTreeComponent.intoPartialCollapsableProfileGroup(g, profileGroupCollapsed[g.id] ?? false))
+            this.profileGroups = groups.map(g => ProfileTreeComponent.intoPartialCollapsableProfileGroup(g, profileGroupCollapsed[g.id] === true))
             await this.onFilterChange()
         } catch (error) {
             if (!this.profileTreeDestroyed && generation === this.treeGeneration) {
@@ -662,10 +662,46 @@ export class ProfileTreeComponent extends BaseComponent {
         this.saveProfileGroupCollapse(group)
     }
 
+    private readProfileGroupCollapse (): Record<string, boolean> {
+        const result: Record<string, boolean> = Object.create(null)
+        try {
+            const stored = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                for (const [id, collapsed] of Object.entries(stored)) {
+                    if (typeof collapsed === 'boolean') { result[id] = collapsed }
+                }
+            }
+        } catch { /* Corrupted local UI preferences must not hide all sessions. */ }
+        return result
+    }
+
     private saveProfileGroupCollapse (group: PartialProfileGroup<CollapsableProfileGroup>): void {
-        const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+        const profileGroupCollapsed = this.readProfileGroupCollapse()
         profileGroupCollapsed[group.id] = group.collapsed
-        window.localStorage.profileGroupCollapsed = JSON.stringify(profileGroupCollapsed)
+        this.persistProfileGroupCollapse(profileGroupCollapsed)
+    }
+
+    private persistProfileGroupCollapse (collapsed: Record<string, boolean>): void {
+        try {
+            window.localStorage.profileGroupCollapsed = JSON.stringify(collapsed)
+        } catch { /* UI remains usable even when storage is unavailable. */ }
+    }
+
+    get canChangeAllGroups (): boolean {
+        return this.isWindowsProfileTree && !this.profileTreeDestroyed &&
+            !this.filter.trim() && this.profileGroups.length > 0
+    }
+
+    setAllGroupsCollapsed (collapsed: boolean): void {
+        if (!this.canChangeAllGroups) { return }
+        const stored = this.readProfileGroupCollapse()
+        // buildGroupTree uses the very same group objects, including hidden
+        // descendants. Do not mutate Open sessions, search rows or profiles.
+        for (const group of this.profileGroups as PartialProfileGroup<CollapsableProfileGroup>[]) {
+            group.collapsed = collapsed
+            stored[group.id] = collapsed
+        }
+        this.persistProfileGroupCollapse(stored)
     }
 
     private static intoPartialCollapsableProfileGroup (group: PartialProfileGroup<ProfileGroup>, collapsed: boolean): PartialProfileGroup<CollapsableProfileGroup> {

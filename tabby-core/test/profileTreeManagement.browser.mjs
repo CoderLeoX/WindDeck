@@ -32,9 +32,10 @@ function extract(text,cls,names,label){
 }
 const baseMethods=['openSessions','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
     'focusOpenProfileSession','isWindowsProfileTree','canManageProfiles','profileContextMenu','showProfileEditor','launchProfile','openProfileManager']
+const visibilityMethods=['readProfileGroupCollapse','persistProfileGroupCollapse','saveProfileGroupCollapse','canChangeAllGroups','setAllGroupsCollapsed']
 const managementMethods=['managedProfile','moveFolderChoices','duplicateSavedEndpoint','canMoveWithoutDefaults','moveSavedProfile','hideSavedProfile']
 const treeBody=extract(await read('tabby-core/src/components/profileTree.component.ts'),'ProfileTreeComponent',
-    baseline?baseMethods:[...baseMethods,...managementMethods],'Actual')
+    baseline?baseMethods:[...baseMethods,...managementMethods,...visibilityMethods],'Actual')
 const serviceBody=baseline?'class SourceService {}':extract(await read('tabby-core/src/services/profiles.service.ts'),'ProfilesService',
     ['resolveEditableProfile','setProfileHidden','newProfile'],'SourceService')
 const settingsBody=baseline?'class Settings {}':extract(await read('tabby-settings/src/components/profilesSettingsTab.component.ts'),'ProfilesSettingsTabComponent',
@@ -143,6 +144,7 @@ class Fixture extends Actual{
         const groups=folders.map(g=>({...g,collapsed:false,children:[],profiles:[]}))
         for(const g of groups){g.profiles=this.config.store.profiles.filter(p=>p.group===g.id&&!this.config.store.profileBlacklist.includes(p.id))}
         for(const g of groups){if(g.parentGroupId)groups.find(x=>x.id===g.parentGroupId).children.push(g)}
+        this.profileGroups=groups
         this.rootGroups=groups.filter(g=>!g.parentGroupId)
     }
     canCreateProfile(){return false}
@@ -217,6 +219,18 @@ try{
     const right=async index=>click('document.querySelectorAll(".profile-row a.tree-item")['+index+']','right')
     const choose=label=>click('[...document.querySelectorAll("#overlay button")].find(b=>b.dataset.label==='+JSON.stringify(label)+')')
     const screenshot=async path=>{if(path){const png=await cdp('Page.captureScreenshot',{format:'png'});await writeFile(path,Buffer.from(png.data,'base64'))}}
+    if(!baseline){
+        const count=(await snap()).visible.length
+        assert.ok(count>0)
+        await click(`document.querySelector('button[aria-label="Collapse all folders"]')`)
+        await poll(async()=> (await snap()).visible.length===0)
+        assert.equal((await snap()).launches,0)
+        assert.ok(Object.values(await evaluate('JSON.parse(localStorage.profileGroupCollapsed)')).every(Boolean))
+        await click(`document.querySelector('button[aria-label="Expand all folders"]')`)
+        await poll(async()=> (await snap()).visible.length===count)
+        assert.equal((await snap()).launches,0)
+        assert.ok(Object.values(await evaluate('JSON.parse(localStorage.profileGroupCollapsed)')).every(x=>x===false))
+    }
     await right(0)
     await poll(async()=> (await snap()).menus.length>0)
     if(baseline){
@@ -282,7 +296,7 @@ try{
         await right(0);await choose('Run');await poll(async()=> (await snap()).launches===1)
         console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualTreeMethods:baseMethods.length+managementMethods.length,
             nativeBrowserEvents:true,menuPlatformAdapter:true,editorPlatformAdapter:true,exactDuplication:true,moveCancelAndSave:true,
-            blockedGroupDefaults:true,hideCancelAndShow:true,settingsTabDeduplicated:true,managementAutolaunches:0,explicitRunLaunches:1,paneCount:1,physicalPorts:false},null,2))
+            blockedGroupDefaults:true,folderExpandCollapseAll:true,hideCancelAndShow:true,settingsTabDeduplicated:true,managementAutolaunches:0,explicitRunLaunches:1,paneCount:1,physicalPorts:false},null,2))
     }
 }finally{
     socket?.close();browser?.kill()
