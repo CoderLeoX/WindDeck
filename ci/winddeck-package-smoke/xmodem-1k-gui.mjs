@@ -185,9 +185,16 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         await click(cdp,'.workspace-toolbar button.workspace-action','Serial')
         await click(cdp,'selector-modal a.list-group-item .title',profile)
         await wait('actual synthetic enumeration before open',async()=> (await stats(cdp)).listCalls>0)
-        await click(cdp,'selector-modal a.list-group-item .title',path)
+        // The product directly selects the sole enumerated port; actual
+        // RC7 evidence showed the Baud rate selector, with zero native opens.
+        // Require that selector rather than trying to click a nonexistent
+        // single-port chooser. The synthetic native boundary independently
+        // rejects any non-COM293 path or non-115200/8N1 configuration.
+        await wait('sole-port auto-select reaches real Baud rate selector',()=>cdp.eval(`[...document.querySelectorAll('selector-modal input')].some(e=>e.getClientRects().length&&e.getAttribute('placeholder')==='Baud rate')`))
         await click(cdp,'selector-modal a.list-group-item .title','115200')
         await wait('synthetic open',async()=> (await stats(cdp)).opens.length===1)
+        assert.deepEqual((await stats(cdp)).opens,[{path,baudRate:115200}])
+        evidence.uniquePortAutoSelected=true
         await wait('connected toolbar',()=>cdp.eval(`!!(${visible(toolbar,'Disconnect')})`))
         await click(cdp,toolbar,'XMODEM')
         let c=await wait('default XMODEM controls',()=>controls(cdp))
