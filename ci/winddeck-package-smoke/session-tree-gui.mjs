@@ -125,8 +125,24 @@ async function noNewTab(){
     assert.deepEqual(await tabNames(),before,'unexpected terminal opened by ambiguous or empty Enter')
 }
 async function assertNested(){
-    const rows=await treeRows()
-    const group=rows.find(x=>x.name===fixture.group),serial=rows.find(x=>x.name===fixture.serial),sub=rows.find(x=>x.name===fixture.subgroup)
+    // Persisted config and rendered tree refresh are independent asynchronous
+    // observations. Wait for the exact visible hierarchy rather than sampling
+    // once just after a successful file write. Keep every structural assertion.
+    let rows=[]
+    let group,serial,sub
+    try {
+        await wait('saved group children rendered in expected order and depth',async()=>{
+            rows=await treeRows()
+            group=rows.find(x=>x.name===fixture.group)
+            serial=rows.find(x=>x.name===fixture.serial)
+            sub=rows.find(x=>x.name===fixture.subgroup)
+            return group&&serial&&sub&&serial.indent===group.indent+20&&sub.indent===group.indent+20&&
+                rows.indexOf(group)<rows.indexOf(serial)&&rows.indexOf(group)<rows.indexOf(sub)
+        })
+    } catch(error) {
+        evidence.lastFixtureHierarchy=rows.filter(x=>[fixture.group,fixture.serial,fixture.subgroup].includes(x.name))
+        throw error
+    }
     assert.ok(group&&serial&&sub,'saved group children missing')
     assert.equal(serial.indent,group.indent+20);assert.equal(sub.indent,group.indent+20)
     assert.ok(rows.indexOf(group)<rows.indexOf(serial)&&rows.indexOf(group)<rows.indexOf(sub))
