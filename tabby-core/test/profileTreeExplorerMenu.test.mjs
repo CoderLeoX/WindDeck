@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import pug from 'pug'
 import { parseTemplate } from '@angular/compiler'
+import { getOpenSessions } from '../src/components/profileTreeOpenSessions.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const source = read('../src/components/profileTree.component.ts')
@@ -23,6 +24,8 @@ function fixture() {
         b={tab:sibling,root:split,title:'Board',ordinal:2,duplicateCount:3},
         c={tab:third,root:another,title:'Board',ordinal:3,duplicateCount:3}
     tree.openSessions=[a,b,c]
+    tree.isWindowsProfileTree=true
+    tree.profileTreeDestroyed=false
     tree.closingOpenSession=false
     tree.translate={instant:(s,o)=>o?s.replace('{title}',o.title):s}
     const calls=[],pending=[]
@@ -95,6 +98,28 @@ test('already pinned close disabled and action inert; repeated requests do not o
     assert.equal(f.pending.length,1)
     f.decide(1);await p
     assert.deepEqual(f.sideEffects(),[])
+})
+test('destroyed/non-Windows tree invalidates menu callbacks and outstanding confirmations even with stale rows',async()=>{
+    for(const stale of [{profileTreeDestroyed:true},{isWindowsProfileTree:false}]){
+        const f=fixture()
+        const getter=cls.members.find(n=>ts.isGetAccessorDeclaration(n)&&n.name.getText(ast)==='openSessions')
+        const actualGetter=new Function('getOpenSessions',ts.transpileModule('class ReadLive{'+getter.getText(ast)+'}; return ReadLive',{
+            compilerOptions:{target:ts.ScriptTarget.ES2020},
+        }).outputText)(getOpenSessions)
+        Object.defineProperty(f.tree,'openSessions',Object.getOwnPropertyDescriptor(actualGetter.prototype,'openSessions'))
+        Object.assign(f.tree.app,{tabs:[f.split,f.another],activeTab:f.split})
+        f.tree.openSessionAdapter={leaves:r=>r===f.split?[f.a.tab,f.b.tab]:[f.c.tab],focusedLeaf:()=>f.b.tab,isSession:()=>true,title:()=>'Board'}
+        const current=f.tree.openSessions.find(x=>x.tab===f.b.tab)
+        const menu=f.menu(current),p=f.tree.closeOpenSession(current)
+        Object.assign(f.tree,stale)
+        menu[0].click();menu[1].click()
+        f.decide(0);await p
+        assert.deepEqual(f.sideEffects(),[])
+        assert.equal(f.calls.filter(x=>x[0]==='dialog').length,1)
+        Object.assign(f.tree,{profileTreeDestroyed:false,isWindowsProfileTree:true})
+        const fresh=f.tree.closeOpenSession(current);f.decide(0);await fresh
+        assert.deepEqual(f.sideEffects(),[['close',f.b.tab,true]])
+    }
 })
 test('actual Pug binds native contextmenu only to opened session row and keeps normal activation',()=>{
     const parsed=parseTemplate(pug.render(read('../src/components/profileTree.component.pug')),'tree')
