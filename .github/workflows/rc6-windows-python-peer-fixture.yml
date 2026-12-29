@@ -1,0 +1,59 @@
+name: RC6 Windows isolated Python XMODEM peer fixture
+on:
+  push:
+    branches: [winddeck-rc6-python-peer-fixture-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-peer:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fixture
+      - uses: actions/checkout@v4
+        with:
+          ref: a78df4f22825af9712ae9be6c3a4378f7e0ae750
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exact source, portable peer overlay and three genuine tests
+        shell: pwsh
+        working-directory: source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -ne 'a78df4f22825af9712ae9be6c3a4378f7e0ae750') { throw 'source commit mismatch' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2') { throw 'source tree mismatch' }
+          $peer = 'tabby-serial/tests/pythonXmodemPeer.py'
+          if ((Get-FileHash $peer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7000f5d8b292f72b1810fe5b8d0a6ec546ee524e6ef3394fb17976d8dcc03170') { throw 'original peer mismatch' }
+          Copy-Item ../fixture/ci-fixtures/pythonXmodemPeer.py $peer -Force
+          if ((Get-FileHash $peer -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3') { throw 'patched peer mismatch' }
+          $cjs = (Resolve-Path 'tabby-serial/tests/xmodemSerialIntegration.test.cjs').Path
+          $text = [IO.File]::ReadAllText($cjs)
+          $old = "spawn('python3',"
+          if ([regex]::Matches($text,[regex]::Escape($old)).Count -ne 2) { throw 'unexpected Python launch sites' }
+          [IO.File]::WriteAllText($cjs,$text.Replace($old,"spawn('python.exe',"),[Text.UTF8Encoding]::new($false))
+          git diff --stat
+          $dep = Join-Path $env:RUNNER_TEMP 'winddeck-peer-node'
+          npm.cmd install --prefix $dep --ignore-scripts --no-audit --no-fund typescript@4.9.5 @serialport/stream@11.0.1 @serialport/binding-mock@10.2.2
+          if ($LASTEXITCODE -ne 0) { throw 'npm dependency failure' }
+          New-Item -ItemType Junction -Path 'node_modules' -Target (Join-Path $dep 'node_modules') | Out-Null
+          $env:XMODEM_PEER_PATH = Join-Path $env:RUNNER_TEMP 'winddeck-xmodem-python'
+          python.exe -m pip install --target $env:XMODEM_PEER_PATH xmodem==0.4.7
+          if ($LASTEXITCODE -ne 0) { throw 'Python dependency failure' }
+          node --experimental-strip-types --import ./scripts/test-register.mjs --test --test-reporter=tap --test-name-pattern='Independent Python' tabby-serial/tests/xmodemSerialIntegration.test.cjs | Tee-Object peer-test.txt
+          if ($LASTEXITCODE -ne 0) { throw 'independent Python tests failed' }
+          $log = Get-Content peer-test.txt -Raw
+          if ($log -notmatch '(?m)^# tests 3\s*$' -or $log -notmatch '(?m)^# pass 3\s*$' -or $log -notmatch '(?m)^# fail 0\s*$' -or $log -notmatch '(?m)^# skipped 0\s*$') { throw 'not all 3 tests actually passed' }
+          Write-Host 'WINDOWS_PORTABLE_PIPE_XMODEM_PEER_PASS'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-portable-pipe-xmodem-peer-evidence
+          path: source/peer-test.txt
