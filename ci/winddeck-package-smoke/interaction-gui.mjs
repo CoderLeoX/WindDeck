@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import {poll,delay} from './smoke-lib.mjs'
+import {writeFile,readFile,readdir} from 'node:fs/promises'
+import {join} from 'node:path'
+const js=JSON.stringify
+const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
+export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenceDir,recordingDir,password}){
+ const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
+ const q=s=>`document.querySelector(${js(s)})`
+ const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
+ const row=s=>`(()=>{const g=${text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-'+s)};const e=g?.nextElementSibling;return e?.matches('.profile-row')&&e.querySelector('.no-wrap')?.textContent.trim()==='WD-RC8-SAME'?e:null})()`
+ const inner=(expr,s)=>`(${expr})?.querySelector(${js(s)})`
+ const badge=s=>inner(row(s),'button.profile-open-switch')
+ const launch=s=>inner(row(s),'a.tree-item')
+ const point=expr=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+ const wait=(label,fn,timeout=20000)=>poll(fn,timeout,100).catch(e=>{throw Error(label+': '+e.message)})
+ async function click(expr,count=1){const p=await wait('visible UI target',()=>point(expr));await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});for(let n=1;n<=count;n++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:n});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:n})}}
+ async function key(k,code,num,modifiers=0,textValue){const down={type:textValue?'keyDown':'rawKeyDown',key:k,code,windowsVirtualKeyCode:num,modifiers};if(textValue)down.text=textValue;await cdp.call('Input.dispatchKeyEvent',down);await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num,modifiers})}
+ async function command(label){await click(text('.workspace-menubar button.workspace-menu-button','Tools'));await click(text('.workspace-menubar .dropdown-menu.show button','Commands'));await wait('actual command palette',()=>cdp.eval(`!!document.querySelector('selector-modal input.form-control')`));await cdp.eval(`(()=>{const e=document.querySelector('selector-modal input.form-control');e.focus();return document.activeElement===e})()`);await cdp.call('Input.insertText',{text:label});await click(text('selector-modal a.list-group-item .title',label));await wait('command palette closed',()=>cdp.eval(`!document.querySelector('selector-modal')`))}
+ const counts=()=>cdp.eval(`(()=>{const f=s=>{const e=s;return e?{n:Number(e.querySelector('.profile-open-count')?.textContent),active:e.getAttribute('aria-current')==='true'}:{n:0,active:false}};return {A:f(${badge('A')}),B:f(${badge('B')})}})()`)
+ const n=(a,b)=>wait('saved profile pane counts '+a+'/'+b,async()=>{const x=await counts();return x.A.n===a&&x.B.n===b?x:false})
+ const connections=async()=>Object.keys((await status())?.sessions??{}).sort()
+ const tx=async s=>Buffer.from((await status())?.sessions?.[s]?.tx??'','base64')
+ const rx=async s=>(await status())?.sessions?.[s]?.rx??0
+ async function ready(s){await wait('real SSH ready '+s,async()=>{const prompt=await cdp.eval(`(()=>{const e=document.querySelector('ngb-modal-window input[type=password]');return !!e&&e.getClientRects().length>0})()`);if(prompt){await click(q('ngb-modal-window input[type=password]'));await cdp.call('Input.insertText',{text:password});await key('Enter','Enter',13)}const x=(await status())?.sessions?.[s];return x?.events?.includes('ready-sent')&&x.rx>=3&&!x.closed},30000)}
+ async function exact(s,b){await wait('exact peer TX '+s,async()=>(await tx(s)).equals(b));await delay(250);assert.ok((await tx(s)).equals(b),'extra peer TX '+s)}
+ const activePane=`(()=>{const e=document.activeElement?.closest('ssh-tab');if(e&&(${visible})(e))return e;return [...document.querySelectorAll('tab-body.active ssh-tab')].find(x=>(${visible})(x)&&x.closest('.focused'))??[...document.querySelectorAll('tab-body.active ssh-tab')].find(${visible})})()`
+ const marker=s=>`WD_RX_${s}_`
+ const pane=s=>`[...document.querySelectorAll('ssh-tab')].find(e=>(${visible})(e)&&e.querySelector('.xterm-rows')?.textContent.includes(${js(marker(s))}))`
+ const viewport=s=>cdp.eval(`(()=>{const e=${pane(s)};const v=e?.querySelector('.xterm-viewport');const rows=e?.querySelector('.xterm-rows');if(!v||!rows)return null;return {top:v.scrollTop,last:v.scrollHeight-v.clientHeight,first:rows.textContent.match(/WD_RX_[AB][0-9]+_[0-9]+/)?.[0]??null}})()`)
+ const focused=()=>cdp.eval(`(()=>{const e=${activePane};const m=e?.querySelector('.xterm-rows')?.textContent.match(/WD_RX_([AB][0-9]+)_/);return m?.[1]??null})()`)
+ const focusS=s=>wait('focus actual SSH pane '+s,async()=>(await focused())===s)
+ async function select(s,want){await click(badge(s));if(want)await focusS(want)}
+ async function focusTextarea(s){const e=inner(pane(s),'.xterm-helper-textarea');await wait('focus actual xterm '+s,()=>cdp.eval(`(()=>{const e=${e};if(!e)return false;e.focus();return document.activeElement===e})()`))}
+ async function rawFiles(){const names=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw'));return Promise.all(names.map(name=>readFile(join(recordingDir,name))))}
+ async function assertRxThrough(s,count){await wait('RX file through sequence '+s+'/'+count,async()=>{const all=await rawFiles();const x=all.find(b=>b.includes(Buffer.from(marker(s)+'00001')));if(!x||!x.includes(Buffer.from(marker(s)+String(count).padStart(5,'0'))))return false;for(let i=1;i<=count;i++)assert.ok(x.includes(Buffer.from(marker(s)+String(i).padStart(5,'0')+'\r\n')),'missing raw RX sequence '+s+'/'+i);return true},15000)}
+ async function shot(name){if(evidenceDir){await cdp.call('Page.enable');const r=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});const b=Buffer.from(r.data,'base64');assert.ok(b.length>1000&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));await writeFile(join(evidenceDir,name),b)}}
+ async function clipboard(value){const b64=Buffer.from(value).toString('base64');const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+b64+"'));[Windows.Forms.Clipboard]::SetText($s);[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText()))"],{windowsHide:true,timeout:10000});assert.equal(stdout.trim(),b64)}
+ const keyLetter=letter=>key(letter,'Key'+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0),0,letter)
+ try{
+  await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setSize(1280,800);return true})()`)
+  await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
+  await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
+  await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
+  await click(launch('B'));await key('Enter','Enter',13);await ready('B1');await n(1,1);await focusS('B1')
+  let x=await counts();assert.ok(!x.A.active&&x.B.active)
+  const before=await connections();const a0=await tx('A1'),b0=await tx('B1');await select('A','A1');x=await counts();assert.ok(x.A.active&&!x.B.active);assert.deepEqual(await connections(),before);await exact('A1',a0);await exact('B1',b0)
+  evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
+  await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
+  evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
+  await wait('initial scrollback available',async()=>await rx('A1')>=100);await focusTextarea('A1');await command('Browse logs with manual input locked')
+  await wait('real browse resume control',()=>cdp.eval(`!!(${inner(pane('A1'),'.log-browse-resume')})`));assert.equal(await cdp.eval(`!!(${inner(pane('A2'),'.log-browse-resume')})`),false)
+  await focusTextarea('A1');await key('Home','Home',36);await key('PageUp','PageUp',33);await key('ArrowUp','ArrowUp',38);await key('ArrowDown','ArrowDown',40);const anchored=await wait('history viewport above live tail',async()=>{const v=await viewport('A1');return v?.first&&v.last-v.top>20?v:false})
+  await key('c','KeyC',67,2);await keyLetter('q');await clipboard('WD_LOCKED_'+nonce);await key('V','KeyV',86,10)
+  const rxWhile=await rx('A1');await wait('continuous peer RX while browsing',async()=>await rx('A1')>=rxWhile+6);await exact('A1',a1base);await exact('A2',a2base);assert.equal(await cdp.eval(`!!document.querySelector('ngb-modal-window')`),false)
+  const afterRx=await viewport('A1');assert.equal(afterRx.first,anchored.first,'read-only history followed live RX unexpectedly');assert.ok(Math.abs(afterRx.top-anchored.top)<=2);evidence.checks.historyViewportStable=true;await key('End','End',35);await wait('End browses locally to live tail',async()=>{const v=await viewport('A1');return v&&v.last-v.top<=3});await exact('A1',a1base);await assertRxThrough('A1',rxWhile+5);evidence.checks.manualKeysAndClipboardNoTX=true;evidence.checks.RXContinuous=true;await shot('rc8-log-browse-locked.png')
+  await select('A','A2');await focusTextarea('A2');await key('I','KeyI',73,11);await wait('actual all-tabs broadcast mode',()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`));await keyLetter('z');await exact('A2',Buffer.concat([a2base,Buffer.from('z')]));await exact('B1',Buffer.concat([b0,Buffer.from('z')]));await exact('A1',a1base);evidence.checks.broadcastDoesNotReachLockedPane=true
+  await select('A','A1');await click(inner(pane('A1'),'.log-browse-resume'));await wait('resume control disappears',()=>cdp.eval(`!(${inner(pane('A1'),'.log-browse-resume')})`));await exact('A1',a1base);await focusTextarea('A1');await keyLetter('r');await exact('A1',Buffer.concat([a1base,Buffer.from('r')]));evidence.checks.resumeOneExplicitTX=true
+  await click(launch('A'),2);await ready('A3');await n(3,1);await focusS('A3');await click(launch('B'));await key('Enter','Enter',13);await ready('B2');await n(3,2);await focusS('B2');evidence.checks.oldLaunchGesturesStillOpenNew=true
+  // Close exact A panes through the real command palette. Badge counts must shrink, then vanish; B remains.
+  for(let i=3;i>0;i--){await click(badge('A'));await wait('A pane active',async()=>String(await focused()).startsWith('A'));await command('Close focused pane');await n(i-1,2)}
+  assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
+  await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
+  await shot('rc8-profile-closed.png');evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
+ }catch(error){if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,failed:String(error?.message??error)},null,2));throw error}
+ finally{await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000});await writeFile(control,'STOP')}
+}

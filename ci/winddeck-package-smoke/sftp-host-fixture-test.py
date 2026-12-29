@@ -1,0 +1,31 @@
+"""Separate smoke of disposable SFTP test peer, not product acceptance."""
+import hashlib,json,os,pathlib,subprocess,sys,tempfile,time
+import paramiko
+with tempfile.TemporaryDirectory(prefix='sftp-host-fixture-') as d:
+ root=pathlib.Path(d);remote=root/'sftp-peer-root';remote.mkdir();state=root/'peer.json'
+ (remote/'remote-source.bin').write_bytes(b'fixture-only download\x00\xff')
+ (remote/'remote-collision.bin').write_bytes(b'preserve')
+ env={**os.environ,'SMOKE_USER':'fixture-user','SMOKE_PASSWORD':'fixture-pass'}
+ peer=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('sftp_fixture.py')),'--sftp-root',str(remote),'--state',str(state),'--nonce','synthetic'],env=env)
+ t=None
+ try:
+  for _ in range(100):
+   if peer.poll()!=None:raise RuntimeError('peer exited')
+   if state.exists():break
+   time.sleep(.05)
+  port=json.loads(state.read_text())['port'];t=paramiko.Transport(('127.0.0.1',port));t.connect(username=env['SMOKE_USER'],password=env['SMOKE_PASSWORD'])
+  with paramiko.SFTPClient.from_transport(t) as s:
+   assert 'remote-source.bin' in s.listdir('/')
+   with s.open('/remote-source.bin','rb') as f:assert f.read()==(remote/'remote-source.bin').read_bytes()
+   with s.open('/upload-copy.bin','wx') as f:f.write(b'fixture-only upload\x00\xff')
+   assert (remote/'upload-copy.bin').read_bytes()==b'fixture-only upload\x00\xff'
+   for name in ('/remote-collision.bin','/../outside.bin'):
+    try:
+     with s.open(name,'wx') as f:f.write(b'forbidden')
+    except OSError:pass
+    else:raise AssertionError('fixture failed to refuse existing/escape path')
+   assert (remote/'remote-collision.bin').read_bytes()==b'preserve'
+  print('SFTP_FIXTURE_PASS read, exclusive write, no clobber, no traversal')
+ finally:
+  if t:t.close()
+  peer.terminate();peer.wait(timeout=15)
