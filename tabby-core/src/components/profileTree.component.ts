@@ -11,13 +11,14 @@ import { CommandService } from '../services/commands.service'
 import { PlatformService } from '../api/platform'
 import { HostAppService, Platform } from '../api/hostApp'
 import { profileTreeMinWidth, profileTreeMaxWidth, windowsProfileTreeWidth } from './profileTreeLayout'
-import { ProfileProvider } from '../api/index'
+import { MenuItemOptions, ProfileProvider } from '../api/index'
 import { PartialProfileGroup, ProfileGroup, PartialProfile, Profile } from '../index'
 import { BaseComponent } from './base.component'
 import { BaseTabComponent } from './baseTab.component'
 import { SplitTabComponent } from './splitTab.component'
 import { profileTreeEndpoint } from './profileTreeSearch'
 import { createWorkspaceSession, openWorkspaceProfileManager, showWorkspaceProfileEditor } from './workspaceProfileActions'
+import { duplicateEndpointDraft, sessionFolderChoices, SessionFolderChoice } from './profileTreeManagement'
 import { getOpenSessions, indexOpenProfiles, nextOpenProfilePane, OpenProfileSummary, OpenSessionAdapter, OpenSessionEntry, savedProfileKey, selectOpenSession } from './profileTreeOpenSessions'
 
 interface CollapsableProfileGroup extends ProfileGroup {
@@ -135,7 +136,7 @@ export class ProfileTreeComponent extends BaseComponent {
         try {
             let groups = await this.profilesService.getProfileGroups({ includeNonUserGroup: true, includeProfiles: true })
             if (this.profileTreeDestroyed || generation !== this.treeGeneration) { return }
-            const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+            const profileGroupCollapsed = this.readProfileGroupCollapse()
 
             for (const group of groups) {
                 if (group.profiles?.length) {
@@ -152,7 +153,7 @@ export class ProfileTreeComponent extends BaseComponent {
             groups.sort((a, b) => a.name.localeCompare(b.name))
             groups.sort((a, b) => (a.id === 'built-in' || !a.editable ? 1 : 0) - (b.id === 'built-in' || !b.editable ? 1 : 0))
             groups.sort((a, b) => (a.id === 'ungrouped' ? 0 : 1) - (b.id === 'ungrouped' ? 0 : 1))
-            this.profileGroups = groups.map(g => ProfileTreeComponent.intoPartialCollapsableProfileGroup(g, profileGroupCollapsed[g.id] ?? false))
+            this.profileGroups = groups.map(g => ProfileTreeComponent.intoPartialCollapsableProfileGroup(g, profileGroupCollapsed[g.id] === true))
             await this.onFilterChange()
         } catch (error) {
             if (!this.profileTreeDestroyed && generation === this.treeGeneration) {
@@ -228,10 +229,112 @@ export class ProfileTreeComponent extends BaseComponent {
         return this.editProfileGroup(group)
     }
 
+    private managedProfile (profile: PartialProfile<Profile>): PartialProfile<Profile>|undefined {
+        if (!this.canManageProfiles || this.profileTreeDestroyed || !savedProfileKey(profile) ||
+            (profile.type !== 'ssh' && profile.type !== 'serial') ||
+            !this.config.enabledServices(this.profilesService.getProviders()).some(p => p.id === profile.type)) {
+            return undefined
+        }
+        const current = this.profilesService.resolveEditableProfile(profile.id, profile.type)
+        return current && !(this.config.store.profileBlacklist ?? []).includes(current.id) ? current : undefined
+    }
+
+    private moveFolderChoices (): SessionFolderChoice[] {
+        return sessionFolderChoices(this.profilesService.getSyncProfileGroups())
+    }
+
+    private async duplicateSavedEndpoint (profile: PartialProfile<Profile>): Promise<void> {
+        const current = this.managedProfile(profile)
+        if (!current || (current.group && !this.profilesService.resolveProfileGroup(current.group))) { return }
+        const provider = this.profilesService.providerForProfile(current)
+        const draft = duplicateEndpointDraft(current, this.translate.instant('{name} copy', { name: current.name }))
+        if (!provider || !draft) { return }
+        const result = await this.showProfileEditor(draft, provider)
+        const fresh = this.managedProfile(profile)
+        if (!result || !fresh || (result.group && !this.profilesService.resolveProfileGroup(result.group))) { return }
+        if ((result.group ?? '') !== (fresh.group ?? '') && !this.canMoveWithoutDefaults(fresh, result.group ?? '')) {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('Folder settings may change inherited connection options.'),
+                detail: this.translate.instant('Keep the original folder or use the full profile editor to review group defaults.'),
+                buttons: [this.translate.instant('OK')],
+            })
+            return
+        }
+        if (!result.name?.trim()) { result.name = draft.name }
+        delete result.id
+        result.type = current.type
+        result.isBuiltin = false
+        result.isTemplate = false
+        await this.profilesService.newProfile(result)
+        await this.config.save()
+    }
+
+    private canMoveWithoutDefaults (profile: PartialProfile<Profile>, target: string): boolean {
+        const provider = this.profilesService.providerForProfile(profile)
+        if (!provider || (profile.group && !this.profilesService.resolveProfileGroup(profile.group))) { return false }
+        // Moving must not silently switch inherited authentication, endpoint,
+        // scripts or other protocol settings. Review such cases via Edit.
+        const noOverrides = (groupId: string): boolean => {
+            const defaults = this.profilesService.getProviderProfileGroupDefaults(groupId, provider)
+            return defaults !== null && typeof defaults === 'object' && !Array.isArray(defaults) && !Object.keys(defaults).length
+        }
+        return noOverrides(profile.group ?? '') && noOverrides(target)
+    }
+
+    private async moveSavedProfile (profile: PartialProfile<Profile>, target: SessionFolderChoice): Promise<void> {
+        const current = this.managedProfile(profile)
+        const originalGroup = current?.group ?? ''
+        if (!current || originalGroup === target.id || target.ambiguous) { return }
+        const targetIsCurrent = (): boolean => !target.id || this.moveFolderChoices().some(x => x.id === target.id && x.path === target.path && !x.ambiguous)
+        if (!targetIsCurrent()) { return }
+        if (!this.canMoveWithoutDefaults(current, target.id)) {
+            await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('Folder settings may change inherited connection options.'),
+                detail: this.translate.instant('Use Edit profile to review the connection settings before changing folders.'),
+                buttons: [this.translate.instant('OK')],
+            })
+            return
+        }
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('Move "{name}"?', { name: current.name }),
+            detail: target.path,
+            buttons: [this.translate.instant('Move'), this.translate.instant('Cancel')],
+            defaultId: 1,
+            cancelId: 1,
+        })
+        const fresh = this.managedProfile(profile)
+        if (result.response !== 0 || !fresh || (fresh.group ?? '') !== originalGroup ||
+            !targetIsCurrent() || !this.canMoveWithoutDefaults(fresh, target.id)) { return }
+        // One saved metadata field only, never materialize or rewrite options.
+        // The live pane is not closed or reconnected.
+        fresh.group = target.id
+        await this.config.save()
+    }
+
+    private async hideSavedProfile (profile: PartialProfile<Profile>): Promise<void> {
+        const current = this.managedProfile(profile)
+        if (!current) { return }
+        const result = await this.platform.showMessageBox({
+            type: 'warning',
+            message: this.translate.instant('Hide "{name}"?', { name: current.name }),
+            detail: this.translate.instant('The session is kept. Use Manage profiles to show it again.'),
+            buttons: [this.translate.instant('Hide'), this.translate.instant('Keep')],
+            defaultId: 1,
+            cancelId: 1,
+        })
+        const fresh = this.managedProfile(profile)
+        if (result.response !== 0 || !fresh) { return }
+        this.profilesService.setProfileHidden(fresh.id!, true)
+        await this.config.save()
+    }
+
     async profileContextMenu (profile: PartialProfile<Profile>, event: MouseEvent): Promise<void> {
         event.preventDefault()
 
-        this.platform.popupContextMenu([
+        const menu: MenuItemOptions[] = [
             {
                 type: 'normal',
                 label: this.translate.instant('Run'),
@@ -241,9 +344,49 @@ export class ProfileTreeComponent extends BaseComponent {
                 type: 'normal',
                 label: this.translate.instant('Edit profile'),
                 click: () => this.editProfile(profile),
-                enabled: !(profile.isBuiltin ?? profile.isTemplate),
+                enabled: !(profile.isBuiltin || profile.isTemplate),
             },
-        ])
+        ]
+        const current = this.managedProfile(profile)
+        if (current) {
+            const folders: SessionFolderChoice[] = [
+                { id: '', path: this.translate.instant('Ungrouped'), ambiguous: false },
+                ...this.moveFolderChoices(),
+            ]
+            const destinations = folders.filter(folder => folder.id !== (current.group ?? ''))
+            menu.push(
+                { type: 'separator' },
+                {
+                    type: 'normal',
+                    label: this.translate.instant('Duplicate endpoint (review settings)...'),
+                    click: () => { void this.duplicateSavedEndpoint(profile) },
+                },
+                {
+                    type: 'submenu',
+                    label: this.translate.instant('Move to folder'),
+                    enabled: destinations.some(folder => !folder.ambiguous),
+                    submenu: destinations.map(folder => ({
+                        type: 'normal' as const,
+                        // A real folder called "Ungrouped" must not resemble
+                        // the special no-folder destination.
+                        label: folder.id ? this.translate.instant('Folder: {path}', { path: folder.path }) : folder.path,
+                        enabled: !folder.ambiguous,
+                        click: () => { void this.moveSavedProfile(profile, folder) },
+                    })),
+                },
+                {
+                    type: 'normal',
+                    label: this.translate.instant('Hide profile...'),
+                    click: () => { void this.hideSavedProfile(profile) },
+                },
+                {
+                    type: 'normal',
+                    label: this.translate.instant('Manage profiles'),
+                    click: () => { void this.openProfileManager() },
+                },
+            )
+        }
+        this.platform.popupContextMenu(menu)
     }
 
     async groupContextMenu (group: PartialProfileGroup<CollapsableProfileGroup>, event: MouseEvent): Promise<void> {
@@ -519,10 +662,46 @@ export class ProfileTreeComponent extends BaseComponent {
         this.saveProfileGroupCollapse(group)
     }
 
+    private readProfileGroupCollapse (): Record<string, boolean> {
+        const result: Record<string, boolean> = Object.create(null)
+        try {
+            const stored = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                for (const [id, collapsed] of Object.entries(stored)) {
+                    if (typeof collapsed === 'boolean') { result[id] = collapsed }
+                }
+            }
+        } catch { /* Corrupted local UI preferences must not hide all sessions. */ }
+        return result
+    }
+
     private saveProfileGroupCollapse (group: PartialProfileGroup<CollapsableProfileGroup>): void {
-        const profileGroupCollapsed = JSON.parse(window.localStorage.profileGroupCollapsed ?? '{}')
+        const profileGroupCollapsed = this.readProfileGroupCollapse()
         profileGroupCollapsed[group.id] = group.collapsed
-        window.localStorage.profileGroupCollapsed = JSON.stringify(profileGroupCollapsed)
+        this.persistProfileGroupCollapse(profileGroupCollapsed)
+    }
+
+    private persistProfileGroupCollapse (collapsed: Record<string, boolean>): void {
+        try {
+            window.localStorage.profileGroupCollapsed = JSON.stringify(collapsed)
+        } catch { /* UI remains usable even when storage is unavailable. */ }
+    }
+
+    get canChangeAllGroups (): boolean {
+        return this.isWindowsProfileTree && !this.profileTreeDestroyed &&
+            !this.filter.trim() && this.profileGroups.length > 0
+    }
+
+    setAllGroupsCollapsed (collapsed: boolean): void {
+        if (!this.canChangeAllGroups) { return }
+        const stored = this.readProfileGroupCollapse()
+        // buildGroupTree uses the very same group objects, including hidden
+        // descendants. Do not mutate Open sessions, search rows or profiles.
+        for (const group of this.profileGroups as PartialProfileGroup<CollapsableProfileGroup>[]) {
+            group.collapsed = collapsed
+            stored[group.id] = collapsed
+        }
+        this.persistProfileGroupCollapse(stored)
     }
 
     private static intoPartialCollapsableProfileGroup (group: PartialProfileGroup<ProfileGroup>, collapsed: boolean): PartialProfileGroup<CollapsableProfileGroup> {

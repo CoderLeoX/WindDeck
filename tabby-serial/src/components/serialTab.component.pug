@@ -34,6 +34,11 @@ terminal-toolbar([tab]='this')
         i.fas.fa-file-alt.me-1
         | Logs ({{recording.status.state}})
 
+.serial-traffic-status
+    span.text-muted(title='Serial line settings') {{serialLineSettings}}
+    span.ms-auto.text-muted(title='RX raw received bytes and TX bytes submitted to the local serial queue, including protocol bytes. TX does not prove remote delivery. Counts reset for each connection.') RX {{session?.rxBytes || 0}} B · TX queued {{session?.txQueuedBytes || 0}} B
+    button.btn.btn-sm.btn-link((click)='resetTrafficCounters()', [disabled]='!session?.open', aria-label='Reset serial traffic counters') Reset
+
 serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [(settings)]='recordingSettings', [profileName]='profile.name', [port]='profile.options.port', [connected]='!!session?.open', [closingTab]='recordingClosingTab', [sessionIdentity]='session', [configStore]='config', [profileIdentity]='profile')
 
 button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='recoverCH340()')
@@ -69,7 +74,9 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             .text-danger(*ngIf='payloadError') {{payloadError}}
             .text-muted(*ngIf='payloadStatus') {{payloadStatus}}
     .serial-rx-hex-panel(*ngIf='receiveHexDump')
-        strong(translate) Received bytes (hex view)
+        .d-flex.align-items-center.justify-content-between
+            strong(translate) Received bytes (hex view)
+            button.btn.btn-sm.btn-link((click)='clearRxHex()', aria-label='Clear RX hex view') Clear
         pre {{rxHexCapture.text || 'Waiting for serial data…'}}
 
     .serial-payload-panel(*ngIf='xmodemPanelOpen || xmodemBusy')

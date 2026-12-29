@@ -343,15 +343,20 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .header
                     .title Log file name pattern
                     .description {{ 'Use {profile}, {port}, {date}, and {session}. Port identifies the SSH host and port here.' }}
-                input.form-control([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecording("filenamePattern", $event)')
+                input.form-control([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecording("filenamePattern", $event)', aria-label='Log file name pattern')
+                .small.text-muted Or use percent-style local time tokens (without the legacy date placeholder): %n (session), %Y %m %d %H %M %S %e (milliseconds), %z, %% (literal percent).
+                .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
             .form-line
                 .header
                     .title Maximum raw log size (MiB)
-                    .description 0 disables size splitting. Local midnight splitting always applies.
+                    .description 0 disables size splitting. Local midnight splitting always applies. Timestamped text may be larger. Changes apply next recording.
                 input.form-control(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecording("maxFileSizeMiB", $event)')
             .form-line
                 .header
                     .title Timestamped text alongside raw
                 input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecording("timestampText", $event)')
+                .small.text-muted Timestamp format (local time; %v is RX text, must be last).
+                input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecording("timestampFormat", $event)', [disabled]='false', aria-label='Log timestamp format')
+                .small(*ngIf='recordingSettings.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
 
 div([ngbNavOutlet]='nav')

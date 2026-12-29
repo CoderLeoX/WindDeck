@@ -5,6 +5,17 @@
         width: auto;
     }
 
+    .serial-traffic-status {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: 0.5rem;
+        padding: 0 0.5rem;
+        font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+
     .serial-workbench-panel {
         padding: 0.5rem 1rem;
         border-bottom: 1px solid var(--bs-border-color);

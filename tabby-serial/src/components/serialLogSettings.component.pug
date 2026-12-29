@@ -11,6 +11,8 @@
         .title Log file name pattern
         .description {{ 'Use {profile}, {port}, {date} and {session}. Date is mandatory; files never overwrite existing logs.' }}
     input.form-control.form-control-sm([ngModel]='config.filenamePattern', (ngModelChange)='update("filenamePattern", $event)', [disabled]='disabled', aria-label='Log file name pattern')
+    .small.text-muted Or use percent-style local time tokens (without the legacy date placeholder): %n (session), %Y %m %d %H %M %S %e (milliseconds), %z, %% (literal percent).
+    .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
 .form-line
     .header
         .title Maximum raw log size (MiB)
@@ -25,6 +27,9 @@
         .title Timestamped text alongside raw (recommended for reading)
         .description Raw files preserve bytes; text may contain UTF-8 replacement characters, including at midnight or size split.
     input.form-check-input(type='checkbox', [ngModel]='config.timestampText', (ngModelChange)='update("timestampText", $event)', [disabled]='disabled')
+    .small.text-muted Timestamp format (local time; %v is RX text, must be last).
+    input.form-control.form-control-sm(*ngIf='config.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='update("timestampFormat", $event)', [disabled]='disabled', aria-label='Log timestamp format')
+    .small(*ngIf='config.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
 .form-line
     .header
         .title Include XMODEM RX in raw log

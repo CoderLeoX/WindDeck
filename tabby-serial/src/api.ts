@@ -56,6 +56,25 @@ export class SerialSession extends BaseSession {
     private closingRequested = false
     private recording?: SerialRecordingController
     private protocolOwnedAtClose = false
+    // Per native session. TX counts bytes submitted locally, not remote receipt.
+    rxBytes = 0
+    txQueuedBytes = 0
+    private trafficRefresh?: ReturnType<typeof setTimeout>
+
+    // Native callbacks may execute outside Angular. Coalesce refreshes rather
+    // than triggering change detection for every RX chunk or protocol frame.
+    private scheduleTrafficRefresh (): void {
+        if (this.trafficRefresh || this.closingRequested) return
+        this.trafficRefresh = setTimeout(() => {
+            this.trafficRefresh = undefined
+            if (!this.closingRequested) this.zone.run(() => undefined)
+        }, 250)
+    }
+
+    resetTrafficCounters (): void {
+        this.rxBytes = 0
+        this.txQueuedBytes = 0
+    }
 
     get serviceMessage$ (): Observable<string> { return this.serviceMessage }
     get receiveBytes$ (): Observable<Buffer> { return this.receiveBytes }
@@ -105,6 +124,8 @@ export class SerialSession extends BaseSession {
     }
 
     private handleReceivedBytes (data: Buffer, receivedAt: Date): void {
+        this.rxBytes += data.length
+        this.scheduleTrafficRefresh()
         if (this.closingRequested) {
             this.recording?.append(data, this.protocolOwnedAtClose, receivedAt)
             return
@@ -233,13 +254,20 @@ export class SerialSession extends BaseSession {
     write (data: Buffer): void {
         if (!this.xmodem.blocksOrdinaryInput && this.open && !this.closingRequested && this.serial?.isOpen) {
             this.serial.write(data)
+            this.txQueuedBytes += data.length
+            this.scheduleTrafficRefresh()
         }
     }
 
     /** Queue bytes in the active serial stream. A successful return means accepted by the local stream only. */
     queuePayload (payload: Buffer): SerialQueueResult {
         const serial = this.serial
-        return this.payloadQueueGate.queue(!this.xmodem.blocksOrdinaryInput && this.open && !this.closingRequested && !!serial?.isOpen, payload, data => serial!.write(data))
+        return this.payloadQueueGate.queue(!this.xmodem.blocksOrdinaryInput && this.open && !this.closingRequested && !!serial?.isOpen, payload, data => {
+            const ready = serial!.write(data)
+            this.txQueuedBytes += data.length
+            this.scheduleTrafficRefresh()
+            return ready
+        })
     }
 
     /** Transfer frames bypass terminal encodings and share the port exclusively. */
@@ -269,6 +297,8 @@ export class SerialSession extends BaseSession {
                     serial.drain(error => error ? reject(error) : resolve())
                 }
             })
+            this.txQueuedBytes += bytes.length
+            this.scheduleTrafficRefresh()
         })
         const result = await this.xmodem.start(data, {
             // Empty write callback is ordered behind previously queued normal writes.
@@ -320,6 +350,8 @@ export class SerialSession extends BaseSession {
             this.protocolOwnedAtClose = this.xmodem.blocksOrdinaryInput
         }
         this.closingRequested = true
+        clearTimeout(this.trafficRefresh)
+        this.trafficRefresh = undefined
         this.xmodem.disconnected()
         this.payloadQueueGate.onClose()
         return this.destruction ??= this.finishDestroy()

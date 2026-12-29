@@ -1,3 +1,4 @@
+import { logFilenamePreview, logTimestampPreview, defaultTimestampFormat } from 'tabby-terminal'
 import { Component, EventEmitter, Input, Output } from '@angular/core'
 import { PlatformService } from 'tabby-core'
 import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '../serialRecording'
@@ -7,6 +8,10 @@ import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '
     templateUrl: './serialLogSettings.component.pug',
 })
 export class SerialLogSettingsComponent {
+    get logFilenameExample ():string { return logFilenamePreview(this.config.filenamePattern) }
+    get timestampFormatValue ():string { return this.config.timestampFormat??defaultTimestampFormat }
+    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }
+
     @Input() settings?: Partial<SerialRecordingSettings>|null
     @Input() disabled = false
     @Input() showAutoStart = true

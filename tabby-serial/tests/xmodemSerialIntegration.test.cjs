@@ -38,6 +38,8 @@ test('MockBinding serial session gates ordinary TX, splits EOT prompt and releas
  await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
  assert.deepEqual(Buffer.concat(s.receiveBytes.data),Buffer.from('> '))
  assert.equal(s.isTransferActive,false);s.feedFromTerminal(Buffer.from('x'));await until(()=>s.serial.port.recording.length===135)
+ assert.equal(s.txQueuedBytes,135);assert.equal(s.rxBytes,5)
+ assert.equal(s.txQueuedBytes,s.serial.port.recording.length)
  await s.destroy()
 })
 test('MockBinding pending drain remote cancel cannot transmit first packet',async()=>{

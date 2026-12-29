@@ -1,3 +1,4 @@
+import { logFilenamePreview, logTimestampPreview, defaultTimestampFormat } from 'tabby-terminal'
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import { Component, ViewChild } from '@angular/core'
@@ -16,6 +17,10 @@ import { SSHProfilesService } from '../profiles'
     templateUrl: './sshProfileSettings.component.pug',
 })
 export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSHProfile, SSHProfilesService> {
+    get logFilenameExample ():string { return logFilenamePreview(this.recordingSettings.filenamePattern) }
+    get timestampFormatValue ():string { return this.recordingSettings.timestampFormat??defaultTimestampFormat }
+    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }
+
     Platform = Platform
     profile: ProxifiedConfig<FullyDefined<SSHProfile>>
     hasSavedPassword: boolean

@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { logFilenamePreview,logTimestampPreview,defaultTimestampFormat } from './dailySessionLog'
 import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from './serialRecording'
 
 type SavedProfile={id?:string,type?:string,isBuiltin?:boolean,isTemplate?:boolean,options?:{recording?:unknown}}
@@ -23,8 +24,10 @@ export async function saveProfileRecordingSettings (config:ProfileStore,identity
     if(!profile)return 'This is not a unique saved profile. Save it as a profile first.'
     const normalized=normalizeSerialRecordingSettings(settings)
     if(normalized.autoStart&&!isAbsolute(normalized.directory.trim()))return 'Choose an absolute log directory before enabling automatic recording.'
-    if(!normalized.filenamePattern.includes('{date}')||/[<>:"/\\|?*\x00-\x1f]/.test(normalized.filenamePattern)||
-        /[{}]/.test(normalized.filenamePattern.replace(/\{(?:date|session|profile|port)\}/g,'')))return 'Invalid log file name pattern. The date placeholder is required.'
+    const filePreview=logFilenamePreview(normalized.filenamePattern)
+    if(filePreview.startsWith('Invalid: '))return filePreview
+    const timestampPreview=logTimestampPreview(normalized.timestampFormat??defaultTimestampFormat)
+    if(normalized.timestampText&&timestampPreview.startsWith('Invalid: '))return timestampPreview
     if(profile.options!==undefined&&(!profile.options||typeof profile.options!=='object'||Array.isArray(profile.options)))return 'The saved profile has invalid options. Edit the profile first.'
     profile.options??={}
     const previous=profile.options.recording
@@ -32,7 +35,7 @@ export async function saveProfileRecordingSettings (config:ProfileStore,identity
     const update={
         ...previous as object,
         directory:normalized.directory,filenamePattern:normalized.filenamePattern,
-        timestampText:normalized.timestampText,autoStart:normalized.autoStart,maxFileSizeMiB:normalized.maxFileSizeMiB,
+        timestampText:normalized.timestampText,timestampFormat:normalized.timestampFormat??defaultTimestampFormat,autoStart:normalized.autoStart,maxFileSizeMiB:normalized.maxFileSizeMiB,
         ...(profile.type==='serial'?{recordProtocolRx:normalized.recordProtocolRx}:{}),
     }
     profile.options.recording=update

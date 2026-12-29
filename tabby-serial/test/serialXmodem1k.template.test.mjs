@@ -22,3 +22,16 @@ test('real serial XMODEM template exposes explicit 128/1K selection and disables
     assert.match(html,/1K \(CRC receiver only\)/)
     assert.match(html,/no automatic fallback after frame errors/)
 })
+
+
+test('real serial template renders line state and counters and has explicit non-TX reset/clear actions',()=>{
+    const source=readFileSync(new URL('../src/components/serialTab.component.pug',import.meta.url),'utf8')
+    const html=pug.render(source,{pretty:true})
+    const parsed=parseTemplate(html,'serialTab.component.html')
+    assert.deepEqual(parsed.errors??[],[],parsed.errors?.map(e=>e.msg).join('\n'))
+    assert.match(html,/serialLineSettings/)
+    assert.match(html,/RX {{session\?\.rxBytes \|\| 0}} B · TX queued {{session\?\.txQueuedBytes \|\| 0}} B/)
+    assert.match(html,/TX does not prove remote delivery/)
+    assert.match(html,/\(click\)="resetTrafficCounters\(\)"/)
+    assert.match(html,/\(click\)="clearRxHex\(\)"/)
+})

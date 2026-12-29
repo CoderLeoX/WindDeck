@@ -25,6 +25,7 @@ export interface DailyLogOptions {
     port: string
     filenamePattern?: string
     timestampText?: boolean
+    timestampFormat?: string
     maxPendingBytes?: number
     /** Maximum captured raw bytes per segment; zero or omitted disables size rotation. */
     maxSegmentBytes?: number
@@ -56,17 +57,56 @@ const pad=(n:number,w=2)=>String(n).padStart(w,'0')
 export function localLogDate(d:Date):string {
     return pad(d.getFullYear(),4)+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
 }
-function timestamp(d:Date):string {
-    const offset=d.getTimezoneOffset()
-    return localLogDate(d)+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+'.'+pad(d.getMilliseconds(),3)+' '+(offset>0?'-':'+')+pad(Math.floor(Math.abs(offset)/60))+':'+pad(Math.abs(offset)%60)
-}
+export const defaultTimestampFormat = '[%Y-%m-%d %H:%M:%S.%e %z] %v'
 const sanitize=(s:string)=>s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'').slice(0,48)||'session'
+function formatValues(d:Date,profile:string,filename:boolean):Record<string,string> {
+    const offset=d.getTimezoneOffset()
+    return {Y:pad(d.getFullYear(),4),m:pad(d.getMonth()+1),d:pad(d.getDate()),H:pad(d.getHours()),M:pad(d.getMinutes()),S:pad(d.getSeconds()),e:pad(d.getMilliseconds(),3),
+        z:(offset>0?'-':'+')+pad(Math.floor(Math.abs(offset)/60))+(filename?'':':')+pad(Math.abs(offset)%60),n:sanitize(profile),'%':'%',v:''}
+}
+function checkedTimestampPrefix(pattern:string,at:Date,profile:string):string {
+    if(pattern.length>160||/[\x00-\x1f\x7f]/.test(pattern)||!pattern.endsWith('%v'))throw Error('Timestamp format must end with a single %v (log text).')
+    const values=formatValues(at,profile,false)
+    const result=pattern.slice(0,-2).replace(/%([\s\S]|$)/g,(_,token)=>{
+        if(!Object.prototype.hasOwnProperty.call(values,token))throw Error('Unknown timestamp format token: %'+token)
+        if(token==='v')throw Error('Timestamp format must end with a single %v (log text).')
+        return values[token]
+    })
+    return result
+}
+function logFilename(pattern:string,at:Date,profile:string,port:string,id:string,segment:number):string {
+    const tokens=new Set<string>()
+    const values=formatValues(at,profile,true)
+    const legacy:Record<string,string>={date:localLogDate(at),session:id,profile:sanitize(profile),port:sanitize(port)}
+    const hasDate=pattern.includes('{date}')
+    if(!pattern||/[<>:"/\\|?*\x00-\x1f]/.test(pattern)||/[{}]/.test(pattern.replace(/\{(?:date|session|profile|port)\}/g,'')))throw Error('Invalid log filename pattern; use a filename, not a path.')
+    // Expand in one pass: profile names containing percent/braces are data.
+    const tokenPattern=hasDate?/\{(date|session|profile|port)\}/g:/\{(date|session|profile|port)\}|%([\s\S]|$)/g
+    let stem=pattern.replace(tokenPattern,(_,key,token)=>{
+        if(key)return legacy[key]
+        if(token==='v'||!Object.prototype.hasOwnProperty.call(values,token))throw Error('Unknown filename format token: %'+token)
+        tokens.add(token)
+        return values[token]
+    })
+    if(!hasDate&&!['Y','m','d'].every(t=>tokens.has(t)))throw Error('Invalid log file name pattern. The date placeholder is required ({date} or %Y/%m/%d with safe separators).')
+    if(!pattern.includes('{session}'))stem+='-'+id
+    stem+='-'+pad(segment,4)
+    if(/^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)/i.test(stem)||stem.length>200)throw Error('Unsafe log file name')
+    return stem
+}
+const previewDate=new Date(2026,11,30,12,34,56,789)
+export function logFilenamePreview(pattern:string):string {
+    try{return logFilename(pattern,previewDate,'Session','COM3','0123456789abcdef',1)+'.raw'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
+}
+export function logTimestampPreview(pattern:string):string {
+    try{return checkedTimestampPrefix(pattern,previewDate,'Session')+'Sample RX'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
+}
 export function idleLogStatus(): DailyLogStatus {
     return {state:'idle',rawPath:null,textPath:null,acceptedBytes:0,pendingBytes:0,rawPendingBytes:0,writtenRawBytes:0,uncertainRawBytes:0,rejectedBytes:0,error:null}
 }
-type DataItem={type:'data',data:Buffer,day:string,at:Date,text:boolean,breakTextBefore:boolean,cost:number}
+type DataItem={type:'data',data:Buffer,at:Date,text:boolean,breakTextBefore:boolean,cost:number}
 type Barrier={type:'barrier'|'close',seq:number,promise:Promise<DailyLogStatus>,resolve:(result:DailyLogStatus)=>void}
-type Item=DataItem|Barrier|{type:'open',day:string}
+type Item=DataItem|Barrier|{type:'open',at:Date}
 export class DailySessionLog {
     private status=idleLogStatus()
     private storage:LogStorage
@@ -74,6 +114,8 @@ export class DailySessionLog {
     private id:string
     private limit:number
     private pattern:string
+    private timestampFormat:string
+    private lastReceivedAt?:Date
     private raw?:LogFile
     private text?:LogFile
     private day=''
@@ -102,13 +144,14 @@ export class DailySessionLog {
         const size=options.maxSegmentBytes??0
         if(!Number.isSafeInteger(size)||size<0||size>4096*1024*1024)throw Error('Invalid log size limit')
         this.segmentLimit=size||Infinity
-        if (!this.pattern.includes('{date}') || /[<>:"/\\|?*\x00-\x1f]/.test(this.pattern) ||
-            /[{}]/.test(this.pattern.replace(/\{(?:date|session|profile|port)\}/g,'')) ||
-            !Number.isSafeInteger(this.limit)||this.limit<=0) throw Error('Invalid log filename or memory limit')
+        if(!Number.isSafeInteger(this.limit)||this.limit<=0)throw Error('Invalid log memory limit')
+        this.timestampFormat=options.timestampFormat??defaultTimestampFormat
+        logFilename(this.pattern,this.now(),options.profile,options.port,this.id,1)
+        if(options.timestampText)checkedTimestampPrefix(this.timestampFormat,this.now(),options.profile)
         this.status.state='recording'
         this.publish()
         if(options.openInitialSegment===true){
-            this.queue.push({type:'open',day:localLogDate(this.now())});this.schedule()
+            this.queue.push({type:'open',at:new Date(this.now().getTime())});this.schedule()
         }
         if(options.captureHealth===true){
             this.health=new CaptureHealthSidecar(options.directory,()=>this.flush(),(path,error)=>{
@@ -145,14 +188,15 @@ export class DailySessionLog {
         if (this.status.state!=='recording') {this.status.rejectedBytes+=data.length;return false}
         // Bound both retained RX and worst-case timestamp expansion. Conservative
         // per-byte overhead allows text with one newline per byte.
-        const cost=data.length*(includeText&&this.options.timestampText?48:1)+128
+        const at=new Date((receivedAt??this.now()).getTime())
+        const expansion=includeText&&this.options.timestampText?Math.max(48,Buffer.byteLength(checkedTimestampPrefix(this.timestampFormat,at,this.options.profile),'utf8')+4):1
+        const cost=data.length*expansion+128
         if (!Number.isSafeInteger(cost)||this.status.pendingBytes+cost>this.limit) {
             this.status.rejectedBytes+=data.length
             this.fail(Error('Serial log memory limit reached; recording stopped.'))
             this.schedule();return false
         }
-        const at=new Date((receivedAt??this.now()).getTime())
-        this.queue.push({type:'data',data:Buffer.from(data),day:localLogDate(at),at,text:includeText,breakTextBefore:this.textBoundary,cost})
+        this.queue.push({type:'data',data:Buffer.from(data),at,text:includeText,breakTextBefore:this.textBoundary,cost})
         this.textBoundary=false
         this.status.acceptedBytes+=data.length
         this.status.pendingBytes+=cost
@@ -210,9 +254,10 @@ export class DailySessionLog {
         if(!this.text||!text)return
         // Keep a single rendered chunk, bounded by admission estimate.
         let out=''
+        const prefix=checkedTimestampPrefix(this.timestampFormat,at,this.options.profile)
         for(const piece of text.split(/(?<=\n)/)) {
             if(!piece.length)continue
-            if(this.freshLine)out+='['+timestamp(at)+'] '
+            if(this.freshLine)out+=prefix
             out+=piece
             this.freshLine=piece.endsWith('\n')
         }
@@ -221,7 +266,7 @@ export class DailySessionLog {
     private async finishFiles():Promise<void> {
         let failure:unknown
         const raw=this.raw,text=this.text
-        if(text){try{await this.writeText(this.decoder.end(),this.now())}catch(e){failure=e}}
+        if(text){try{await this.writeText(this.decoder.end(),this.lastReceivedAt??this.now())}catch(e){failure=e}}
         this.raw=undefined;this.text=undefined
         for(const file of [raw,text])if(file){
             try{await file.sync()}catch(e){failure??=e}
@@ -230,17 +275,14 @@ export class DailySessionLog {
         this.decoder=new StringDecoder('utf8');this.freshLine=true
         if(failure)throw failure
     }
-    private async ensureSegment(day:string):Promise<void> {
+    private async ensureSegment(at:Date):Promise<void> {
+        const day=localLogDate(at)
         if(this.raw&&this.day===day&&this.segmentRawBytes<this.segmentLimit)return
         await this.finishFiles()
         await this.storage.mkdir(this.options.directory)
         this.day=day
         this.segmentRawBytes=0
-        const vals:Record<string,string>={date:day,session:this.id,profile:sanitize(this.options.profile??''),port:sanitize(this.options.port??'')}
-        let stem=this.pattern.replace(/\{(date|session|profile|port)\}/g,(_,key)=>vals[key])
-        if(!this.pattern.includes('{session}'))stem+='-'+this.id
-        stem+='-'+pad(++this.segment,4)
-        if(/^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)/i.test(stem)||stem.length>200)throw Error('Unsafe log file name')
+        const stem=logFilename(this.pattern,at,this.options.profile,this.options.port,this.id,++this.segment)
         const rawPath=join(this.options.directory,stem+'.raw')
         this.raw=await this.storage.openExclusive(rawPath)
         this.status.rawPath=rawPath
@@ -257,7 +299,7 @@ export class DailySessionLog {
                 const item=this.queue.shift()!
                 if(item.type==='open'){
                     if(!this.fatalIO&&this.status.state!=='failed'){
-                        try{await this.ensureSegment(item.day)}catch(e){this.fatalIO=true;this.fail(e)}
+                        try{await this.ensureSegment(item.at)}catch(e){this.fatalIO=true;this.fail(e)}
                     }
                     continue
                 }
@@ -269,10 +311,11 @@ export class DailySessionLog {
                     const before=this.status.writtenRawBytes
                     try{
                         for(let offset=0;offset<item.data.length;){
-                            await this.ensureSegment(item.day)
+                            await this.ensureSegment(item.at)
                             const chunk=item.data.subarray(offset,offset+Math.min(item.data.length-offset,this.segmentLimit-this.segmentRawBytes))
                             await this.writeAll(this.raw!,chunk,true)
                             this.segmentRawBytes+=chunk.length
+                            this.lastReceivedAt=item.at
                             if(this.text){
                                 if((offset===0&&item.breakTextBefore)||!item.text){
                                     // Never join an incomplete ordinary UTF-8 prefix
