@@ -73,15 +73,34 @@ try{
     await sleep(500);evidence.beforeInitial=await snapshot();console.log('WORKBENCH_BEFORE_INITIAL '+JSON.stringify(evidence.beforeInitial))
     evidence.initial=await wait('normal workbench',async()=>{const d=await snapshot();return d.menu.length===3&&d.sidebar&&d.tabs&&d.main&&d.status&&d.width>=840?d:null})
     assert.deepEqual(evidence.initial.menu,['Session','View','Tools'])
-    for(const x of ['Connect','SSH','Serial','Sessions','Sidebar','Split','Settings'])assert.ok(evidence.initial.toolbar.includes(x),'missing toolbar '+x)
+    for(const x of ['Quick connect','New session','SSH','Serial','Sessions','Sidebar','Split','Settings'])assert.ok(evidence.initial.toolbar.includes(x),'missing toolbar '+x)
     assert.ok(evidence.initial.search&&evidence.initial.status&&!evidence.initial.safeMode)
     assert.ok(evidence.initial.shortcuts.some(s=>/Commands/i.test(s))&&evidence.initial.shortcuts.some(s=>/QuickBar/i.test(s)),'missing shortcuts')
     if(mode==='restart'){assert.ok(await persisted());await wait('saved group after real process restart',persistentPanel);await screenshot('quickbar-persisted-after-restart.png');evidence.pass=true;evidence.quickbarRestarted=true;console.log('QUICKBAR_RESTART_PASS '+JSON.stringify(evidence));}else {
     await screenshot('workbench-initial.png')
+    const beforeCreate=await configText()
+    await click('.workspace-toolbar button[aria-label="New saved session"]')
+    await click('body .dropdown-menu.show button','New SSH session')
+    await wait('new toolbar saved SSH editor',()=>evaluate('!!document.querySelector("ngb-modal-window")&&!!Array.from(document.querySelectorAll("ngb-modal-window label")).find(e=>e.textContent.trim()==="Name")'))
+    await click('ngb-modal-window .modal-footer button','Cancel')
+    await wait('toolbar create Cancel closes',()=>evaluate('!document.querySelector("ngb-modal-window")'))
+    assert.equal(await configText(),beforeCreate,'Cancel changed profile storage')
+    await click('.workspace-toolbar button[aria-label="New saved session"]')
+    await click('body .dropdown-menu.show button','New SSH session')
+    await wait('toolbar saved SSH editor reopened',()=>evaluate('!!document.querySelector("ngb-modal-window")'))
+    const fillLabel=async(name,value)=>{const ok=await evaluate('(()=>{const l=[...document.querySelectorAll("ngb-modal-window label")].find(e=>e.textContent.trim()==='+JSON.stringify(name)+');const e=l?.parentElement?.querySelector("input");if(!e)return false;e.focus();e.select();return document.activeElement===e})()');assert.ok(ok,name+' missing');await send('Input.insertText',{text:value})}
+    await fillLabel('Name','WD-RC9-TOOLBAR-SAVED');await fillLabel('Host','127.0.0.1');await fillLabel('Port','9')
+    const beforeTabs=await evaluate('[...document.querySelectorAll("tab-header")].length')
+    await screenshot('rc9-workbench-toolbar-new-profile.png')
+    await click('ngb-modal-window .modal-footer button','Save')
+    await wait('toolbar profile saved',async()=> (await configText()).includes('WD-RC9-TOOLBAR-SAVED')&&await evaluate('!document.querySelector("ngb-modal-window")'))
+    assert.equal(await evaluate('[...document.querySelectorAll("tab-header")].length'),beforeTabs,'Save created unexpected connection tab')
+    evidence.newToolbarProfile={cancelUnchanged:true,saveCreatedProfile:true,noNewConnectionTab:true}
+
     evidence.quickbarEdit=await editQuickbar()
     await click('.workspace-menubar button.workspace-menu-button','Session')
     evidence.sessionMenu=await wait('Session dropdown',async()=>{const a=await menuEntries();return a.includes('Quick connect')?a:null})
-    for(const x of ['SSH','Serial','Manage profiles'])assert.ok(evidence.sessionMenu.includes(x),'missing Session menu '+x)
+    for(const x of ['SSH','Serial','New SSH session','New serial session','Manage profiles'])assert.ok(evidence.sessionMenu.includes(x),'missing Session menu '+x)
     await screenshot('workbench-session-menu.png')
     await escape();await wait('menu closes',async()=>!(await menuEntries()).length)
     for(const [name,yes,no] of [['SSH','WD-SMOKE-SSH','WD-SMOKE-SERIAL'],['Serial','WD-SMOKE-SERIAL','WD-SMOKE-SSH']]){
@@ -100,7 +119,7 @@ try{
     // Responsive layout is measured through native Electron window resize;
     // it is not a physical device/DPI test.
     await evaluate(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(800,650);return true})()`);await sleep(500)
-    evidence.narrow=await wait('narrow viewport sidebar hides without obscuring workbench',async()=>{const d=await snapshot();return d.width===800&&!d.sidebar&&d.toolbar.includes('Connect')&&d.main&&d.tabs?d:null})
+    evidence.narrow=await wait('narrow viewport sidebar hides without obscuring workbench',async()=>{const d=await snapshot();return d.width===800&&!d.sidebar&&d.toolbar.includes('Quick connect')&&d.toolbar.includes('New session')&&d.main&&d.tabs?d:null})
     await screenshot('workbench-narrow-800.png')
     await evaluate(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`);await sleep(500)
     evidence.restored=await wait('original viewport sidebar restores',async()=>{const d=await snapshot();return d.width>=840&&d.sidebar?d:null})

@@ -221,7 +221,7 @@ async function assertKeyboardNavigation(){
     assert.equal(connections,attempts)
 }
 async function viewport(){
-    return cdp.eval(`(()=>{const v=${visible};const tree=document.querySelector('profile-tree');return {width:innerWidth,tree:v(tree),treeWidth:tree?.getBoundingClientRect().width??0,main:v(document.querySelector('.window .content.main')),connect:[...document.querySelectorAll('.workspace-toolbar button.workspace-action')].some(e=>v(e)&&e.textContent.trim()==='Connect')}})()`)
+    return cdp.eval(`(()=>{const v=${visible};const tree=document.querySelector('profile-tree');return {width:innerWidth,tree:v(tree),treeWidth:tree?.getBoundingClientRect().width??0,main:v(document.querySelector('.window .content.main')),connect:[...document.querySelectorAll('.workspace-toolbar button.workspace-action')].some(e=>v(e)&&e.textContent.trim()==='Quick connect')}})()`)
 }
 async function closeFixtureTab(){
     const title=selectorText('tab-header.active .name',fixture.ssh)

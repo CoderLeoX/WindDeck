@@ -96,7 +96,7 @@ async function runSftpAndConnection(cdp,info){
  const fileHash=async f=>{try{return createHash('sha256').update(await readFile(f)).digest('hex')}catch(e){if(e.code==='ENOENT')return null;throw e}}
  const expectedHash=b=>createHash('sha256').update(b).digest('hex')
  const phaseLog=x=>{phase='sftp-'+x;console.error('SFTP_GUI_PHASE '+x)}
- const connection=async (wanted)=>poll(()=>cdp.eval(`(()=>{const e=document.querySelector('footer.workspace-session-status');const bs=[...document.querySelectorAll('.workspace-toolbar button')];const dis=bs.find(x=>x.innerText.trim()==='Disconnect');const b=bs.filter(x=>x.innerText.trim()==='Connect'||x.innerText.trim()==='Reconnect');return e?.innerText.includes(${js(wanted)})&&dis&&b.length>1?{phase:${js(wanted)},disconnectEnabled:!dis.disabled,reconnectEnabled:!b.at(-1).disabled}:false})()`),20000)
+ const connection=async (wanted)=>poll(()=>cdp.eval(`(()=>{const e=document.querySelector('footer.workspace-session-status');const bs=[...document.querySelectorAll('.workspace-toolbar button')];const dis=bs.find(x=>x.innerText.trim()==='Disconnect');const b=bs.filter(x=>!x.hasAttribute('aria-label')&&(x.innerText.trim()==='Connect'||x.innerText.trim()==='Reconnect'));return e?.innerText.includes(${js(wanted)})&&dis&&b.length===1?{phase:${js(wanted)},disconnectEnabled:!dis.disabled,reconnectEnabled:!b.at(-1).disabled}:false})()`),20000)
  const initial=await connection('Connected');assert.equal(initial.disconnectEnabled,true)
  phaseLog('local-remote-listing')
  phaseLog('open-sftp-toolbar');await click('ssh-tab terminal-toolbar button','SFTP')

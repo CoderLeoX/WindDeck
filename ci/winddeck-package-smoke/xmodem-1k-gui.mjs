@@ -3,7 +3,7 @@
 // Source-level independent Python peer remains a separate mandatory gate.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile, unlink } from 'node:fs/promises'
+import { readFile, writeFile, unlink, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { poll, delay, samePath } from './smoke-lib.mjs'
 
@@ -196,6 +196,33 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         assert.deepEqual((await stats(cdp)).opens,[{path,baudRate:115200}])
         evidence.uniquePortAutoSelected=true
         await wait('connected toolbar',()=>cdp.eval(`!!(${visible(toolbar,'Disconnect')})`))
+        // Actual packaged ordinary serial logging on the already-denied native boundary.
+        // Only the synthetic COM293 peer is active; no OS serial device is opened.
+        const serialLogDir=join(dirname(configFile),'WD-Serial 日志')
+        await click(cdp,toolbar,'Logs (idle)')
+        const serialPane='serial-recording-panel'
+        const logDir=serialPane+' input[aria-label="Log directory"]'
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(logDir)});if(!e||e.disabled)return false;e.focus();e.select();return true})()`))
+        await cdp.call('Input.insertText',{text:serialLogDir})
+        const timestamp=`[...document.querySelectorAll('serial-recording-panel .form-line')].find(e=>e.querySelector('.title')?.textContent.includes('Timestamped text alongside raw'))?.querySelector('input[type=checkbox]')`
+        if(!await cdp.eval(`(${timestamp})?.checked`)){
+            const pos=await cdp.eval(`(()=>{const e=${timestamp};if(!e)return null;const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+            assert.ok(pos);await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mousePressed',button:'left',clickCount:1});await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mouseReleased',button:'left',clickCount:1})
+        }
+        await click(cdp,serialPane+' button','Start recording')
+        const rawPath=await wait('zero-RX actual serial raw file',async()=>{try{const nn=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(serialLogDir,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
+        const serialRX=Buffer.from('WD_SERIAL_LOG_RX_A\r\nWD_SERIAL_LOG_RX_B\r\n')
+        assert.ok(await fixture(cdp,`f.active.inject(${js([...serialRX])}),true`))
+        await wait('ordinary exact serial RX disk bytes',async()=> (await readFile(rawPath)).equals(serialRX))
+        const logPath=rawPath.replace(/\.raw$/,'.log')
+        assert.ok((await readFile(logPath,'utf8')).includes('WD_SERIAL_LOG_RX_A'))
+        assert.ok(await cdp.eval(`document.querySelector('serial-recording-panel')?.textContent.includes(${js(rawPath)})`),'serial raw path not shown')
+        await shot(cdp,evidenceDir,'rc9-serial-recording-real-gui.png')
+        await click(cdp,serialPane+' button','Stop recording and flush');await wait('ordinary serial flush status',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`))
+        assert.ok(await fixture(cdp,`f.active.inject(${js([...Buffer.from('WD_AFTER_STOP\r\n')])}),true`))
+        await delay(250);assert.ok((await readFile(rawPath)).equals(serialRX),'serial recorder wrote after Stop')
+        evidence.serialOrdinaryRecording={pass:true,zeroRXRaw:true,exactRawSHA256:sha(serialRX),bytes:serialRX.length,readableText:true,actualPathVisible:true,noFurtherWritesAfterStop:true,syntheticNativeBoundary:true,physicalCOM:false}
+        await click(cdp,toolbar,'Logs (closed)')
         await click(cdp,toolbar,'XMODEM')
         let c=await wait('default XMODEM controls',()=>controls(cdp))
         assert.equal(c.index,0); assert.deepEqual(c.options,['128 bytes (compatible default)','1K (CRC receiver only)'])
