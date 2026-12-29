@@ -34,7 +34,7 @@ export class SerialRecordingPanelComponent {
     get statusLabel (): string { return recordingStatusLabel(this.recording.status) }
     get canSaveSettings (): boolean { return !!this.configStore&&!!this.profileIdentity&&canSaveProfileRecordingSettings(this.configStore,this.profileIdentity) }
 
-    constructor (private platform: PlatformService) {
+    constructor (platform: PlatformService) {
         this.opener = new CurrentLogOpener(platform, () => this.recording)
         this.starter=new ManualRecordingStart(platform,()=>this.connected&&!this.closingTab&&this.sessionIdentity?{
             recording:this.recording,session:this.sessionIdentity,profile:this.profileName,endpoint:this.port,settings:this.settings,
