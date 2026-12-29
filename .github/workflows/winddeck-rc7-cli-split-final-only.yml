@@ -39,7 +39,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc7-final-exact.ps1'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'b7dc87891afeb924fe725bb91b8f2ad45e020b5b6bee782c6cafbb8446aea802'){throw 'Wrong exact aggregate fixture'}
-          & $fixture -Mode Gui -SourceCommit '7d5535406d1ac3bd76b3450c807d6eb60767f74e' -SourceTree '9b1a3eac8784cfeff00556111345a9a275de9e4a' -SourceProjection '334af44254ddb4fe858448849518c0496a12519dfdc1d1ec002c280994cbc560' -SshCount 82
+          & $fixture -Mode Final -SourceCommit '7d5535406d1ac3bd76b3450c807d6eb60767f74e' -SourceTree '9b1a3eac8784cfeff00556111345a9a275de9e4a' -SourceProjection '334af44254ddb4fe858448849518c0496a12519dfdc1d1ec002c280994cbc560' -SshCount 82
       - name: Preserve independently verified RC7 candidate binaries
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
