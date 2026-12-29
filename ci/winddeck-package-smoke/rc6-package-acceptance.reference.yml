@@ -941,3 +941,113 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+
+  sftp-completion:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '@CANDIDATE_ID@'
+          CANDIDATE_DIGEST: '@CANDIDATE_DIGEST@'
+          SOURCE_EVIDENCE_ID: '@SOURCE_EVIDENCE_ID@'
+          SOURCE_EVIDENCE_DIGEST: '@SOURCE_EVIDENCE_DIGEST@'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
+      - name: Test actual SFTP completion, pending CLOSE, cancel and partial error
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('sftp-completion-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-sftp-completion-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'sftp-completion-fixture.py'='19d417e255dee2b654294ffb449e9a4f4d2c5f2a7111219281102e766d56d3f0'
+              'sftp-completion-host-test.py'='0a7cb6dc37131b80008366852269dfcf9c87f81e507554f47f62f188bb468156'
+              'sftp-completion-native-confirm.ps1'='9c9a3fdefe29a98b6f0aa290e15540695a7ac8b67c72b16e8f36ac19f6f90c1d'
+              'sftp-completion-gui.mjs'='080f3b234bf5159405bb22dc0ef85ceee3a83ec7c1ec35ba00f37d0ddf4ecaa7'
+              'sftp-completion-gui.test.mjs'='1733cf084c899dddec6ec78d080958bf95052d8d18234f593d5186da5a3557e1'
+              'sftp-completion-smoke.mjs'='48a96da7b4088111bf4024fbfee345c5a96e88cc3cabaf2cda3da8f56ee4fd33'
+              'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact SFTP fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'sftp-completion-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'SFTP smoke syntax failed'}
+          & node.exe --test --test-reporter=tap "$m3\sftp-completion-gui.test.mjs" 2>&1 | Tee-Object "$evidence\sftp-completion-guard.log"
+          if($LASTEXITCODE -ne 0){throw 'SFTP completion boundary guard failed'}
+          $tap=Get-Content "$evidence\sftp-completion-guard.log" -Raw
+          foreach($line in '# tests 3','# pass 2','# fail 0','# skipped 1'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r? | Tee-Object "$evidence\sftp-peer-test.log"
+          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_COMPLETION_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
+          & node.exe (Join-Path $m3 'sftp-completion-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-completion-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
+          $s=Get-Content -LiteralPath "$evidence\sftp-completion-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
+          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
+          $completed=Get-Content -LiteralPath "$evidence\sftp-completion-gui.json" -Raw | ConvertFrom-Json
+          if(!$s.gui.sftp.completion.pass -or !$completed.pass -or $completed.zeroUploadPending.progress -ne 0 -or $completed.zeroUploadPending.tone -ne 'info' -or $completed.zeroDownloadPending.progress -ne 0 -or $completed.zeroDownloadPending.tone -ne 'info' -or $completed.zeroUploadSuccess.progress -ne 100 -or $completed.zeroUploadSuccess.tone -ne 'success' -or $completed.zeroDownloadSuccess.progress -ne 100 -or $completed.zeroDownloadSuccess.tone -ne 'success' -or $completed.lastBlockPending.progress -ne 99 -or $completed.lastBlockPending.tone -ne 'info' -or !$completed.cancelNoticeNamesDestination -or $completed.failedTransfer.progress -ne 99 -or $completed.failedTransfer.tone -ne 'danger' -or $completed.partialBytes -ne 32 -or !$completed.partialRetained -or !$completed.exclusiveCollisionPreserved -or $completed.remoteCloseFailureTested -ne $false){throw 'Missing actual SFTP completion/error/cancel evidence'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
+      - name: Preserve SFTP completion evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc6-real-sftp-completion-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7)){throw "Missing exact Windows completion guard TAP: $line"}}
+          & $python (Join-Path $m3 'sftp-completion-host-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
+          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_COMPLETION_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
+          & node.exe (Join-Path $m3 'sftp-completion-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-completion-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
+          $s=Get-Content -LiteralPath "$evidence\sftp-completion-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
+          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
+      - name: Preserve SFTP completion evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc6-real-sftp-completion-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
