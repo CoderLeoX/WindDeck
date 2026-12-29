@@ -1,10 +1,11 @@
 .form-line
     .header
         .title Log directory
-        .description Raw RX may include sensitive device echoes. Recording is opt-in.
+        .description Raw RX may include sensitive device echoes. Recording is opt-in. Choose Browse or Start to select a folder.
     .d-flex.gap-2
         input.form-control.form-control-sm(type='text', [ngModel]='config.directory', (ngModelChange)='update("directory", $event)', [disabled]='disabled', aria-label='Log directory')
-        button.btn.btn-sm.btn-secondary(type='button', (click)='chooseDirectory()', [disabled]='disabled') Browse
+        button.btn.btn-sm.btn-secondary(type='button', (click)='chooseDirectory()', [disabled]='disabled || choosingDirectory') Browse
+.small.text-warning(role='alert', *ngIf='directoryError') {{directoryError}}
 .form-line
     .header
         .title Log file name pattern
@@ -21,7 +22,7 @@
     input.form-check-input(type='checkbox', [ngModel]='config.autoStart', (ngModelChange)='update("autoStart", $event)', [disabled]='disabled')
 .form-line
     .header
-        .title Timestamped text alongside raw
+        .title Timestamped text alongside raw (recommended for reading)
         .description Raw files preserve bytes; text may contain UTF-8 replacement characters, including at midnight or size split.
     input.form-check-input(type='checkbox', [ngModel]='config.timestampText', (ngModelChange)='update("timestampText", $event)', [disabled]='disabled')
 .form-line

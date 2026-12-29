@@ -1,14 +1,20 @@
-serial-log-settings([settings]='settings', (settingsChange)='settingsChange.emit($event)', [disabled]='recording.needsClose || closingTab', [showAutoStart]='false')
+serial-log-settings([settings]='settings', (settingsChange)='updateSettings($event)', [disabled]='recording.needsClose || closingTab || startingRecording || savingSettings')
+.small.text-muted Auto-start applies to future sessions only after saving a saved profile. Manual Start records this session only.
+button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveSettings()', [disabled]='!canSaveSettings || savingSettings || startingRecording || recording.needsClose || closingTab') Save logging settings to profile
+.small.text-muted(*ngIf='!canSaveSettings') Temporary session: save it as a profile to remember automatic logging settings.
+.small(role='status', *ngIf='settingsMessage', [class.text-danger]='settingsSaveFailed') {{settingsMessage}}
 .d-flex.flex-wrap.gap-2
-    button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='start()', [disabled]='!connected || !recording.canStart || closingTab') Start recording
+    button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='start()', [disabled]='!connected || !recording.canStart || closingTab || startingRecording || savingSettings') {{startingRecording ? "Selecting directory…" : "Start recording"}}
     button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stop()', [disabled]='recording.status.state === "closing" || closingTab') Stop recording and flush
     button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog')
         | {{openingCurrentLog ? "Opening log..." : currentLogLabel}}
-    button.btn.btn-sm.btn-link(type='button', (click)='openDirectory()', [disabled]='!recording.actualDirectory') Open log directory
-    span(role='status', [class.text-danger]='recording.status.state === "failed"') {{recording.status.state}}
+    button.btn.btn-sm.btn-link(type='button', (click)='openDirectory()', [disabled]='!recording.actualDirectory || openingCurrentLog') Open log directory
+    span(role='status', [class.text-danger]='recording.status.state === "failed"') {{statusLabel}}
 .log-path.small(*ngIf='recording.status.rawPath') Raw: {{recording.status.rawPath}}
 .log-path.small(*ngIf='recording.status.textPath') Text: {{recording.status.textPath}}
 .small.text-muted Raw written {{recording.status.writtenRawBytes}} bytes; pending raw {{recording.status.rawPendingBytes}} bytes; memory budget {{recording.status.pendingBytes}} bytes.
 .small.text-warning(*ngIf='recording.protocolExcludedBytes') Protocol RX excluded: {{recording.protocolExcludedBytes}} bytes.
 .small.text-danger(role='alert', *ngIf='recording.status.error') {{recording.status.error}} (Rejected {{recording.status.rejectedBytes}}, uncertain {{recording.status.uncertainRawBytes}} bytes.)
 .small.text-warning(role='alert', *ngIf='openLogError') {{openLogError}}
+
+.small.text-warning(role='status', *ngIf='startLogError') {{startLogError}}

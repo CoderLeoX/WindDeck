@@ -53,7 +53,7 @@ test('strict profile size normalization preserves opt-in and only valid numeric 
 test('protocol raw inclusion/exclusion counts actual captured bytes and preserves same-port reconnect',()=>temp(async dir=>{
     for(const included of [false,true]){
         const root=await mkdtemp(join(dir,'protocol-'))
-        const c=new SerialRecordingController()
+        const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{now:()=>day(27)}))
         await c.prepareConnection({directory:root,autoStart:true,maxFileSizeMiB:1,recordProtocolRx:included},'fixture','COM-FAKE')
         const ordinary=Buffer.alloc(1024*1024,0x41),protocol=Buffer.from([0x43,0x06,0x04])
         assert.ok(c.append(ordinary,false,day(27)));await c.flush()

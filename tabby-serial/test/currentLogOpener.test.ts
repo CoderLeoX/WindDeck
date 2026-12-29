@@ -25,9 +25,9 @@ function panel(controller:SerialRecordingController,override:{
     return {p,calls,switchTo:(value:SerialRecordingController)=>{current=value}}
 }
 
-test('no writer-created file: open action remains inert even with a configured directory',()=>temp(async dir=>{
+test('no recording consent: open action remains inert even with a configured directory',()=>temp(async dir=>{
     const c=new SerialRecordingController(),{p,calls}=panel(c)
-    await start(c,dir)
+    await c.prepareConnection({directory:dir,autoStart:false},'fixture','COM6')
     try{
         assert.equal(c.currentLogPath,null)
         await p.open()
@@ -81,7 +81,7 @@ test('failed midnight creation never silently opens previous day on current-log 
         if(++opens===2)throw Error('ENOSPC synthetic rollover')
         return {write:async(_d,_o,n)=>({bytesWritten:n}),sync:async()=>{},close:async()=>{}}
     }}
-    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{storage}))
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{storage,now:()=>at(27)}))
     const {p,calls}=panel(c)
     await start(c,tmpdir())
     try{

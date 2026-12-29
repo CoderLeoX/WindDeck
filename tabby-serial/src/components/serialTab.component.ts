@@ -40,6 +40,8 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     private pendingClose?: Promise<void>
     private tabClosing = false
     recordingPanelOpen = false
+    get recordingAvailable ():boolean { return this.hostApp.platform!==Platform.Web }
+    showRecordingPanel ():void { if(this.recordingAvailable&&!this.recordingClosingTab)this.recordingPanelOpen=true }
     recordingSettings = normalizeSerialRecordingSettings()
     private lastRecordingError: string|null = null
     readonly recording = new SerialRecordingController(status => this.zone.run(() => {

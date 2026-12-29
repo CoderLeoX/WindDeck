@@ -29,6 +29,8 @@ export interface DailyLogOptions {
     /** Maximum captured raw bytes per segment; zero or omitted disables size rotation. */
     maxSegmentBytes?: number
     captureHealth?: boolean
+    /** Explicit recording start verifies the output file, even before RX. */
+    openInitialSegment?: boolean
 }
 interface LogFile {
     write(data: Buffer, offset: number, length: number, position: null): Promise<{bytesWritten:number}>
@@ -64,7 +66,7 @@ export function idleLogStatus(): DailyLogStatus {
 }
 type DataItem={type:'data',data:Buffer,day:string,at:Date,text:boolean,breakTextBefore:boolean,cost:number}
 type Barrier={type:'barrier'|'close',seq:number,promise:Promise<DailyLogStatus>,resolve:(result:DailyLogStatus)=>void}
-type Item=DataItem|Barrier
+type Item=DataItem|Barrier|{type:'open',day:string}
 export class DailySessionLog {
     private status=idleLogStatus()
     private storage:LogStorage
@@ -89,6 +91,8 @@ export class DailySessionLog {
     private pendingBarrier?:Barrier
     private closeBarrier?:Barrier
     private health?:CaptureHealthSidecar
+    private progressTimer?:ReturnType<typeof setTimeout>
+    private lastPublishedAt=0
     constructor(private options:DailyLogOptions,private onStatus?:(status:DailyLogStatus)=>void,deps:DailyLogDependencies={}) {
         this.storage=deps.storage??nativeStorage
         this.now=deps.now??(()=>new Date())
@@ -103,6 +107,9 @@ export class DailySessionLog {
             !Number.isSafeInteger(this.limit)||this.limit<=0) throw Error('Invalid log filename or memory limit')
         this.status.state='recording'
         this.publish()
+        if(options.openInitialSegment===true){
+            this.queue.push({type:'open',day:localLogDate(this.now())});this.schedule()
+        }
         if(options.captureHealth===true){
             this.health=new CaptureHealthSidecar(options.directory,()=>this.flush(),(path,error)=>{
                 this.status.healthPath=path
@@ -113,7 +120,20 @@ export class DailySessionLog {
         }
     }
     snapshot():DailyLogStatus {return {...this.status}}
-    private publish():void {try{this.onStatus?.(this.snapshot())}catch{/* observer cannot break disk writer */}}
+    private publish():void {
+        this.lastPublishedAt=Date.now()
+        if(this.progressTimer){clearTimeout(this.progressTimer);this.progressTimer=undefined}
+        try{this.onStatus?.(this.snapshot())}catch{/* observer cannot break disk writer */}
+    }
+    // Coalesce ordinary write progress for Angular; do not notify on every RX
+    // chunk. The final trailing notification also covers a now-idle stream.
+    private publishProgress():void {
+        if(!this.onStatus||this.progressTimer||this.status.state!=='recording')return
+        const delay=Math.min(250,Math.max(0,250-(Date.now()-this.lastPublishedAt)))
+        if(!delay){this.publish();return}
+        this.progressTimer=setTimeout(()=>{this.progressTimer=undefined;this.publish()},delay)
+        this.progressTimer.unref?.()
+    }
     /** An excluded protocol interval breaks ordinary text continuity. Record
      * the boundary on the next queued byte chunk rather than growing a queue
      * for arbitrarily many excluded chunks. */
@@ -235,6 +255,12 @@ export class DailySessionLog {
         try{
             while(this.queue.length){
                 const item=this.queue.shift()!
+                if(item.type==='open'){
+                    if(!this.fatalIO&&this.status.state!=='failed'){
+                        try{await this.ensureSegment(item.day)}catch(e){this.fatalIO=true;this.fail(e)}
+                    }
+                    continue
+                }
                 if(item.type==='data'){
                     if(this.fatalIO){
                         this.status.rawPendingBytes-=item.data.length;this.status.uncertainRawBytes+=item.data.length
@@ -262,7 +288,7 @@ export class DailySessionLog {
                         const left=item.data.length-(this.status.writtenRawBytes-before)
                         this.status.rawPendingBytes-=left;this.status.uncertainRawBytes+=left
                         this.fatalIO=true;this.fail(e)
-                    }finally{this.status.pendingBytes-=item.cost}
+                    }finally{this.status.pendingBytes-=item.cost;this.publishProgress()}
                     continue
                 }
                 this.activeBarrier=item

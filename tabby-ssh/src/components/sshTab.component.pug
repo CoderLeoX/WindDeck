@@ -25,17 +25,9 @@ terminal-toolbar([tab]='this')
         i.fas.fa-redo
         span(translate) Reconnect
 
-    .me-2(*ngIf='hostApp.platform !== Platform.Web', ngbDropdown, container='body')
-        button.btn.btn-sm.btn-link(ngbDropdownToggle)
-            i.fas.fa-circle([class.text-danger]='recording.status.state === "recording" || recording.status.state === "failed"')
-            |  Log
-        .bg-dark(ngbDropdownMenu)
-            button(ngbDropdownItem, (click)='startRecording()', [disabled]='!session?.open || !recording.canStart || recordingClosingTab') Start recording
-            button(ngbDropdownItem, (click)='stopRecording()', [disabled]='!recording.needsClose || recordingClosingTab') Stop recording and flush
-            button(ngbDropdownItem, (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog') {{currentLogLabel}}
-            .px-3.py-1.small(role='status') {{recording.status.state}}; {{recording.status.writtenRawBytes}} raw bytes
-            .px-3.py-1.small.text-danger(*ngIf='recording.status.error', role='alert') {{recording.status.error}}
-            .px-3.py-1.small.text-warning(*ngIf='openLogError', role='alert') {{openLogError}}
+    button.btn.btn-sm.btn-link.me-2(*ngIf='recordingAvailable', type='button', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording"', [attr.aria-expanded]='recordingPanelOpen')
+        i.fas.fa-file-alt.me-1
+        | Logs ({{recording.status.state}})
 
     button.btn.btn-sm.btn-link.me-2((click)='openSFTP()', *ngIf='session && session.open')
         i.far.fa-folder-open
@@ -48,6 +40,49 @@ terminal-toolbar([tab]='this')
         i.fas.fa-plug
         span(translate) Ports
 
+
+.ssh-recording-panel.p-2(*ngIf='recordingAvailable && recordingPanelOpen')
+    .form-line
+        .header
+            .title Log directory
+            .description Recording captures authenticated shell RX only, not TX. RX may contain sensitive remote echoes. Choose Browse or Start to select a folder.
+        .d-flex.gap-2
+            input.form-control.form-control-sm([ngModel]='recordingSettings.directory', (ngModelChange)='updateRecordingSetting("directory", $event)', [disabled]='!canEditRecordingSettings', aria-label='SSH log directory')
+            button.btn.btn-sm.btn-secondary(type='button', (click)='chooseRecordingDirectory()', [disabled]='!canEditRecordingSettings') Browse
+    .form-line
+        .header
+            .title Log file name pattern
+        input.form-control.form-control-sm([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecordingSetting("filenamePattern", $event)', [disabled]='!canEditRecordingSettings', aria-label='Log file name pattern')
+    .form-line
+        .header
+            .title Maximum raw log size (MiB)
+            .description 0 disables size splitting. Local midnight splitting always applies.
+        input.form-control.form-control-sm(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecordingSetting("maxFileSizeMiB", $event)', [disabled]='!canEditRecordingSettings')
+    .form-line
+        .header
+            .title Timestamped text alongside raw (recommended for reading)
+            .description Enable this for an ordinary readable text log; RAW always preserves exact bytes.
+        input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecordingSetting("timestampText", $event)', [disabled]='!canEditRecordingSettings')
+    .form-line
+        .header
+            .title Auto-start recording
+            .description Applies to future sessions only after saving a saved profile.
+        input.form-check-input(type='checkbox', [ngModel]='recordingSettings.autoStart', (ngModelChange)='updateRecordingSetting("autoStart", $event)', [disabled]='!canEditRecordingSettings')
+    button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveRecordingSettings()', [disabled]='!canSaveRecordingSettings') Save logging settings to profile
+    .small.text-muted(*ngIf='!canSaveRecordingSettings && canEditRecordingSettings') Temporary session: save it as a profile to remember automatic logging settings.
+    .small(role='status', *ngIf='recordingSettingsMessage', [class.text-danger]='recordingSettingsSaveFailed') {{recordingSettingsMessage}}
+    .d-flex.flex-wrap.gap-2
+        button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='startRecording()', [disabled]='!session?.open || !recording.canStart || recordingClosingTab || startingRecording || savingRecordingSettings || choosingRecordingDirectory') {{startingRecording ? "Selecting directory…" : "Start recording"}}
+        button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stopRecording()', [disabled]='recording.status.state === "closing" || recordingClosingTab') Stop recording and flush
+        button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog') {{currentLogLabel}}
+        button.btn.btn-sm.btn-link(type='button', (click)='openLogDirectory()', [disabled]='!recording.actualDirectory || openingCurrentLog') Open log directory
+        span(role='status', [class.text-danger]='recording.status.state === "failed"') {{recordingStatusLabel}}
+    .small(*ngIf='recording.status.rawPath', style='overflow-wrap:anywhere') Raw: {{recording.status.rawPath}}
+    .small(*ngIf='recording.status.textPath', style='overflow-wrap:anywhere') Text: {{recording.status.textPath}}
+    .small.text-muted Raw written {{recording.status.writtenRawBytes}} bytes; pending raw {{recording.status.rawPendingBytes}} bytes.
+    .small.text-danger(role='alert', *ngIf='recording.status.error') {{recording.status.error}} (Rejected {{recording.status.rejectedBytes}}, uncertain {{recording.status.uncertainRawBytes}} bytes.)
+    .small.text-warning(role='status', *ngIf='startLogError') {{startLogError}}
+    .small.text-warning(role='alert', *ngIf='openLogError') {{openLogError}}
 
 sftp-panel.bg-dark(
     @panelSlide,

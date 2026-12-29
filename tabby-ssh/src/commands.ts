@@ -38,6 +38,16 @@ export class SSHCommandProvider extends CommandProvider {
             hotkey: 'restart-ssh-session',
             run: async () => tab.reconnect(),
         }]
+        if(tab.recordingAvailable){
+            commands.push({
+                id:'ssh:show-logging',
+                label:this.translate.instant('Session logging…'),
+                locations:[CommandLocation.TabHeaderMenu,CommandLocation.TabBodyMenu],
+                group:'terminal:misc',
+                weight:1.006,
+                run:async()=>tab.showRecordingPanel(),
+            })
+        }
         if (this.hostApp.platform === Platform.Windows && this.ssh.getWinSCPPath()) {
             commands.push({
                 id: 'ssh:open-winscp',
