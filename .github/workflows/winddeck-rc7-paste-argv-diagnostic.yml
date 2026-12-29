@@ -1,0 +1,96 @@
+name: WindDeck RC7 exact package CLI raw argv diagnostic
+on:
+  push:
+    branches: [rc7-paste-argv-diagnostic]
+    paths:
+      - '.github/workflows/winddeck-rc7-paste-argv-diagnostic.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage14-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  paste:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18104320681'
+          CANDIDATE_DIGEST: 'sha256:bebe8e4f147c40ae93d2e380a2755b32c0c01d03c305d0abb365973dc5c1b026'
+          SOURCE_EVIDENCE_ID: '18101774679'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:d536ffb01cb410a83105c42d7a9d6fcc154395b066d6dbc7d486f65166089486'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc7-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'dc1f50154c14efda3ab3e3c18d3ff54f083c8254de351613ea2c20efac94868a'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'dbd7b44241f7107e92e989c61204bc64e7ef0fa5' -SourceTree '9d835b41f8524ba330e46d488fd31670b4abc03f' -SourceProjection '286f12ed507c59e777be9ed9aa8017aede3690a5512690d2b20489b823614c31' -SshCount 82
+      - name: Actual GUI Windows clipboard and packaged CLI paste target safety
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('paste-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-paste-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'paste-peer.py'='b61552538c1d04fae7cb2565381a02230489170fbc3fbe2bb516094023457db8'
+              'paste-native-confirm.ps1'='2678b1841d95dcd02990418ef2ed855c3bd5acedfe0815039da01fa5e4169290'
+              'paste-gui.mjs'='f657763ec1d43369ae587dfc3b412750a279c8ac970ed598a9c5f509f928f109'
+              'paste-smoke.mjs'='a36b7d586dca5ab5a23cd8bd0f4bd91bc02d5c77dd772feb056396ab741e2fe9'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact paste fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'paste-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'Paste fixture syntax failed'}
+          & node.exe (Join-Path $m3 'paste-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\paste-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual paste package GUI gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\paste-package-evidence.json" -Raw | ConvertFrom-Json
+          $c=$r.gui.clipboard
+          if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$c.actualWindowsClipboard -or !$c.keyboard -or !$c.rightClick -or !$c.nativeCancelNoTX -or !$c.nativeCloseNoTX -or !$c.approvedExactlyOnce -or !$c.bracketedBytesExact -or !$c.singleLine -or !$c.disconnectNoTX -or !$c.newSessionNoStaleTX -or !$c.recoveryTX -or !$r.gui.cli.actualPackagedProcess -or !$r.gui.cli.cancelNoTX -or !$r.gui.cli.approveExactTX){throw 'Actual package clipboard or CLI paste evidence missing'}
+          if($r.gui.cli.activeTargetChangeVerified -ne $true){Write-Host 'CLI active target switch during OS native modal is source-only when native modal prevented real header switch; not claimed as actual UI test'}
+      - name: Preserve actual paste evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc7-real-paste-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+
