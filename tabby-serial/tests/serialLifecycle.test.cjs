@@ -75,3 +75,22 @@ test('actual SerialSession opens explicit Win32 COM alias using canonical native
     assert.equal(s.profile.options.port,String.raw`\\.\com120`)
  }finally{await s.destroy()}
 })
+
+test('serial traffic status counts raw receive/local queued send, reset touches no wire, reconnect starts fresh',async()=>{
+ const f=tabFixture('COM199'),t=f.tab;await t.initializeSession();const s=t.session
+ try{
+   assert.match(t.serialLineSettings,/115200 · 8N1 · No flow control/)
+   t.setReceiveHexDump(true)
+   s.write(Buffer.from([0,255]));assert.equal(s.queuePayload(Buffer.from([13,10,65])).accepted,true)
+   for(let n=0;n<100&&s.rxBytes!==5;n++)await tick()
+   assert.equal(s.txQueuedBytes,5);assert.equal(s.rxBytes,5)
+   assert.deepEqual(s.serial.port.recording,Buffer.from([0,255,13,10,65]))
+   t.rxHexCapture.append(Buffer.from([1]));t.clearRxHex();assert.equal(t.rxHexCapture.text,'')
+   t.resetTrafficCounters();assert.equal(s.rxBytes,0);assert.equal(s.txQueuedBytes,0)
+   assert.deepEqual(s.serial.port.recording,Buffer.from([0,255,13,10,65]))
+   s.serial.port.emitData(Buffer.from([0x41,0x42]));for(let n=0;n<100&&s.rxBytes!==2;n++)await tick()
+   assert.equal(s.rxBytes,2);assert.equal(s.txQueuedBytes,0)
+   await t.reconnect();assert.notEqual(t.session,s);assert.equal(t.session.rxBytes,0);assert.equal(t.session.txQueuedBytes,0)
+   s.write(Buffer.from('forbidden'));assert.equal(s.txQueuedBytes,0)
+ }finally{await t.destroy()}
+})

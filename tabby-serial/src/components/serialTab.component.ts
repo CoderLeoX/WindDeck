@@ -106,6 +106,26 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     payloadError: string|null = null
     payloadStatus: string|null = null
 
+    get serialLineSettings (): string {
+        const native = this.session?.serial
+        const options = this.profile.options
+        const parity = native?.settings.parity ?? options.parity
+        const flow = [
+            (native?.settings.rtscts ?? options.rtscts) ? 'RTS/CTS' : '',
+            (native?.settings.xon ?? options.xon) || (native?.settings.xoff ?? options.xoff) ? 'XON/XOFF' : '',
+            (native?.settings.xany ?? options.xany) ? 'XANY' : '',
+        ].filter(Boolean).join(' + ') || 'No flow control'
+        return `${native?.baudRate ?? options.baudrate} · ${native?.settings.dataBits ?? options.databits}${parity?.[0]?.toUpperCase() ?? '?'}${native?.settings.stopBits ?? options.stopbits} · ${flow}`
+    }
+
+    resetTrafficCounters (): void {
+        this.session?.resetTrafficCounters()
+    }
+
+    clearRxHex (): void {
+        this.rxHexCapture.reset()
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-useless-constructor
     constructor (
         injector: Injector,
