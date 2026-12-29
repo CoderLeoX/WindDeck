@@ -22,7 +22,7 @@ const ast=ts.createSourceFile('profileTree.component.ts',source,ts.ScriptTarget.
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='ProfileTreeComponent')
 assert.ok(cls)
 const names=['openSessions','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
-    'focusOpenProfileSession','isWindowsProfileTree','navigateTree','launchProfile']
+    'focusOpenProfileSession','isWindowsProfileTree','navigateTree','launchProfile','currentOpenSession','openSessionContextMenu','closeOpenSession']
 const actual=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(actual.length,names.length)
 const body=ts.transpileModule('class Actual { '+actual.join('\n')+' }',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
@@ -51,13 +51,39 @@ const closed=p('closed','Not open')
 const leaf=(profile,displayTitle)=>({profile,displayTitle})
 const b1=leaf(build,'build pane 1'),b2=leaf(build,'build pane 2'),board=leaf(consoleProfile,'board pane'),same=leaf(other,'same named pane')
 const split=new SplitTabComponent(b1,board), launched=[]
-const active={tabs:[split,b2,same],activeTab:same,selectTab(root){this.activeTab=root}}
+let finishClose, closeCalls=0, checkedClose=false, pendingDialog
+const active={tabs:[split,b2,same],activeTab:same,selectTab(root){this.activeTab=root},
+    closeTab:async(tab,check,ignorePinned)=>{
+        closeCalls++;checkedClose=check===true&&ignorePinned===undefined
+        if(tab!==b1)throw Error('wrong exact pane')
+        await new Promise(resolve=>{finishClose=()=>{split.tabs=split.tabs.filter(t=>t!==tab);resolve()}})
+    }}
+let menuItems
+const overlay=()=>document.getElementById('overlay')
+const closeOverlay=()=>overlay().replaceChildren()
+function renderMenu(items){
+    menuItems=items;closeOverlay()
+    for(const item of items){
+        const button=document.createElement('button');button.textContent=item.label;button.disabled=item.enabled===false
+        button.onclick=()=>{closeOverlay();item.click()};overlay().append(button)
+    }
+}
+function renderDialog(options){return new Promise(resolve=>{
+    pendingDialog=options;closeOverlay()
+    for(let i=0;i<options.buttons.length;i++){
+        const button=document.createElement('button');button.textContent=options.buttons[i]
+        button.onclick=()=>{pendingDialog=null;closeOverlay();resolve({response:i})};overlay().append(button)
+        if(i===options.defaultId)queueMicrotask(()=>button.focus())
+    }
+})}
 class Fixture extends Actual{
     constructor(){
         super()
         this.hostApp={platform:'windows'}
-        this.translate={instant:x=>x}
+        this.translate={instant:(x,values={})=>x.replace(/\\{(\\w+)\\}/g,(_,key)=>String(values[key]??''))}
         this.app=active
+        this.closingOpenSession=false
+        this.platform={popupContextMenu:renderMenu,showMessageBox:renderDialog}
         this.filter=''
         this.profileTreeDestroyed=false
         this.openSessionsCollapsed=false
@@ -70,6 +96,11 @@ class Fixture extends Actual{
         window.fixture=this
         window.getSnapshot=()=>({
             selected:active.activeTab===split?split.focused?.displayTitle:active.activeTab?.displayTitle,launched:[...launched],
+            exactSelected:active.activeTab===split?split.focused===b1?'b1':'board':active.activeTab===b2?'b2':'same',
+            openCount:document.querySelectorAll('.open-session-row').length,
+            splitCount:split.tabs.length,closeCalls,checkedClose,pendingDialog,
+            blocked:menuItems?.[1]?.enabled===false,
+            menuLabels:menuItems?.map(x=>x.label)??[],
             rows:[...document.querySelectorAll('.profile-row')].map(row=>({
                 name:row.querySelector('a.tree-item').textContent.trim(),
                 count:row.querySelector('.profile-open-count')?.textContent.trim()??null,
@@ -101,6 +132,11 @@ Component({selector:'test-tree',standalone:true,imports:[CommonModule,FormsModul
 bootstrapApplication(Fixture).then(ref=>{
     const zone=ref.injector.get(NgZone)
     window.removeBuildPanes=()=>zone.run(()=>{split.tabs=[board]; active.tabs=[split,same]})
+    window.setSameTitle=()=>zone.run(()=>{b1.displayTitle=b2.displayTitle=same.displayTitle='Shared'})
+    window.moveFirstPane=()=>zone.run(()=>{split.tabs=[board];active.tabs=[split,b1,b2,same]})
+    window.restoreFirstPane=()=>zone.run(()=>{split.tabs=[b1,board];active.tabs=[split,b2,same]})
+    window.pinFirst=pin=>zone.run(()=>{b1.effectivelyPinned=pin})
+    window.finishClose=()=>zone.run(()=>{finishClose()})
     window.ready=true
 }).catch(error=>{window.fixtureError=String(error?.stack??error);console.error(error)})
 `
@@ -113,8 +149,10 @@ const html=`<!doctype html><html><head><meta charset="utf-8"><style>
 .no-wrap{white-space:nowrap}.btn{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}.form-control{background:#171b21;color:inherit;padding:6px;border-radius:3px}.fw-semibold{font-weight:600}
 .fa{display:inline-block;width:1em}.fa-circle-check:before{content:'✓'}.fa-window-restore:before{content:'▣'}.fa-chevron-right:before{content:'▸'}.fa-chevron-down:before{content:'▾'}
 .layout{height:100vh;display:grid;grid-template-columns:320px 1fr}test-tree{display:block;min-width:0}.terminal-mock{padding:20px;color:#a7b4c0;border-left:1px solid #384857}
+
+#overlay{position:fixed;top:100px;left:200px;z-index:5;background:#344351;display:flex;flex-direction:column} #overlay button{padding:9px;border:1px solid #8193a2;background:#344351;color:white}
 </style></head><body><main class="layout"><test-tree></test-tree><div class="terminal-mock"><strong>WindDeck source-template fixture</strong><p>Stub tabs; no real endpoint, serial or TX.</p></div></main>
-<script src="/fixture.js"></script></body></html>`
+<div id="overlay"></div><script src="/fixture.js"></script></body></html>`
 const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else{res.setHeader('Content-Type','text/html');res.end(html)}})
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 const tmp=await mkdtemp(join(tmpdir(),'winddeck-profile-link-browser-'))
@@ -178,6 +216,46 @@ try{
     assert.deepEqual(snap.launched,['build'])
     snap=await click(1,'a.tree-item',2)
     assert.deepEqual(snap.launched,['build','other'])
+    await evaluate('setSameTitle();true')
+    const clickTarget=async(expression,button='left')=>{
+        const b=await evaluate('(()=>{const b=('+expression+').getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2}})()')
+        await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...b,button,clickCount:1})
+        await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...b,button,clickCount:1})
+    }
+    const rightFirst=()=>clickTarget('document.querySelectorAll(".open-session-row")[0]','right')
+    const choose=text=>clickTarget('[...document.querySelectorAll("#overlay button")].find(x=>x.textContent==='+JSON.stringify(text)+')')
+    // Focus exact first split leaf, all three names currently identical.
+    await rightFirst();await poll(async()=> (await snapshot()).menuLabels.length===2)
+    await choose('Focus session')
+    assert.equal((await snapshot()).exactSelected,'b1')
+    // Close cancellation is native adapter's focused default.
+    await rightFirst();await choose('Close session...')
+    await poll(async()=> (await snapshot()).pendingDialog)
+    snap=await snapshot();assert.equal(snap.pendingDialog.defaultId,1);assert.equal(snap.focus,'Cancel')
+    await choose('Cancel');await poll(async()=> !(await snapshot()).pendingDialog)
+    assert.equal((await snapshot()).closeCalls,0)
+    // Pinned leaf must not be closable.
+    await evaluate('pinFirst(true);true');await rightFirst()
+    assert.equal((await snapshot()).blocked,true)
+    await choose('Focus session');await evaluate('pinFirst(false);true')
+    // Move after menu and before clicking: stale action does not close.
+    await rightFirst();await evaluate('moveFirstPane();true');await choose('Close session...')
+    assert.equal((await snapshot()).closeCalls,0);assert.equal((await snapshot()).pendingDialog,null)
+    await evaluate('restoreFirstPane();true')
+    // Move after opening confirmation: stale confirmation does not close.
+    await rightFirst();await choose('Close session...');await poll(async()=> (await snapshot()).pendingDialog)
+    await evaluate('moveFirstPane();true');await choose('Close')
+    await poll(async()=> !(await snapshot()).pendingDialog)
+    assert.equal((await snapshot()).closeCalls,0)
+    await evaluate('restoreFirstPane();true')
+    // Explicit close only target leaf; simulate async AppService drain boundary.
+    await rightFirst();await choose('Close session...');await poll(async()=> (await snapshot()).pendingDialog)
+    await choose('Close');await poll(async()=> (await snapshot()).closeCalls===1)
+    snap=await snapshot();assert.equal(snap.checkedClose,true);assert.equal(snap.openCount,4);assert.equal(snap.splitCount,2)
+    await evaluate('finishClose();true')
+    await poll(async()=> (await snapshot()).openCount===3)
+    snap=await snapshot();assert.equal(snap.splitCount,1);assert.equal(snap.rows[0].count,'1');assert.equal(snap.rows[1].count,'1');assert.equal(snap.rows[3].count,'1')
+    assert.equal(snap.closeCalls,1);assert.deepEqual(snap.launched,['build','other'])
     await evaluate('removeBuildPanes();true')
     await poll(async()=>!(await snapshot()).rows[0].count)
     snap=await snapshot()
@@ -185,7 +263,7 @@ try{
     assert.equal(snap.rows[1].count,'1')
     assert.equal(snap.rows[3].count,'1')
     console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualSourceMethods:names.length,
-        nativeBrowserEvents:true,highlightedExactProfile:true,splitPaneCycle:true,legacyLaunchGestures:true,closedBadgeRemoved:true,physicalPorts:false},null,2))
+        nativeBrowserEvents:true,highlightedExactProfile:true,splitPaneCycle:true,legacyLaunchGestures:true,closedBadgeRemoved:true,explorerMenuExactIdentity:true,defaultCancel:true,pinnedBlocked:true,staleMenuAndDialogBlocked:true,asyncCloseBoundary:true,splitSiblingRetained:true,physicalPorts:false},null,2))
 }finally{
     socket?.close();browser?.kill()
     await new Promise(resolve=>server.close(resolve))

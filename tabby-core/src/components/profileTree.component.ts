@@ -62,6 +62,7 @@ export class ProfileTreeComponent extends BaseComponent {
     private searchLaunchPending = false
     private filteredQuery = ''
     private profileTreeDestroyed = false
+    private closingOpenSession = false
 
     constructor (
         private app: AppService,
@@ -469,6 +470,61 @@ export class ProfileTreeComponent extends BaseComponent {
             (root, leaf) => {
                 if (root instanceof SplitTabComponent) { root.focus(leaf) }
             })
+    }
+
+    private currentOpenSession (entry: OpenSessionEntry<BaseTabComponent>): OpenSessionEntry<BaseTabComponent>|undefined {
+        // Resolve both identities, never a displayed title, ordinal or active tab.
+        // A pane moved or closed after opening the native menu is stale.
+        return this.openSessions.find(current => current.tab === entry.tab && current.root === entry.root)
+    }
+
+    openSessionContextMenu (entry: OpenSessionEntry<BaseTabComponent>, event: MouseEvent): void {
+        event.preventDefault()
+        event.stopPropagation()
+        const current = this.currentOpenSession(entry)
+        if (!current) { return }
+        this.platform.popupContextMenu([
+            {
+                type: 'normal',
+                label: this.translate.instant('Focus session'),
+                click: () => {
+                    const fresh = this.currentOpenSession(entry)
+                    if (fresh) { this.activateOpenSession(fresh) }
+                },
+            },
+            {
+                type: 'normal',
+                label: this.translate.instant('Close session...'),
+                enabled: !current.tab.effectivelyPinned && !this.closingOpenSession,
+                click: () => { void this.closeOpenSession(entry) },
+            },
+        ], event)
+    }
+
+    private async closeOpenSession (entry: OpenSessionEntry<BaseTabComponent>): Promise<void> {
+        const current = this.currentOpenSession(entry)
+        if (this.closingOpenSession || !current || current.tab.effectivelyPinned) { return }
+        this.closingOpenSession = true
+        try {
+            const title = current.duplicateCount > 1
+                ? current.title + ' (' + current.ordinal + '/' + current.duplicateCount + ')'
+                : current.title
+            const decision = await this.platform.showMessageBox({
+                type: 'warning',
+                message: this.translate.instant('Close "{title}"?', { title }),
+                detail: this.translate.instant('Only this opened session will close. Other panes and saved profiles remain.'),
+                buttons: [this.translate.instant('Close'), this.translate.instant('Cancel')],
+                defaultId: 1,
+                cancelId: 1,
+            })
+            const fresh = this.currentOpenSession(entry)
+            if (decision.response !== 0 || !fresh || fresh.tab.effectivelyPinned) { return }
+            // Use the exact leaf; preserve the application's canClose, recovery
+            // and asynchronous recording drain checks. Do not close its root.
+            await this.app.closeTab(fresh.tab, true)
+        } finally {
+            this.closingOpenSession = false
+        }
     }
 
     async launchProfile<P extends Profile> (profile: PartialProfile<P>): Promise<any> {
