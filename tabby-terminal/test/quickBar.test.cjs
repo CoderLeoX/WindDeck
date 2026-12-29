@@ -483,3 +483,11 @@ test('actual management command persists only confirmed validated detached data,
     config.store.terminal.quickCommands=[{title:'G',commands:[],future:true}]
     await manage.run();assert.equal(config.saves,1);assert.ok(notices.some(x=>x.includes('unsupported')))
 })
+
+test('QuickBar captured command refuses stale lock/unlock generation',()=>{
+    const tab=new Tab('A');tab.inputSafetyGeneration=2
+    const target=captureQuickCommandTarget(tab,()=>tab);assert.ok(target)
+    tab.inputSafetyGeneration++;tab.canSendQuickCommand=false
+    tab.inputSafetyGeneration++;tab.canSendQuickCommand=true
+    assert.equal(target.send(q[0],true),false);assert.deepEqual(tab.sent,[])
+})

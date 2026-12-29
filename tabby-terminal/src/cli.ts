@@ -23,8 +23,9 @@ export class TerminalCLIHandler extends CLIHandler {
         if (op === 'paste') {
             const active = this.app.activeTab
             const target = active instanceof SplitTabComponent ? active.getFocusedTab() : active
-            if (!(target instanceof BaseTerminalTabComponent) || !target.session) return true
+            if (!(target instanceof BaseTerminalTabComponent) || !target.session || target.logBrowseMode) return true
             const session = target.session
+            const inputGeneration = target.inputSafetyGeneration
 
             let text = event.argv.text!
             if (event.argv.escape!) {
@@ -70,7 +71,7 @@ export class TerminalCLIHandler extends CLIHandler {
 
                 if (response === 0 && !invalidated && this.app.activeTab === active &&
                     (!(active instanceof SplitTabComponent) || (active.getFocusedTab() === target && active.getAllTabs().includes(target))) &&
-                    target.session === session && session.open) {
+                    target.session === session && session.open && !target.logBrowseMode && target.inputSafetyGeneration === inputGeneration) {
                     target.sendInput(text)
                     this.hostWindow.bringToFront()
                 }

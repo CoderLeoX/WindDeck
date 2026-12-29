@@ -21,7 +21,7 @@ export class MultifocusService {
     }
 
     start (currentTab: BaseTerminalTabComponent<any>, tabs: BaseTerminalTabComponent<any>[]): void {
-        if (this.inputSubscription) {
+        if (this.inputSubscription || currentTab.logBrowseMode) {
             return
         }
 
@@ -62,7 +62,7 @@ export class MultifocusService {
         if (currentTab && currentTab instanceof SplitTabComponent) {
             currentTab = currentTab.getFocusedTab()
         }
-        if (!currentTab || !(currentTab instanceof BaseTerminalTabComponent)) {
+        if (!currentTab || !(currentTab instanceof BaseTerminalTabComponent) || currentTab.logBrowseMode) {
             return
         }
         const tabs = this.app.tabs
@@ -90,7 +90,7 @@ export class MultifocusService {
         }
 
         const pane = currentTab.getFocusedTab()
-        if (!pane || !(pane instanceof BaseTerminalTabComponent)) {
+        if (!pane || !(pane instanceof BaseTerminalTabComponent) || pane.logBrowseMode) {
             return
         }
         const tabs = currentTab.getAllTabs().filter(t => t instanceof BaseTerminalTabComponent)

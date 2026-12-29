@@ -75,13 +75,32 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
     session: BaseSession|null = null
     private pasteSessionGeneration = 0
+    logBrowseMode = false
+
+    get inputSafetyGeneration (): number { return this.pasteSessionGeneration }
+
+    /** Only SSH and serial panes support this explicit, per-pane viewing mode. */
+    get canToggleLogBrowseMode (): boolean {
+        return this.logBrowseMode || (!!this.frontend && !this.alternateScreenActive &&
+            (this.profile?.type === 'ssh' || this.profile?.type === 'serial') && !this.session?.middleware?.blocksQuickCommands)
+    }
+
+    toggleLogBrowseMode (): void {
+        if (!this.canToggleLogBrowseMode) return
+        this.logBrowseMode = !this.logBrowseMode
+        // A pending paste must never become valid again after a lock/unlock cycle.
+        ++this.pasteSessionGeneration
+        if (this.logBrowseMode) this.multifocus.cancel()
+        this.frontend?.setLogBrowseMode(this.logBrowseMode)
+        this.frontend?.focus()
+    }
 
     get quickCommandEndpoint (): string|null { return null }
 
     /** QuickBar uses ordinary input only for an explicitly active connected SSH/serial tab. */
     get canSendQuickCommand (): boolean {
         const type = this.profile?.type
-        return this.session?.open === true && this.quickCommandEndpoint !== null && !this.session.middleware.blocksQuickCommands &&
+        return !this.logBrowseMode && this.session?.open === true && this.quickCommandEndpoint !== null && !this.session.middleware.blocksQuickCommands &&
             !this.alternateScreenActive && (type === 'ssh' || type === 'serial')
     }
     savedState?: any
@@ -448,6 +467,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
      * Feeds input into the active session
      */
     sendInput (data: string|Buffer): void {
+        if (this.logBrowseMode) return
         if (!(data instanceof Buffer)) {
             data = Buffer.from(data, 'utf-8')
         }
@@ -487,6 +507,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     async paste (): Promise<void> {
+        if (this.logBrowseMode) return
         let data = normalizePasteLineEndings(this.platform.readClipboard())
 
         if (this.config.store.terminal.replaceNewlinesWithSpacesOnPaste) {
@@ -963,7 +984,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     forEachFocusedTerminalPane (cb: (tab: BaseTerminalTabComponent<any>) => void): void {
-        if (this.parent && this.parent instanceof SplitTabComponent && this.parent._allFocusMode) {
+        if (!this.logBrowseMode && this.parent && this.parent instanceof SplitTabComponent && this.parent._allFocusMode) {
             for (const tab of this.parent.getAllTabs()) {
                 if (tab instanceof BaseTerminalTabComponent) {
                     cb(tab)

@@ -6,6 +6,7 @@ export class TerminalConfigProvider extends ConfigProvider {
     defaults = {
         hotkeys: {
             'copy-current-path': [],
+            'log-browse-mode': [], // Opt-in: never steal existing terminal keystrokes.
             'debug-save-state': ['Ctrl-Shift-Alt-1'],
             'debug-load-state': ['Ctrl-Shift-Alt-2'],
             'debug-copy-state': ['Ctrl-Shift-Alt-3'],

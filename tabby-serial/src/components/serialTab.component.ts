@@ -24,6 +24,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     get quickCommandEndpoint (): string|null {
         return this.session?.serial?.isOpen ? formatSerialQuickCommandEndpoint(this.session.serial.path) : null
     }
+    get canToggleLogBrowseMode (): boolean {
+        return this.logBrowseMode || (super.canToggleLogBrowseMode && !this.xmodemBusy && !this.session?.isTransferActive && !this.changingBaud)
+    }
+
     get canSendQuickCommand (): boolean {
         return super.canSendQuickCommand && this.session?.ordinaryInputAvailable === true &&
             !this.tabClosing && !this.changingBaud && !this.xmodemBusy && !this.recovering && !this.recoveryOperation
@@ -430,7 +434,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         const session = this.session
         const file = this.xmodemFile
         const generation = this.sessionGeneration
-        if (!session?.open || !file || this.xmodemBusy || this.changingBaud || this.tabClosing) return
+        if (!session?.open || !file || this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
         this.xmodemSession = session
         const transferGeneration = ++this.xmodemGeneration
         const blockSize = this.xmodemBlockSize === 1024 ? 1024 : 128
@@ -481,6 +485,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     sendSerialPayload (): void {
         this.payloadError = null
         this.payloadStatus = null
+        if (this.logBrowseMode) {
+            this.payloadError = 'Resume terminal input before sending.'
+            return
+        }
         if (!this.session?.open) {
             this.payloadError = 'Connect the selected serial port before sending.'
             return

@@ -271,3 +271,11 @@ test('final synchronous focused-pane identity and nonterminal focus fail closed'
     assert.deepEqual(noPane.a.writes,[])
     noPane.assertReleased()
 })
+
+test('CLI refuses a read-only pane and a stale prompt after lock/unlock',async()=>{
+    const a=fixture();a.a.logBrowseMode=true
+    assert.equal(await a.h.handle(command()),true);assert.deepEqual(a.prompts,[]);assert.deepEqual(a.a.writes,[])
+    const b=fixture();b.a.inputSafetyGeneration=5;const pending=b.h.handle(command())
+    b.a.logBrowseMode=true;b.a.inputSafetyGeneration++;b.a.logBrowseMode=false;b.a.inputSafetyGeneration++
+    b.resolveDialog({response:0});assert.equal(await pending,true);assert.deepEqual(b.a.writes,[]);assert.deepEqual(b.front,[]);b.assertReleased()
+})

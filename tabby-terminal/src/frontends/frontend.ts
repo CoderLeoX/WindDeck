@@ -1,5 +1,5 @@
 import { Injector } from '@angular/core'
-import { Observable, Subject, AsyncSubject, ReplaySubject, BehaviorSubject } from 'rxjs'
+import { Observable, Subject, AsyncSubject, ReplaySubject, BehaviorSubject, filter } from 'rxjs'
 import { BaseTerminalProfile, ResizeEvent } from '../api/interfaces'
 
 export interface SearchOptions {
@@ -37,7 +37,10 @@ export abstract class Frontend {
     get mouseEvent$ (): Observable<MouseEvent> { return this.mouseEvent }
     get bell$ (): Observable<void> { return this.bell }
     get contentUpdated$ (): Observable<void> { return this.contentUpdated }
-    get input$ (): Observable<Buffer> { return this.input }
+    protected logBrowseMode = false
+    get input$ (): Observable<Buffer> { return this.input.pipe(filter(() => !this.logBrowseMode)) }
+
+    setLogBrowseMode (enabled: boolean): void { this.logBrowseMode = enabled }
     get resize$ (): Observable<ResizeEvent> { return this.resize }
     get dragOver$ (): Observable<DragEvent> { return this.dragOver }
     get drop$ (): Observable<DragEvent> { return this.drop }

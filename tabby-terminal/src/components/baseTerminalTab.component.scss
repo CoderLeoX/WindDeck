@@ -20,6 +20,13 @@
         }
     }
 
+    > .log-browse-resume {
+        position: absolute;
+        bottom: 8px;
+        right: 26px;
+        z-index: 3;
+    }
+
     $toolbarHeight: 40px;
 
     > terminal-toolbar {

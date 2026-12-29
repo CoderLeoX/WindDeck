@@ -94,6 +94,7 @@ export function quickCommandTargetLabel (profileType: string, profileName: strin
 export interface QuickCommandTarget {
     session: { open: boolean } | null
     readonly canSendQuickCommand: boolean
+    readonly inputSafetyGeneration?: number
     readonly quickCommandEndpoint: string|null
     sendInput (text: string): void
 }
@@ -107,12 +108,13 @@ export function captureQuickCommandTarget<T extends QuickCommandTarget> (tab: T,
     readonly send: (command: QuickCommand, confirmed: boolean) => boolean
 } | null {
     const session = tab.session
+    const generation = tab.inputSafetyGeneration
     const endpoint = tab.quickCommandEndpoint
     if (!validText(endpoint, 320) || !session || !session.open || !tab.canSendQuickCommand || current() !== tab) {
         return null
     }
     let consumed = false
-    const ready = () => !consumed && current() === tab && tab.session === session && session.open && tab.canSendQuickCommand && tab.quickCommandEndpoint === endpoint
+    const ready = () => !consumed && current() === tab && tab.session === session && session.open && tab.canSendQuickCommand && tab.quickCommandEndpoint === endpoint && tab.inputSafetyGeneration === generation
     return {
         ready,
         send: (command, confirmed) => {

@@ -270,6 +270,21 @@ export class XTermFrontend extends Frontend {
                 return false
             }
 
+            if (this.logBrowseMode) {
+                if (event.type === 'keydown' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+                    switch (event.key) {
+                        case 'ArrowUp': this.scrollLines(-1); break
+                        case 'ArrowDown': this.scrollLines(1); break
+                        case 'PageUp': this.scrollPages(-1); break
+                        case 'PageDown': this.scrollPages(1); break
+                        case 'Home': this.scrollToTop(); break
+                        case 'End': this.scrollToBottom(); break
+                    }
+                }
+                event.preventDefault()
+                return false
+            }
+
             // xterm 6 sends Alt+Left/Right as ESC[1;3D/C, which shells don't bind by default.
             // Keep xterm 5's word-jump sequences.
             if (
@@ -391,7 +406,7 @@ export class XTermFrontend extends Frontend {
     }
 
     private updatePinnedState (): void {
-        this.pinnedToBottom = this.isAtBottom()
+        this.pinnedToBottom = !this.logBrowseMode && this.isAtBottom()
     }
 
     async attach (host: HTMLElement, profile: BaseTerminalProfile): Promise<void> {
@@ -626,9 +641,10 @@ export class XTermFrontend extends Frontend {
         // to the event loop, and RAF callbacks (e.g. from wheel events)
         // could change pinnedToBottom mid-write.
         const wasPinned = this.pinnedToBottom
+        const wasBrowsing = this.logBrowseMode
         const savedViewportY = this.xterm.buffer.active.viewportY
         await this.flowControl.write(data)
-        if (wasPinned) {
+        if (!this.logBrowseMode && (wasPinned || wasBrowsing)) {
             this.xtermCore._scrollToBottom()
         } else {
             // Restore scroll position — xterm internally disturbs viewportY
@@ -688,8 +704,14 @@ export class XTermFrontend extends Frontend {
     }
 
     scrollToBottom (): void {
-        this.pinnedToBottom = true
+        this.pinnedToBottom = !this.logBrowseMode
         this.xtermCore._scrollToBottom()
+    }
+
+    setLogBrowseMode (enabled: boolean): void {
+        super.setLogBrowseMode(enabled)
+        this.pinnedToBottom = false
+        if (!enabled) this.scrollToBottom()
     }
 
     private configureColors (scheme: TerminalColorScheme | null): void {

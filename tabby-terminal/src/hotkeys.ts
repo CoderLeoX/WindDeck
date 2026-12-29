@@ -70,6 +70,10 @@ export class TerminalHotkeyProvider extends HotkeyProvider {
             name: this.translate.instant('Copy current path'),
         },
         {
+            id: 'log-browse-mode',
+            name: this.translate.instant('Toggle read-only log browsing'),
+        },
+        {
             id: 'search',
             name: this.translate.instant('Search'),
         },

@@ -64,7 +64,7 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
                 option(value='cr') CR
                 option(value='lf') LF
                 option(value='crlf') CRLF
-            button.btn.btn-sm.btn-primary((click)='sendSerialPayload()', [disabled]='!session || !session.open || xmodemBusy', translate) Send
+            button.btn.btn-sm.btn-primary((click)='sendSerialPayload()', [disabled]='!session || !session.open || xmodemBusy || logBrowseMode', translate) Send
         .serial-payload-feedback(role='status')
             .text-danger(*ngIf='payloadError') {{payloadError}}
             .text-muted(*ngIf='payloadStatus') {{payloadStatus}}
@@ -80,7 +80,7 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
                 option([ngValue]='128') 128 bytes (compatible default)
                 option([ngValue]='1024') 1K (CRC receiver only)
             input.form-control.form-control-sm(type='file', (change)='chooseXmodemFile($event)', [disabled]='xmodemBusy', aria-label='XMODEM file')
-            button.btn.btn-sm.btn-primary((click)='startXmodem()', [disabled]='!session?.open || !xmodemFile || xmodemBusy') Start
+            button.btn.btn-sm.btn-primary((click)='startXmodem()', [disabled]='!session?.open || !xmodemFile || xmodemBusy || logBrowseMode') Start
             button.btn.btn-sm.btn-outline-danger((click)='cancelXmodem()', [disabled]='!xmodemBusy') Cancel
         .text-muted(*ngIf='xmodemBlockSize === 1024') Select 1K only for a compatible receiver. Checksum handshake and final partial 1K use 128-byte blocks; no automatic fallback after frame errors.
         .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; last block padded with 0x1A)
