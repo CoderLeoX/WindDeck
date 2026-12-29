@@ -67,6 +67,13 @@ async function summarizeFailure(err){
  const sources={error:String(err?.message??err),...diagnosticTails}
  if(markerCreated)for(const name of ['main-process-errors.log','log.txt','connection-chromium.log'])sources[name]=await boundedTail(join(portable,name))
  for(const [name,raw] of Object.entries(sources))for(const line of diagnosticLines(raw))console.error('SMOKE_DIAGNOSTIC '+name+': '+line)
+ const tail=sources['log.txt']??''
+ const marker=tail.match(/"text":"(WD_PASTE_CLI_CANCEL_[A-Za-z0-9_]+)"/)
+ const command=tail.includes('"_"'+':['+'"paste"'+']')
+ const handlers=[...tail.matchAll(/CLI handler matched:\s*([A-Za-z0-9_$]+)/g)].map(m=>m[1])
+ const proof={commandPasteRecognized:command,syntheticTextRecognized:!!marker,handlers}
+ console.error('RC7_SYNTHETIC_CLI_ROUTING '+JSON.stringify(proof))
+ if(a.evidence)await writeFile(join(a.evidence,'paste-cli-routing-diagnostic.json'),JSON.stringify(proof,null,2))
 }
 
 try{
