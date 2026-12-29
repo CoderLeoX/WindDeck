@@ -112,4 +112,6 @@ export { formatSerialQuickCommandEndpoint, formatSSHQuickCommandEndpoint } from 
 export * from './recording/dailySessionLog'
 export * from './recording/serialRecording'
 export * from './recording/currentLogOpener'
+export * from './recording/manualRecordingStart'
+export * from './recording/profileRecordingSettings'
 export * from './recording/serialDeadline'

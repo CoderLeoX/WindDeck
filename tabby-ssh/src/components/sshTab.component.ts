@@ -4,7 +4,7 @@ import colors from 'ansi-colors'
 import { Component, Injector, HostListener, ViewChild } from '@angular/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { ClosePreparationOwner, GetRecoveryTokenOptions, Platform, ProfilesService, RecoveryToken, type WorkspaceConnectionPhase } from 'tabby-core'
-import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation } from 'tabby-terminal'
+import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, CurrentLogOpener, SerialRecordingController, SerialRecordingClosePreparation, ManualRecordingStart, recordingStatusLabel, normalizeSerialRecordingSettings, canSaveProfileRecordingSettings, saveProfileRecordingSettings, type SerialRecordingSettings } from 'tabby-terminal'
 import { SSHService } from '../services/ssh.service'
 import { KeyboardInteractivePrompt, SSHSession, SSHIdentitySelectionCancelled } from '../session/ssh'
 import { SSHPortForwardingModalComponent } from './sshPortForwardingModal.component'
@@ -36,16 +36,29 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     sftpPath = '/'
     enableToolbar = true
     activeKIPrompt: KeyboardInteractivePrompt|null = null
+    recordingPanelOpen=false
+    recordingSettings=normalizeSerialRecordingSettings()
+    savingRecordingSettings=false
+    choosingRecordingDirectory=false
+    recordingSettingsMessage:string|null=null
+    recordingSettingsSaveFailed=false
     private lastRecordingError: string|null = null
     readonly recording = new SerialRecordingController(status => this.zone.run(() => {
         if (status.state === 'failed' && status.error !== this.lastRecordingError) {
             this.lastRecordingError = status.error
+            this.recordingPanelOpen=true
             this.notifications.error(status.error ?? 'SSH recording failed.')
         } else if (status.state === 'recording') {
             this.lastRecordingError = null
         }
     }))
     private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recording)
+    private readonly logStarter=new ManualRecordingStart(this.platform,()=>{
+        const session=this.session
+        return this.recordingAvailable&&!this.recordingClosingTab&&session?.open?{
+            recording:this.recording,session,profile:this.profile.name,endpoint:session.recordingEndpoint,settings:this.recordingSettings,
+        }:null
+    },settings=>{this.recordingSettings=settings})
     private finalDestroy?: Promise<void>
     private connectionGeneration = 0
 
@@ -105,15 +118,50 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     get openingCurrentLog (): boolean { return this.logOpener.opening }
     get openLogError (): string|null { return this.logOpener.error }
 
-    startRecording (): void {
-        if (this.hostApp.platform === Platform.Web || this.recordingClosingTab || !this.session?.open) return
-        const options = this.profile.options
-        this.logOpener.clearError()
-        this.recording.start(options.recording, this.profile.name, this.session.recordingEndpoint)
+    get recordingAvailable ():boolean { return this.hostApp.platform!==Platform.Web }
+    showRecordingPanel ():void { if(this.recordingAvailable&&!this.recordingClosingTab)this.recordingPanelOpen=true }
+    get startingRecording ():boolean { return this.logStarter.pending }
+    get startLogError ():string|null { return this.logStarter.error }
+    get recordingStatusLabel ():string { return recordingStatusLabel(this.recording.status) }
+    get canEditRecordingSettings ():boolean { return !this.recording.needsClose&&!this.recordingClosingTab&&!this.startingRecording&&!this.savingRecordingSettings&&!this.choosingRecordingDirectory }
+    get canSaveRecordingSettings ():boolean { return this.canEditRecordingSettings&&canSaveProfileRecordingSettings(this.config,this.profile) }
+    updateRecordingSetting<K extends keyof SerialRecordingSettings> (key:K,value:SerialRecordingSettings[K]):void {
+        if(!this.canEditRecordingSettings)return
+        this.recordingSettings=normalizeSerialRecordingSettings({...this.recordingSettings,[key]:value})
+        this.recordingSettingsMessage=null
+        this.logStarter.clearError()
     }
-
+    async chooseRecordingDirectory ():Promise<void> {
+        if(!this.canEditRecordingSettings)return
+        const session=this.session
+        this.choosingRecordingDirectory=true
+        try{
+            const path=await this.platform.pickDirectory()
+            this.choosingRecordingDirectory=false
+            if(path&&session===this.session&&this.recordingPanelOpen&&this.canEditRecordingSettings)this.updateRecordingSetting('directory',path)
+        }catch{
+            if(session===this.session&&this.recordingPanelOpen&&!this.recordingClosingTab){
+                this.recordingSettingsSaveFailed=true
+                this.recordingSettingsMessage='Could not select a log directory.'
+            }
+        }finally{this.choosingRecordingDirectory=false}
+    }
+    async saveRecordingSettings ():Promise<void> {
+        if(!this.canSaveRecordingSettings)return
+        this.savingRecordingSettings=true
+        try{
+            const error=await saveProfileRecordingSettings(this.config,this.profile,this.recordingSettings)
+            this.recordingSettingsSaveFailed=!!error
+            this.recordingSettingsMessage=error??'Logging settings saved for future sessions of this profile.'
+        }finally{this.savingRecordingSettings=false}
+    }
+    async startRecording (): Promise<void> {
+        this.logOpener.clearError()
+        await this.logStarter.start()
+    }
     async stopRecording (): Promise<void> { await this.recording.stop() }
     async openCurrentLog (): Promise<void> { await this.logOpener.open() }
+    async openLogDirectory (): Promise<void> { await this.logOpener.openDirectory() }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
         if (!this.recordingClose.pending) this.invalidateConnection()
@@ -136,6 +184,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
                 return
             }
             this.logOpener.destroy()
+            this.logStarter.destroy()
             const close = this.recording.dispose()
             if (!this.recordingClose.forceClose) await close
             await super.destroy()
@@ -158,6 +207,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     }
 
     ngOnInit (): void {
+        this.recordingSettings=normalizeSerialRecordingSettings(this.profile.options.recording)
         this.subscribeUntilDestroyed(this.hotkeys.hotkey$, hotkey => {
             if (!this.hasFocus) {
                 return

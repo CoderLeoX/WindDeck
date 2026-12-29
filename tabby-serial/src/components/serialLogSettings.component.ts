@@ -10,18 +10,27 @@ export class SerialLogSettingsComponent {
     @Input() settings?: Partial<SerialRecordingSettings>|null
     @Input() disabled = false
     @Input() showAutoStart = true
+    choosingDirectory=false
+    directoryError:string|null=null
+    private destroyed=false
     @Output() settingsChange = new EventEmitter<SerialRecordingSettings>()
     get config (): SerialRecordingSettings { return normalizeSerialRecordingSettings(this.settings) }
     constructor (private platform: PlatformService) {}
     update<K extends keyof SerialRecordingSettings> (key: K, value: SerialRecordingSettings[K]): void {
         if (!this.disabled) {
+            this.directoryError=null
             this.settingsChange.emit({ ...this.config, [key]:value })
         }
     }
+    ngOnDestroy ():void { this.destroyed=true }
     async chooseDirectory (): Promise<void> {
-        const path = await this.platform.pickDirectory()
-        if (path && !this.disabled) {
-            this.update('directory', path)
-        }
+        if(this.disabled||this.choosingDirectory||this.destroyed)return
+        this.choosingDirectory=true;this.directoryError=null
+        try{
+            const path=await this.platform.pickDirectory()
+            if(path&&!this.disabled&&!this.destroyed)this.update('directory',path)
+        }catch{
+            if(!this.destroyed)this.directoryError='Could not select a log directory.'
+        }finally{this.choosingDirectory=false}
     }
 }

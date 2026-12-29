@@ -21,6 +21,8 @@ import { canShowWindowsProfileTree } from './profileTreeLayout'
 import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionTab } from '../api/workspaceConnection'
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
+import { createWorkspaceSession, openWorkspaceProfileManager, showWorkspaceProfileEditor, WorkspaceSessionType } from './workspaceProfileActions'
+import { TranslateService } from '@ngx-translate/core'
 import { AppService, Command, CommandLocation, FileTransfer, HostWindowService, PlatformService } from '../api'
 
 function makeTabAnimation (dimension: string, size: number) {
@@ -92,9 +94,10 @@ export class AppRootComponent {
         public hostApp: HostAppService,
         public config: ConfigService,
         public app: AppService,
-        platform: PlatformService,
+        private platform: PlatformService,
         log: LogService,
-        ngbModal: NgbModal,
+        private ngbModal: NgbModal,
+        private translate: TranslateService,
         _themes: ThemesService,
         @Optional() @Inject(WorkspaceQuickBarProvider) public quickBarProvider: WorkspaceQuickBarProvider|null,
     ) {
@@ -260,20 +263,25 @@ export class AppRootComponent {
         }
     }
 
+    get canCreateSavedSession (): boolean {
+        return this.showWorkbench && typeof window['nodeRequire'] === 'function' &&
+            (this.hasProtocol('ssh') || this.hasProtocol('serial'))
+    }
+
+    canCreateWorkspaceProtocol (type: WorkspaceSessionType): boolean {
+        return this.canCreateSavedSession && this.hasProtocol(type)
+    }
+
+    async newWorkspaceSession (type: WorkspaceSessionType): Promise<void> {
+        await createWorkspaceSession({
+            config: this.config, profiles: this.profiles, platform: this.platform, translate: this.translate,
+            canCreate: protocol => this.canCreateWorkspaceProtocol(protocol),
+            showEditor: (draft, provider) => showWorkspaceProfileEditor(this.ngbModal, draft, provider),
+        }, type)
+    }
+
     async openProfileManager (): Promise<void> {
-        // Reuse the existing settings editor; no second profile store.
-        try {
-            const { SettingsTabComponent } = window['nodeRequire']('tabby-settings')
-            const existing = this.app.tabs.find(tab => tab instanceof SettingsTabComponent)
-            if (existing) {
-                this.app.selectTab(existing)
-                Object.assign(existing, { activeTab: 'profiles' })
-            } else {
-                this.app.openNewTabRaw({ type: SettingsTabComponent, inputs: { activeTab: 'profiles' } })
-            }
-        } catch {
-            await this.openProtocol()
-        }
+        await openWorkspaceProfileManager(this.app, () => this.openProtocol())
     }
 
     async runWorkspaceAction (id: string): Promise<void> {

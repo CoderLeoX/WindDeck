@@ -14,7 +14,7 @@ async function temp (fn: (dir: string) => Promise<void>): Promise<void> {
 }
 
 test('synthetic authenticated channel captures first shell bytes before request reply, even while display is buffered', () => temp(async dir => {
-    const controller = new SerialRecordingController((() => {}), (options, notify) => new DailySessionLog({ ...options, maxSegmentBytes: 3 }, notify))
+    const controller = new SerialRecordingController((() => {}), (options, notify) => new DailySessionLog({ ...options, maxSegmentBytes: 3 }, notify, { now: () => new Date(2026, 11, 27, 23, 59) }))
     const config = { directory: dir, autoStart: true, timestampText: true }
     const displayed: Buffer[] = []
     const captureAt = (day: number) => new Date(2026, 11, day, day === 27 ? 23 : 0, day === 27 ? 59 : 0)

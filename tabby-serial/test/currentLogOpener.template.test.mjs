@@ -9,6 +9,8 @@ import { parseTemplate } from '@angular/compiler'
 import ts from 'typescript'
 import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener.ts'
 import { SerialRecordingController } from '../../tabby-terminal/src/recording/serialRecording.ts'
+import { ManualRecordingStart, recordingStatusLabel } from '../../tabby-terminal/src/recording/manualRecordingStart.ts'
+import { canSaveProfileRecordingSettings, saveProfileRecordingSettings } from '../../tabby-terminal/src/recording/profileRecordingSettings.ts'
 
 test('real Pug and Angular parse the current-log button and the actual Angular adapter delegates it', async () => {
     const source=readFileSync(new URL('../src/components/serialRecordingPanel.component.pug',import.meta.url),'utf8')
@@ -33,6 +35,7 @@ test('real Pug and Angular parse the current-log button and the actual Angular a
     const modules={
         '@angular/core':{Component:()=>v=>v,Input:()=>()=>{},Output:()=>()=>{},EventEmitter:class{}},
         'tabby-core':{PlatformService:class{}},
+        'tabby-terminal':{ManualRecordingStart,recordingStatusLabel,canSaveProfileRecordingSettings,saveProfileRecordingSettings},
         '../serialRecording':{SerialRecordingController},
         '../currentLogOpener':{CurrentLogOpener},
     }

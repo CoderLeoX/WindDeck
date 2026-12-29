@@ -72,9 +72,9 @@ export class SerialRecordingController {
         this.protocolExcludedBytes=0
         try{
             const cfg=normalizeSerialRecordingSettings(settings)
-            if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and serial port.')
+            if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and a valid session endpoint.')
             this.activePort=port;this.recordProtocolRx=cfg.recordProtocolRx
-            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
+            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,openInitialSegment:true,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
             return true
         }catch(e){this.currentStatus={...this.currentStatus,state:'failed',error:String(e)};this.notify?.(this.currentStatus);return false}
     }

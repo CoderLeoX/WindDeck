@@ -5,7 +5,8 @@ import pug from 'pug'
 import { parseTemplate } from '@angular/compiler'
 import ts from 'typescript'
 import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener'
-import { SerialRecordingClosePreparation } from '../../tabby-terminal/src/recording/serialRecording'
+import { ManualRecordingStart } from '../../tabby-terminal/src/recording/manualRecordingStart'
+import { normalizeSerialRecordingSettings, SerialRecordingClosePreparation } from '../../tabby-terminal/src/recording/serialRecording'
 
 function source (path: string) { return readFileSync(new URL('../src/components/' + path, import.meta.url), 'utf8') }
 
@@ -58,7 +59,7 @@ test('actual SSH tab close preflight drains accepted RX before final destruction
         'tabby-terminal': {
             BaseTerminalTabComponent: { template: '', styles: [], animations: [] },
             ConnectableTerminalTabComponent: Base,
-            CurrentLogOpener, SerialRecordingController: class { constructor () { return fakeRecorder } },
+            CurrentLogOpener, ManualRecordingStart, normalizeSerialRecordingSettings, SerialRecordingController: class { constructor () { return fakeRecorder } },
             SerialRecordingClosePreparation,
         },
         '../session/shell': { SSHShellSession: class { constructor () { events.push('unexpected-new-shell') } } },

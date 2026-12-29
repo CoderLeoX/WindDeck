@@ -8,6 +8,17 @@ import FuzzySearch from 'fuzzy-search'
 import { profileTreeEndpoint } from '../src/components/profileTreeSearch.ts'
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+function workspaceActions (window) {
+    const code = ts.transpileModule(source('../src/components/workspaceProfileActions.ts'), {
+        compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true},
+    }).outputText
+    const module={exports:{}}
+    new Function('exports','require','window',code)(module.exports,name=>{
+        assert.equal(name,'clone-deep');return structuredClone
+    },window)
+    return module.exports
+}
+
 function actualMembers (names, dependencies={}) {
     const path='../src/components/profileTree.component.ts'
     const ast=ts.createSourceFile(path,source(path),ts.ScriptTarget.Latest,true)
@@ -48,7 +59,7 @@ test('actual direct Create uses existing modal with blank draft, no enumeration 
     const inserted=[], warnings=[]
     class EditProfileModalComponent {}
     const Actual=actualMembers(['canCreateProfile','createProfile','showProfileEditor','createProfileGroup'],{
-        window:{nodeRequire:()=>({EditProfileModalComponent})},deepClone:structuredClone,
+        ...workspaceActions({nodeRequire:()=>({EditProfileModalComponent})}),
     })
     const tree=new Actual()
     tree.canManageProfiles=true

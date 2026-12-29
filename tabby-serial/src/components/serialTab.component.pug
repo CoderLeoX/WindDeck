@@ -34,7 +34,7 @@ terminal-toolbar([tab]='this')
         i.fas.fa-file-alt.me-1
         | Logs ({{recording.status.state}})
 
-serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [(settings)]='recordingSettings', [profileName]='profile.name', [port]='profile.options.port', [connected]='!!session?.open', [closingTab]='recordingClosingTab')
+serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [(settings)]='recordingSettings', [profileName]='profile.name', [port]='profile.options.port', [connected]='!!session?.open', [closingTab]='recordingClosingTab', [sessionIdentity]='session', [configStore]='config', [profileIdentity]='profile')
 
 button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='recoverCH340()')
     | CH340: temporarily switch to {{retryBaud}} baud, then reconnect at {{profile.options.baudrate}}

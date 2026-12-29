@@ -48,6 +48,23 @@ export class CurrentLogOpener {
     }
     destroy (): void { this.destroyed = true }
 
+    async openDirectory (): Promise<void> {
+        const recording=this.getRecording()
+        const path=recording?.actualDirectory
+        if(this.destroyed||this.opening||!recording||!path||!recording.currentLogPath)return
+        const context:OpenContext={recording,generation:recording.recordingGeneration}
+        this.active=context;this.clearError()
+        try{
+            const error=await this.platform.openPath(path)
+            if(typeof error==='string'&&error)throw Error('OS could not open the directory')
+        }catch{
+            if(this.isCurrent(context)&&this.active===context){
+                this.errorContext=context
+                this.errorMessage='Could not open the log directory. Copy the displayed path and open it in your file manager.'
+            }
+        }finally{if(this.active===context)this.active=undefined}
+    }
+
     async open (): Promise<void> {
         const recording = this.getRecording()
         if (this.destroyed || this.opening || !recording?.currentLogPath) {

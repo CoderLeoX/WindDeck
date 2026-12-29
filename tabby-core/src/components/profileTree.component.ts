@@ -17,6 +17,7 @@ import { BaseComponent } from './base.component'
 import { BaseTabComponent } from './baseTab.component'
 import { SplitTabComponent } from './splitTab.component'
 import { profileTreeEndpoint } from './profileTreeSearch'
+import { createWorkspaceSession, openWorkspaceProfileManager, showWorkspaceProfileEditor } from './workspaceProfileActions'
 import { getOpenSessions, indexOpenProfiles, nextOpenProfilePane, OpenProfileSummary, OpenSessionAdapter, OpenSessionEntry, savedProfileKey, selectOpenSession } from './profileTreeOpenSessions'
 
 interface CollapsableProfileGroup extends ProfileGroup {
@@ -103,37 +104,11 @@ export class ProfileTreeComponent extends BaseComponent {
     }
 
     async createProfile (type: 'ssh'|'serial', groupId = ''): Promise<void> {
-        if ((type !== 'ssh' && type !== 'serial') || !this.canCreateProfile(type)) { return }
-        if (groupId && !this.profilesService.resolveProfileGroup(groupId)) { return }
-        const provider = this.config.enabledServices(this.profilesService.getProviders()).find(p => p.id === type)
-        if (!provider) { return }
-
-        // Start from a blank profile, not imported, recent or existing profiles.
-        // The same settings editor resolves this provider's configured defaults.
-        const draft: PartialProfile<Profile> = {
-            type, name: '', group: groupId, options: {},
-            icon: type === 'ssh' ? 'fas fa-desktop' : 'fas fa-microchip',
-        }
-        const result = await this.showProfileEditor(draft, provider)
-        if (!result || this.profileTreeDestroyed || !this.canCreateProfile(type)) { return }
-        if (result.group && !this.profilesService.resolveProfileGroup(result.group)) {
-            await this.platform.showMessageBox({
-                type: 'warning',
-                message: this.translate.instant('The selected session folder no longer exists. Create the session again.'),
-                buttons: [this.translate.instant('OK')],
-            })
-            return
-        }
-        delete result.id
-        result.type = type
-        result.isBuiltin = false
-        result.isTemplate = false
-        if (!result.name?.trim()) {
-            result.name = provider.getSuggestedName(this.profilesService.getConfigProxyForProfile(result)) ||
-                this.translate.instant(type === 'ssh' ? 'SSH connection' : 'Serial connection')
-        }
-        await this.profilesService.newProfile(result)
-        await this.config.save()
+        await createWorkspaceSession({
+            config: this.config, profiles: this.profilesService, platform: this.platform, translate: this.translate,
+            canCreate: protocol => !this.profileTreeDestroyed && this.canCreateProfile(protocol),
+            showEditor: (draft, provider) => this.showProfileEditor(draft, provider),
+        }, type, groupId)
     }
 
     async createProfileGroup (parentGroupId = ''): Promise<void> {
@@ -148,18 +123,8 @@ export class ProfileTreeComponent extends BaseComponent {
     }
 
     async openProfileManager (): Promise<void> {
-        if (!this.canManageProfiles) {
-            return
-        }
-        try {
-            const { SettingsTabComponent } = window['nodeRequire']('tabby-settings')
-            this.app.openNewTabRaw({
-                type: SettingsTabComponent,
-                inputs: { activeTab: 'profiles' },
-            })
-        } catch {
-            // The selector remains usable when the settings plugin is unavailable.
-            await this.openConnectionSelector()
+        if (this.canManageProfiles) {
+            await openWorkspaceProfileManager(this.app, () => this.openConnectionSelector())
         }
     }
 
@@ -197,13 +162,7 @@ export class ProfileTreeComponent extends BaseComponent {
     }
 
     private async showProfileEditor (profile: PartialProfile<Profile>, provider: ProfileProvider<Profile>): Promise<PartialProfile<Profile>|null> {
-        const { EditProfileModalComponent } = window['nodeRequire']('tabby-settings')
-        const modal = this.ngbModal.open(EditProfileModalComponent, { size: 'lg' })
-        modal.componentInstance.partialProfile = deepClone({ ...profile })
-        modal.componentInstance.profileProvider = provider
-        const result = await modal.result.catch(() => null)
-        if (result) { result.type = provider.id }
-        return result
+        return showWorkspaceProfileEditor(this.ngbModal, profile, provider)
     }
 
     private async editProfile (profile: PartialProfile<Profile>): Promise<void> {

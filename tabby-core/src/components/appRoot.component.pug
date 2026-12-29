@@ -13,6 +13,8 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, (click)='openProtocol("ssh")', *ngIf='hasProtocol("ssh")') SSH
             button(ngbDropdownItem, (click)='openProtocol("serial")', *ngIf='hasProtocol("serial")', translate) Serial
             .dropdown-divider
+            button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("ssh")', (click)='newWorkspaceSession("ssh")', translate) New SSH session
+            button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("serial")', (click)='newWorkspaceSession("serial")', translate) New serial session
             button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
     .workspace-menu(ngbDropdown, placement='bottom-start')
@@ -31,27 +33,36 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, (click)='runWorkspaceAction("settings:open")', translate) Settings
 
 .workspace-toolbar(*ngIf='showWorkbench', role='toolbar', [attr.aria-label]='"Connection toolbar"|translate')
-    button.btn.workspace-action(type='button', (click)='openProtocol()', [attr.aria-label]='"Quick connect"|translate')
-        i.fas.fa-plus
-        span(translate) Connect
-    button.btn.workspace-action(type='button', *ngIf='hasProtocol("ssh")', (click)='openProtocol("ssh")', aria-label='SSH')
+    button.btn.workspace-action.workspace-primary(type='button', (click)='openProtocol()', [attr.aria-label]='"Quick connect"|translate')
+        i.fas.fa-plug
+        span(translate) Quick connect
+    .workspace-new-session(ngbDropdown, container='body', placement='bottom-start', *ngIf='canCreateSavedSession')
+        button.btn.workspace-action.workspace-primary(type='button', ngbDropdownToggle, [attr.aria-label]='"New saved session"|translate')
+            i.fas.fa-plus
+            span(translate) New session
+        .dropdown-menu(ngbDropdownMenu)
+            button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("ssh")', (click)='newWorkspaceSession("ssh")', translate) New SSH session
+            button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("serial")', (click)='newWorkspaceSession("serial")', translate) New serial session
+            .dropdown-divider
+            button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
+    button.btn.workspace-action.workspace-secondary(type='button', *ngIf='hasProtocol("ssh")', (click)='openProtocol("ssh")', aria-label='SSH', title='SSH')
         i.fas.fa-terminal
         span SSH
-    button.btn.workspace-action(type='button', *ngIf='hasProtocol("serial")', (click)='openProtocol("serial")', [attr.aria-label]='"Serial"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', *ngIf='hasProtocol("serial")', (click)='openProtocol("serial")', [attr.aria-label]='"Serial"|translate', [attr.title]='"Serial"|translate')
         i.fas.fa-microchip
         span(translate) Serial
     .workspace-divider
-    button.btn.workspace-action(type='button', (click)='openProfileManager()', [attr.aria-label]='"Manage profiles"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', (click)='openProfileManager()', [attr.aria-label]='"Manage profiles"|translate', [attr.title]='"Manage profiles"|translate')
         i.fas.fa-folder-open
         span(translate) Sessions
-    button.btn.workspace-action(type='button', (click)='toggleProfileTree()', [disabled]='!showWindowsProfileControls', [attr.aria-pressed]='showProfileSidebar')
+    button.btn.workspace-action.workspace-secondary(type='button', (click)='toggleProfileTree()', [disabled]='!showWindowsProfileControls', [attr.aria-pressed]='showProfileSidebar', [attr.aria-label]='"Session tree"|translate', [attr.title]='"Session tree"|translate')
         i.fas.fa-table-columns
         span(translate) Sidebar
     .workspace-divider
-    button.btn.workspace-action(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', [attr.aria-label]='"Split to the right"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', [attr.aria-label]='"Split to the right"|translate', [attr.title]='"Split to the right"|translate')
         i.fas.fa-columns
         span(translate) Split
-    button.btn.workspace-action(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', [attr.aria-label]='"Split down"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', [attr.aria-label]='"Split down"|translate', [attr.title]='"Split down"|translate')
         i.fas.fa-bars
         span(translate) Split down
     ng-container(*ngIf='workspaceConnection as connection')
@@ -72,7 +83,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             i.fas.fa-times
             span(translate) Disconnect
     .workspace-toolbar-spacer
-    button.btn.workspace-action(type='button', (click)='runWorkspaceAction("settings:open")', [attr.aria-label]='"Settings"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', (click)='runWorkspaceAction("settings:open")', [attr.aria-label]='"Settings"|translate', [attr.title]='"Settings"|translate')
         i.fas.fa-cog
         span(translate) Settings
 
