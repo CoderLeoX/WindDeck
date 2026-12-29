@@ -1,0 +1,101 @@
+name: WindDeck RC6 same package actual RSA native picker retry
+on:
+  push:
+    branches: [rc6-rsa-key-retry]
+    paths:
+      - '.github/workflows/winddeck-rc6-rsa-key-retry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage13-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  rsa:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [key]
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18101490390'
+          CANDIDATE_DIGEST: 'sha256:fff0a7b0064d51b68d2bac3016152cff14d0c34e2ab04ab7581a3d68bb6289ac'
+          SOURCE_EVIDENCE_ID: '18098904778'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:2d8155fadf6469ef71d00745736f28c4ae50184ed19fee60e36d12f6eed3f1e6'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
+      - name: Actual GUI explicit synthetic RSA identity and authorization
+        shell: powershell
+        env:
+          RSA_SCENARIO: ${{ matrix.scenario }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('rsa-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-rsa-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'rsa-gui-smoke.mjs'='866c238509a23136f19d3c32d251a64b226e55116ab9995da2417046b848327f'
+              'rsa-auth-peer-gui.py'='84f71c704c435fbbf46878d1c475423ed23824d957270eee7e8dd1ba8fdf3a77'
+              'rsa-native-confirm.ps1'='84adbd0c8243197e13590e9968dc47855060d2d71db786d70ff860950194b49c'
+              'rsa-native-picker.ps1'='28e4d71cace13ceeb49ddcb916f4db668c6231b45daae6eaf4e3fe57801aa867'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact RSA fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'rsa-gui-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'RSA fixture syntax failed'}
+          & node.exe (Join-Path $m3 'rsa-gui-smoke.mjs') --gui --scenario $env:RSA_SCENARIO --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\rsa-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual explicit synthetic RSA GUI gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\rsa-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$r.pass -or !$r.gui.rsa.pass -or $r.gui.rsa.scenario -ne $env:RSA_SCENARIO -or $r.gui.layoutErrors -ne 0 -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packagedNativeBinariesVerified -or $r.native.physicalCOMTested -ne $false){throw 'Actual RSA scenario evidence missing'}
+          if($env:RSA_SCENARIO -in @('key','fallback','agent-unavailable','verify-disabled') -and (!$r.gui.rsa.actualShell -or !$r.gui.rsa.visibleEcho -or !$r.loopbackSSHVerified)){throw 'Missing actual RSA/explicit password peer shell echo'}
+          if($env:RSA_SCENARIO -eq 'cancel' -and !$r.gui.rsa.noRetry){throw 'Missing cancellation/no-retry evidence'}
+          if($env:RSA_SCENARIO -eq 'reject' -and !$r.gui.rsa.hostKeyRejected){throw 'Missing host-key rejection evidence'}
+      - name: Preserve actual RSA evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc6-real-rsa-${{ matrix.scenario }}-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+
+
