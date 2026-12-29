@@ -38,7 +38,7 @@ export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenc
  async function clipboard(value){const b64=Buffer.from(value).toString('base64');const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+b64+"'));[Windows.Forms.Clipboard]::SetText($s);[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText()))"],{windowsHide:true,timeout:10000});assert.equal(stdout.trim(),b64)}
  const keyLetter=letter=>key(letter,'Key'+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0),0,letter)
  try{
-  await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setSize(1280,800);return true})()`)
+  await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
   await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
@@ -62,6 +62,6 @@ export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenc
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
   await shot('rc8-profile-closed.png');evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
- }catch(error){if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,failed:String(error?.message??error)},null,2));throw error}
+ }catch(error){if(evidenceDir){let fixtureDom;try{fixtureDom=await cdp.eval(`(()=>({width:innerWidth,sidebar:!!document.querySelector('profile-tree'),rows:[...document.querySelectorAll('profile-tree a.tree-item[data-tree-depth]')].map(e=>({text:e.textContent.trim(),depth:e.dataset.treeDepth,next:e.nextElementSibling?.className,expanded:e.getAttribute('aria-expanded')})),active:document.activeElement?.tagName,locked:document.querySelectorAll('.log-browse-resume').length}))()`);await shot('rc8-interaction-failure.png')}catch{};await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,fixtureDom,failed:String(error?.message??error)},null,2))};throw error}
  finally{await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000});await writeFile(control,'STOP')}
 }
