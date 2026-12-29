@@ -1,0 +1,53 @@
+name: WindDeck RC6 exact final candidate evidence aggregation
+on:
+  push:
+    branches: [rc6-final-only]
+    paths:
+      - '.github/workflows/winddeck-rc6-final-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  final:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Checkout final evidence-only branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify all exact same-package actual Windows evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18101490390'
+          CANDIDATE_DIGEST: 'sha256:fff0a7b0064d51b68d2bac3016152cff14d0c34e2ab04ab7581a3d68bb6289ac'
+          SOURCE_EVIDENCE_ID: '18098904778'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:2d8155fadf6469ef71d00745736f28c4ae50184ed19fee60e36d12f6eed3f1e6'
+          RC6_ACCEPTANCE_MANIFEST: '{"gui":{"id":18099629423,"digest":"sha256:4f8d5c1f5f1921321b845087f1658339046c39d23c283b414abcc729e1710288","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"install":{"id":18101266001,"digest":"sha256:dec663b7de1082802479cde821d6fd26a73e75993dc41a892a922497fa6d603b","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-cancel":{"id":18101431210,"digest":"sha256:5b2344c01e12f9f57f42ffac5d20b2bd7c0ed091be42b76c031329f4ea690fb9","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-agent-unavailable":{"id":18100728227,"digest":"sha256:573636ac01621e94b348e8c5e29bd967831f2f63c19a049cca490afabf9a8ad2","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-verify-disabled":{"id":18100649505,"digest":"sha256:7cdcdb0f0e3ca597d98e55cdba498bf6349e64373bd2cd750a3cc3addd1d2777","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-reject":{"id":18100584765,"digest":"sha256:217af3e9dc501729b60c6e68f9244054b1b819ccdeb232ea16a22d21afdddfd2","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-fallback":{"id":18100398364,"digest":"sha256:5a5f2dfb5056b42d3035061651777c568cb2963065028daf1c2cdb108488ff93","run":52417147914,"commit":"2a00f651b996b1238e3ef0ff35ac6df83367310e"},"rsa-key":{"id":18100273163,"digest":"sha256:5bee01ea67c018a68f99b4f6fd6bb5c3d7cd77ac51c1a2cbfe921159fd3d7d15","run":52417766392,"commit":"6945417b93f7fcb5c4c5b4886aa9ff0e7825d45a"},"sftp":{"id":18099714420,"digest":"sha256:df15c0a29868fc7879ac7928eeb3b084f45422934cafb799d178a8547b7bee28","run":52418104381,"commit":"387418d85a467e70f2441c1523e6628b2d2f5ee3"},"session-tree":{"id":18101915823,"digest":"sha256:423f11f60ee4a8e3dc3113a608542f448588a42a392e250e436d7d73883b6b9e","run":52418104381,"commit":"387418d85a467e70f2441c1523e6628b2d2f5ee3"},"sftp-completion":{"id":18100593194,"digest":"sha256:e7ee5d2a76aa6dc79cd65385c5bddbbaf02af615fa9fae1d3f2164f199c83608","run":52418104381,"commit":"387418d85a467e70f2441c1523e6628b2d2f5ee3"}}'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-final-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'd7eff92af5a65ccf674292f7db8fdd308f6a53d92f4b8d972637640250bb9bd9'){throw 'Wrong exact final evidence script'}
+          & $fixture -Mode Final -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
+      - name: Preserve exact final validation evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc6-final-validation-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve verified unsigned candidate unchanged
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-windows-v0.1-rc6-integrated-verified-unsigned-x64
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
