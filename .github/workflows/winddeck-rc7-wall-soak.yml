@@ -1,0 +1,77 @@
+name: WindDeck RC7 isolated 2h logging wall-clock soak
+on:
+  push:
+    branches: [rc7-logging-wall-soak-v1]
+    paths:
+      - '.github/workflows/winddeck-rc7-wall-soak.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: winddeck-rc7-isolated-wall-soak
+  cancel-in-progress: false
+jobs:
+  logging-wall:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Node 24 exact (no app build)
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify exact RC7 writer and test-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=7d5535406d1ac3bd76b3450c807d6eb60767f74e
+          test "$(git rev-parse HEAD:tabby-terminal/src/recording/dailySessionLog.ts)" = 5c797c31e511c9965669c6bb3bd1ff45c7969c62
+          test "$(git rev-parse HEAD:tabby-terminal/src/recording/serialRecording.ts)" = f4286af6b942a1465839b38c7565ee5f712d5016
+          test "$(git rev-parse "$base^{tree}")" = 9b1a3eac8784cfeff00556111345a9a275de9e4a
+          test "$(git diff --name-only "$base" HEAD | sort)" = "$(printf '%s\n' .github/workflows/winddeck-rc7-wall-soak.yml scripts/logging-boundaries.mjs)"
+          mkdir -p "$RUNNER_TEMP/wd-wall"
+          node --version
+      - name: Short preflight then actual 7200s three-writer soak
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/logging-boundaries.mjs wall 2 "$RUNNER_TEMP/wd-wall/preflight.json"
+          node scripts/logging-boundaries.mjs wall 7200 "$RUNNER_TEMP/wd-wall/wall-checkpoint.json" | tee "$RUNNER_TEMP/wd-wall/live-checkpoints.log"
+      - name: Verify final wall duration and every checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,pathlib
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'wd-wall'
+          d=json.loads((p/'wall-checkpoint.json').read_text())
+          history=[json.loads(l) for l in (p/'wall-checkpoint.json.jsonl').read_text().splitlines()]
+          assert d==history[-1] and d['phase']=='complete' and d['wallElapsedSeconds']>=7200
+          assert d['commit']=='7d5535406d1ac3bd76b3450c807d6eb60767f74e'
+          assert d['sourceSHA256']=={'tabby-terminal/src/recording/dailySessionLog.ts':'a1192118772b559d0b58cf36a6404f7e4fea387769fd8482d656d060b6a62846','tabby-terminal/src/recording/serialRecording.ts':'cd3126aa89414d6eeaa9bbb90979806da041018369c24786328827e0eacc2d2e'}
+          running=[r for r in history if r['phase']=='running']
+          assert len(running)>=120 and running[0]['wallElapsedSeconds']==0
+          assert all(b['wallElapsedSeconds']>a['wallElapsedSeconds'] and (b['seq']>a['seq'] or (b['phase']=='complete' and b['seq']==a['seq'])) for a,b in zip(history,history[1:]))
+          assert d['allRawSHAExact'] and len(d['results'])==3
+          for r in d['results']:
+              assert r['expected']==r['bytes']==d['seq']*512
+              assert r['actual']==r['want'] and r['files']>1
+              for k in ['pendingBytes','rawPendingBytes','uncertainRawBytes','rejectedBytes']: assert r['status'][k]==0
+              assert r['status']['acceptedBytes']==r['status']['writtenRawBytes']==r['bytes']
+              assert r['status']['state']=='closed' and r['status']['error'] is None
+          summary={'pass':True,'durationSeconds':d['wallElapsedSeconds'],'checkpoints':len(history),'samplesPerSession':d['seq'],'rawBytesTotal':sum(r['bytes'] for r in d['results']),'results':d['results'],'peakRss':d['peakRss'],'peakPending':d['peakPending'],'syntheticOnly':True,'physicalCOM':False,'simulatedCalendarBoundary':True,'maxCheckpointGapSeconds':max(b['wallElapsedSeconds']-a['wallElapsedSeconds'] for a,b in zip(history,history[1:]))}
+          (p/'summary.json').write_text(json.dumps(summary,indent=2))
+          print('RC7_WALL_SOAK_PASS '+json.dumps(summary))
+          PY
+      - name: Preserve all wall checkpoints (including any unsuccessful partial run)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc7-2h-wall-checkpoints
+          path: ${{ runner.temp }}/wd-wall
+          if-no-files-found: error
+          retention-days: 14
