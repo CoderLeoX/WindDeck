@@ -81,7 +81,13 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   // original actual terminal rather than the terminal active after approval.
   await connect('B')
   const bIndex=await active();assert.ok(bIndex>=0&&bIndex!==aIndex,'Expected two real terminal tabs')
-  const cliCancel=marker('CLI_CANCEL',nonce);let op=await cli(cliCancel)
+  const cliCancel=marker('CLI_CANCEL',nonce)
+  const targetProof=await cdp.eval(`(()=>{const visible=x=>x&&!!x.getClientRects().length;const ssh=[...document.querySelectorAll('ssh-tab')].filter(visible);const focused=ssh.find(x=>x.closest('.focused'))??ssh.find(x=>x.contains(document.activeElement));return {activeHeader:[...document.querySelectorAll('tab-header.active')].filter(visible).length,visibleSSH: ssh.length,splitWrapped:!!focused?.closest('split-tab'),focusedSSH:!!focused,focusedTextArea:!!focused?.querySelector('.xterm-helper-textarea'),splitTabs:document.querySelectorAll('split-tab').length}})()`)
+  const peer=await status()
+  const safeProof={...targetProof,peerAOpen:peer?.sessions?.A?.closed===false,peerBOpen:peer?.sessions?.B?.closed===false,peerBReady:peer?.sessions?.B?.events?.includes('ready-sent')===true}
+  console.error('RC7_SYNTHETIC_LIVE_SPLIT_TARGET '+JSON.stringify(safeProof))
+  if(evidenceDir)await writeFile(evidenceDir+'/paste-live-split-target.json',JSON.stringify(safeProof,null,2))
+  let op=await cli(cliCancel)
   await native('CLI',cliCancel,'Cancel');await cliDone(op);await exact('A',expectedA);await exact('B',expectedB)
   const cliSend=marker('CLI_SEND',nonce);op=await cli(cliSend)
   await native('CLI',cliSend,'Paste');await cliDone(op)
