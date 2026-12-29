@@ -1,6 +1,6 @@
 import shellQuote from 'shell-quote'
 import { Injectable } from '@angular/core'
-import { CLIHandler, CLIEvent, AppService, HostWindowService, TranslateService, PlatformService } from 'tabby-core'
+import { CLIHandler, CLIEvent, AppService, HostWindowService, TranslateService, PlatformService, SplitTabComponent } from 'tabby-core'
 import { BaseTerminalTabComponent } from './api/baseTerminalTab.component'
 
 @Injectable()
@@ -21,7 +21,8 @@ export class TerminalCLIHandler extends CLIHandler {
         const op = event.argv._[0]
 
         if (op === 'paste') {
-            const target = this.app.activeTab
+            const active = this.app.activeTab
+            const target = active instanceof SplitTabComponent ? active.getFocusedTab() : active
             if (!(target instanceof BaseTerminalTabComponent) || !target.session) return true
             const session = target.session
 
@@ -35,7 +36,7 @@ export class TerminalCLIHandler extends CLIHandler {
             let invalidated = false
             const subscriptions = [
                 this.app.activeTabChange$.subscribe(tab => {
-                    if (tab !== target) invalidated = true
+                    if (tab !== active) invalidated = true
                 }),
                 target.sessionChanged$.subscribe(current => {
                     if (current !== session) invalidated = true
@@ -43,6 +44,13 @@ export class TerminalCLIHandler extends CLIHandler {
                 target.destroyed$.subscribe(() => { invalidated = true }),
                 session.closed$.subscribe(() => { invalidated = true }),
             ]
+            if (active instanceof SplitTabComponent) {
+                subscriptions.push(
+                    active.focusChanged$.subscribe(tab => { if (tab !== target) invalidated = true }),
+                    active.tabRemoved$.subscribe(tab => { if (tab === target) invalidated = true }),
+                    active.destroyed$.subscribe(() => { invalidated = true }),
+                )
+            }
             try {
                 let response: number|undefined
                 try {
@@ -60,7 +68,8 @@ export class TerminalCLIHandler extends CLIHandler {
                     return true
                 }
 
-                if (response === 0 && !invalidated && this.app.activeTab === target &&
+                if (response === 0 && !invalidated && this.app.activeTab === active &&
+                    (!(active instanceof SplitTabComponent) || (active.getFocusedTab() === target && active.getAllTabs().includes(target))) &&
                     target.session === session && session.open) {
                     target.sendInput(text)
                     this.hostWindow.bringToFront()

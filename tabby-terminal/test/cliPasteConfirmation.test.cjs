@@ -26,12 +26,21 @@ class Tab {
     }
     sendInput(text) { this.writes.push({ text, session: this.session }) }
 }
+class SplitTab {
+    constructor(focused) { this.focused=focused;this.children=[focused] }
+    focusChanged$=new Event()
+    tabRemoved$=new Event()
+    destroyed$=new Event()
+    getFocusedTab(){return this.focused}
+    getAllTabs(){return this.children}
+    focus(tab){this.focused=tab;this.focusChanged$.emit(tab)}
+}
 class CLIHandler {}
 const escaped = []
 const stubs = {
     'shell-quote': { quote: values => { escaped.push(values); return 'QUOTED:' + values[0] } },
     '@angular/core': { Injectable: () => x => x },
-    'tabby-core': { CLIHandler },
+    'tabby-core': { CLIHandler, SplitTabComponent:SplitTab },
     './api/baseTerminalTab.component': { BaseTerminalTabComponent: Tab },
 }
 const source = readFileSync(resolve(__dirname,'../src/cli.ts'),'utf8')
@@ -164,4 +173,101 @@ test('CLI non-paste commands remain unhandled, and no terminal/session cannot re
     assert.equal(await f.h.handle(command()),true)
     assert.deepEqual(f.a.writes,[])
     f.assertReleased()
+})
+
+function splitFixture(){
+    const f=fixture()
+    const sibling=new Tab('sibling')
+    const root=new SplitTab(f.a), other=new SplitTab(f.b)
+    root.children.push(sibling)
+    f.app.activeTab=root
+    const assertReleased=()=>{
+        f.assertReleased()
+        assert.equal(root.focusChanged$.listeners.size,0)
+        assert.equal(root.tabRemoved$.listeners.size,0)
+        assert.equal(root.destroyed$.listeners.size,0)
+    }
+    return {...f,root,other,sibling,assertReleased}
+}
+
+test('actual workspace wraps individual terminals: CLI confirms the focused terminal inside the active SplitTab',async()=>{
+    for(const response of [0,1]){
+        const f=splitFixture(),session=f.a.session
+        const pending=f.h.handle(command('synthetic pane'))
+        assert.deepEqual(f.prompts[0]?.buttons,['Paste','Cancel'])
+        assert.equal(f.prompts[0]?.defaultId,1)
+        f.resolveDialog({response})
+        assert.equal(await pending,true)
+        assert.deepEqual(f.a.writes,response===0?[{text:'synthetic pane',session}]:[])
+        assert.deepEqual(f.sibling.writes,[])
+        assert.deepEqual(f.b.writes,[])
+        f.assertReleased()
+    }
+})
+test('switching focus within the same split invalidates a pending CLI paste, even if restored',async()=>{
+    for(const restore of [false,true]){
+        const f=splitFixture(),pending=f.h.handle(command())
+        assert.equal(f.prompts.length,1)
+        f.root.focus(f.sibling)
+        if(restore)f.root.focus(f.a)
+        f.resolveDialog({response:0})
+        assert.equal(await pending,true)
+        assert.deepEqual(f.a.writes,[])
+        assert.deepEqual(f.sibling.writes,[])
+        assert.deepEqual(f.b.writes,[])
+        f.assertReleased()
+    }
+})
+test('switching the outer split tab invalidates a pending paste even if returning to the old outer tab',async()=>{
+    for(const restore of [false,true]){
+        const f=splitFixture(),pending=f.h.handle(command())
+        assert.equal(f.prompts.length,1)
+        f.select(f.other)
+        if(restore)f.select(f.root)
+        f.resolveDialog({response:0})
+        assert.equal(await pending,true)
+        assert.deepEqual(f.a.writes,[])
+        assert.deepEqual(f.b.writes,[])
+        f.assertReleased()
+    }
+})
+test('removal or destruction of the original split pane cannot be bypassed by restoring the same focus',async()=>{
+    for(const action of ['paneRemove','rootDestroy','paneDestroy','sessionClosed']){
+        const f=splitFixture(),pending=f.h.handle(command())
+        assert.equal(f.prompts.length,1)
+        if(action==='paneRemove')f.root.tabRemoved$.emit(f.a)
+        if(action==='rootDestroy')f.root.destroyed$.emit()
+        if(action==='paneDestroy')f.a.destroyed$.emit()
+        if(action==='sessionClosed'){f.a.session.closed$.emit();f.a.session.open=true}
+        f.root.focus(f.a)
+        f.resolveDialog({response:0})
+        assert.equal(await pending,true)
+        assert.deepEqual(f.a.writes,[])
+        assert.deepEqual(f.sibling.writes,[])
+        f.assertReleased()
+    }
+})
+test('final synchronous focused-pane identity and nonterminal focus fail closed',async()=>{
+    const f=splitFixture(),pending=f.h.handle(command())
+    assert.equal(f.prompts.length,1)
+    f.root.focused=f.sibling // final identity must catch even a missed change notification
+    f.resolveDialog({response:0})
+    assert.equal(await pending,true)
+    assert.deepEqual(f.a.writes,[])
+    assert.deepEqual(f.sibling.writes,[])
+    f.assertReleased()
+    const detached=splitFixture(), detachedPending=detached.h.handle(command())
+    detached.root.children=[detached.sibling] // replacing pane before asynchronous focus update
+    detached.resolveDialog({response:0})
+    assert.equal(await detachedPending,true)
+    assert.deepEqual(detached.a.writes,[])
+    detached.assertReleased()
+    const noPane=splitFixture()
+    noPane.root.focused=null
+    noPane.resolveDialog({response:0})
+    assert.equal(await noPane.h.handle(command()),true)
+    noPane.root.focus(noPane.a)
+    assert.deepEqual(noPane.prompts,[])
+    assert.deepEqual(noPane.a.writes,[])
+    noPane.assertReleased()
 })
