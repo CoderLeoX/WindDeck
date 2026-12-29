@@ -45,3 +45,14 @@ test('native menu is bound to exact owned process and exact menu item, no global
     assert.match(native,/Ambiguous owned context menu item/)
     assert.doesNotMatch(native,/SendKeys|mouse_event|SendInput|SetCursorPos/)
 })
+
+test('persisted config alone does not satisfy rendered nested hierarchy; bounded wait preserves exact depth/order assertions',()=>{
+    const nested=driver.slice(driver.indexOf('async function assertNested(){'),driver.indexOf('async function viewport(){'))
+    assert.match(nested,/await wait\('saved group children rendered in expected order and depth'/)
+    assert.match(nested,/rows=await treeRows\(\)/)
+    assert.match(nested,/serial\.indent===group\.indent\+20&&sub\.indent===group\.indent\+20/)
+    assert.match(nested,/rows\.indexOf\(group\)<rows\.indexOf\(serial\)&&rows\.indexOf\(group\)<rows\.indexOf\(sub\)/)
+    assert.match(nested,/assert\.equal\(serial\.indent,group\.indent\+20\)/)
+    assert.match(nested,/assert\.equal\(sub\.indent,group\.indent\+20\)/)
+    assert.match(nested,/evidence\.lastFixtureHierarchy=/)
+})
