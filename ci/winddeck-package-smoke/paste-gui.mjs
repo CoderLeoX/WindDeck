@@ -81,7 +81,7 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   // original actual terminal rather than the terminal active after approval.
   await connect('B')
   const bIndex=await active();assert.ok(bIndex>=0&&bIndex!==aIndex,'Expected two real terminal tabs')
-  const actualWrappedTarget=await cdp.eval(`(()=>{const ssh=[...document.querySelectorAll('ssh-tab')].filter(x=>x.getClientRects().length);const focused=ssh.find(x=>x.closest('.focused'))??ssh.find(x=>x.contains(document.activeElement));return !!focused?.closest('split-tab')&&!!focused.querySelector('.xterm-helper-textarea')})()`)
+  const actualWrappedTarget=await cdp.eval(`(()=>{const ssh=[...document.querySelectorAll('tab-body.active ssh-tab')].filter(x=>x.getClientRects().length);const focused=ssh.find(x=>x.closest('.focused'))??ssh.find(x=>x.contains(document.activeElement));return !!focused?.closest('split-tab')&&!!focused.querySelector('.xterm-helper-textarea')})()`)
   assert.equal(actualWrappedTarget,true,'Actual focused SSH terminal must be wrapped by SplitTab')
   const cliCancel=marker('CLI_CANCEL',nonce);let op=await cli(cliCancel)
   await native('CLI',cliCancel,'Cancel');await cliDone(op);await exact('A',expectedA);await exact('B',expectedB)
