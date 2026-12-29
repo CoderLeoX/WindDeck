@@ -8,6 +8,7 @@ import { SerialService } from '../services/serial.service'
 import { recoverCH340 as recoverCH340Port } from '../services/ch340Recovery'
 import { waitForSerialOperation } from '../services/serialDeadline'
 import { SerialSession, BAUD_RATES, SerialProfile } from '../api'
+import type { XModemBlockSize } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
 import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture } from '../serialPayload'
 
@@ -81,6 +82,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     private operationTimeoutMs = 10000
     private changingBaud = false
     xmodemPanelOpen = false
+    xmodemBlockSize: XModemBlockSize = 128
     xmodemFile: File | null = null
     xmodemStatus = ''
     xmodemSent = 0
@@ -201,6 +203,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         this.payloadStatus = null
         this.payloadError = null
         this.rxHexCapture.reset()
+        this.xmodemBlockSize = 128
         const session = new SerialSession(this.injector, this.profile)
         if (this.hostApp.platform !== Platform.Web) {
             session.setRecordingController(this.recording)
@@ -430,6 +433,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         if (!session?.open || !file || this.xmodemBusy || this.changingBaud || this.tabClosing) return
         this.xmodemSession = session
         const transferGeneration = ++this.xmodemGeneration
+        const blockSize = this.xmodemBlockSize === 1024 ? 1024 : 128
         this.xmodemSent = 0
         this.xmodemTotal = file.size
         this.xmodemStatus = 'Reading file…'
@@ -444,15 +448,19 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
                     this.xmodemSent = ack
                     this.xmodemStatus = 'Sending (only acknowledged data counted)…'
                 }
-            })
+            }, blockSize)
             if (current()) {
                 this.xmodemStatus = result.status === 'success' ? 'Transfer acknowledged by receiver.'
-                    : result.status + ': ' + (result.error ?? '')
+                    : result.status + ': ' + (result.error ?? '') +
+                    (blockSize === 1024 && result.status === 'failed' ? ' Restart the receiver and select 128-byte blocks if 1K is unsupported.' : '')
             }
         } catch (error) {
             if (current()) this.xmodemStatus = String(error.message ?? error)
         } finally {
-            if (this.xmodemSession === session && this.xmodemGeneration === transferGeneration) this.xmodemSession = null
+            if (this.xmodemSession === session && this.xmodemGeneration === transferGeneration) {
+                this.xmodemSession = null
+                this.xmodemBlockSize = 128
+            }
         }
     }
 
@@ -465,6 +473,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         } else {
             ++this.xmodemGeneration
             this.xmodemSession = null
+            this.xmodemBlockSize = 128
             this.xmodemStatus = 'Cancelled before transfer.'
         }
     }
