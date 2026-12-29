@@ -1,0 +1,244 @@
+// CI-only actual packaged Angular renderer, replacing ONLY the native serial
+// binding with a bounded in-memory peer. Never invoke on a user machine.
+// Source-level independent Python peer remains a separate mandatory gate.
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile, unlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { poll, delay, samePath } from './smoke-lib.mjs'
+
+const key = '__winddeckXmodem1kFixture'
+const path = 'COM293'
+const profile = 'WD-RC6-SERIAL-ASK'
+const label = 'select[aria-label="XMODEM block size"]'
+const fileSelector = 'input[aria-label="XMODEM file"]'
+const js = JSON.stringify
+const payload = Buffer.from(Array.from({ length: 1025 }, (_, i) => (i * 73 + 19) & 255))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+// Serialized into the existing renderer. No production open/list call-through.
+export function installXmodemPeer (key, path, expected) {
+    const nativeRequire = window.nodeRequire || (typeof require === 'function' ? require : window.require)
+    const module = nativeRequire('@serialport/bindings-cpp')
+    const binding = module.autoDetect()
+    if (window[key] || !binding || binding !== module.autoDetect()) throw Error('Unsafe synthetic boundary')
+    const descriptors = Object.fromEntries(['list', 'open'].map(k => [k, Object.getOwnPropertyDescriptor(binding, k)]))
+    const restore = () => {
+        for (const k of ['list', 'open']) {
+            if (descriptors[k]) Object.defineProperty(binding, k, descriptors[k])
+            else delete binding[k]
+        }
+    }
+    const assert = (condition, message) => { if (!condition) throw Error(message) }
+    const state = {
+        listCalls: 0, opens: [], active: null, transfers: [], faults: [],
+        snapshot () {
+            return { listCalls: this.listCalls, opens: this.opens, active: !!this.active, transfers: this.transfers, faults: this.faults }
+        },
+        begin (mode) {
+            assert(this.active && !this.active.transfer, 'Synthetic port not ready')
+            assert(['crc', 'checksum', 'disconnect'].includes(mode), 'Unknown protocol mode')
+            const t = { mode, frames: [], data: [], eot: 0, held: false, complete: false, released: false, unexpected: [] }
+            this.active.transfer = t
+            this.transfers.push(t)
+            this.active.inject([mode === 'checksum' ? 0x15 : 0x43])
+        },
+        release () {
+            const p = this.active, t = p?.transfer
+            assert(t?.held && !t.released, 'No held data frame')
+            t.released = true
+            p.inject([6])
+        },
+        dispose () {
+            assert(!this.active, 'Synthetic port remains open')
+            restore()
+            delete window[key]
+        },
+    }
+    const crc = bytes => {
+        let value = 0
+        for (const byte of bytes) {
+            value ^= byte << 8
+            for (let bit=0;bit<8;bit++) value = ((value << 1) ^ ((value & 32768) ? 4129 : 0)) & 65535
+        }
+        return value
+    }
+    const list = async () => { state.listCalls++; return [{ path, manufacturer: 'Synthetic WindDeck XMODEM peer' }] }
+    const open = async options => {
+        assert(options.path === path && !state.active, 'Unexpected path or overlapping synthetic open')
+        assert(options.baudRate === 115200 && options.dataBits === 8 && options.stopBits === 1 && options.parity === 'none', 'Unexpected fixture line configuration')
+        assert(!options.xon && !options.xoff && !options.xany, 'Unexpected software flow control')
+        state.opens.push({ path: options.path, baudRate: options.baudRate })
+        let pending = null
+        let queue = []
+        const disconnected = () => Object.assign(Error('Synthetic port closed'), { canceled:true })
+        const pump = () => {
+            if (!pending || !queue.length) return
+            const { buffer, offset, length, resolve } = pending
+            pending = null
+            const chunk = queue.splice(0, length)
+            buffer.set(chunk, offset)
+            resolve({ bytesRead: chunk.length, buffer })
+        }
+        const p = {
+            isOpen: true, transfer: null,
+            inject (bytes) { assert(queue.length + bytes.length <= 4096, 'Synthetic RX queue overflow'); queue.push(...bytes); pump() },
+            read (buffer, offset, length) {
+                if (!this.isOpen) return Promise.reject(disconnected())
+                assert(!pending, 'Overlapping synthetic read')
+                return new Promise((resolve,reject) => { pending={buffer,offset,length,resolve,reject}; pump() })
+            },
+            async write (buffer) {
+                assert(this.isOpen, 'Write after synthetic close')
+                if (!buffer.length) return
+                const t = this.transfer
+                try {
+                    assert(t, 'Unexpected bytes before explicit receiver handshake')
+                    if (buffer.length === 1 && buffer[0] === 4) {
+                        assert(t.data.length >= expected.length && t.data.length < expected.length + 128 && t.data.slice(0,expected.length).every((v,i)=>v===expected[i]) && t.data.slice(expected.length).every(v=>v===26), 'Corrupt payload or padding at EOT')
+                        t.eot++
+                        t.complete=true
+                        this.transfer=null
+                        this.inject([6])
+                        return
+                    }
+                    const size = buffer[0]===2 ? 1024 : buffer[0]===1 ? 128 : 0
+                    const mode = t.mode==='checksum' ? 'checksum' : 'crc'
+                    assert(size && buffer.length===size+3+(mode==='crc'?2:1), 'Unexpected frame size or control byte')
+                    assert(mode!=='checksum' || size===128, 'STX during checksum mode')
+                    assert(buffer[1]===((t.frames.length+1)&255) && buffer[2]===(255^buffer[1]), 'Bad sequence')
+                    const bytes=Array.from(buffer.subarray(3,3+size))
+                    const check=mode==='crc' ? crc(bytes) : bytes.reduce((n,v)=>(n+v)&255,0)
+                    assert(check===(mode==='crc' ? (buffer[3+size]<<8)|buffer[4+size] : buffer[3+size]), 'Bad checksum/CRC')
+                    t.frames.push(size);t.data.push(...bytes)
+                    if (!t.released && t.frames.length===1) t.held=true
+                    else { assert(t.released, 'Frame arrived before ACK'); this.inject([6]) }
+                } catch (error) { state.faults.push(String(error)); throw error }
+            },
+            async drain () {},
+            async flush () { queue=[] },
+            async update () { throw Error('Unexpected synthetic baud mutation') },
+            async close () {
+                this.isOpen=false
+                if (pending) { const {reject}=pending; pending=null; reject(disconnected()) }
+                if (this.transfer) { this.transfer.closed=true; this.transfer=null }
+                queue=[];state.active=null
+            },
+        }
+        state.active=p
+        return p
+    }
+    try {
+        for (const [k,v] of Object.entries({list,open})) Object.defineProperty(binding,k,{configurable:true,writable:true,enumerable:true,value:v})
+        if (module.autoDetect().open !== open || module.autoDetect().list !== list) throw Error('Cannot verify synthetic native boundary')
+        Object.defineProperty(window,key,{configurable:true,value:state})
+    } catch(error) { restore(); throw error }
+    return true
+}
+const fixture = (cdp, expr) => cdp.eval(`(()=>{const f=window[${js(key)}];if(!f)throw Error('Missing XMODEM fixture');return ${expr}})()`)
+const stats = cdp => fixture(cdp,'f.snapshot()')
+const visible = (sel, txt) => `[...document.querySelectorAll(${js(sel)})].find(e=>e.getClientRects().length&&e.textContent.trim()===${js(txt)})`
+async function wait (name, fn, ms=15000) {
+    try { return await poll(fn,ms) } catch { throw Error('XMODEM GUI: timed out waiting for '+name) }
+}
+async function click (cdp, sel, txt) {
+    const expr=txt===undefined?`document.querySelector(${js(sel)})`:visible(sel,txt)
+    const point=await wait(txt??sel,()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||(!e.contains(h)&&!h.contains(e)))return false;return{x,y}})()`))
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1})
+}
+const controls = cdp => cdp.eval(`(()=>{const s=document.querySelector(${js(label)}),f=document.querySelector(${js(fileSelector)}),panel=s?.closest('.serial-payload-panel');if(!s||!f||!panel)return null;const b=t=>[...panel.querySelectorAll('button')].find(e=>e.textContent.trim()===t);return {index:s.selectedIndex,options:[...s.options].map(o=>o.textContent.trim()),disabled:s.disabled,fileDisabled:f.disabled,startDisabled:b('Start')?.disabled,cancelDisabled:b('Cancel')?.disabled,status:panel.querySelector('[role="status"]')?.textContent.trim()}})()`)
+async function choose1k(cdp) {
+    // Dispatch the actual select control's ordinary change event (not internal Angular methods).
+    assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(label)});if(!e||e.disabled||e.options.length!==2)return false;e.selectedIndex=1;e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`))
+    await wait('1K selected',async()=> (await controls(cdp))?.index===1)
+}
+async function selectFile(cdp, file) {
+    const {root}=await cdp.call('DOM.getDocument',{depth:0})
+    const {nodeId}=await cdp.call('DOM.querySelector',{nodeId:root.nodeId,selector:fileSelector})
+    assert.ok(nodeId)
+    await cdp.call('DOM.setFileInputFiles',{nodeId,files:[file]})
+    await wait('file selected / Start enabled',async()=> (await controls(cdp))?.startDisabled===false)
+}
+async function shot(cdp, dir, name) {
+    if(!dir)return
+    const {data}=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true})
+    const bytes=Buffer.from(data,'base64')
+    assert.ok(bytes.length>1000 && bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))
+    await writeFile(join(dir,name),bytes)
+}
+const toolbar='serial-tab terminal-toolbar button'
+const panel='serial-tab .serial-payload-panel button'
+export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
+    assert.equal(process.platform,'win32')
+    assert.equal(process.env.GITHUB_ACTIONS,'true','Disposable CI only')
+    assert.equal(new URL(cdp.ws.url).hostname,'127.0.0.1')
+    assert.ok(configFile && samePath(dirname(configFile),await cdp.eval("require('@electron/remote').app.getPath('userData')")))
+    assert.match(dirname(configFile),/[\\/]data-winddeck$/i)
+    const initial=await readFile(configFile,'utf8')
+    assert.ok(initial.includes(profile)&&!initial.includes(path),'Run after successful deny-only Ask fixture')
+    const file=join(dirname(configFile),'WD-SYNTHETIC-XMODEM-1025.bin')
+    const evidence={physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,fixturePayloadSha256:sha(payload)}
+    await writeFile(file,payload,{flag:'wx'})
+    try {
+        assert.ok(await cdp.eval('('+installXmodemPeer.toString()+')('+[key,path,[...payload]].map(js).join(',')+')'))
+        await click(cdp,'.workspace-toolbar button.workspace-action','Serial')
+        await click(cdp,'selector-modal a.list-group-item .title',profile)
+        await wait('actual synthetic enumeration before open',async()=> (await stats(cdp)).listCalls>0)
+        await click(cdp,'selector-modal a.list-group-item .title',path)
+        await click(cdp,'selector-modal a.list-group-item .title','115200')
+        await wait('synthetic open',async()=> (await stats(cdp)).opens.length===1)
+        await wait('connected toolbar',()=>cdp.eval(`!!(${visible(toolbar,'Disconnect')})`))
+        await click(cdp,toolbar,'XMODEM')
+        let c=await wait('default XMODEM controls',()=>controls(cdp))
+        assert.equal(c.index,0); assert.deepEqual(c.options,['128 bytes (compatible default)','1K (CRC receiver only)'])
+        assert.equal(c.disabled,false); assert.equal(c.startDisabled,true);assert.equal(c.cancelDisabled,true)
+        evidence.default128=true
+        for (const mode of ['crc','checksum','disconnect']) {
+            await choose1k(cdp)
+            await selectFile(cdp,file)
+            await click(cdp,panel,'Start')
+            await wait('receiver waiting',async()=> /Waiting for receiver/.test((await controls(cdp))?.status??''))
+            await fixture(cdp,`(f.begin(${js(mode)}),true)`)
+            await wait('first frame held by peer',async()=> (await stats(cdp)).transfers.at(-1)?.held)
+            c=await controls(cdp)
+            assert.equal(c.index,1); assert.equal(c.disabled,true);assert.equal(c.fileDisabled,true);assert.equal(c.startDisabled,true);assert.equal(c.cancelDisabled,false)
+            if(mode==='crc')await shot(cdp,evidenceDir,'xmodem-1k-active.png')
+            if(mode==='disconnect') {
+                await click(cdp,toolbar,'Disconnect')
+                await wait('port closed and size reset',async()=> {const s=await stats(cdp),c=await controls(cdp);return !s.active&&s.transfers.at(-1)?.closed&&c?.index===0&&!c.disabled&&c.startDisabled})
+                evidence.disconnectReset128=true
+                await click(cdp,toolbar,'Connect')
+                await wait('reconnected synthetic port',async()=> (await stats(cdp)).opens.length===2)
+                await wait('reconnected default128',async()=> (await controls(cdp))?.index===0)
+                break
+            }
+            await fixture(cdp,'(f.release(),true)')
+            await wait('acknowledged completion / reset128',async()=> {const c=await controls(cdp);return c?.index===0&&!c.disabled&&/Transfer acknowledged by receiver/.test(c.status)})
+            const t=(await stats(cdp)).transfers.at(-1)
+            assert.equal(t.complete,true);assert.equal(t.eot,1)
+            assert.deepEqual(t.frames,mode==='crc'?[1024,128]:Array(9).fill(128))
+            assert.equal(sha(Buffer.from(t.data.slice(0,payload.length))),evidence.fixturePayloadSha256)
+            evidence[mode]={frames:t.frames,payloadSha256:evidence.fixturePayloadSha256,reset128:true}
+        }
+        await click(cdp,toolbar,'Disconnect')
+        await wait('synthetic transport closed',async()=> !(await stats(cdp)).active)
+        await click(cdp,'tab-header.active .buttons button','×')
+        await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
+        const final=await stats(cdp)
+        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,2)
+        evidence.opens=final.opens;evidence.pass=true
+        await fixture(cdp,'(f.dispose(),true)')
+        if(evidenceDir)await writeFile(join(evidenceDir,'xmodem-1k-gui.json'),JSON.stringify(evidence,null,2))
+        return evidence
+    } catch(error) {
+        evidence.pass=false;evidence.failure=String(error?.message??error).slice(0,300)
+        try { evidence.peer=await stats(cdp) } catch {}
+        if(evidenceDir) {
+            await shot(cdp,evidenceDir,'xmodem-1k-gui-failure.png').catch(()=>undefined)
+            await writeFile(join(evidenceDir,'xmodem-1k-gui.json'),JSON.stringify(evidence,null,2)).catch(()=>undefined)
+        }
+        // Retain deny-by-default synthetic boundary until caller kills renderer.
+        throw error
+    } finally { await unlink(file).catch(()=>undefined) }
+}
