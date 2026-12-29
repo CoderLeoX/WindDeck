@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'dbd7b44241f7107e92e989c61204bc64e7ef0fa5'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'b26b0409985552b2caab6d28254cc4bdbf9e3382'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne '9d835b41f8524ba330e46d488fd31670b4abc03f'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne '3a0b68d2fb440fee5047d0bdb768b5b7cfa61926'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '286f12ed507c59e777be9ed9aa8017aede3690a5512690d2b20489b823614c31'
+    Pin $manifest 'f2cb2874cd1dfcc52f7ab447b1b3519ec70897674987623ba605dbffd1cfd41a'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -75,7 +75,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '525af3a68587ec76f663b19a3d2a7e8c542bff89a0499137803faf32369517d0'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=286f12ed507c59e777be9ed9aa8017aede3690a5512690d2b20489b823614c31" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=f2cb2874cd1dfcc52f7ab447b1b3519ec70897674987623ba605dbffd1cfd41a" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -281,8 +281,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap template-compiler 10
       Tool workspace-connection node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceConnection.test.mjs')
       Assert-Tap workspace-connection 7
-      Tool rc7-new-feature-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeKeyboardNavigation.test.mjs','tabby-terminal/test/pasteConfirmation.test.ts','tabby-terminal/test/cliPasteConfirmation.test.cjs','tabby-serial/test/serialXmodem1k.template.test.mjs')
-      Assert-Tap rc7-new-feature-tests 27
+      Tool rc7-new-feature-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeKeyboardNavigation.test.mjs','tabby-terminal/test/pasteConfirmation.test.ts','tabby-terminal/test/cliPasteConfirmation.test.cjs','tabby-serial/test/serialXmodem1k.template.test.mjs','build/test/cliArgumentNormalization.test.cjs')
+      Assert-Tap rc7-new-feature-tests 33
       # CI-only Windows ESM URL normalization for the already pinned identity test.
       # A Windows drive-qualified path is not a valid import() URL; preserve
       # the same actual compiler, assertions and exact 12-case acceptance.
