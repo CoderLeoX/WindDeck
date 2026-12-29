@@ -261,6 +261,25 @@ export class XTermFrontend extends Frontend {
                 return false
             }
 
+            // Route plain browse navigation before terminal hotkeys: Windows/Linux
+            // map Home and End to remote input, which the browse lock would discard.
+            if (this.logBrowseMode && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+                ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
+                if (event.type === 'keydown') {
+                    switch (event.key) {
+                        case 'ArrowUp': this.scrollLines(-1); break
+                        case 'ArrowDown': this.scrollLines(1); break
+                        case 'PageUp': this.scrollPages(-1); break
+                        case 'PageDown': this.scrollPages(1); break
+                        case 'Home': this.scrollToTop(); break
+                        case 'End': this.scrollToBottom(); break
+                    }
+                }
+                event.stopPropagation()
+                event.preventDefault()
+                return false
+            }
+
             // xterm calls this handler for keypress and keyup too, so pass the real
             // event type - labelling them all as keydown makes the hotkey service
             // match the same keystroke several times.
@@ -271,16 +290,6 @@ export class XTermFrontend extends Frontend {
             }
 
             if (this.logBrowseMode) {
-                if (event.type === 'keydown' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
-                    switch (event.key) {
-                        case 'ArrowUp': this.scrollLines(-1); break
-                        case 'ArrowDown': this.scrollLines(1); break
-                        case 'PageUp': this.scrollPages(-1); break
-                        case 'PageDown': this.scrollPages(1); break
-                        case 'Home': this.scrollToTop(); break
-                        case 'End': this.scrollToBottom(); break
-                    }
-                }
                 event.preventDefault()
                 return false
             }
