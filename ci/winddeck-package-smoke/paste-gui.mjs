@@ -28,14 +28,14 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
     "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+b64+"'));[Windows.Forms.Clipboard]::SetText($s);$x=[Windows.Forms.Clipboard]::GetText();[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($x))"],{windowsHide:true,timeout:10000})
   assert.equal(stdout.trim(),b64)
  }
- const focus=()=>poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('ssh-tab .xterm-helper-textarea')].find(x=>x.getClientRects().length);if(!e)return false;e.focus();return document.activeElement===e})()`),15000)
+ const focus=()=>poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('tab-body.active ssh-tab .xterm-helper-textarea')].find(x=>x.getClientRects().length);if(!e)return false;e.focus();return document.activeElement===e})()`),15000)
  const keyPaste=async ()=>{
   await focus()
   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10})
   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10})
  }
  const rightPaste=async()=>{
-   const pos=await poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('ssh-tab .xterm-screen')].find(x=>x.getClientRects().length);if(!e)return false;const r=e.getBoundingClientRect();return {x:r.left+Math.min(40,r.width/2),y:r.top+Math.min(40,r.height/2)}})()`),15000)
+   const pos=await poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('tab-body.active ssh-tab .xterm-screen')].find(x=>x.getClientRects().length);if(!e)return false;const r=e.getBoundingClientRect();return {x:r.left+Math.min(40,r.width/2),y:r.top+Math.min(40,r.height/2)}})()`),15000)
    await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mousePressed',button:'right',buttons:2,clickCount:1})
    await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mouseReleased',button:'right',buttons:0,clickCount:1})
  }
