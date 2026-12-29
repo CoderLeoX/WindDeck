@@ -53,22 +53,12 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
  }
  const active=()=>cdp.eval(`[...document.querySelectorAll('tab-header')].filter(x=>x.getClientRects().length).findIndex(x=>x.classList.contains('active'))`)
  const waitActive=i=>poll(async()=>(await active())===i,5000)
- const rawArgvKey='__wdRc7SyntheticSecondInstanceArgv'
  const cli=async text=>{
-  // Diagnostic only: read the actual owned Electron app's second-instance
-  // event, preserving the original public CLI invocation and every gate.
-  // This fixture runs only against isolated generated data, never user argv.
-  await cdp.eval(`(()=>{const a=require('@electron/remote').app,k=${js(rawArgvKey)};if(!window[k]){const rows=[];const listener=(_event,argv)=>{try{const values=Array.from(argv,String);if(values.some(x=>x.includes(${js(nonce)})))rows.push(values)}catch(e){rows.push(['diagnostic-error:'+e.name])}};a.on('second-instance',listener);window[k]={rows,dispose:()=>a.removeListener('second-instance',listener)}}return true})()`)
   const child=spawn(exe,['paste',text],{env,stdio:'ignore',windowsHide:true})
   // Observe launch failure, but do not wait for process exit while native
   // dialog is awaiting approval. Outer scoped process cleanup handles errors.
   const result=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code)=>code===0?resolve(true):reject(Error('Packaged CLI exited '+code)))})
   result.catch(()=>{})
-  try{
-   const raw=await poll(()=>cdp.eval(`(()=>{const rows=window[${js(rawArgvKey)}]?.rows??[];return rows.find(row=>row.some(x=>x.includes(${js(text)})))||rows.find(row=>row.some(x=>x.startsWith('diagnostic-error:')))||false})()`),6000)
-   console.error('RC7_ACTUAL_SYNTHETIC_SECOND_INSTANCE_ARGV '+JSON.stringify(raw))
-   if(evidenceDir)await writeFile(evidenceDir+'/paste-cli-rawargv-diagnostic.json',JSON.stringify(raw,null,2))
-  }catch(e){console.error('RC7_ACTUAL_SYNTHETIC_SECOND_INSTANCE_ARGV_UNAVAILABLE '+e.name)}
   return {child,result}
  }
  const cliDone=async op=>{
@@ -118,7 +108,6 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   if(evidenceDir){await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(evidenceDir+'/paste-recovery.png',Buffer.from(shot.data,'base64'));await writeFile(evidenceDir+'/paste-safety-gui.json',JSON.stringify(result,null,2))}
   return result
  } finally {
-  try{await cdp.eval(`(()=>{const k=${js(rawArgvKey)};window[k]?.dispose();delete window[k];return true})()`)}catch{}
   await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000})
  }
 }
