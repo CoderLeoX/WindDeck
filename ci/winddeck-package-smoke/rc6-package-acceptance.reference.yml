@@ -1015,7 +1015,8 @@ jobs:
           & node.exe --test --test-reporter=tap "$m3\sftp-completion-gui.test.mjs" 2>&1 | Tee-Object "$evidence\sftp-completion-guard.log"
           if($LASTEXITCODE -ne 0){throw 'SFTP completion boundary guard failed'}
           $tap=Get-Content "$evidence\sftp-completion-guard.log" -Raw
-          foreach($line in '# tests 3','# pass 2','# fail 0','# skipped 1'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r? | Tee-Object "$evidence\sftp-peer-test.log"
+          foreach($line in '# tests 3','# pass 2','# fail 0','# skipped 1'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact Windows completion guard TAP: $line"}}
+          & $python (Join-Path $m3 'sftp-completion-host-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
           if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_COMPLETION_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
           & node.exe (Join-Path $m3 'sftp-completion-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-completion-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
@@ -1024,23 +1025,6 @@ jobs:
           if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
           $completed=Get-Content -LiteralPath "$evidence\sftp-completion-gui.json" -Raw | ConvertFrom-Json
           if(!$s.gui.sftp.completion.pass -or !$completed.pass -or $completed.zeroUploadPending.progress -ne 0 -or $completed.zeroUploadPending.tone -ne 'info' -or $completed.zeroDownloadPending.progress -ne 0 -or $completed.zeroDownloadPending.tone -ne 'info' -or $completed.zeroUploadSuccess.progress -ne 100 -or $completed.zeroUploadSuccess.tone -ne 'success' -or $completed.zeroDownloadSuccess.progress -ne 100 -or $completed.zeroDownloadSuccess.tone -ne 'success' -or $completed.lastBlockPending.progress -ne 99 -or $completed.lastBlockPending.tone -ne 'info' -or !$completed.cancelNoticeNamesDestination -or $completed.failedTransfer.progress -ne 99 -or $completed.failedTransfer.tone -ne 'danger' -or $completed.partialBytes -ne 32 -or !$completed.partialRetained -or !$completed.exclusiveCollisionPreserved -or $completed.remoteCloseFailureTested -ne $false){throw 'Missing actual SFTP completion/error/cancel evidence'}
-          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
-      - name: Preserve SFTP completion evidence
-        id: acceptance_evidence
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: winddeck-rc6-real-sftp-completion-evidence
-          path: ${{ runner.temp }}/windterm-build-evidence
-          if-no-files-found: error
-          retention-days: 7)){throw "Missing exact Windows completion guard TAP: $line"}}
-          & $python (Join-Path $m3 'sftp-completion-host-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
-          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_COMPLETION_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
-          & node.exe (Join-Path $m3 'sftp-completion-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-completion-connectivity.json"
-          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
-          $s=Get-Content -LiteralPath "$evidence\sftp-completion-connectivity.json" -Raw | ConvertFrom-Json
-          if(!$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
-          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
           if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
       - name: Preserve SFTP completion evidence
         id: acceptance_evidence
