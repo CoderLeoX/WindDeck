@@ -20,6 +20,13 @@ using System.Text;
 public static class WindDeckDialogNative {
  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hWnd);
+ [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hWnd);
+ [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] static extern IntPtr SendText(IntPtr hWnd,uint msg,IntPtr wParam,string text);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] static extern IntPtr ReadText(IntPtr hWnd,uint msg,IntPtr wParam,StringBuilder text);
+ public static bool SetEdit(IntPtr h,string value){return SendText(h,0x000C,IntPtr.Zero,value)!=IntPtr.Zero;}
+ public static string ReadEdit(IntPtr h){var b=new StringBuilder(4096);ReadText(h,0x000D,new IntPtr(b.Capacity),b);return b.ToString();}
+ public static bool HasControlAncestor(IntPtr h,IntPtr dialog,int id){for(IntPtr p=h; p!=IntPtr.Zero && p!=dialog; p=GetParent(p)){if(GetDlgCtrlID(p)==id)return true;}return false;}
  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr param);
  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWnd, EnumProc proc, IntPtr param);
@@ -70,12 +77,30 @@ do{
     }catch{}
    }
    $last=$names
-   if(!$edit -or !$open){continue}
-   $value=$edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-   $value.SetValue($key.FullName)
-   if($value.Current.Value -cne $key.FullName){throw 'Native selected file did not match synthetic key'}
-   $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-   [ordered]@{pass=$true;matchedTitle=$true;ownedProcess=$true;selectedSyntheticKey=$true}|ConvertTo-Json -Compress
+   # Windows common item dialogs on disposable virtual desktops may expose
+   # the real File name and Open controls as UIA panes, not Edit/Button.
+   # Prefer actual UIA patterns; otherwise locate only the Win32 Edit under
+   # standard filename combo id 1148 and native Open id 1 of this exact
+   # owned titled dialog. Never inject global keyboard/shell input.
+   $mode='UIAutomation'
+   if($edit -and $open){
+    $value=$edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $value.SetValue($key.FullName)
+    if($value.Current.Value -cne $key.FullName){throw 'Native selected file did not match synthetic key'}
+    $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+   }else{
+    $desc=@([WindDeckDialogNative]::Children($h))
+    $nativeInfo=@($desc | ForEach-Object {[ordered]@{class=[WindDeckDialogNative]::Class($_);id=[WindDeckDialogNative]::GetDlgCtrlID($_);filenameAncestor=[WindDeckDialogNative]::HasControlAncestor($_,$h,1148);visible=[WindDeckDialogNative]::IsWindowVisible($_)}})
+    $last=@{uia=$names;native=$nativeInfo}
+    $nativeEdit=@($desc | Where-Object {[WindDeckDialogNative]::Class($_) -ceq 'Edit' -and [WindDeckDialogNative]::HasControlAncestor($_,$h,1148) -and [WindDeckDialogNative]::IsWindowVisible($_) -and [WindDeckDialogNative]::IsWindowEnabled($_)})
+    $nativeOpen=@($desc | Where-Object {[WindDeckDialogNative]::GetDlgCtrlID($_) -eq 1 -and [WindDeckDialogNative]::Class($_) -ceq 'Button' -and [WindDeckDialogNative]::Text($_).Replace('&','').Trim() -ceq 'Open' -and [WindDeckDialogNative]::IsWindowVisible($_) -and [WindDeckDialogNative]::IsWindowEnabled($_)})
+    if($nativeEdit.Count -ne 1 -or $nativeOpen.Count -ne 1){continue}
+    if([WindDeckDialogNative]::Pid($nativeEdit[0]) -ne $windowPid -or [WindDeckDialogNative]::Pid($nativeOpen[0]) -ne $windowPid){throw 'Native dialog child process mismatch'}
+    if(![WindDeckDialogNative]::SetEdit($nativeEdit[0],$key.FullName) -or [WindDeckDialogNative]::ReadEdit($nativeEdit[0]) -cne $key.FullName){throw 'Native selected file did not match synthetic key'}
+    $null=[WindDeckDialogNative]::SendMessage($nativeOpen[0],0xF5,[IntPtr]::Zero,[IntPtr]::Zero)
+    $mode='OwnedWin32FilenameEditAndOpen'
+   }
+   [ordered]@{pass=$true;matchedTitle=$true;ownedProcess=$true;selectedSyntheticKey=$true;controlMode=$mode}|ConvertTo-Json -Compress
    exit 0
   }catch{throw 'Could not operate exact owned native private-key picker'}
  }
