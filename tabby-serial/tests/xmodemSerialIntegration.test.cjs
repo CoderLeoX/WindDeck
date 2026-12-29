@@ -23,7 +23,7 @@ const identity=x=>x
 const {SerialTabComponent}=load('components/serialTab.component.ts',{'@biesbjerg/ngx-translate-extract-marker':{marker:identity},'ansi-colors':{black:{bgRed:identity,bgWhite:identity},red:identity},'@angular/core':{Injector:Dummy,Component:()=>identity},'tabby-core':{Platform:{Windows:'Windows'},ProfilesService,SelectorService:Dummy},'tabby-terminal':{ConnectableTerminalTabComponent:ConnectableComponent,BaseTerminalTabComponent:ConnectableComponent},'../api':{SerialSession,BAUD_RATES:[9600,115200]},'../serialPayload':payload,'../serialRecording':recordingCore,'../services/serial.service':{SerialService},'../services/ch340Recovery':recovery,'../services/serialDeadline':deadline,'./serialTab.component.pug':''})
 function tabFixture(name,config){const f=fixture(name,config);const injector={get:s=>s===ProfilesService?{refreshConfigProxyForProfile:x=>x}:f.injector.get(s)};const tab=new SerialTabComponent(injector,{show:async()=>9600});tab.profile=f.profile;return {...f,tab}}
 async function until(predicate){for(let n=0;n<100;n++){if(predicate())return;await sleep(2)}throw Error('condition not met')}
-const {SOH,EOT,ACK,NAK,CAN,CRC_REQUEST}=sender
+const {SOH,STX,EOT,ACK,NAK,CAN,CRC_REQUEST}=sender
 test('MockBinding serial session gates ordinary TX, splits EOT prompt and releases',async()=>{
  const f=fixture('COM301'),s=f.session();await s.start();s.setReceiveHexDump(true)
  const result=s.sendXmodem(Buffer.from([0,255,13]),()=>{})
@@ -267,21 +267,24 @@ test('MockBinding local cancel overtaken by ordinary prompt during drain never w
 const {spawn}=require('node:child_process')
 const {createHash}=require('node:crypto')
 const sha256=b=>createHash('sha256').update(b).digest('hex')
-async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx,transport){
+async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx,transport,blockSize=128){
  const path=join(dir,label+'.bin'),source=Buffer.from(Array.from({length},(_,i)=>(i*33+7)%256))
  source[source.length-1]=sender.SUB
- let child,stderr='',frames=0
+ let child,stderr='',frames=0,stxFrames=0,sohFrames=0
  const inject=b=>{const bytes=Buffer.from(b);rx.push(bytes);s.serial.port.emitData(bytes)}
  // Attach the synthetic peer below the renderer's binding guard. Exercise
  // the production guard as-is instead of monkeypatching its Proxy methods.
  transport.write=async bytes=>{
     if(!bytes.length)return
     const data=Buffer.from(bytes)
-    if(data[0]===SOH && frames++===0 && corrupt)data[12]^=1
+    if(data[0]===SOH || data[0]===STX){
+       if(data[0]===STX)stxFrames++;else sohFrames++
+       if(frames++===0 && corrupt)data[12]^=1
+    }
     await new Promise((resolve,reject)=>child.stdin.write(data,e=>e?reject(e):resolve()))
  }
  try{
-    const result=s.sendXmodem(source,()=>{})
+    const result=s.sendXmodem(source,()=>{},blockSize)
     child=spawn('python3',[join(__dirname,'pythonXmodemPeer.py'),path,String(crcMode)],{
        stdio:['pipe','pipe','pipe'],env:{...process.env,PYTHONPATH:process.env.XMODEM_PEER_PATH}
     })
@@ -304,10 +307,14 @@ async function runXmodemPeer(s,dir,label,length,crcMode,corrupt,rx,transport){
     assert.equal(received.length,Math.ceil(length/128)*128)
     assert.equal(sha256(received.subarray(0,length)),sha256(source))
     assert.ok(received.subarray(length).every(b=>b===sender.SUB))
-    assert.equal(frames,Math.ceil(length/128)+(corrupt?1:0))
+    const full1K=blockSize===1024&&crcMode===1?Math.floor(length/1024):0
+    const tail128=Math.ceil((length-full1K*1024)/128)
+    assert.equal(stxFrames,full1K+(corrupt&&full1K?1:0))
+    assert.equal(sohFrames,tail128+(corrupt&&!full1K?1:0))
+    assert.equal(frames,full1K+tail128+(corrupt?1:0))
     // Receiver completed; this is a simulated bootloader shell prompt.
     inject(Buffer.from('=> '))
-    return {frames,digest:sha256(source)}
+    return {frames,digest:sha256(source),...(blockSize===1024?{stxFrames,sohFrames}:{})}
  }finally{
     child?.kill()
     transport.write=undefined
@@ -373,4 +380,76 @@ test('Independent Python receiver sees genuine double CAN when Ctrl+C cancels an
     assert.equal((await exited).code,1,stderr)
     assert.equal((await readFile(join(dir,'cancelled.bin'))).length,0)
  }finally{d.resolve();child?.kill();await s.destroy();await rm(dir,{recursive:true,force:true})}
+})
+
+test('Independent Python accepts opt-in mixed 1K CRC with STX retry/wrap, checksum fallback and exact RX log',
+  {skip:!process.env.XMODEM_PEER_PATH,timeout:20000},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'winddeck-peer-1k-')),transport={},rx=[]
+ const f=fixture('COM408',{writeHook:bytes=>transport.write?.(bytes)}),s=f.session(),c=new recordingCore.SerialRecordingController()
+ try{
+    s.profile.name='peer-1k';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx:true}
+    s.setRecordingController(c);await s.start()
+    s.setReceiveHexDump(true)
+    const crc=await runXmodemPeer(s,dir,'crc-1k',263305,1,true,rx,transport,1024)
+    assert.equal(crc.stxFrames,258);assert.equal(crc.sohFrames,2);assert.equal(crc.frames,260)
+    await until(()=>Buffer.concat(s.received).toString()==='=> ')
+    const checksum=await runXmodemPeer(s,dir,'checksum-1k',1025,0,false,rx,transport,1024)
+    assert.equal(checksum.stxFrames,0);assert.equal(checksum.sohFrames,9)
+    await until(()=>Buffer.concat(s.received).toString()==='=> => ')
+    await until(()=>c.status.acceptedBytes===Buffer.concat(rx).length)
+    await s.destroy()
+    const ended=await c.stop()
+    assert.deepEqual(await readFile(ended.rawPath),Buffer.concat(rx))
+    assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'=> => ')
+    console.log('PEER 1K',JSON.stringify({crc,checksum,legacy128FrameCount:Math.ceil(263305/128),rawBytes:Buffer.concat(rx).length,rawSHA256:sha256(Buffer.concat(rx))}))
+ }finally{await s.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+})
+
+test('1K at a live slow baud refuses before any protocol byte; 128 remains compatible',async()=>{
+ const f=fixture('COM409'),s=f.session();s.profile.options.baudrate=300;await s.start()
+ try{
+    await assert.rejects(s.sendXmodem(Buffer.alloc(1024),()=>{},1024),/at least 1200 baud/)
+    assert.equal(s.isTransferActive,false);assert.equal(s.serial.port.recording.length,0)
+    const p=s.sendXmodem(Buffer.from([1]),()=>{})
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===133)
+    s.serial.port.emitData(Buffer.from([ACK]));await until(()=>s.serial.port.recording.length===134)
+    s.serial.port.emitData(Buffer.from([ACK]));assert.equal((await p).status,'success')
+ }finally{await s.destroy()}
+})
+
+test('1K local Ctrl+C during STX frame drain never sends another data frame or ETX',async()=>{
+ const d=deferred();let drains=0
+ const f=fixture('COM410',{drainHook:()=>++drains===2?d.promise:Promise.resolve()}),s=f.session();await s.start()
+ try{
+    const p=s.sendXmodem(Buffer.alloc(2048,7),()=>{},1024)
+    s.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>s.serial.port.recording.length===1029)
+    assert.equal(s.serial.port.recording[0],STX)
+    s.feedFromTerminal(Buffer.from([3]));d.resolve()
+    const r=await p;assert.equal(r.status,'cancelled');assert.equal(r.bytesAcknowledged,0)
+    assert.equal(s.serial.port.recording.length,1031)
+    assert.deepEqual(s.serial.port.recording.subarray(1029),Buffer.from([CAN,CAN]))
+ }finally{d.resolve();s.cancelXmodem();await s.destroy()}
+})
+
+test('Serial UI defaults to 128, snapshots explicit 1K before file read, and resets selection after transfer',async()=>{
+ const f=tabFixture('COM411'),t=f.tab;await t.initializeSession()
+ try{
+    assert.equal(t.xmodemBlockSize,128)
+    const d=deferred();t.xmodemBlockSize=1024
+    t.xmodemFile={name:'synthetic.bin',size:1024,arrayBuffer:()=>d.promise}
+    const start=t.startXmodem()
+    assert.equal(t.xmodemBusy,true)
+    // The UI disables this selector, even if a stale caller changes its value
+    // while the file read is pending the admitted transfer mode is unchanged.
+    t.xmodemBlockSize=128
+    d.resolve(new Uint8Array(1024).buffer)
+    await until(()=>t.session.isTransferActive)
+    t.session.serial.port.emitData(Buffer.from([CRC_REQUEST]));await until(()=>t.session.serial.port.recording.length===1029)
+    assert.equal(t.session.serial.port.recording[0],STX)
+    t.session.serial.port.emitData(Buffer.from([ACK]));await until(()=>t.session.serial.port.recording.length===1030)
+    t.session.serial.port.emitData(Buffer.from([ACK]));await start
+    assert.equal(t.xmodemStatus,'Transfer acknowledged by receiver.')
+    assert.equal(t.xmodemSent,1024)
+    assert.equal(t.xmodemBlockSize,128);assert.equal(t.xmodemBusy,false)
+ }finally{await t.destroy()}
 })

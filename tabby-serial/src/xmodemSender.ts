@@ -1,5 +1,6 @@
-/** XMODEM-128 sender. Binary transport only; no terminal escapes or text conversion. */
+/** XMODEM sender (128 bytes by default; opt-in 1K CRC blocks). Binary transport only; no terminal escapes or text conversion. */
 export const SOH = 0x01
+export const STX = 0x02
 export const EOT = 0x04
 export const ACK = 0x06
 export const NAK = 0x15
@@ -7,6 +8,7 @@ export const CAN = 0x18
 export const CRC_REQUEST = 0x43
 export const SUB = 0x1a
 export type XModemMode = 'crc' | 'checksum'
+export type XModemBlockSize = 128 | 1024
 export type XModemResult = { status: 'success' | 'cancelled' | 'remote-cancelled' | 'failed', bytesAcknowledged: number, error?: string, requiresClose?: boolean }
 export interface XModemOptions {
     write: (bytes: Uint8Array) => Promise<void>
@@ -17,6 +19,7 @@ export interface XModemOptions {
     transportTimeoutMs?: number
     maxRetries?: number
     quietMs?: number
+    blockSize?: XModemBlockSize
 }
 export function crc16 (bytes: Uint8Array): number {
     let crc = 0
@@ -28,20 +31,23 @@ export function crc16 (bytes: Uint8Array): number {
     }
     return crc
 }
-export function makeFrame (sequence: number, bytes: Uint8Array, mode: XModemMode): Uint8Array {
-    if (bytes.length > 128) throw new Error('XMODEM frame exceeds 128 bytes')
-    const packet = new Uint8Array(mode === 'crc' ? 133 : 132)
-    packet[0] = SOH
+export function makeFrame (sequence: number, bytes: Uint8Array, mode: XModemMode, blockSize: XModemBlockSize = 128): Uint8Array {
+    if (blockSize !== 128 && blockSize !== 1024) throw new Error('Invalid XMODEM block size')
+    if (blockSize === 1024 && mode !== 'crc') throw new Error('XMODEM-1K requires CRC')
+    if (bytes.length > blockSize) throw new Error(`XMODEM frame exceeds ${blockSize} bytes`)
+    const dataEnd = 3 + blockSize
+    const packet = new Uint8Array(dataEnd + (mode === 'crc' ? 2 : 1))
+    packet[0] = blockSize === 1024 ? STX : SOH
     packet[1] = sequence & 0xff
     packet[2] = 0xff ^ packet[1]
-    packet.fill(SUB, 3, 131)
+    packet.fill(SUB, 3, dataEnd)
     packet.set(bytes, 3)
     if (mode === 'crc') {
-        const crc = crc16(packet.subarray(3, 131))
-        packet[131] = crc >> 8
-        packet[132] = crc & 0xff
+        const crc = crc16(packet.subarray(3, dataEnd))
+        packet[dataEnd] = crc >> 8
+        packet[dataEnd + 1] = crc & 0xff
     } else {
-        packet[131] = packet.subarray(3, 131).reduce((sum, b) => (sum + b) & 0xff, 0)
+        packet[dataEnd] = packet.subarray(3, dataEnd).reduce((sum, b) => (sum + b) & 0xff, 0)
     }
     return packet
 }
@@ -208,9 +214,16 @@ export class XModemSender {
             if (this.opts.beforeFirstFrame) await this.transportDeadline(this.opts.beforeFirstFrame)
             this.throwIfStopped()
             const mode = handshake === CRC_REQUEST ? 'crc' : 'checksum'
-            for (let offset = 0, sequence = 1; offset < bytes.length; offset += 128, sequence++) {
-                await this.exchange(makeFrame(sequence, bytes.subarray(offset, offset + 128), mode), 'block')
-                this.acknowledged = Math.min(offset + 128, bytes.length)
+            // A checksum-only receiver is not offered 1K frames. When CRC was
+            // requested and 1K was explicitly selected, use full 1K blocks;
+            // the tail stays 128 bytes to preserve the old maximum padding.
+            // exchange() retries the *same* frame; size changes only after ACK.
+            const use1K = mode === 'crc' && this.opts.blockSize === 1024
+            for (let offset = 0, sequence = 1; offset < bytes.length; sequence++) {
+                const blockSize = use1K && bytes.length - offset >= 1024 ? 1024 : 128
+                await this.exchange(makeFrame(sequence, bytes.subarray(offset, offset + blockSize), mode, blockSize), 'block')
+                offset += blockSize
+                this.acknowledged = Math.min(offset, bytes.length)
                 this.opts.onProgress?.(this.acknowledged, bytes.length)
             }
             await this.exchange(Uint8Array.of(EOT), 'eot')

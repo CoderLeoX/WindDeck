@@ -3,64 +3,68 @@
 **面向嵌入式系统与日常工程工作的开源终端工作台。**
 
 [English](README.md) · [源码构建](docs/BUILDING.md) ·
-[参与贡献](CONTRIBUTING.md) · [许可证与致谢](NOTICE.md)
+[RC6 验收证据](docs/RC6-VALIDATION.md) · [参与贡献](CONTRIBUTING.md) ·
+[许可证与致谢](NOTICE.md)
 
-WindDeck 聚焦嵌入式 Linux、RTOS 和 IPC 工程师的真实工作流程：串口调试、SSH、
-固件文件传输，以及长期稳定性测试中的连续日志记录。它拥有独立的应用身份、开发方向
-和版本体系。
+WindDeck 聚焦嵌入式 Linux、RTOS 工程师的串口调试、SSH、文件传输及连续诊断日志记录，
+提供独立维护的 Windows 优先工作台。
 
-项目基于 MIT 许可的开源 [Tabby](https://github.com/Eugeny/tabby) 源码建设。
-[WindTerm](https://github.com/kingToolbox/WindTerm) 是部分操作习惯的参考对象，
-WindDeck 不是 WindTerm 官方版本，也不使用 WindTerm 的专有实现或资源。
+项目基于 MIT 许可的开源 [Tabby](https://github.com/Eugeny/tabby) 源码建设，致敬
+[WindTerm](https://github.com/kingToolbox/WindTerm) 的用户体验与工程工作流。
+我们参考公开文档并使用 REA 等工具进行行为分析，以确定功能需求与验收标准，而非复制
+闭源实现、专有资源或品牌。WindDeck 是独立项目，不隶属于两者。
 
-## 功能方向
+## 当前候选版本：0.1.0-rc.6
 
-| 功能 | 当前开发状态 |
+RC6 Windows x64 候选包基于冻结源码提交
+[`a78df4f2`](https://github.com/CoderLeoX/WindDeck/tree/a78df4f22825af9712ae9be6c3a4378f7e0ae750)
+构建，已通过 **361/361 项源码回归**和 **11/11 路实际 Windows 包级验收**，并通过
+不可变产物与证据的最终独立核对。它仍是未签名的候选版本，不是稳定发行版，也没有通过
+真实硬件认证。
+
+| 功能 | 已验证行为及边界 |
 |---|---|
-| 串口工作台 | COM 会话配置、文本和 HEX 收发、显式重连与恢复、串口独占保护。软件回归已完成，真实转接器仍待验收。 |
-| 持续日志 | 原始字节记录、可选时间戳文本、按本地日期自动切卷，不要求断开重连；日志错误明确提示。模拟及临时文件测试已通过，真实 24 小时验收仍待完成。 |
-| XMODEM | 支持 XMODEM-128 上传，CRC/Checksum、进度、取消及显式接收端准备。已完成独立软件对端验证，真实 U-Boot 传输待验收；暂不承诺下载、1K、Y/ZMODEM。 |
-| SSH | 复用成熟开源 SSH 实现与会话配置。已有本地/回环验证，Windows 真实连接、SFTP 和 GUI 验收单独进行。 |
-| 工作台界面 | 会话树、筛选、标签页、分屏。独立下一版正在验证已打开会话导航和当前会话状态栏。 |
+| 串口工作台 | 设备与波特率配置、按次询问、取消不打开设备、明确枚举失败、独占和重连保护。Windows 原生枚举及实际 GUI 合成适配器通过；物理 UART/USB 转接器收发仍待验。 |
+| SSH | 实际打包程序 GUI 对隔离本地服务器完成身份认证、PTY 及双向回显。在 Host Key 核验后，显式选择一次性 RSA-SHA2-512 私钥、密码回退、取消，不自动扫描私钥。真实用户服务器仍待复验。 |
+| 工作台 | 会话树、分组、直接新建、端点搜索、标签/分屏、当前连接控制、窄窗和真实重启持久化。 |
+| QuickBar | 命令分组持久化、编辑、面向目标会话的明确确认与取消、实际终端发送与回显。 |
+| 文件传输 | 双栏 SFTP、双向复制 SHA-256 一致、同名不覆盖、真实重连、空文件延迟完成、取消及部分文件错误提示，均使用隔离对端验证。 |
+| 连续日志 | 默认按需开启，原始 RX 与可选时间戳文本、日期/大小切卷、当前日志路径、关闭排空。实际包的 SSH RX 日志已验证；真实 24 小时和物理串口录制仍待验。 |
+| XMODEM | XMODEM-128 上传、CRC/Checksum、取消及独立接收端验证，包含实际 Windows 软件对端测试。真实 U-Boot/USB 转接器仍待验，暂不承诺下载、1K、Y/ZMODEM。 |
 
-XMODEM 不会自动发送 boot 或刷机命令，日志默认不自动开启。独立源码候选隔离应用配置及
-SSH 凭据，并禁用上游分析采集和更新渠道；实际二进制仍需通过隔离验收。
-重要日志和配置请保留备份。
-
-## 项目状态
-
-目前处于持续开发阶段，**Windows x64 优先**。Windows 10/11 的原生安装及真实硬件验收
-尚未全部完成；Linux 方向已有源码和部分测试探索，但暂不宣称 Linux 或 macOS 有正式可用发行版。
-
-此前基于固定 Tabby 源码的工程基线通过 141/141 项云端软件测试、168/168 项 Windows CI
-检查，并完成正常渲染启动和安装包完整性校验。另一个仅包含 WindDeck 独立应用身份改动的
-源码候选通过 153/153 项软件测试（tree
-`c48dce6a916e47f919c0f645039f8731dd4d5202`）。这些属于源码及历史基线证据，
-独立初始仓库更新了项目链接，并重新运行身份测试（12/12），详见[源码来源](docs/SOURCE-PROVENANCE.md)。这些**不等于独立 WindDeck 二进制 RC 已验收**。新应用身份、自有 Windows 发行包、安装卸载和
-实机验收必须重新通过。
+XMODEM 不会自动发送 boot 或刷机命令。日志默认不自动开启。SSH 身份须明确选择，
+不会静默导入其他终端的私钥。请备份重要日志与配置。
 
 ## 下载与试用
 
-首个独立 RC 发布后，Releases 页面会明确版本、源码提交、平台、SHA-256 清单和验收范围。
-开发产物、未签名安装器都不等于稳定发行版。
+[**RC6 已通过软件验收的未签名 Windows x64 候选包**](https://github.com/CoderLeoX/WindDeck/actions/runs/52418588910/artifacts/18100093781)
+包含安装 EXE、便携 ZIP、SHA-256 清单及许可证说明。GitHub Actions 产物有有效期，且可能需要登录。
 
-RC 初次试用建议在独立 Windows 测试账户或虚拟机中使用便携包。核对 SHA-256，
-便携模式使用新的独立 `data-winddeck` 目录，选择专用测试串口或回环 SSH 环境，不覆盖既有终端
-软件的配置、身份或凭据。
+- 安装版：`winddeck-0.1.0-rc.6-setup-x64.exe`
+- 便携版：`winddeck-0.1.0-rc.6-portable-x64-with-crt.zip`
+- [精确验收范围、成员哈希及证据](docs/RC6-VALIDATION.md)
+
+建议先使用独立目录下的便携包，配置保存在独立的 `data-winddeck` 目录，或选择独立安装。
+执行前核对 SHA-256，不覆盖原终端工具的配置、身份、凭据或日志；串口请使用已确认安全的
+专用测试转接器，SSH 使用隔离测试目标。安装/卸载及旧终端共存已在 Windows CI 实际通过，
+独立的 Windows 10/11 人工与真实硬件验收仍待进行。
+
+当前候选包未签名，不等于稳定发行版，暂不宣称 Linux/macOS 已有正式可用发行包。
+正式发行还需维护者批准源码与版本标记、审核发行许可/清单，并明确真实验收范围。
 
 ## 开发与贡献
 
-本仓库承载完整 WindDeck 源码，而不是只存放差异补丁。
-请查看 [构建说明](docs/BUILDING.md) 和 [贡献指南](CONTRIBUTING.md)，使用干净源码树
-和锁定依赖，优先通过合成测试后再使用真实设备。
+本仓库承载 WindDeck 源码，而非仅存放差异补丁。参见 [构建说明](docs/BUILDING.md)、
+[贡献指南](CONTRIBUTING.md) 与 [发行检查表](docs/RELEASE-CHECKLIST.md)。
+使用干净源码树和锁定依赖，优先通过合成测试后再使用真实设备。
 
-欢迎提交可复现的问题、明确的功能需求和最小化 PR。不要上传公司的真实设备日志、
-密码、SSH 私钥或专有代码。
+欢迎提交可复现的问题、明确功能需求和最小化 PR。不要上传公司的真实设备日志、
+密码、SSH 私钥、私有服务器信息或专有代码。
 
 ## 许可证与致谢
 
-WindDeck 延续 Tabby 的 MIT 开源基础，完整保留[原始版权及许可声明](LICENSE)。
-参见 [NOTICE](NOTICE.md) 和 [第三方许可说明](THIRD-PARTY-NOTICES.md)。
+WindDeck 延续 Tabby 的 MIT 开源基础，完整保留 [原始版权及许可声明](LICENSE)。
+参见 [NOTICE](NOTICE.md) 与 [第三方许可说明](THIRD-PARTY-NOTICES.md)。
 
-WindDeck 为独立项目，对 WindTerm、Tabby 等项目的引用用于标明各自项目的贡献或参考来源，
+WindDeck 为独立项目，对 WindTerm、Tabby 等项目的引用用于标明各自的贡献或参考来源，
 不代表对方认可或参与 WindDeck。

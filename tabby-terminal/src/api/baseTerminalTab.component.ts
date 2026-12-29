@@ -74,6 +74,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     ]
 
     session: BaseSession|null = null
+    private pasteSessionGeneration = 0
 
     get quickCommandEndpoint (): string|null { return null }
 
@@ -499,21 +500,35 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
         if (!this.alternateScreenActive) {
             if ((data.includes('\r') || data.includes('\n')) && this.config.store.terminal.warnOnMultilinePaste) {
+                // This confirmation belongs to the current connection, never to
+                // a replacement session created while the native dialog is open.
+                const session = this.session
+                const frontend = this.frontend
+                const generation = this.pasteSessionGeneration
+                if (!session?.open || !frontend) return
                 const buttons = [
                     this.translate.instant('Paste'),
                     this.translate.instant('Cancel'),
                 ]
-                const result = (await this.platform.showMessageBox(
-                    {
+                const detail = data.length > 1000
+                    ? this.translate.instant('Preview truncated. The entire clipboard will be pasted.') + '\n\n' + data.slice(0, 1000)
+                    : data
+                let response: number|undefined
+                try {
+                    response = (await this.platform.showMessageBox({
                         type: 'warning',
-                        detail: data.slice(0, 1000),
+                        detail,
                         message: this.translate.instant('Paste multiple lines?'),
                         buttons,
-                        defaultId: 0,
+                        defaultId: 1,
                         cancelId: 1,
-                    },
-                )).response
-                if (result === 1) {
+                    }))?.response
+                } catch {
+                    this.notifications.error(this.translate.instant('Unable to confirm clipboard paste'))
+                    return
+                }
+                if (response !== 0 || generation !== this.pasteSessionGeneration ||
+                    this.session !== session || this.frontend !== frontend || !session.open) {
                     return
                 }
             } else {
@@ -526,6 +541,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             }
         }
 
+        if (!data) return
         if (this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()) {
             data = `\x1b[200~${data}\x1b[201~`
         }
@@ -585,6 +601,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
     /** @hidden */
     ngOnDestroy (): void {
+        ++this.pasteSessionGeneration
         super.ngOnDestroy()
         this.stopSpinner()
     }
@@ -751,6 +768,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     setSession (session: BaseSession|null, destroyOnSessionClose = false): void {
+        ++this.pasteSessionGeneration
         if (session) {
             if (this.session) {
                 this.setSession(null)

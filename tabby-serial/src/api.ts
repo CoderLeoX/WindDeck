@@ -7,7 +7,7 @@ import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputP
 import { SerialService } from './services/serial.service'
 import type { SerialRecordingController, SerialRecordingSettings } from './serialRecording'
 import { SerialXModemController } from './xmodemSession'
-import type { XModemResult } from './xmodemSender'
+import type { XModemBlockSize, XModemResult } from './xmodemSender'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
 
@@ -243,7 +243,7 @@ export class SerialSession extends BaseSession {
     }
 
     /** Transfer frames bypass terminal encodings and share the port exclusively. */
-    async sendXmodem (data: Uint8Array, onProgress: (ack: number, total: number) => void): Promise<XModemResult> {
+    async sendXmodem (data: Uint8Array, onProgress: (ack: number, total: number) => void, blockSize: XModemBlockSize = 128): Promise<XModemResult> {
         const serial = this.serial
         if (!this.open || this.closingRequested || !serial?.isOpen || this.baudRateChanging || this.xmodem.blocksOrdinaryInput) {
             throw new Error('The serial port is not available for transfer.')
@@ -251,6 +251,9 @@ export class SerialSession extends BaseSession {
         if (serial.settings.dataBits !== 8 || serial.settings.xon || serial.settings.xoff || serial.settings.xany ||
             this.xmodemUnsafeTerminalMode || this.profile.options.inputMode?.startsWith('readline')) {
             throw new Error('XMODEM requires 8 data bits, software flow control off, and no readline mode or login scripts.')
+        }
+        if (blockSize === 1024 && serial.baudRate < 1200) {
+            throw new Error('XMODEM-1K requires at least 1200 baud with the serial write deadline. Select 128-byte blocks at lower rates.')
         }
         const raw = (bytes: Uint8Array) => new Promise<void>((resolve, reject) => {
             if (this.closingRequested || this.serial !== serial || !serial.isOpen) {
@@ -271,6 +274,7 @@ export class SerialSession extends BaseSession {
             // Empty write callback is ordered behind previously queued normal writes.
             beforeFirstFrame: () => raw(new Uint8Array(0)),
             write: raw,
+            blockSize,
             onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),
         })
         if (result.requiresClose) {

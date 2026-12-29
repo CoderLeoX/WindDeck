@@ -448,6 +448,57 @@ export class ProfileTreeComponent extends BaseComponent {
         void this.onFilterChange()
     }
 
+    // Keyboard navigation is deliberately scoped to the focused tree row;
+    // search input, terminals and the Open sessions list keep their own keys.
+    navigateTree (event: KeyboardEvent, group?: PartialProfileGroup<CollapsableProfileGroup>): void {
+        const row = event.currentTarget as HTMLElement|null
+        if (!this.isWindowsProfileTree || this.profileTreeDestroyed || event.defaultPrevented ||
+            event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            !row || row !== document.activeElement ||
+            !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { return }
+        const container = row.closest('.profile-tree-container')
+        if (!container) { return }
+        const rows = Array.from(container.querySelectorAll<HTMLElement>('a.tree-item[data-tree-depth]'))
+        const index = rows.indexOf(row)
+        if (index === -1) { return }
+        const depth = Number(row.dataset.treeDepth)
+        const depthOf = (item: HTMLElement): number => Number(item.dataset.treeDepth)
+        event.preventDefault()
+        event.stopPropagation()
+        // Suppress matching keyup, too: global hotkeys must not consume a
+        // keyboard operation on the tree. Only keydown moves the focus.
+        if (event.type !== 'keydown') { return }
+
+        let next: HTMLElement|undefined
+        switch (event.key) {
+            case 'ArrowUp': next = rows[index - 1]; break
+            case 'ArrowDown': next = rows[index + 1]; break
+            case 'Home': next = rows[0]; break
+            case 'End': next = rows[rows.length - 1]; break
+            case 'ArrowRight':
+                if (group?.collapsed) {
+                    this.toggleGroupCollapse(group)
+                } else if (group && rows[index + 1] && depthOf(rows[index + 1]) === depth + 1) {
+                    next = rows[index + 1]
+                }
+                break
+            case 'ArrowLeft':
+                if (group && !group.collapsed) {
+                    this.toggleGroupCollapse(group)
+                } else {
+                    for (let i = index - 1; i >= 0; i--) {
+                        if (depthOf(rows[i]) < depth) {
+                            next = rows[i]
+                            break
+                        }
+                    }
+                }
+                break
+        }
+        // No synthetic click, connection or config operation on focus moves.
+        next?.focus()
+    }
+
     ////// RESIZING //////
     startResize (event: MouseEvent): void {
         this.panelIsResizing = true

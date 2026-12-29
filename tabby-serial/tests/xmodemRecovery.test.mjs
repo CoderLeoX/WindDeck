@@ -2,7 +2,7 @@ import { registerHooks } from 'node:module'
 registerHooks({resolve(specifier, context, nextResolve) {return nextResolve(specifier === './xmodemSender' ? './xmodemSender.ts' : specifier, context)}})
 import test from 'node:test'
 import assert from 'node:assert/strict'
-const { XModemSender, makeFrame, crc16, SOH, EOT, ACK, NAK, CAN, CRC_REQUEST, SUB } = await import('../src/xmodemSender.ts')
+const { XModemSender, makeFrame, crc16, SOH, STX, EOT, ACK, NAK, CAN, CRC_REQUEST, SUB } = await import('../src/xmodemSender.ts')
 const { SerialXModemController } = await import('../src/xmodemSession.ts')
 const tick = () => new Promise(r=>setImmediate(r))
 const opts = {handshakeTimeoutMs:50,responseTimeoutMs:30,transportTimeoutMs:100,maxRetries:2,quietMs:1}
@@ -236,4 +236,48 @@ test('local cancel overtaken by ordinary prompt during prior drain never sends C
     release()
     assert.equal((await result).status,'cancelled')
     assert.deepEqual(f.sent,[])
+})
+
+test('1K CRC frame uses STX, full 1024-byte data checksum and sequence complement',()=>{
+    const bytes=Buffer.from(Array.from({length:1024},(_,i)=>i&255))
+    const frame=makeFrame(256,bytes,'crc',1024)
+    assert.equal(frame.length,1029)
+    assert.deepEqual([...frame.subarray(0,3)],[STX,0,255])
+    assert.deepEqual(Buffer.from(frame.subarray(3,1027)),bytes)
+    assert.equal(frame[1027]*256+frame[1028],crc16(bytes))
+    assert.throws(()=>makeFrame(1,bytes,'checksum',1024),/requires CRC/)
+})
+test('opt-in 1K CRC retains 128-byte tail and advances only by acknowledged data',async()=>{
+    const progress=[]
+    const source=Buffer.alloc(2050,0xff)
+    source[source.length-1]=SUB
+    const f=fixture((_,s)=>s.receive(Uint8Array.of(ACK)),{blockSize:1024,onProgress:n=>progress.push(n)})
+    assert.equal((await begin(f,source)).status,'success')
+    assert.deepEqual(f.sent.map(p=>p[0]),[STX,STX,SOH,EOT])
+    assert.deepEqual(f.sent.slice(0,-1).map(p=>p[1]),[1,2,3])
+    assert.deepEqual(progress,[1024,2048,2050])
+    const received=Buffer.concat(f.sent.slice(0,-1).map(p=>Buffer.from(p.slice(3,-2))))
+    assert.deepEqual(received.subarray(0,source.length),source)
+    assert.equal(received.length-source.length,126)
+    assert.ok(received.subarray(source.length).every(b=>b===SUB))
+})
+test('1K selection with checksum handshake sends only compatible 128-byte frames',async()=>{
+    const f=fixture((_,s)=>s.receive(Uint8Array.of(ACK)),{blockSize:1024})
+    const source=Buffer.alloc(1025,0x5a)
+    assert.equal((await begin(f,source,NAK)).status,'success')
+    assert.equal(f.sent.filter(p=>p[0]===SOH).length,9)
+    assert.ok(f.sent.slice(0,-1).every(p=>p.length===132))
+    assert.equal(f.sent.some(p=>p[0]===STX),false)
+})
+test('1K receiver rejecting STX never silently changes size or commits payload progress',async()=>{
+    const progress=[]
+    const f=fixture((p,s)=>{if(p[0]===STX)s.receive(Uint8Array.of(NAK))},{blockSize:1024,onProgress:n=>progress.push(n)})
+    const r=await begin(f,Buffer.alloc(1300,1))
+    assert.equal(r.status,'failed')
+    assert.equal(r.bytesAcknowledged,0)
+    assert.deepEqual(progress,[])
+    assert.deepEqual(f.sent.map(p=>p[0]),[STX,STX,STX,CAN])
+    assert.deepEqual(f.sent[0],f.sent[1])
+    assert.deepEqual(f.sent[1],f.sent[2])
+    assert.deepEqual(f.sent.at(-1),[CAN,CAN])
 })
