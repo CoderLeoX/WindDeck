@@ -46,7 +46,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Control same runner normal DOM launch (not SSH acceptance)
         shell: powershell
@@ -418,7 +418,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Install -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Verify actual NSIS independent install and uninstall co-existence
         shell: powershell
@@ -476,7 +476,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Test real dual-pane SFTP and current connection controls
         shell: powershell
@@ -560,7 +560,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Actual session tree creation, native context menu, keyboard and persistence
         shell: powershell
@@ -890,7 +890,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Actual GUI explicit synthetic RSA identity and authorization
         shell: powershell
@@ -976,7 +976,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc6-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '713d138b8f1e1a751e56c50f87f966fc83161e97cba42bfba36531d697402db8'){throw 'Wrong exact artifact verification script'}
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'aab08fc87ebd446b953d9bf6b60b13e2023b8fa1d0dceb0e03f021211edadc4b'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'a78df4f22825af9712ae9be6c3a4378f7e0ae750' -SourceTree 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2' -SourceProjection 'e525eac1e2e969af5a5d3251faae0a25e7b9f3ecdeee3e05946d419923c4ef1a' -SshCount 82
       - name: Test actual SFTP completion, pending CLOSE, cancel and partial error
         shell: powershell
