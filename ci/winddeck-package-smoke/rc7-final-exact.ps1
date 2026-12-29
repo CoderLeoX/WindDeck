@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or !$env:GH_ACTIONS_READ_TOKEN){throw 'Require disposable GitHub runner with read-only token'}
 $root='https://api.github.com/repos/CoderLeoX/WindDeck'
 $headers=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-$run=[long]52421449701;$commit='53794e745f6fb253e174b702996f866e68b39c30'
+$run=[long]52427097322;$commit='de98b7be574de0a916281f1ab8acccfcab1f34aa'
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $buildEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
@@ -42,7 +42,7 @@ $src=Get-Content -LiteralPath "$buildEvidence\source.txt" -Raw
 foreach($fragment in "SOURCE_COMMIT=$SourceCommit","TREE=$SourceTree","FUNCTIONAL_SOURCE_PROJECTION=$SourceProjection","CI_COMMIT=$commit"){
  if(!$src.Contains($fragment)){throw "Exact source evidence mismatch: $fragment"}
 }
-$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=79;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=27;'independent-identity.log'=12}
+$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=79;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=33;'independent-identity.log'=12}
 foreach($name in $testCounts.Keys){
  $tap=Get-Content -LiteralPath (Join-Path $buildEvidence $name) -Raw
  foreach($line in "# tests $($testCounts[$name])","# pass $($testCounts[$name])",'# fail 0','# skipped 0'){
@@ -94,7 +94,7 @@ foreach($role in $roles.Keys){
   $wantedDigest=$env:CANDIDATE_DIGEST.ToLowerInvariant().Replace('sha256:','')
   $actual=@($lines | Where-Object {$_ -cmatch '^PACKAGE_ARCHIVE_SHA256=(?:sha256:)?[a-f0-9]{64}$'})
   if($actual.Count -ne 1 -or ($actual[0] -creplace '^PACKAGE_ARCHIVE_SHA256=(?:sha256:)?','') -cne $wantedDigest){throw "Acceptance package digest mismatch: $role"}
-  foreach($fragment in "PACKAGE_ARTIFACT=$env:CANDIDATE_ID","SOURCE_COMMIT=$SourceCommit","SOURCE_TREE=$SourceTree",'SOURCE_TEST_COUNT=396'){
+  foreach($fragment in "PACKAGE_ARTIFACT=$env:CANDIDATE_ID","SOURCE_COMMIT=$SourceCommit","SOURCE_TREE=$SourceTree",'SOURCE_TEST_COUNT=402'){
    if($lines -cnotcontains $fragment){throw "Exact evidence binding mismatch: $role $fragment"}
   }
 }
@@ -139,7 +139,7 @@ if(!$paste.pass -or !$paste.identity.normal -or !$paste.identity.isolated -or !$
 if($paste.gui.cli.activeTargetChangeVerified -ne $true){Write-Host 'CLI target-switch UI was blocked by native modal; transient target binding covered by source tests only'}
 $xreport=Get-Content -LiteralPath (Join-Path $dirs['xmodem-gui'] 'package-connectivity.json') -Raw | ConvertFrom-Json
 $x=$xreport.gui.xmodem1k
-if(!$xreport.pass -or !$xreport.identity.normal -or !$xreport.identity.isolated -or $xreport.gui.layoutErrors -ne 0 -or !$x.pass -or !$x.syntheticNativeBoundary -or $x.physicalSerialOpenTested -ne $false -or $x.physicalSerialRxTxTested -ne $false -or !$x.default128 -or !$x.disconnectReset128 -or !$x.crc.reset128 -or !$x.checksum.reset128 -or ($x.crc.frames -join ',') -ne '1024,128' -or ($x.checksum.frames -join ',') -ne '128,128,128,128,128,128,128,128,128' -or $x.crc.payloadSha256 -ne $x.fixturePayloadSha256 -or $x.checksum.payloadSha256 -ne $x.fixturePayloadSha256){throw 'Actual XMODEM-1K GUI synthetic peer evidence missing'}
+if(!$x.uniquePortAutoSelected -or !$xreport.pass -or !$xreport.identity.normal -or !$xreport.identity.isolated -or $xreport.gui.layoutErrors -ne 0 -or !$x.pass -or !$x.syntheticNativeBoundary -or $x.physicalSerialOpenTested -ne $false -or $x.physicalSerialRxTxTested -ne $false -or !$x.default128 -or !$x.disconnectReset128 -or !$x.crc.reset128 -or !$x.checksum.reset128 -or ($x.crc.frames -join ',') -ne '1024,128' -or ($x.checksum.frames -join ',') -ne '128,128,128,128,128,128,128,128,128' -or $x.crc.payloadSha256 -ne $x.fixturePayloadSha256 -or $x.checksum.payloadSha256 -ne $x.fixturePayloadSha256){throw 'Actual XMODEM-1K GUI synthetic peer evidence missing'}
 # Preserve only synthetic test screenshots and structured evidence; no config/credentials/peer states.
 foreach($role in $roles.Keys){
   $target=Join-Path $evidence $role
@@ -149,4 +149,4 @@ foreach($role in $roles.Keys){
   } | Copy-Item -Destination $target
 }
 "RC7_VERIFIED_SOURCE_AND_PACKAGED_WINDOWS_ACCEPTANCE_PASS" | Set-Content -LiteralPath "$evidence\rc7-final-result.txt" -Encoding ASCII
-"Source tests 396/396. Exact Windows package: normal workbench, SSH synthetic auth/echo, explicit RSA SHA2-512 and cancellation paths, installed coexistence, synthetic serial GUI, SFTP no-clobber/close progress/partial failure, session-tree keyboard/persistence, actual clipboard/packaged CLI confirmation, XMODEM-1K opt-in and checksum compatibility on synthetic serial peer. No physical serial RX/TX, long-duration system test or remote CLOSE error injection claimed." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+"Source tests 402/402. Exact Windows package: normal workbench, SSH synthetic auth/echo, explicit RSA SHA2-512 and cancellation paths, installed coexistence, synthetic serial GUI, SFTP no-clobber/close progress/partial failure, session-tree keyboard/persistence, actual clipboard/packaged CLI confirmation, XMODEM-1K opt-in and checksum compatibility on synthetic serial peer. No physical serial RX/TX, long-duration system test or remote CLOSE error injection claimed." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
