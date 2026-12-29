@@ -347,12 +347,12 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     }
 
     blacklistProfile (profile: PartialProfile<Profile>): void {
-        this.config.store.profileBlacklist = [...this.config.store.profileBlacklist, profile.id]
+        this.profilesService.setProfileHidden(profile.id, true)
         this.config.save()
     }
 
     unblacklistProfile (profile: PartialProfile<Profile>): void {
-        this.config.store.profileBlacklist = this.config.store.profileBlacklist.filter(x => x !== profile.id)
+        this.profilesService.setProfileHidden(profile.id, false)
         this.config.save()
     }
 

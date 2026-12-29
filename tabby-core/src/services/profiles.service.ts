@@ -123,6 +123,24 @@ export class ProfilesService {
         return options?.clone ? deepClone(list) : list
     }
 
+    /** Resolve one live custom profile for explicit profile-management actions.
+     * A missing/type-mismatched/duplicate legacy ID is not a writable identity. */
+    resolveEditableProfile (id?: string, type?: string): PartialProfile<Profile>|undefined {
+        if (typeof id !== 'string' || !id.trim() || typeof type !== 'string' || !type.trim()) { return undefined }
+        const matches = (this.config.store.profiles ?? []).filter(p => p && p.id === id)
+        const profile = matches.length === 1 ? matches[0] : undefined
+        return profile && profile.type === type && !profile.isBuiltin && !profile.isTemplate ? profile : undefined
+    }
+
+    /** Existing selector/sidebar blacklist. No session or provider operation. */
+    setProfileHidden (id: string|undefined, hidden: boolean): void {
+        if (typeof id !== 'string' || !id.trim()) { return }
+        const blacklist: string[] = this.config.store.profileBlacklist ?? []
+        this.config.store.profileBlacklist = hidden
+            ? [...new Set([...blacklist, id])]
+            : blacklist.filter(x => x !== id)
+    }
+
     /**
     * Insert a new Profile in config
     * arg: genId (default: true) -> generate uuid in before pushing Profile into config
