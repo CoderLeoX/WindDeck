@@ -227,6 +227,15 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       $peer=Join-Path $env:RUNNER_TEMP 'winddeck-xmodem-peer'
       Tool python-peer-dep python.exe @('-m','pip','install','--disable-pip-version-check','--target',$peer,'xmodem==0.4.7')
       $env:XMODEM_PEER_PATH=$peer
+      # Exact CI-only Windows anonymous binary pipe fixture overlay. Product
+      # source/tree stays frozen; preserve the complete test fixture diff.
+      $pythonPeerSource='tabby-serial/tests/pythonXmodemPeer.py'
+      Pin (Join-Path $work $pythonPeerSource) '7000f5d8b292f72b1810fe5b8d0a6ec546ee524e6ef3394fb17976d8dcc03170'
+      $pythonPeerOverlay=Join-Path $ci 'ci/winddeck-full-source/pythonXmodemPeer.py'
+      Pin $pythonPeerOverlay 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3'
+      Copy-Item -LiteralPath $pythonPeerOverlay -Destination (Join-Path $work $pythonPeerSource) -Force
+      Pin (Join-Path $work $pythonPeerSource) 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3'
+      (git.exe diff -- $pythonPeerSource) | Set-Content -LiteralPath "$logs\build-only-xmodem-win-pipe.diff" -Encoding UTF8
       $peerTest='tabby-serial/tests/xmodemSerialIntegration.test.cjs'
       Pin (Join-Path $work $peerTest) 'c7d083413e280346b5c309315e41e6d3cdef0cceb23aa9d6e28abad672ab93c9'
       $peerBefore=[IO.File]::ReadAllText((Join-Path $work $peerTest),[Text.UTF8Encoding]::new($false))
