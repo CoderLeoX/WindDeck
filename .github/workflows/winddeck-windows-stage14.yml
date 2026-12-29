@@ -1,7 +1,7 @@
-name: WindDeck Windows — RC8 final CLI Split-safe integrated source and binary build (unverified until package acceptance)
+name: WindDeck Windows — RC8 navigation-fixed integrated source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc8-interaction-integrated-windows]
+    branches: [rc8-interaction-nav-fixed-windows]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc8-interaction-integrated-windows'
+    if: github.ref == 'refs/heads/rc8-interaction-nav-fixed-windows'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: dfdc7c5256331206b502566da0e1bd24a6570ec5
+          ref: 5c8d1a80471d889fa964ef6730e6d50c342eae6d
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -55,7 +55,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-windows-v0.1-rc8-integrated-candidate-unverified
+          name: winddeck-windows-v0.1-rc8-nav-fixed-candidate-unverified
           path: ${{ runner.temp }}/windterm-unsigned-packages
           if-no-files-found: error
           retention-days: 3
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc8-source-build-evidence
+          name: winddeck-rc8-nav-fixed-source-build-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: warn
           retention-days: 7
@@ -103,8 +103,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Control same runner normal DOM launch (not SSH acceptance)
         shell: powershell
         run: |
@@ -437,7 +437,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc8-real-gui-evidence
+          name: winddeck-rc8-nav-fixed-real-gui-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -476,8 +476,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Install -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Install -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Verify actual NSIS independent install and uninstall co-existence
         shell: powershell
         run: |
@@ -496,7 +496,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc8-real-install-evidence
+          name: winddeck-rc8-nav-fixed-real-install-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -535,8 +535,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Test real dual-pane SFTP and current connection controls
         shell: powershell
         run: |
@@ -581,7 +581,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-sftp-evidence
+          name: winddeck-rc8-nav-fixed-real-sftp-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -620,8 +620,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Actual session tree creation, native context menu, keyboard and persistence
         shell: powershell
         run: |
@@ -910,7 +910,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-session-tree-evidence
+          name: winddeck-rc8-nav-fixed-real-session-tree-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -951,8 +951,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Actual GUI explicit synthetic RSA identity and authorization
         shell: powershell
         env:
@@ -997,7 +997,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-rsa-${{ matrix.scenario }}-evidence
+          name: winddeck-rc8-nav-fixed-real-rsa-${{ matrix.scenario }}-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -1038,8 +1038,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Test actual SFTP completion, pending CLOSE, cancel and partial error
         shell: powershell
         run: |
@@ -1093,7 +1093,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-sftp-completion-evidence
+          name: winddeck-rc8-nav-fixed-real-sftp-completion-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -1133,8 +1133,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Actual GUI Windows clipboard and packaged CLI paste target safety
         shell: powershell
         run: |
@@ -1176,7 +1176,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-paste-evidence
+          name: winddeck-rc8-nav-fixed-real-paste-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -1216,8 +1216,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Verify actual package XMODEM-1K GUI over isolated synthetic native boundary
         shell: powershell
         run: |
@@ -1280,7 +1280,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc8-real-xmodem-gui-evidence
+          name: winddeck-rc8-nav-fixed-real-xmodem-gui-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -1320,8 +1320,8 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ec299a8bf33305678aad90e57402e9c34d86f737f0319195423e374ad12135cd'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'ed1331e442d302f88a88f6395b3b5de433f4fddfa4aaa7d50ba8736608523c8f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
       - name: Actual saved-profile pane targeting and read-only log browsing
         shell: powershell
         run: |
@@ -1341,8 +1341,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='4248af4c19a0e3f2c60f4b6a18982da5915c63e592dbac793f1f58c50e878b13'
-              'interaction-gui.mjs'='189373ff0cd05f2a5d404a7c73c35150aad9f5f169b633fe86f8fb184489abf4'
-              'interaction-smoke.mjs'='73892c1dbcbba2c073fd60001a9cb0d9f5d0c1d578ddfb9d254d25ac8e2b95f3'
+              'interaction-gui.mjs'='60c29a5fcf1819a841e6942392e2efec8a533f33ada203ae54a5205b0788ca77'
+              'interaction-smoke.mjs'='fc10aa41d9d7cdc53b8cef0ca5e98935bb832792fd366c58bc9c564183197299'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -1354,7 +1354,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
           $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged GUI interaction evidence missing'}
-          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','historyViewportStable','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar'){
+          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar'){
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
       - name: Preserve actual interaction evidence
@@ -1362,7 +1362,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-real-interaction-evidence
+          name: winddeck-rc8-nav-fixed-real-interaction-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7

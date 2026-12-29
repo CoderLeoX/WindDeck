@@ -36,13 +36,13 @@ function Download-Exact([string]$Id,[string]$Digest,[string]$ExpectedName,[strin
 }
 $remoteSource=Invoke-RestMethod -Uri "$root/git/commits/$SourceCommit" -Headers $headers
 if($remoteSource.sha -ne $SourceCommit -or $remoteSource.tree.sha -ne $SourceTree){throw 'Unexpected exact source tree'}
-Download-Exact $env:CANDIDATE_ID $env:CANDIDATE_DIGEST 'winddeck-windows-v0.1-rc8-integrated-candidate-unverified' $out
-Download-Exact $env:SOURCE_EVIDENCE_ID $env:SOURCE_EVIDENCE_DIGEST 'winddeck-rc8-source-build-evidence' $buildEvidence
+Download-Exact $env:CANDIDATE_ID $env:CANDIDATE_DIGEST 'winddeck-windows-v0.1-rc8-nav-fixed-candidate-unverified' $out
+Download-Exact $env:SOURCE_EVIDENCE_ID $env:SOURCE_EVIDENCE_DIGEST 'winddeck-rc8-nav-fixed-source-build-evidence' $buildEvidence
 $src=Get-Content -LiteralPath "$buildEvidence\source.txt" -Raw
 foreach($fragment in "SOURCE_COMMIT=$SourceCommit","TREE=$SourceTree","FUNCTIONAL_SOURCE_PROJECTION=$SourceProjection","CI_COMMIT=$commit"){
  if(!$src.Contains($fragment)){throw "Exact source evidence mismatch: $fragment"}
 }
-$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=39;'rc8-interaction-tests.log'=12;'independent-identity.log'=12}
+$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=39;'rc8-interaction-tests.log'=13;'independent-identity.log'=12}
 foreach($name in $testCounts.Keys){
  $tap=Get-Content -LiteralPath (Join-Path $buildEvidence $name) -Raw
  foreach($line in "# tests $($testCounts[$name])","# pass $($testCounts[$name])",'# fail 0','# skipped 0'){

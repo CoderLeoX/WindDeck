@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'dfdc7c5256331206b502566da0e1bd24a6570ec5'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '5c8d1a80471d889fa964ef6730e6d50c342eae6d'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'e13f163c9384486122e7483a51b6550d8cf40964'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30'
+    Pin $manifest '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -75,7 +75,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '525af3a68587ec76f663b19a3d2a7e8c542bff89a0499137803faf32369517d0'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -285,13 +285,13 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc7-new-feature-tests 39
       # CI-only drive-qualified ESM import URL normalization; no assertions changed.
       $browseTest='tabby-terminal/test/logBrowseMode.test.cjs'
-      Pin (Join-Path $work $browseTest) 'd77d94e89cb3163a02c31b7efc275b9caee3aaa3e15c7a46aedee6b5fff9b746'
+      Pin (Join-Path $work $browseTest) '8d21d1c3aaedc7066c735ade1cbe182e2238dc9fa0434689ba372d37214034ba'
       $browseBefore=[IO.File]::ReadAllText((Join-Path $work $browseTest),[Text.UTF8Encoding]::new($false))
       if([regex]::Matches($browseBefore,[regex]::Escape($quickOld)).Count -ne 1){throw 'Pinned log browsing import expression drift'}
       [IO.File]::WriteAllText((Join-Path $work $browseTest),$browseBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $browseTest) | Set-Content -LiteralPath "$logs\build-only-log-browse-test-url.diff" -Encoding UTF8
       Tool rc8-interaction-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-terminal/test/logBrowseMode.test.cjs','tabby-core/test/profileTreeProfileLinks.test.mjs')
-      Assert-Tap rc8-interaction-tests 12
+      Assert-Tap rc8-interaction-tests 13
       Tool capture-health-model node.exe @('scripts/test-capture-health.mjs')
       Tool capture-health-lifecycle node.exe @('scripts/test-capture-health-lifecycle.mjs')
       # CI-only Windows ESM URL normalization for the already pinned identity test.
