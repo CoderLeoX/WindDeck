@@ -8,6 +8,7 @@ export interface SerialRecordingSettings {
     timestampFormat?:string
     recordProtocolRx:boolean
     maxFileSizeMiB?:number
+    maxTextFileSizeMiB?:number
     captureHealth?:boolean
 }
 export type SerialRecordingStatus=DailyLogStatus
@@ -20,6 +21,7 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
         directory: typeof config.directory === 'string' ? config.directory : '',
         filenamePattern: typeof config.filenamePattern === 'string' ? config.filenamePattern : '{profile}-{port}-{date}-{session}',
         maxFileSizeMiB: typeof config.maxFileSizeMiB === 'number' && Number.isInteger(config.maxFileSizeMiB) && config.maxFileSizeMiB >= 0 && config.maxFileSizeMiB <= 4096 ? config.maxFileSizeMiB : 0,
+        ...(config.maxTextFileSizeMiB===undefined?{}:{maxTextFileSizeMiB:typeof config.maxTextFileSizeMiB === 'number' && Number.isInteger(config.maxTextFileSizeMiB) && config.maxTextFileSizeMiB >= 0 && config.maxTextFileSizeMiB <= 4096 ? config.maxTextFileSizeMiB : 0}),
         timestampText: config.timestampText === true,
         ...(typeof config.timestampFormat === "string" ? { timestampFormat:config.timestampFormat } : {}),
         ...(config.captureHealth === true ? { captureHealth: true } : {}),
@@ -54,7 +56,9 @@ export class SerialRecordingController {
         if (!rawPath || !isAbsolute(rawPath) || !rawPath.endsWith('.raw')) {
             return null
         }
-        return textPath === rawPath.slice(0, -4) + '.log' ? textPath : rawPath
+        const stem=rawPath.slice(0,-4)
+        const suffix=textPath?.startsWith(stem)?textPath.slice(stem.length):''
+        return textPath&&(suffix==='.log'||/^-text-\d{4,}\.log$/.test(suffix))?textPath:rawPath
     }
     freezeStart():void {this.frozen=true}
     resumeStart():void {if(!this.disposed)this.frozen=false}
@@ -76,7 +80,7 @@ export class SerialRecordingController {
             const cfg=normalizeSerialRecordingSettings(settings)
             if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and a valid session endpoint.')
             this.activePort=port;this.recordProtocolRx=cfg.recordProtocolRx
-            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,timestampFormat:cfg.timestampFormat,openInitialSegment:true,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
+            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,timestampFormat:cfg.timestampFormat,openInitialSegment:true,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024,maxTextSegmentBytes:(cfg.maxTextFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
             return true
         }catch(e){this.currentStatus={...this.currentStatus,state:'failed',error:String(e)};this.notify?.(this.currentStatus);return false}
     }

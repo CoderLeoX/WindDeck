@@ -35,7 +35,7 @@ export async function saveProfileRecordingSettings (config:ProfileStore,identity
     const update={
         ...previous as object,
         directory:normalized.directory,filenamePattern:normalized.filenamePattern,
-        timestampText:normalized.timestampText,timestampFormat:normalized.timestampFormat??defaultTimestampFormat,autoStart:normalized.autoStart,maxFileSizeMiB:normalized.maxFileSizeMiB,
+        timestampText:normalized.timestampText,timestampFormat:normalized.timestampFormat??defaultTimestampFormat,autoStart:normalized.autoStart,maxFileSizeMiB:normalized.maxFileSizeMiB,maxTextFileSizeMiB:normalized.maxTextFileSizeMiB,
         ...(profile.type==='serial'?{recordProtocolRx:normalized.recordProtocolRx}:{}),
     }
     profile.options.recording=update
