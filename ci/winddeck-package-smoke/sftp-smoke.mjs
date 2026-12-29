@@ -170,15 +170,27 @@ async function runSftpAndConnection(cdp,info){
  while(Date.now()<reconnectDeadline){
   const ready=(await status()).events.filter(e=>e==='ready-sent').length>=2
   if(ready)break
-  const modal=await cdp.eval(`(()=>{const m=document.querySelector('ngb-modal-window');return m?{host:m.innerText.includes('Host key verification'),digest:[...m.querySelectorAll('code')].some(x=>x.textContent.trim()===${js(info.digest)}),password:!!m.querySelector('input[type=password]')}:null})()`)
-  if(modal?.host&&!hostAccepted){assert.ok(modal.digest);await click('ngb-modal-window button','Accept just this once');hostAccepted=true}
+  // Angular can attach the modal before its digest and native animation are
+  // ready. Only the displayed CURRENT fingerprint (never a previous known
+  // fingerprint) may authorize the visible accept button.
+  const modal=await cdp.eval(`(()=>{const m=[...document.querySelectorAll('ngb-modal-window')].reverse().find(x=>x.getClientRects().length);if(!m)return null;const host=m.querySelector('.modal-header h3')?.textContent.trim()==='Host key verification';const current=[...m.querySelectorAll('.modal-body .mb-3')].find(x=>x.querySelector('label')?.textContent.trim()==='Current host key fingerprint');const digest=current?.querySelector('code')?.textContent.trim()??'';const button=[...m.querySelectorAll('button')].find(x=>x.getClientRects().length&&!x.disabled&&x.textContent.trim()==='Accept just this once');let acceptPoint=null;if(button){const r=button.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(button.contains(document.elementFromPoint(x,y)))acceptPoint={x,y}}return {host,digest,acceptPoint,password:!!m.querySelector('input[type=password]')}})()`)
+  if(modal?.host&&!hostAccepted){
+   if(!modal.digest){await delay(100);continue}
+   assert.equal(modal.digest,info.digest,'Reconnect current host key fingerprint mismatch; never accept')
+   if(modal.acceptPoint){
+    await cdp.call('Input.dispatchMouseEvent',{...modal.acceptPoint,type:'mousePressed',button:'left',clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...modal.acceptPoint,type:'mouseReleased',button:'left',clickCount:1})
+    hostAccepted=true
+   }
+  }
   if(modal?.password&&!passwordSupplied){await fill('ngb-modal-window input[type=password]',password);await click('ngb-modal-window button','OK');passwordSupplied=true}
   await delay(200)
  }
  await poll(async()=>(await status()).events.filter(e=>e==='ready-sent').length===2,5000)
+ assert.ok(hostAccepted,'Reconnect did not prove a matching current host key prompt')
  const reconnected=await connection('Connected');assert.equal(reconnected.disconnectEnabled,true)
  await waitRenderedText(cdp,'SYNTHETIC-SSH-READY')
- return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls}
+ return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls}
 }
 
 try{
