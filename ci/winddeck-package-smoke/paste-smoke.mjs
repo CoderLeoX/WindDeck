@@ -141,6 +141,8 @@ try{
  for(const line of tail.split(/\\r?\\n/)){
  const at=line.indexOf('CLI arguments received: ')
  if(at<0||!line.includes('WD_PASTE_CLI_CANCEL_'))continue
+ console.error('RC7_ACTUAL_SYNTHETIC_PARSED_LINE '+line.slice(at,at+2500))
+ console.error('RC7_ACTUAL_SWITCH_CONSUMING_PASTE '+JSON.stringify(Array.from(line.matchAll(/"([A-Za-z0-9-]+)":"paste"/g),m=>m[1])))
  try{const argv=JSON.parse(line.slice(at+'CLI arguments received: '.length)).argv
  rows.push({positionals:argv._,textMatchesSynthetic:typeof argv.text==='string'&&argv.text.includes('WD_PASTE_CLI_CANCEL_'),switchesConsumingPaste:Object.keys(argv).filter(k=>k!=='text'&&argv[k]==='paste'),switchKeys:Object.keys(argv).filter(k=>k!=='_'&&k!=='$0'&&k!=='text')})
  }catch{}
