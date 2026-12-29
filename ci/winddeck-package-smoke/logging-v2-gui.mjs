@@ -11,7 +11,12 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
  const wait=(label,fn,timeout=20000)=>poll(fn,timeout,100).catch(e=>{throw Error(label+': '+e.message)})
- async function click(expr,count=1){const p=await wait('UI target '+expr.slice(0,150),()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(e.contains(h)||h.contains(e))?{x,y}:null})()`));await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:i})}}
+ async function click(expr,count=1){
+ const get=()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(e===h||e.contains(h))?{x,y,label:e.textContent.trim()}:null})()`)
+ const p=await wait('stable UI target '+expr.slice(0,150),async()=>{const a=await get();if(!a)return null;await delay(300);const b=await get();return b&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1&&a.label===b.label?b:null});
+ const {x,y}=p;await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseMoved',button:'none'});await delay(200);const at=await get();assert.ok(at&&Math.abs(at.x-x)<1&&Math.abs(at.y-y)<1&&at.label===p.label,'UI target moved before click');
+ await cdp.eval(`(()=>{window.__wdActualClicks=[];document.addEventListener('click',e=>{window.__wdActualClicks.push(e.target.closest('button,a,input')?.textContent.trim()??e.target.tagName)}, {capture:true,once:true});return true})()`);for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseReleased',button:'left',buttons:0,clickCount:i})};console.log('ACTUAL_CLICK',p.label,JSON.stringify(await cdp.eval('window.__wdActualClicks')))
+ }
  async function key(k,code,num,modifiers=0){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num,modifiers});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num,modifiers})}
  async function fill(expr,value){await wait('focus field',()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled||e.readOnly)return false;e.focus();e.select();return document.activeElement===e})()`));await cdp.call('Input.insertText',{text:value})}
  const row=name=>text('profile-tree a.tree-item[data-tree-depth]',name)
@@ -20,7 +25,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  const pane=()=>`[...document.querySelectorAll('ssh-tab')].find(e=>(${visible})(e)&&e.querySelector('.xterm-rows'))`
  const panelSel='.ssh-recording-panel'
  const panel=()=>q(panelSel)
- const menuButton=()=>`[...(${pane()})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim().startsWith('Logs ('))`
+ const menuButton=()=>`[...(${pane()})?.querySelectorAll('button')??[]].find(e=>(${visible})(e)&&e.textContent.trim().startsWith('Logs ('))`
  const panelText=t=>text(panelSel+' button',t)
  const panelStatus=()=>cdp.eval(`(()=>{const e=${panel()};return e?.querySelector('.d-flex.flex-wrap.gap-2 [role=status]')?.textContent.trim()??null})()`)
  const panelAlert=()=>cdp.eval(`(()=>{const e=${panel()};return e?.querySelector('[role=alert]')?.textContent.trim()??null})()`)
@@ -41,7 +46,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  function sha(b){return createHash('sha256').update(b).digest('hex')}
  try{
    await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()")
-   await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
+   await delay(1500);await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
    await writeFile(control,'HOLD_RX');await launch('WD-LOG-A','A1');await stateIs('Not recording');assert.equal(await rx('A1'),0)
    const firstDirectory=q(panelSel+' input[aria-label="SSH log directory"]');assert.equal(await cdp.eval(`(${firstDirectory})?.value`),'')
    await action('Start recording');await nativePicker('Cancel');await stateIs('Not recording');await wait('cancel message',()=>cdp.eval(`(${panel()})?.textContent.includes('no directory selected')`));assert.equal((await actualRaw()).length,0);ev.checks.nativePickerCancelNoFile=true;await shot('rc9-logging-picker-cancel.png')

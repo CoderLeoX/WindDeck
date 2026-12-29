@@ -1,0 +1,92 @@
+name: WindDeck RC9 immutable package native folder and recording retest
+on:
+  push:
+    branches: [rc9-logging-native-picker-retest]
+    paths:
+      - '.github/workflows/winddeck-rc9-recording-retest.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recording:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18161686951'
+          CANDIDATE_DIGEST: 'sha256:1588d4555dd4081905d45df9cc53e3b6be9788971755239f81f67d01df8539f0'
+          SOURCE_EVIDENCE_ID: '18161477296'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:a55637332ec275064339703d7b4e5e8c854319e332ce818ef7f4ce585f34d2ed'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '28768c82de754b327427a1d79931f5d19feecb5079211769e6981c0d93affda5'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '4c95ec867b99d880866060bb85440e29d856c85a' -SourceTree 'a09a348182b0bb41b700e3cf5d89655caa2c4622' -SourceProjection 'dab9d4d033204b0e5ed5f2170235bde12c45467457adf41ced587002163bee87' -SshCount 82
+      - name: Real RC9 SSH native folder picker and ordinary logging end-to-end
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('recording-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'recording-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'logging-v2-smoke.mjs'='3ae58e1c38073c716de4366d94a4caedccc7b23ca411403f379fff720fd79991'
+              'logging-v2-gui.mjs'='18edf071bab8061a6785c6fe4efde36dec50792660a70af75264e62726d087fa'
+              'logging-peer.py'='9934453b057cb2b2804c556beeaaefd2c1d963c3c2dc366935c34232079e2ca3'
+              'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact logging fixture: $name"}
+          }
+          & node.exe (Join-Path $m3 'logging-v2-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\logging-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual package SSH logging GUI gate failed'}
+          $r=Get-Content -LiteralPath "$evidence\logging-v2-package-evidence.json" -Raw | ConvertFrom-Json
+          if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalCOM -ne $false -or !$r.gui.simulatedCalendarBoundary){throw 'Actual package logging GUI evidence missing'}
+          foreach($name in 'nativePickerCancelNoFile','nativePickerSelectUnicodeZeroRXFile','crossMidnightSimulatedActualRX','rawAndTextReceived','actualOpenActionsNoError','reconnectStopDrainsRX','explicitAutoSave','persistenceRestartActual','badDirectoryFailureVisible'){
+            if($r.gui.checks.$name -ne $true){throw "Missing actual package logging check $name"}
+          }
+      - name: Preserve real native picker, log GUI and exact file evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc9-real-logging-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
