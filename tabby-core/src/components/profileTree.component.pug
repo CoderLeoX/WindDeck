@@ -30,7 +30,7 @@
     )
 
     .profile-tree.flex-grow-1
-        .d-flex.flex-column.p-2.profile-tree-container
+        .d-flex.flex-column.p-2.profile-tree-container(*ngIf='profileSessionIndex as sessionIndex')
 
             ng-container(*ngIf='openSessions as sessions')
                 .open-session-list.mb-2(*ngIf='sessions.length')
@@ -57,9 +57,9 @@
                             i.fas.fa-circle-check.ms-1(*ngIf='entry.active', [attr.aria-label]='"Current session"|translate')
 
             ng-container(*ngFor='let group of rootGroups')
-                ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: group, depth: 0}')
+                ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: group, depth: 0, sessionIndex: sessionIndex}')
 
-            ng-template(#recursiveGroup let-group let-depth='depth')
+            ng-template(#recursiveGroup='' let-group='' let-depth='depth' let-sessionIndex='sessionIndex')
                 a.tree-item(
                     (click)='$event.preventDefault(); toggleGroupCollapse(group)',
                     (keydown)='navigateTree($event, group)',
@@ -78,7 +78,7 @@
                     span.ms-2.me-auto {{ group.name || ("Ungrouped"|translate) }}
 
                 ng-container(*ngIf='!group.collapsed')
-                    ng-container(*ngFor='let profile of group.profiles')
+                    .profile-row(*ngFor='let profile of group.profiles', [class.profile-row-active]='profileSessionSummary(profile, sessionIndex)?.active')
                         a.tree-item(
                             (dblclick)='launchProfile(profile)',
                             (keydown.enter)='$event.preventDefault(); launchProfile(profile)',
@@ -97,9 +97,20 @@
                             .actions
                                 .action((click)='$event.preventDefault(); $event.stopPropagation(); launchProfile(profile)', (dblclick)='$event.stopPropagation()')
                                     .fa.fa-fw.fas.fa-play
+                        button.profile-open-switch.btn.btn-sm(
+                            *ngIf='profileSessionSummary(profile, sessionIndex) as summary',
+                            type='button',
+                            (click)='focusOpenProfileSession(profile, summary)',
+                            [class.profile-open-current]='summary.active',
+                            [attr.aria-current]='summary.active ? "true" : null',
+                            [attr.aria-label]='((summary.entries.length > 1 ? "Focus next open pane" : "Focus open pane")|translate) + ": " + profile.name + " (" + summary.entries.length + ")"',
+                            [attr.title]='((summary.entries.length > 1 ? "Focus next open pane" : "Focus open pane")|translate) + " (" + summary.entries.length + ")"'
+                        )
+                            i.fas.fa-fw([class.fa-circle-check]='summary.active', [class.fa-window-restore]='!summary.active', aria-hidden='true')
+                            span.profile-open-count {{ summary.entries.length }}
 
                     ng-container(*ngFor='let child of group.children')
-                        ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: child, depth: depth + 1}')
+                        ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: child, depth: depth + 1, sessionIndex: sessionIndex}')
 .grabber(
     (mousedown)="startResize($event)"
 )

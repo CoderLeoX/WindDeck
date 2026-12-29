@@ -77,6 +77,43 @@ input {
         }
     }
 
+    .profile-row {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        gap: .2rem;
+
+        > .tree-item {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+    }
+
+    .profile-row-active > .tree-item {
+        background-color: var(--theme-secondary);
+        font-weight: 600;
+    }
+
+    .profile-open-switch {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: .25rem;
+        padding: .15rem .3rem;
+        color: inherit;
+        border: 1px solid var(--theme-secondary);
+        white-space: nowrap;
+
+        &:hover, &.profile-open-current {
+            background-color: var(--theme-secondary);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--theme-primary);
+            outline-offset: -2px;
+        }
+    }
+
     .tree-item {
         text-decoration: none;
         color: inherit;

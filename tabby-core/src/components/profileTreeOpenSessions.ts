@@ -57,3 +57,45 @@ export function selectOpenSession<T> (
     }
     return true
 }
+
+/** Saved profile identity only: never match by mutable title, name, endpoint,
+ * or settings. Missing IDs (old configs and unsaved quick connects) do not
+ * bind a saved row to an unrelated terminal. */
+export function savedProfileKey (profile?: { id?: string, type?: string, isBuiltin?: boolean, isTemplate?: boolean }): string|undefined {
+    if (!profile || profile.isBuiltin || profile.isTemplate || typeof profile.id !== 'string' || !profile.id.trim() ||
+        typeof profile.type !== 'string' || !profile.type.trim()) { return undefined }
+    return JSON.stringify([profile.type, profile.id])
+}
+
+export interface OpenProfileSummary<T> {
+    entries: OpenSessionEntry<T>[]
+    active: boolean
+}
+
+export function indexOpenProfiles<T> (entries: readonly OpenSessionEntry<T>[], keyOf: (tab: T) => string|undefined): Map<string, OpenProfileSummary<T>> {
+    const index = new Map<string, OpenProfileSummary<T>>()
+    for (const entry of entries) {
+        const key = keyOf(entry.tab)
+        if (key === undefined) { continue }
+        let summary = index.get(key)
+        if (!summary) {
+            summary = { entries: [], active: false }
+            index.set(key, summary)
+        }
+        summary.entries.push(entry)
+        summary.active = summary.active || entry.active
+    }
+    return index
+}
+
+/** Resolve against the live snapshot, but only allow pane objects presented
+ * by this rendered badge. If a pane disappeared, do not jump to a replacement
+ * or start another connection. Repeated explicit activation cycles duplicates. */
+export function nextOpenProfilePane<T> (presented: OpenProfileSummary<T>, current: OpenProfileSummary<T>|undefined): OpenSessionEntry<T>|undefined {
+    if (!current) { return undefined }
+    const rendered = new Set(presented.entries.map(entry => entry.tab))
+    const candidates = current.entries.filter(entry => rendered.has(entry.tab))
+    if (!candidates.length) { return undefined }
+    const active = candidates.findIndex(entry => entry.active)
+    return candidates[(active + 1) % candidates.length]
+}
