@@ -81,14 +81,16 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   // original actual terminal rather than the terminal active after approval.
   await connect('B')
   const bIndex=await active();assert.ok(bIndex>=0&&bIndex!==aIndex,'Expected two real terminal tabs')
+  const actualWrappedTarget=await cdp.eval(`(()=>{const ssh=[...document.querySelectorAll('ssh-tab')].filter(x=>x.getClientRects().length);const focused=ssh.find(x=>x.closest('.focused'))??ssh.find(x=>x.contains(document.activeElement));return !!focused?.closest('split-tab')&&!!focused.querySelector('.xterm-helper-textarea')})()`)
+  assert.equal(actualWrappedTarget,true,'Actual focused SSH terminal must be wrapped by SplitTab')
   const cliCancel=marker('CLI_CANCEL',nonce);let op=await cli(cliCancel)
   await native('CLI',cliCancel,'Cancel');await cliDone(op);await exact('A',expectedA);await exact('B',expectedB)
   const cliSend=marker('CLI_SEND',nonce);op=await cli(cliSend)
   await native('CLI',cliSend,'Paste');await cliDone(op)
   expectedB=Buffer.concat([expectedB,Buffer.from(cliSend)]);await exact('B',expectedB);await exact('A',expectedA)
   const cliStale=marker('CLI_STALE',nonce);op=await cli(cliStale);await native('CLI',cliStale,'Observe')
-  let switched=false
-  try {if(await clickTab(aIndex)){await waitActive(aIndex);switched=true}}catch{}
+  let switched=false,restored=false
+  try {if(await clickTab(aIndex)){await waitActive(aIndex);switched=true;if(await clickTab(bIndex)){await waitActive(bIndex);restored=true}}}catch{}
   await native('CLI',cliStale,switched?'Paste':'Cancel');await cliDone(op)
   await exact('A',expectedA);await exact('B',expectedB)
   // Disconnect the selected session while native confirmation is outstanding.
@@ -104,7 +106,7 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   await connect('C')
   await exact('C',Buffer.alloc(0))
   const recovery=marker('RECOVERY',nonce);await clipboard(recovery);await keyPaste();await exact('C',bracket(recovery))
-  const result={pass:true,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,targetChangeMethod:switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,physicalDevice:false,syntheticLoopbackOnly:true}
+  const result={pass:true,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,actualWrappedTarget,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,activeTargetAwayBackVerified:restored,targetChangeMethod:restored?'actual DOM header event away and back while native modal pending':switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,physicalDevice:false,syntheticLoopbackOnly:true}
   if(evidenceDir){await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(evidenceDir+'/paste-recovery.png',Buffer.from(shot.data,'base64'));await writeFile(evidenceDir+'/paste-safety-gui.json',JSON.stringify(result,null,2))}
   return result
  } finally {
