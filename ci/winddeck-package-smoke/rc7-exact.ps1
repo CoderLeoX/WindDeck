@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or !$env:GH_ACTIONS_READ_TOKEN){throw 'Require disposable GitHub runner with read-only token'}
 $root='https://api.github.com/repos/CoderLeoX/WindDeck'
 $headers=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-$run=[long]52421449701;$commit='53794e745f6fb253e174b702996f866e68b39c30'
+$run=[long]52427097322;$commit='de98b7be574de0a916281f1ab8acccfcab1f34aa'
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $buildEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
@@ -42,7 +42,7 @@ $src=Get-Content -LiteralPath "$buildEvidence\source.txt" -Raw
 foreach($fragment in "SOURCE_COMMIT=$SourceCommit","TREE=$SourceTree","FUNCTIONAL_SOURCE_PROJECTION=$SourceProjection","CI_COMMIT=$commit"){
  if(!$src.Contains($fragment)){throw "Exact source evidence mismatch: $fragment"}
 }
-$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=79;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=27;'independent-identity.log'=12}
+$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=79;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=33;'independent-identity.log'=12}
 foreach($name in $testCounts.Keys){
  $tap=Get-Content -LiteralPath (Join-Path $buildEvidence $name) -Raw
  foreach($line in "# tests $($testCounts[$name])","# pass $($testCounts[$name])",'# fail 0','# skipped 0'){
