@@ -1,7 +1,7 @@
-name: WindDeck RC8 navigation fixed immutable package exact rendered navigation retest
+name: WindDeck RC8 verified package and acceptance evidence final binding (no rebuild)
 on:
   push:
-    branches: [rc8-nav-fixed-package-retest]
+    branches: [rc8-nav-fixed-verified-artifact]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
   workflow_dispatch:
@@ -9,83 +9,99 @@ permissions:
   contents: read
   actions: read
 jobs:
-  interaction:
-    outputs:
-      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
-      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+  bind:
     runs-on: windows-2022
+    timeout-minutes: 25
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 35
+      GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+      CANDIDATE_ID: '18153689110'
+      CANDIDATE_DIGEST: 'sha256:b77123827c0e22131dfe6d0bec85bcd5b87fb942ded41a9c255c1c86c9b70d91'
+      SOURCE_EVIDENCE_ID: '18156260244'
+      SOURCE_EVIDENCE_DIGEST: 'sha256:76e8f3a803a2ae1d1ed03e7573ccb4d00506cb32e778fc00a3cd900687778344'
     steps:
-      - name: Checkout exact independent CI branch
+      - name: Checkout independent immutable evidence binding branch
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
         with:
           path: checkpoint
           fetch-depth: 1
           persist-credentials: false
-      - name: Node x64
-        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
-        with:
-          node-version: '22.24.0'
-          architecture: x64
-          package-manager-cache: false
-      - name: Bind immutable package and source evidence
-        shell: powershell
-        env:
-          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18153689110'
-          CANDIDATE_DIGEST: 'sha256:b77123827c0e22131dfe6d0bec85bcd5b87fb942ded41a9c255c1c86c9b70d91'
-          SOURCE_EVIDENCE_ID: '18156260244'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:76e8f3a803a2ae1d1ed03e7573ccb4d00506cb32e778fc00a3cd900687778344'
-        run: |
-          $ErrorActionPreference='Stop'
-          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-nav-exact-retest.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '69d785b36328a852b434f03e063e32ca676d4944d04ad09f7a28d0a4a4eb02be'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
-      - name: Actual saved-profile pane targeting and read-only log browsing
+      - name: Validate source freeze and original package archive and members
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
+          $verify=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-nav-exact-retest.ps1'
+          if((Get-FileHash -LiteralPath $verify -Algorithm SHA256).Hash -ne '69d785b36328a852b434f03e063e32ca676d4944d04ad09f7a28d0a4a4eb02be'){throw 'Exact verifier drift'}
+          & $verify -Mode Gui -SourceCommit '5c8d1a80471d889fa964ef6730e6d50c342eae6d' -SourceTree 'c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72' -SourceProjection '247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c' -SshCount 82
+      - name: Bind all original real package gates and strict final real interaction evidence
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $root='https://api.github.com/repos/CoderLeoX/WindDeck'
+          $h=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
+          $buildRun=52544053926
+          $interactionRun=52547730610
+          $buildCommit='910f9a58380101afcb6577c45bac255a46f3f9e0'
+          $interactionCommit='aef8252453f8851df14bbc0d09b6203e946676a4'
+          $build=Invoke-RestMethod "$root/actions/runs/$buildRun" -Headers $h
+          $interaction=Invoke-RestMethod "$root/actions/runs/$interactionRun" -Headers $h
+          if($build.head_sha -ne $buildCommit -or $interaction.head_sha -ne $interactionCommit -or $build.status -ne 'completed' -or $build.conclusion -ne 'failure' -or $interaction.status -ne 'completed' -or $interaction.conclusion -ne 'success'){throw 'Unexpected original or exact retest run state'}
+          $jobs=@((Invoke-RestMethod "$root/actions/runs/$buildRun/jobs?per_page=100" -Headers $h).jobs)
+          $expected=@('build','paste','sftp','installation','gui','sftp-completion','xmodem-gui','session-tree','rsa (key)','rsa (verify-disabled)','rsa (reject)','rsa (agent-unavailable)','rsa (fallback)','rsa (cancel)','interaction')
+          if($jobs.Count -ne $expected.Count){throw 'Unexpected original job total'}
+          foreach($name in $expected){
+            $m=@($jobs | Where-Object name -CEQ $name)
+            $want=if($name -eq 'interaction'){'failure'}else{'success'}
+            if($m.Count -ne 1 -or $m[0].conclusion -ne $want){throw "Original exact job mismatch $name"}
+          }
+          $retest=@((Invoke-RestMethod "$root/actions/runs/$interactionRun/jobs?per_page=100" -Headers $h).jobs)
+          if($retest.Count -ne 1 -or $retest[0].id -ne 162581708523 -or $retest[0].name -ne 'interaction' -or $retest[0].conclusion -ne 'success'){throw 'Retest job mismatch'}
+          $id=18156731516
+          $digest='bf53612ab14b74a47e1c56bb4a14cee695665f5ee3dbf8e1132c9a1f15e414ae'
+          $artifact=Invoke-RestMethod "$root/actions/artifacts/$id" -Headers $h
+          if($artifact.expired -or $artifact.id -ne $id -or $artifact.name -ne 'winddeck-rc8-nav-fixed-real-interaction-evidence' -or $artifact.workflow_run.id -ne $interactionRun -or $artifact.workflow_run.head_sha -ne $interactionCommit -or $artifact.digest -ne "sha256:$digest"){throw 'Interaction evidence artifact mismatch'}
+          $z=Join-Path $env:RUNNER_TEMP 'rc8-verified-interaction.zip'
+          & curl.exe --fail --location --silent --show-error --retry 2 --header ("Authorization: Bearer "+$env:GH_ACTIONS_READ_TOKEN) --header 'Accept: application/vnd.github+json' --output $z "$root/actions/artifacts/$id/zip"
+          if($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $z).Length -ne $artifact.size_in_bytes -or (Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Interaction evidence archive bytes mismatch'}
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $dst=Join-Path $env:RUNNER_TEMP 'rc8-result-interaction'
+          New-Item -ItemType Directory -Path $dst | Out-Null
+          $archive=[IO.Compression.ZipFile]::OpenRead($z)
+          try{foreach($entry in $archive.Entries){if($entry.FullName.Replace('\','/') -match '(^/|^[A-Za-z]:|(^|/)\.\.(/|$))'){throw 'Unsafe evidence path'}}}finally{$archive.Dispose()}
+          [IO.Compression.ZipFile]::ExtractToDirectory($z,$dst)
+          $data=Get-Content -LiteralPath "$dst\interaction-package-evidence.json" -Raw | ConvertFrom-Json
+          $checks=@('sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar')
+          if(!$data.pass -or !$data.gui.pass -or $data.gui.layoutErrors -ne 0 -or !$data.gui.syntheticLoopbackOnly -or $data.gui.physicalDevice -ne $false -or !$data.identity.normal -or !$data.identity.isolated -or !$data.oldSentinelsUnchanged -or !$data.native.packageModuleIdentity -or !$data.native.packagedNativeBinariesVerified -or !$data.programScopedOutboundBlocked){throw 'Final real GUI evidence incomplete'}
+          foreach($name in $checks){if($data.gui.checks.$name -ne $true){throw "Final actual interaction check missing $name"}}
+          $binding=Get-Content -LiteralPath "$dst\exact-build-binding.txt" -Raw
+          foreach($fragment in 'PACKAGE_ARTIFACT=18153689110','PACKAGE_ARCHIVE_SHA256=sha256:b77123827c0e22131dfe6d0bec85bcd5b87fb942ded41a9c255c1c86c9b70d91','SOURCE_COMMIT=5c8d1a80471d889fa964ef6730e6d50c342eae6d','SOURCE_TREE=c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72','SOURCE_TEST_COUNT=422'){if(!$binding.Contains($fragment)){throw "Final binding mismatch: $fragment"}}
           $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $setup=Get-Item -LiteralPath "$out\winddeck-0.1.0-rc.8-setup-x64.exe"
+          $portable=Get-Item -LiteralPath "$out\winddeck-0.1.0-rc.8-portable-x64-with-crt.zip"
+          if($setup.Length -ne 169447427 -or $portable.Length -ne 186208834 -or (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '44e83ab10f20e301b3c74a48ab9de24c428cac56f46258d328ba0af0cbf61c48' -or (Get-FileHash $portable.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne '54b7ebdc24d7b4b9d7112b9f4064acf81c3fed374aae17131aafccbd21a94fa4'){throw 'Exact package members mismatch'}
           $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
-          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
-          $extract=Join-Path $env:RUNNER_TEMP ('interaction-exact-'+[guid]::NewGuid().ToString('N'))
-          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
-          $venv=Join-Path $env:RUNNER_TEMP 'interaction-venv'
-          & python.exe -m venv $venv
-          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
-          $python=Join-Path $venv 'Scripts\python.exe'
-          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
-          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
-          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
-          $fixtureHashes=[ordered]@{
-              'interaction-peer.py'='4248af4c19a0e3f2c60f4b6a18982da5915c63e592dbac793f1f58c50e878b13'
-              'interaction-gui.mjs'='d5d790d20bd324c5c188db3b088dd2898df93948cc56d61a457e7d0adcb36703'
-              'interaction-smoke.mjs'='fc10aa41d9d7cdc53b8cef0ca5e98935bb832792fd366c58bc9c564183197299'
-              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
-              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-          }
-          foreach($name in $fixtureHashes.Keys){
-            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact interaction fixture: $name"}
-          }
-          & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
-          if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
-          if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged GUI interaction evidence missing'}
-          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar'){
-            if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
-          }
-      - name: Preserve actual interaction evidence
-        id: acceptance_evidence
-        if: always()
+          Copy-Item -LiteralPath "$dst\interaction-package-evidence.json","$dst\interaction-gui.json","$dst\rc8-saved-pane-focus.png","$dst\rc8-log-browse-locked.png","$dst\rc8-profile-closed.png" -Destination $evidence
+          $sources=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
+          foreach($name in 'capture-health-model.log','capture-health-lifecycle.log'){Copy-Item -LiteralPath (Join-Path $sources $name) -Destination $evidence}
+          $summary=[ordered]@{status='PASS';version='0.1.0-rc.8';sourceCommit='5c8d1a80471d889fa964ef6730e6d50c342eae6d';sourceTree='c048c57d6b5dd3cd1bd066d56c099ce00f1e7b72';projectedSourceSHA256='247844b45ac5fcc0f60859cd73b9138216f88acf6d3aed9af983c2cc414fc19c';sourceTests=422;sourceFail=0;sourceSkip=0;captureHealthWindowsTests=2;legacyPackageGatesPassed=13;newInteractionPackageGatesPassed=1;newInteractionAssertions=16;buildRun=$buildRun;exactInteractionRetestRun=$interactionRun;originalPackageId=18153689110;originalPackageArchiveSHA256='b77123827c0e22131dfe6d0bec85bcd5b87fb942ded41a9c255c1c86c9b70d91';setupBytes=$setup.Length;setupSHA256='44e83ab10f20e301b3c74a48ab9de24c428cac56f46258d328ba0af0cbf61c48';portableBytes=$portable.Length;portableSHA256='54b7ebdc24d7b4b9d7112b9f4064acf81c3fed374aae17131aafccbd21a94fa4';interactionEvidenceId=$id;interactionEvidenceSHA256=$digest;physicalCOMTested=$false;syntheticLoopback=$true;publicRelease=$false;unsigned=$true}
+          $summary | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$evidence\VERIFIED-RC8.json" -Encoding UTF8
+          @('WindDeck RC8 navigation-fixed internal candidate — verified package','', 'Source: 422/422, zero failures/skips; Windows capture health model/lifecycle passed.', 'Real Windows original 13/13 package checks plus strict final interaction 16/16 assertions on the exact immutable artifact.', 'Initial old candidate had a real Home/End conflict; source fixed and rebuilt. The navigation-fixed initial interaction fixture failed by sampling before the ArrowDown render completed. Strict same-package retest verified each visible navigation key, unchanged scrollback during continuous RX, no locked manual TX, exact broadcast isolation and Resume, exact saved-pane focus.', 'No physical COM or 24-hour hardware acceptance; no formal release or signing.', 'See VERIFIED-RC8.json and exact-build-binding.txt for SHA256 and immutable run/artifact IDs.') | Set-Content -LiteralPath "$evidence\ACCEPTANCE.md" -Encoding UTF8
+          Write-Host 'FINAL VERIFIED PACKAGE BINDING PASS'
+      - name: Preserve verified exact package member bytes (internal candidate)
+        id: candidate
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc8-nav-fixed-real-interaction-evidence
+          name: winddeck-windows-v0.1-rc8-nav-fixed-verified-internal-candidate
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve source/binary binding, report and actual GUI screenshots
+        id: evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc8-nav-fixed-final-verified-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
