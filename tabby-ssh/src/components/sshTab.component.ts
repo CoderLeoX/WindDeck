@@ -1,3 +1,4 @@
+import { logFilenamePreview, logTimestampPreview, defaultTimestampFormat } from 'tabby-terminal'
 import * as russh from 'russh'
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
@@ -24,6 +25,10 @@ import { SSHMultiplexerService } from '../services/sshMultiplexer.service'
     animations: BaseTerminalTabComponent.animations,
 })
 export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile> {
+    get logFilenameExample ():string { return logFilenamePreview(this.recordingSettings.filenamePattern) }
+    get timestampFormatValue ():string { return this.recordingSettings.timestampFormat??defaultTimestampFormat }
+    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }
+
     Platform = Platform
     sshSession: SSHSession|null = null
     session: SSHShellSession|null = null

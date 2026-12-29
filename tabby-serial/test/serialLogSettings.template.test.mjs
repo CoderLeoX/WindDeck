@@ -47,3 +47,16 @@ test('size-limit control uses numeric input and explains raw vs sidecar/default 
     assert.match(html, /type="number" min="0" max="4096" step="1"[^>]*config.maxFileSizeMiB/)
     assert.match(html, /0 disables size splitting. Midnight splitting always applies. Timestamped text may be larger. Changes apply next recording./)
 })
+
+test('all three logging settings views compile and expose configurable timestamp format and filename example',()=>{
+    for(const p of ['../src/components/serialLogSettings.component.pug','../../tabby-ssh/src/components/sshTab.component.pug','../../tabby-ssh/src/components/sshProfileSettings.component.pug']){
+        const source=readFileSync(new URL(p,import.meta.url),'utf8')
+        const html=pug.render(source.split('\nsftp-panel.')[0],{pretty:true})
+        const result=parseTemplate(html,p)
+        assert.deepEqual(result.errors ?? [],[],result.errors?.map(e=>e.msg).join('\n'))
+        assert.match(html,/aria-label="Log timestamp format"/)
+        assert.match(html,/aria-label="Log file name pattern"/)
+        assert.match(html,/logFilenameExample/)
+        assert.match(html,/logTimestampExample/)
+    }
+})

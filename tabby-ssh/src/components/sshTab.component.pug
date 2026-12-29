@@ -53,16 +53,21 @@ terminal-toolbar([tab]='this')
         .header
             .title Log file name pattern
         input.form-control.form-control-sm([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecordingSetting("filenamePattern", $event)', [disabled]='!canEditRecordingSettings', aria-label='Log file name pattern')
+        .small.text-muted Or use percent-style local time tokens (without the legacy date placeholder): %n (session), %Y %m %d %H %M %S %e (milliseconds), %z, %% (literal percent).
+        .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
     .form-line
         .header
             .title Maximum raw log size (MiB)
-            .description 0 disables size splitting. Local midnight splitting always applies.
-        input.form-control.form-control-sm(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecordingSetting("maxFileSizeMiB", $event)', [disabled]='!canEditRecordingSettings')
+            .description 0 disables size splitting. Local midnight splitting always applies. Timestamped text may be larger. Changes apply next recording.
+        input.form-control.form-control-sm(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecordingSetting("maxFileSizeMiB", $event)', [disabled]='!canEditRecordingSettings', aria-label='Maximum raw log size in MiB')
     .form-line
         .header
             .title Timestamped text alongside raw (recommended for reading)
             .description Enable this for an ordinary readable text log; RAW always preserves exact bytes.
         input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecordingSetting("timestampText", $event)', [disabled]='!canEditRecordingSettings')
+        .small.text-muted Timestamp format (local time; %v is RX text, must be last).
+        input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecordingSetting("timestampFormat", $event)', [disabled]='!canEditRecordingSettings', aria-label='Log timestamp format')
+        .small(*ngIf='recordingSettings.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
     .form-line
         .header
             .title Auto-start recording

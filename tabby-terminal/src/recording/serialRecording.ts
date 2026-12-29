@@ -5,6 +5,7 @@ export interface SerialRecordingSettings {
     directory:string
     filenamePattern:string
     timestampText:boolean
+    timestampFormat?:string
     recordProtocolRx:boolean
     maxFileSizeMiB?:number
     captureHealth?:boolean
@@ -20,6 +21,7 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
         filenamePattern: typeof config.filenamePattern === 'string' ? config.filenamePattern : '{profile}-{port}-{date}-{session}',
         maxFileSizeMiB: typeof config.maxFileSizeMiB === 'number' && Number.isInteger(config.maxFileSizeMiB) && config.maxFileSizeMiB >= 0 && config.maxFileSizeMiB <= 4096 ? config.maxFileSizeMiB : 0,
         timestampText: config.timestampText === true,
+        ...(typeof config.timestampFormat === "string" ? { timestampFormat:config.timestampFormat } : {}),
         ...(config.captureHealth === true ? { captureHealth: true } : {}),
         // Preserve the documented default for omitted settings, but do not
         // interpret malformed values as consent to retain protocol RX.
@@ -74,7 +76,7 @@ export class SerialRecordingController {
             const cfg=normalizeSerialRecordingSettings(settings)
             if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and a valid session endpoint.')
             this.activePort=port;this.recordProtocolRx=cfg.recordProtocolRx
-            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,openInitialSegment:true,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
+            this.writer=this.factory({directory:cfg.directory.trim(),profile,port,filenamePattern:cfg.filenamePattern,timestampText:cfg.timestampText,timestampFormat:cfg.timestampFormat,openInitialSegment:true,...(cfg.captureHealth===true?{captureHealth:true}:{}),maxSegmentBytes:(cfg.maxFileSizeMiB??0)*1024*1024},s=>{this.currentStatus=s;this.notify?.(s)})
             return true
         }catch(e){this.currentStatus={...this.currentStatus,state:'failed',error:String(e)};this.notify?.(this.currentStatus);return false}
     }
