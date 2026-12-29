@@ -1,0 +1,46 @@
+name: Windows actual native binding named pipe boundary
+on:
+  push:
+    branches: [winddeck-windows-native-pipe-probe-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-pipe-probe:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fixture
+      - uses: actions/checkout@v4
+        with:
+          ref: a78df4f22825af9712ae9be6c3a4378f7e0ae750
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Probe actual pinned Windows native addon without touching COM devices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location source
+          if ((git rev-parse HEAD).Trim() -ne 'a78df4f22825af9712ae9be6c3a4378f7e0ae750') { throw 'source mismatch' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2') { throw 'tree mismatch' }
+          Pop-Location
+          $dep = Join-Path $env:RUNNER_TEMP 'native-pipe-probe'
+          npm.cmd install --prefix $dep --ignore-scripts --no-audit --no-fund 'typescript@4.9.5' '@serialport/stream@11.0.1' '@serialport/bindings-cpp@11.0.3'
+          if ($LASTEXITCODE -ne 0) { throw 'dependency failure' }
+          Copy-Item fixture/ci-fixtures/windows-native-pipe-probe.cjs (Join-Path $dep 'probe.cjs')
+          node (Join-Path $dep 'probe.cjs') (Resolve-Path source).Path | Tee-Object native-pipe-proof.txt
+          if ($LASTEXITCODE -ne 0) { throw 'native probe failed' }
+          if ((Get-Content native-pipe-proof.txt -Raw) -notmatch 'WINDOWS_NATIVE_PIPE_NEGATIVE_PROOF') { throw 'evidence missing' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-pipe-proof
+          path: native-pipe-proof.txt
