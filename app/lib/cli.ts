@@ -125,9 +125,21 @@ function createParserFromConfig (config: ParserConfig) {
     return parser.version(config.version).help('help')
 }
 
-export function parseArgs (argv: string[], cwd: string): any {
+export function parseArgs (argv: string[], cwd: string, secondInstance = false): any {
     const args = argv[0].includes('node') ? argv.slice(2) : argv.slice(1)
+    // Electron can forward an empty Windows source app ID as a bare switch.
+    // Yargs then consumes the first public CLI command as its value. Only
+    // disambiguate this observed switch immediately before a supported command;
+    // preserve explicit values, other switches, separators and command text.
     const config = createParserConfig(cwd)
+    if (secondInstance && process.platform === 'win32') {
+        const firstPositional = args.findIndex(arg => arg === '--' || !arg.startsWith('-'))
+        const isCommand = config.commands.some(({ command }) =>
+            (Array.isArray(command) ? command : [command]).some(name => name.split(' ')[0] === args[firstPositional]))
+        if (firstPositional > 0 && isCommand && args[firstPositional - 1] === '--source-app-id') {
+            args[firstPositional - 1] = '--source-app-id='
+        }
+    }
     const parser = createParserFromConfig(config)
     return parser.parse(args)
 }

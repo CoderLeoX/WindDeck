@@ -301,7 +301,7 @@ export class Window {
         if (urlArg) {
             this.send('cli', parseTabbyURL(urlArg, cwd), cwd, secondInstance)
         } else {
-            this.send('cli', parseArgs(argv, cwd), cwd, secondInstance)
+            this.send('cli', parseArgs(argv, cwd, secondInstance), cwd, secondInstance)
         }
     }
 
