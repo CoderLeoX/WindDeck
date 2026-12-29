@@ -15,6 +15,9 @@ export interface DailyLogStatus {
     uncertainRawBytes: number
     rejectedBytes: number
     error: string|null
+    /** Optional opt-in diagnostic status; never contains RX content. */
+    healthPath?: string
+    healthError?: string
 }
 export interface DailyLogOptions {
     directory: string
@@ -25,6 +28,7 @@ export interface DailyLogOptions {
     maxPendingBytes?: number
     /** Maximum captured raw bytes per segment; zero or omitted disables size rotation. */
     maxSegmentBytes?: number
+    captureHealth?: boolean
 }
 interface LogFile {
     write(data: Buffer, offset: number, length: number, position: null): Promise<{bytesWritten:number}>
@@ -39,6 +43,8 @@ export interface DailyLogDependencies {
     now?:()=>Date
     storage?:LogStorage
     sessionId?:string
+    /** Test-only clock cadence override; defaults to ten seconds. */
+    healthIntervalMs?:number
 }
 const nativeStorage: LogStorage = {
     mkdir: async path => { await mkdir(path, {recursive:true}) },
@@ -82,6 +88,7 @@ export class DailySessionLog {
     private activeBarrier?:Barrier
     private pendingBarrier?:Barrier
     private closeBarrier?:Barrier
+    private health?:CaptureHealthSidecar
     constructor(private options:DailyLogOptions,private onStatus?:(status:DailyLogStatus)=>void,deps:DailyLogDependencies={}) {
         this.storage=deps.storage??nativeStorage
         this.now=deps.now??(()=>new Date())
@@ -96,6 +103,14 @@ export class DailySessionLog {
             !Number.isSafeInteger(this.limit)||this.limit<=0) throw Error('Invalid log filename or memory limit')
         this.status.state='recording'
         this.publish()
+        if(options.captureHealth===true){
+            this.health=new CaptureHealthSidecar(options.directory,()=>this.flush(),(path,error)=>{
+                this.status.healthPath=path
+                this.status.healthError=error
+                this.publish()
+            },deps.healthIntervalMs??10000)
+            this.health.start()
+        }
     }
     snapshot():DailyLogStatus {return {...this.status}}
     private publish():void {try{this.onStatus?.(this.snapshot())}catch{/* observer cannot break disk writer */}}
@@ -156,7 +171,7 @@ export class DailySessionLog {
         if(this.status.state==='closed')return Promise.resolve(this.snapshot())
         if(this.status.state!=='failed'){this.status.state='closing';this.publish()}
         const b=this.closeBarrier=this.barrier('close')
-        this.queue.push(b);this.schedule();return b.promise
+        this.queue.push(b);this.schedule();this.health?.closing();return b.promise
     }
     private schedule():void {
         if(this.draining)return
@@ -261,5 +276,66 @@ export class DailySessionLog {
             }
             if(this.status.state==='failed')try{await this.finishFiles()}catch(e){this.fail(e)}
         }finally{this.draining=false;if(this.queue.length)this.schedule()}
+    }
+}
+
+/** Opt-in heartbeat sidecar, deliberately separate from the raw log. It
+ * reports only offsets confirmed by the existing flush barrier. A monitor
+ * outside the app must check cadence; the heartbeat cannot detect its own
+ * process being stopped. Errors here never terminate the raw recording. */
+class CaptureHealthSidecar {
+    private file?:Awaited<ReturnType<typeof open>>
+    private timer?:ReturnType<typeof setTimeout>
+    private running=false
+    private terminating=false
+    private done=false
+    private sequence=0
+    private offset=0
+    private generation=randomBytes(16).toString('hex')
+    private path:string
+    constructor(private directory:string,private checkpoint:()=>Promise<DailyLogStatus>,
+        private notify:(path?:string,error?:string)=>void,private intervalMs:number){
+        this.path=join(directory,'capture-health-'+this.generation+'.jsonl')
+    }
+    start():void{ void this.tick() }
+    closing():void{
+        this.terminating=true
+        if(this.timer){clearTimeout(this.timer);this.timer=undefined}
+        void this.tick()
+    }
+    private async tick():Promise<void>{
+        if(this.running||this.done)return
+        this.running=true
+        try{
+            if(!this.file){
+                await mkdir(this.directory,{recursive:true})
+                this.file=await open(this.path,'ax',0o600)
+                this.notify(this.path)
+            }
+            const status=await this.checkpoint()
+            // Failed flush cannot establish a new durable checkpoint. A
+            // closed event is only emitted after the existing close barrier.
+            if(status.state!=='failed')this.offset=status.writtenRawBytes
+            const state=status.state==='closed'?'closed':status.state==='failed'?'failed':'heartbeat'
+            await this.file.writeFile(JSON.stringify({version:1,generation:this.generation,
+                sequence:++this.sequence,state,offset:this.offset})+'\n','utf8')
+            await this.file.sync()
+            if(state!=='heartbeat')this.done=true
+        }catch{
+            this.done=true
+            this.notify(this.file?this.path:undefined,'Capture-health sidecar unavailable')
+        }finally{
+            this.running=false
+            if(this.done){
+                try{await this.file?.close()}catch{/* raw log already independent */}
+                this.file=undefined
+            }else if(this.terminating){
+                // Await the close barrier if a pre-close heartbeat was in flight.
+                void this.tick()
+            }else{
+                this.timer=setTimeout(()=>{this.timer=undefined;void this.tick()},this.intervalMs)
+                this.timer.unref?.()
+            }
+        }
     }
 }
