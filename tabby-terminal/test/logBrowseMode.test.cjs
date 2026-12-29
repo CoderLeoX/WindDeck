@@ -103,7 +103,7 @@ test('existing native clipboard approval invalidated across browse on/off cycle'
     approve({response:0});await pending;assert.deepEqual(f.sent,[])
 })
 
-test('actual xterm custom-key handler browses locally; existing hotkeys remain first in line',()=>{
+test('actual xterm custom-key handler gives only plain browse navigation precedence over hotkeys',()=>{
     const file=resolve(__dirname,'../src/frontends/xtermFrontend.ts')
     const ast=ts.createSourceFile(file,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true)
     let action
@@ -116,11 +116,12 @@ test('actual xterm custom-key handler browses locally; existing hotkeys remain f
     const instance={logBrowseMode:true,hostApp:{platform:'Windows'},scrollLines:n=>calls.push(['line',n]),scrollPages:n=>calls.push(['page',n]),scrollToTop:()=>calls.push(['top']),scrollToBottom:()=>calls.push(['bottom'])}
     const create=classFrom('return function(){return '+action+'}',{Platform:{Windows:'Windows',Web:'Web',Linux:'Linux'},keyboardEventHandler:(name,event)=>{events.push([name,event.key]);return event.key!=='c'}})
     const callback=create.call(instance)
-    const key=(key,mods={})=>({type:'keydown',key,getModifierState:()=>false,preventDefault(){this.prevented=true},...mods})
+    const key=(key,mods={})=>({type:'keydown',key,getModifierState:()=>false,preventDefault(){this.prevented=true},stopPropagation(){this.stopped=true},...mods})
     for(const k of ['ArrowUp','PageDown','Home','End','a']) {
         const e=key(k);assert.equal(callback(e),false);assert.equal(e.prevented,true)
     }
     assert.deepEqual(calls,[['line',-1],['page',1],['top'],['bottom']])
+    assert.deepEqual(events,[['keydown','a']])
     assert.equal(callback(key('c',{ctrlKey:true})),false);assert.deepEqual(events.at(-1),['keydown','c'])
     instance.logBrowseMode=false;assert.equal(callback(key('a')),true)
 })
@@ -166,4 +167,46 @@ test('actual terminal and serial control templates compile as Angular and expose
     assert.match(docs,/not a physical zero-TX switch/)
     assert.match(docs,/automatic login scripts, automatic reconnect and connection maintenance can continue/)
     assert.match(docs,/Previously queued bytes are not recalled/)
+})
+
+test('Windows default Home/End hotkeys cannot swallow local browse navigation; normal and modified keys retain routing',()=>{
+    const platform={Windows:'Windows',Linux:'Linux',macOS:'macOS',Web:'Web'}
+    const Config=classFrom('class Config { '+methods('../src/config.ts',['platformDefaults'],'TerminalConfigProvider')+' } return Config',{Platform:platform})
+    const bindings=new Config().platformDefaults.Windows.hotkeys
+    assert.deepEqual(bindings.home,['Home']);assert.deepEqual(bindings.end,['End'])
+    const file=resolve(__dirname,'../src/frontends/xtermFrontend.ts')
+    const ast=ts.createSourceFile(file,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true)
+    let action,keyboardHandler
+    function visit(node) {
+        if(ts.isCallExpression(node)&&node.expression.getText(ast)==='this.xterm.attachCustomKeyEventHandler')action=node.arguments[0].getText(ast)
+        if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='keyboardEventHandler')keyboardHandler=node.initializer.getText(ast)
+        ts.forEachChild(node,visit)
+    }
+    visit(ast);assert.ok(action);assert.ok(keyboardHandler)
+    const calls=[],hotkeys=[],remote=[];let current
+    const instance={logBrowseMode:true,hostApp:{platform:'Windows'},isAlternateScreenActive:()=>false,
+        scrollLines:n=>calls.push(['line',n]),scrollPages:n=>calls.push(['page',n]),scrollToTop:()=>calls.push(['top']),scrollToBottom:()=>calls.push(['bottom']),
+        hotkeysService:{pushKeyEvent:(name,e)=>{current=e;hotkeys.push([name,e.key])},matchActiveHotkey:()=>{
+            if(current.ctrlKey||current.altKey||current.shiftKey||current.metaKey)return null
+            const hit=['home','end'].find(name=>bindings[name].includes(current.key))
+            if(hit&&current.type==='keydown')remote.push(hit==='home'?'\x1b[H':'\x1b[F') // Serial's actual default handler.
+            return hit??null
+        }}}
+    const create=classFrom('return function(){const keyboardEventHandler='+keyboardHandler+';return '+action+'}',{Platform:platform})
+    const cb=create.call(instance)
+    const event=(key,type='keydown',mods={})=>({key,type,getModifierState:()=>false,stopPropagation(){this.stopped=true},preventDefault(){this.prevented=true},...mods})
+    for(const key of ['ArrowUp','ArrowDown','PageUp','PageDown','Home','End']) {
+        for(const type of ['keydown','keypress','keyup']) {
+            const e=event(key,type);assert.equal(cb(e),false);assert.equal(e.prevented,true);assert.equal(e.stopped,true)
+        }
+    }
+    assert.deepEqual(calls,[['line',-1],['line',1],['page',-1],['page',1],['top'],['bottom']])
+    assert.deepEqual(hotkeys,[]);assert.deepEqual(remote,[])
+    // A modified key still reaches the existing handler, never plain local navigation.
+    for(const mods of [{ctrlKey:true},{altKey:true},{shiftKey:true},{metaKey:true}]) assert.equal(cb(event('End','keydown',mods)),false)
+    assert.equal(calls.length,6);assert.equal(hotkeys.length,4)
+    // Once normal mode resumes, the actual default Home/End matcher claims the event.
+    instance.logBrowseMode=false
+    for(const key of ['Home','End']) assert.equal(cb(event(key)),false)
+    assert.deepEqual(remote,['\x1b[H','\x1b[F']);assert.equal(calls.length,6)
 })
