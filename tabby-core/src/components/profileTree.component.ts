@@ -17,7 +17,7 @@ import { BaseComponent } from './base.component'
 import { BaseTabComponent } from './baseTab.component'
 import { SplitTabComponent } from './splitTab.component'
 import { profileTreeEndpoint } from './profileTreeSearch'
-import { getOpenSessions, OpenSessionAdapter, OpenSessionEntry, selectOpenSession } from './profileTreeOpenSessions'
+import { getOpenSessions, indexOpenProfiles, nextOpenProfilePane, OpenProfileSummary, OpenSessionAdapter, OpenSessionEntry, savedProfileKey, selectOpenSession } from './profileTreeOpenSessions'
 
 interface CollapsableProfileGroup extends ProfileGroup {
     collapsed: boolean
@@ -335,6 +335,23 @@ export class ProfileTreeComponent extends BaseComponent {
         return this.isWindowsProfileTree && !this.profileTreeDestroyed
             ? getOpenSessions(this.app.tabs, this.app.activeTab, this.openSessionAdapter)
             : []
+    }
+
+    get profileSessionIndex (): Map<string, OpenProfileSummary<BaseTabComponent>> {
+        return indexOpenProfiles(this.openSessions, tab =>
+            savedProfileKey((tab as BaseTabComponent & { profile?: PartialProfile<Profile> }).profile))
+    }
+
+    profileSessionSummary (profile: PartialProfile<Profile>, index: Map<string, OpenProfileSummary<BaseTabComponent>>): OpenProfileSummary<BaseTabComponent>|undefined {
+        const key = savedProfileKey(profile)
+        return key === undefined ? undefined : index.get(key)
+    }
+
+    focusOpenProfileSession (profile: PartialProfile<Profile>, presented: OpenProfileSummary<BaseTabComponent>): void {
+        if (!this.isWindowsProfileTree || this.profileTreeDestroyed) { return }
+        const current = this.profileSessionSummary(profile, this.profileSessionIndex)
+        const entry = nextOpenProfilePane(presented, current)
+        if (entry) { this.activateOpenSession(entry) }
     }
 
     trackOpenSession (_index: number, entry: OpenSessionEntry<BaseTabComponent>): BaseTabComponent {
