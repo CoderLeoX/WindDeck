@@ -1,7 +1,7 @@
 name: WindDeck Windows — RC9 recording-entry/workbench integrated source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc9-logging-workbench-windows]
+    branches: [rc9-logging-workbench-compile-fixed-windows]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc9-logging-workbench-windows'
+    if: github.ref == 'refs/heads/rc9-logging-workbench-compile-fixed-windows'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: 69f7ec2a454f42f2a101400e12f57f4388c36f9c
+          ref: 4c95ec867b99d880866060bb85440e29d856c85a
           path: source
           fetch-depth: 1
           persist-credentials: false
