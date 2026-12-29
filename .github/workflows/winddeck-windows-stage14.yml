@@ -1,0 +1,70 @@
+name: WindDeck Windows — RC7 integrated source and binary build (unverified until package acceptance)
+on:
+  push:
+    branches: [rc7-integrated-windows]
+    paths:
+      - '.github/workflows/winddeck-windows-stage14.yml'
+      - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-windows-stage14-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/rc7-integrated-windows'
+    runs-on: windows-2022
+    outputs:
+      candidate_id: ${{ steps.candidate.outputs.artifact-id }}
+      candidate_digest: ${{ steps.candidate.outputs.artifact-digest }}
+      evidence_id: ${{ steps.source_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.source_evidence.outputs.artifact-digest }}
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 120
+    steps:
+      - name: Checkout independent WindDeck CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout frozen RC7 integrated source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          repository: CoderLeoX/WindDeck
+          ref: dbd7b44241f7107e92e989c61204bc64e7ef0fa5
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: RC7 integrated independent identity and installed co-existence acceptance
+        shell: powershell
+        run: .\checkpoint\ci\winddeck-full-source\windows-source-build-winddeck-full.ps1 -Mode Package
+      - name: Preserve candidate binaries for diagnostics (NOT verified)
+        id: candidate
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-windows-v0.1-rc7-integrated-candidate-unverified
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 3
+      - name: Preserve exact source build evidence
+        id: source_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: winddeck-rc7-source-build-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: warn
+          retention-days: 7
