@@ -135,6 +135,20 @@ export function encodeTextPayload (text: string, ending: SerialLineEnding): Payl
     return { ok: true, payload }
 }
 
+/** Plan a finite paced send, preserving original separators with "none". */
+export function splitPacedText (text: string, ending: SerialLineEnding): { ok: true, frames: Buffer[], bytes: number } | { ok: false, error: string } {
+    if (!text.length) return { ok: false, error: 'Enter text to send.' }
+    const suffix = { none: '', cr: '\r', lf: '\n', crlf: '\r\n' }[ending]
+    if (suffix === undefined) return { ok: false, error: 'Choose a supported line ending.' }
+    // Preserve internal blank lines; do not add an extra empty line after a trailing separator.
+    const lines = (text.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) ?? []).filter(Boolean)
+    if (lines.length > 128) return { ok: false, error: 'A paced send is limited to 128 lines.' }
+    const frames = lines.map(line => Buffer.from(ending === 'none' ? line : line.replace(/(?:\r\n|\r|\n)$/, '') + suffix, 'utf8'))
+    const bytes = frames.reduce((sum, frame) => sum + frame.length, 0)
+    if (bytes > MAX_SERIAL_PAYLOAD_BYTES) return { ok: false, error: `A paced send is limited to ${MAX_SERIAL_PAYLOAD_BYTES} UTF-8 bytes including line endings.` }
+    return { ok: true, frames, bytes }
+}
+
 /** Stateful formatter for binary receive chunks; offsets continue across callbacks. */
 export class SerialRxHexDump {
     static readonly BYTES_PER_ROW = 16

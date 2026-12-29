@@ -10,7 +10,7 @@ import { waitForSerialOperation } from '../services/serialDeadline'
 import { SerialSession, BAUD_RATES, SerialProfile } from '../api'
 import type { XModemBlockSize } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
-import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture } from '../serialPayload'
+import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture, splitPacedText } from '../serialPayload'
 
 /** @hidden */
 @Component({
@@ -30,7 +30,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
 
     get canSendQuickCommand (): boolean {
         return super.canSendQuickCommand && this.session?.ordinaryInputAvailable === true &&
-            !this.tabClosing && !this.changingBaud && !this.xmodemBusy && !this.recovering && !this.recoveryOperation
+            !this.tabClosing && !this.changingBaud && !this.xmodemBusy && !this.recovering && !this.recoveryOperation && !this.pacedSending
     }
     Platform = Platform
     retryBaud: number|null = null
@@ -105,6 +105,68 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     rxHexCapture = new SerialRxHexCapture()
     payloadError: string|null = null
     payloadStatus: string|null = null
+    pacedSendEnabled = false
+    pacedIntervalMs = 100
+    private pacedSend?: { session: SerialSession, generation: number, frames: Buffer[], interval: number, sent: number, bytes: number, timer?: ReturnType<typeof setTimeout> }
+    get pacedSending (): boolean { return this.pacedSend !== undefined }
+
+    cancelPacedSend (reason = 'Cancelled'): void {
+        const state = this.pacedSend
+        if (!state) return
+        clearTimeout(state.timer)
+        this.pacedSend = undefined
+        this.payloadStatus = `${reason}: ${state.sent}/${state.frames.length} lines queued (${state.bytes} bytes). No more lines will be queued.`
+    }
+
+    override toggleLogBrowseMode (): void {
+        super.toggleLogBrowseMode()
+        if (this.logBrowseMode) this.cancelPacedSend('Browse mode entered')
+    }
+
+    override sendInput (data: string|Buffer): void {
+        // A manual terminal command must not be interleaved with a later paced line.
+        this.cancelPacedSend('Manual terminal input')
+        super.sendInput(data)
+    }
+
+    private startPacedSend (): void {
+        const session = this.session
+        const interval = this.pacedIntervalMs
+        if (!Number.isInteger(interval) || interval < 100 || interval > 10000) {
+            this.payloadError = 'Choose a whole interval from 100 to 10000 ms.'
+            return
+        }
+        if (!session?.ordinaryInputAvailable || this.tabClosing || this.changingBaud || this.xmodemBusy || this.recovering || this.logBrowseMode) {
+            this.payloadError = 'Paced lines require a connected raw serial session with no conflicting terminal mode or transfer.'
+            return
+        }
+        const plan = splitPacedText(this.textPayload, this.lineEnding)
+        if (!plan.ok) { this.payloadError = plan.error; return }
+        const state = { session, generation: this.sessionGeneration, frames: plan.frames, interval, sent: 0, bytes: 0, timer: undefined as ReturnType<typeof setTimeout>|undefined }
+        this.pacedSend = state
+        const step = () => {
+            if (this.pacedSend !== state) return
+            if (this.session !== session || this.sessionGeneration !== state.generation || !session.ordinaryInputAvailable ||
+                this.tabClosing || this.changingBaud || this.xmodemBusy || this.recovering || this.logBrowseMode) {
+                this.cancelPacedSend('Serial session or mode changed')
+                return
+            }
+            const frame = state.frames[state.sent]
+            const queued = session.queuePayload(frame)
+            if (!queued.accepted) { this.cancelPacedSend('Serial queue unavailable'); return }
+            ++state.sent
+            state.bytes += frame.length
+            if (state.sent === state.frames.length) {
+                this.pacedSend = undefined
+                this.payloadStatus = `Queued ${state.sent} lines (${state.bytes} bytes). Remote receipt is not verified.`
+                return
+            }
+            if (queued.backpressured) { this.cancelPacedSend('Serial buffer draining'); return }
+            this.payloadStatus = `Queued ${state.sent}/${state.frames.length} lines (${state.bytes} bytes)…`
+            state.timer = setTimeout(() => this.zone.run(step), state.interval)
+        }
+        step()
+    }
 
     get serialLineSettings (): string {
         const native = this.session?.serial
@@ -164,6 +226,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     private closeCurrentSession (): Promise<void> {
+        this.cancelPacedSend('Serial connection changing')
         const session = this.session
         if (session) {
             // Detach old callbacks before close: they must not clear a new session.
@@ -304,6 +367,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
+        this.cancelPacedSend('Tab closing')
         return this.recordingClose.prepare(owner)
     }
 
@@ -396,7 +460,8 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     protected onSessionDestroyed (): void {
-        this.payloadStatus = null
+        if (this.pacedSending) this.cancelPacedSend('Serial disconnected')
+        else this.payloadStatus = null
         if (this.frontend) {
             // Session was closed abruptly
             this.write('\r\n' + colors.black.bgWhite(' SERIAL ') + ` session closed\r\n`)
@@ -406,6 +471,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     async changeBaudRate () {
+        this.cancelPacedSend('Baud change')
         if (this.changingBaud || this.xmodemBusy || this.session?.isTransferActive) {
             return
         }
@@ -457,6 +523,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         const file = this.xmodemFile
         const generation = this.sessionGeneration
         if (!session?.open || !file || this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
+        this.cancelPacedSend('XMODEM starting')
         this.xmodemSession = session
         const transferGeneration = ++this.xmodemGeneration
         const blockSize = this.xmodemBlockSize === 1024 ? 1024 : 128
@@ -505,6 +572,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     sendSerialPayload (): void {
+        if (this.pacedSending) return
         this.payloadError = null
         this.payloadStatus = null
         if (this.logBrowseMode) {
@@ -513,6 +581,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         }
         if (!this.session?.open) {
             this.payloadError = 'Connect the selected serial port before sending.'
+            return
+        }
+        if (this.payloadMode === 'text' && this.pacedSendEnabled) {
+            this.startPacedSend()
             return
         }
         const result = this.payloadMode === 'hex'
