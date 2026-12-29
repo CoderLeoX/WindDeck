@@ -20,6 +20,7 @@ export class SearchPanelComponent implements OnDestroy {
     @Output() close = new EventEmitter()
 
     private queryChanged = new Subject<string>()
+    private destroyed = false
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
 
@@ -42,12 +43,18 @@ export class SearchPanelComponent implements OnDestroy {
         private ngZone: NgZone,
     ) {
         this.queryChanged.pipe(debounceTime(250)).subscribe(() => {
-            this.findPrevious(true)
+            if (!this.destroyed) { this.findPrevious(true) }
         })
+    }
+
+    setQueryFromSelection (query: string): void {
+        this.query = query
+        this.onQueryChange()
     }
 
     onQueryChange (): void {
         this.state = { resultCount: 0 }
+        if (!this.query) { this.frontend.cancelSearch(false) }
         this.queryChanged.next(this.query)
     }
 
@@ -115,9 +122,11 @@ export class SearchPanelComponent implements OnDestroy {
         this.config.store.terminal.searchOptions.wholeWord = this.options.wholeWord
 
         this.config.save()
+        this.onQueryChange()
     }
 
     ngOnDestroy (): void {
+        this.destroyed = true
         this.queryChanged.complete()
         this.stopRepeat()
     }

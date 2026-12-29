@@ -594,11 +594,16 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     showSearch (): void {
+        const frontend = this.frontend
+        const selectedText = (frontend?.getSelection() ?? '').trim()
         this.showSearchPanel = true
         setImmediate(() => {
+            if (!this.showSearchPanel || !this.hasFocus || this.frontend !== frontend) { return }
             const input = this.element.nativeElement.querySelector('.search-input')
-            const selectedText = (this.frontend?.getSelection() ?? '').trim()
-            if (input && selectedText.length) {
+            if (input && selectedText.length && this.searchPanel) {
+                this.searchPanel.setQueryFromSelection(selectedText)
+                // Reflect the model immediately so select() covers the new text
+                // even before Angular's next ngModel render.
                 input.value = selectedText
             }
 
