@@ -1,0 +1,58 @@
+name: WindDeck RC7 final CLI Split-safe exact final package acceptance
+on:
+  push:
+    branches: [rc7-cli-split-final-only]
+    paths:
+      - '.github/workflows/winddeck-rc7-cli-split-final-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: winddeck-rc7-cli-corrected-final-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  final:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Checkout exact independent final-only CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify same immutable package plus all 13 actual acceptance role evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18106628130'
+          CANDIDATE_DIGEST: 'sha256:e45202745de6fee36fbe41874537f1ec5d19566515555b160a93ad8a245cc6da'
+          SOURCE_EVIDENCE_ID: '18108315163'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:22868f322c4d747a1802e26d81292f59ddca3936c72df5b93d73a93ce1c55377'
+          RC7_ACCEPTANCE_MANIFEST: '{"gui":{"id":18107531647,"digest":"sha256:25ea277ee787b61a81e77e148b22bc2c2e0ba062db612f4aab11fee098ee4d17","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"install":{"id":18107228060,"digest":"sha256:8f500db5c92d9e77098d57a696987b7096f322299e278a41c5029a31daba19b3","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"sftp":{"id":18108485103,"digest":"sha256:7261f48cff55c0b9c8abe9f2045e1180b583f5ecf09486bfb972333e022276ea","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"session-tree":{"id":18107023537,"digest":"sha256:d1a5c6ec6a262923f9db0253b1b2aecf6725de92ae12d6eda86a70a39aaaff70","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"sftp-completion":{"id":18107542782,"digest":"sha256:b9b5286857d7b3ca703368a98965f4b1778c4b478b19644d5f99cdd9db9c9f25","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-key":{"id":18108390088,"digest":"sha256:38b2d005f4253d121bf9880547968a62c1f9801a25b7adc263c617f5c0951523","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-fallback":{"id":18108225286,"digest":"sha256:08cad57d643f52e31c73fd5510c4ae78e1b4c69e742ef0243781aebe6c58a5e6","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-cancel":{"id":18106463530,"digest":"sha256:9bf5645eb87566701ba91e2c844b69314dafd5c0702fd4339c931e0476188c5c","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-agent-unavailable":{"id":18107371855,"digest":"sha256:6198101c09c8845d09f5411a3defedfb988e092a4148e7e782ed0dada01dcf0a","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-reject":{"id":18107731449,"digest":"sha256:bbd835fd560fe13e60edd3c4c2e3ac94cd7a217a2f8356eb44fef6a8932724ca","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"rsa-verify-disabled":{"id":18107423070,"digest":"sha256:2300a28e7175d86b4cc298d7727eecfb006e0def4a54f499aa1b9c69a00e71a2","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"paste":{"id":18108135364,"digest":"sha256:4a61ac08f342e1d50a1378b959279ca40e4eb728559322c8150a827317000116","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"},"xmodem-gui":{"id":18108235989,"digest":"sha256:e3e7fd7b4d38f940ea13256e2c2bc7de283afbbfa6d72f34ea554848211df6e3","run":52432137565,"commit":"3f973a408c66c15903bd918f3676f1733cdd7256"}}'
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc7-final-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'b7dc87891afeb924fe725bb91b8f2ad45e020b5b6bee782c6cafbb8446aea802'){throw 'Wrong exact aggregate fixture'}
+          & $fixture -Mode Gui -SourceCommit '7d5535406d1ac3bd76b3450c807d6eb60767f74e' -SourceTree '9b1a3eac8784cfeff00556111345a9a275de9e4a' -SourceProjection '334af44254ddb4fe858448849518c0496a12519dfdc1d1ec002c280994cbc560' -SshCount 82
+      - name: Preserve independently verified RC7 candidate binaries
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-windows-v0.1-rc7-verified-candidate
+          path: ${{ runner.temp }}/windterm-unsigned-packages
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve final per-role acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc7-verified-acceptance-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
