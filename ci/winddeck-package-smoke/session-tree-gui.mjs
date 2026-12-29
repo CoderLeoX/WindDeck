@@ -60,9 +60,9 @@ async function fillExpr(expr,value){
 }
 const field=name=>`(()=>{const l=[...document.querySelectorAll('ngb-modal-window label')].find(e=>e.textContent.trim()===${js(name)}&&(${visible})(e));return l?.parentElement?.querySelector('input')??null})()`
 const fillField=(name,value)=>fillExpr(field(name),value)
-async function key(key,code,num){
-    await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code,windowsVirtualKeyCode:num})
-    await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:num})
+async function key(key,code,num,modifiers=0){
+    await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key,code,windowsVirtualKeyCode:num,modifiers})
+    await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:num,modifiers})
 }
 const enter=()=>key('Enter','Enter',13)
 const escape=()=>key('Escape','Escape',27)
@@ -147,6 +147,79 @@ async function assertNested(){
     assert.equal(serial.indent,group.indent+20);assert.equal(sub.indent,group.indent+20)
     assert.ok(rows.indexOf(group)<rows.indexOf(serial)&&rows.indexOf(group)<rows.indexOf(sub))
 }
+const navRows='profile-tree .profile-tree a.tree-item[data-tree-depth]'
+async function installKeyboardWitness(){
+    await cdp.eval(`(()=>{window.__wdTreeKeys=[];for(const type of ['keydown','keyup']){
+        document.addEventListener(type,event=>{
+            const target=event.target;const record={type,key:event.key,trusted:event.isTrusted,
+                tree:target instanceof Element && target.matches(${js(navRows)}),
+                search:target===document.querySelector(${js(search)}),ctrl:event.ctrlKey,composing:event.isComposing}
+            window.__wdTreeKeys.push(record)
+            setTimeout(()=>{record.prevented=event.defaultPrevented},0)
+        },true)
+    }return true})()`)
+}
+async function focusTreeRow(name){
+    const expr=selectorText(navRows,name)
+    await wait('focus actual tree row '+name,()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e))return false;e.focus();return document.activeElement===e})()`))
+}
+const treeFocus=()=>cdp.eval(`document.activeElement?.matches(${js(navRows)})?document.activeElement.textContent.trim():null`)
+const groupExpanded=name=>cdp.eval(`(${selectorText(navRows,name)})?.getAttribute('aria-expanded')`)
+const keyCode={ArrowUp:38,ArrowDown:40,ArrowLeft:37,ArrowRight:39,Home:36,End:35,Enter:13}
+async function trustedKey(name,{tree=true,modifiers=0,consumed=true}={}){
+    const index=await cdp.eval('window.__wdTreeKeys.length')
+    await key(name,name,keyCode[name],modifiers)
+    const observed=await wait('trusted '+name+' key/down+up',()=>cdp.eval(`(()=>{const events=window.__wdTreeKeys.slice(${index}).filter(e=>e.key===${js(name)});return events.some(e=>e.type==='keydown'&&e.prevented!==undefined)&&events.some(e=>e.type==='keyup'&&e.prevented!==undefined)?events:null})()`))
+    const down=observed.find(e=>e.type==='keydown'),up=observed.find(e=>e.type==='keyup')
+    assert.ok(down.trusted&&up.trusted,'CDP must dispatch genuine trusted keyboard input')
+    assert.equal(down.tree,tree);assert.equal(down.search,!tree)
+    assert.equal(down.ctrl,!!(modifiers&2))
+    // For the scoped six navigation keys, both events are handled by the
+    // focused row. Ctrl or search editing must not be consumed by this row.
+    if(consumed){assert.equal(down.prevented,true);assert.equal(up.prevented,true)}
+    else if(!tree||modifiers){assert.equal(down.prevented,false)}
+    return observed
+}
+async function assertKeyboardNavigation(){
+    await installKeyboardWitness()
+    const before=await tabNames(),attempts=connections
+    await focusTreeRow(fixture.group)
+    assert.equal(await groupExpanded(fixture.group),'true')
+    await trustedKey('ArrowDown');assert.equal(await treeFocus(),fixture.serial)
+    await trustedKey('ArrowDown');assert.equal(await treeFocus(),fixture.subgroup)
+    await trustedKey('ArrowUp');assert.equal(await treeFocus(),fixture.serial)
+    await trustedKey('ArrowLeft');assert.equal(await treeFocus(),fixture.group)
+    await trustedKey('ArrowLeft')
+    await wait('parent collapsed and children removed',async()=>await groupExpanded(fixture.group)==='false'&&!(await treeRows()).some(row=>row.name===fixture.serial||row.name===fixture.subgroup))
+    assert.equal(await treeFocus(),fixture.group)
+    await trustedKey('ArrowRight')
+    await wait('parent reopened with visible children',async()=>await groupExpanded(fixture.group)==='true'&&(await treeRows()).some(row=>row.name===fixture.serial))
+    await assertNested()
+    await trustedKey('ArrowRight');assert.equal(await treeFocus(),fixture.serial)
+    await trustedKey('ArrowLeft');assert.equal(await treeFocus(),fixture.group)
+    const current=await treeRows()
+    await trustedKey('End');assert.equal(await treeFocus(),current.at(-1).name)
+    await trustedKey('Home');assert.equal(await treeFocus(),current[0].name)
+    await focusTreeRow(fixture.serial)
+    await trustedKey('ArrowDown',{modifiers:2,consumed:false})
+    assert.equal(await treeFocus(),fixture.serial,'Ctrl+arrow is not a tree navigation shortcut')
+    assert.ok(await cdp.eval(`(()=>{const e=document.activeElement;return e?.matches(${js(navRows)})&&e.matches(':focus-visible')&&parseFloat(getComputedStyle(e).outlineWidth)>0})()`),'keyboard row has no visible focus ring')
+    await screenshot('session-tree-keyboard-focus.png')
+    assert.deepEqual(await tabNames(),before)
+    assert.equal(connections,attempts,'navigation unexpectedly started a connection')
+    evidence.checks.trustedKeyboardNavigationNoLaunch=true
+
+    // Search is a real text editor: the caret must move, and input focus and
+    // matching query stay intact. The existing IME test below still runs.
+    await querySearch(fixture.com,[fixture.serial])
+    const caret=await cdp.eval(`(()=>{const e=document.querySelector(${js(search)});e.setSelectionRange(e.value.length,e.value.length);return e.selectionStart})()`)
+    await trustedKey('ArrowLeft',{tree:false,consumed:false})
+    assert.equal(await cdp.eval(`(()=>{const e=document.querySelector(${js(search)});return document.activeElement===e&&e.value===${js(fixture.com)}?e.selectionStart:null})()`),caret-1)
+    await clearSearch()
+    evidence.checks.keyboardSearchCaretPreserved=true
+    assert.deepEqual(await tabNames(),before)
+    assert.equal(connections,attempts)
+}
 async function viewport(){
     return cdp.eval(`(()=>{const v=${visible};const tree=document.querySelector('profile-tree');return {width:innerWidth,tree:v(tree),treeWidth:tree?.getBoundingClientRect().width??0,main:v(document.querySelector('.window .content.main')),connect:[...document.querySelectorAll('.workspace-toolbar button.workspace-action')].some(e=>v(e)&&e.textContent.trim()==='Connect')}})()`)
 }
@@ -219,6 +292,7 @@ try{
         evidence.checks.blankCreateSavedNoConnection=true
         evidence.checks.nativeGroupCreate=true
         await screenshot('session-tree-created-group.png')
+        await assertKeyboardNavigation()
 
         await querySearch(fixture.com,[fixture.serial])
         await screenshot('session-tree-search-com.png')
@@ -247,7 +321,11 @@ try{
             e.addEventListener('keydown',k=>{if(k.key==='Enter'&&k.isComposing)window.__wdTreeImeWitness.composingEnter++});return true})()`)
         await cdp.call('Input.imeSetComposition',{text:'中',selectionStart:1,selectionEnd:1})
         await wait('real compositionstart witness',()=>cdp.eval('window.__wdTreeImeWitness.starts>0'))
+        const treeEventsBeforeIme=await cdp.eval('window.__wdTreeKeys.filter(e=>e.tree).length')
         await noNewTab()
+        assert.ok(await cdp.eval(`document.activeElement===document.querySelector(${js(search)})`),'IME lost search focus')
+        assert.equal(await cdp.eval('window.__wdTreeKeys.filter(e=>e.tree).length'),treeEventsBeforeIme,'IME entered tree navigation')
+        evidence.checks.keyboardImeScoped=true
         await cdp.call('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0})
         evidence.imeWitness=await cdp.eval('({starts:window.__wdTreeImeWitness.starts,ends:window.__wdTreeImeWitness.ends,composingEnter:window.__wdTreeImeWitness.composingEnter})')
         evidence.checks.imeCompositionNoLaunch=true
@@ -264,6 +342,24 @@ try{
         await closeFixtureTab()
         await fillExpr(query(search),endpoint) // restore input focus after terminal close
         await clearSearch()
+
+        // Separate the existing unique search-Enter acceptance from an
+        // explicit tree-row Enter. A second real loopback attempt and exactly
+        // one selected SSH tab are mandatory, never a serial launch.
+        const beforeRowEnter=await tabNames(),beforeRowAttempt=connections
+        await focusTreeRow(fixture.ssh)
+        await trustedKey('Enter',{consumed:false})
+        await wait('actual row Enter opened matching SSH tab',async()=> (await tabNames()).includes(fixture.ssh))
+        await wait('row Enter caused new loopback TCP attempt',()=>connections>beforeRowAttempt)
+        const afterRowEnter=await tabNames()
+        assert.equal(afterRowEnter.length,beforeRowEnter.length+1)
+        assert.deepEqual(afterRowEnter.filter(name=>!beforeRowEnter.includes(name)),[fixture.ssh])
+        assert.ok(!afterRowEnter.includes(fixture.serial),'must not open serial profile')
+        evidence.checks.focusedRowEnterExactLoopback=true
+        evidence.keyboardWitness=await cdp.eval(`window.__wdTreeKeys.filter(e=>e.tree&&e.trusted).length`)
+        assert.ok(evidence.keyboardWitness>=22,'insufficient real tree key events')
+        await screenshot('session-tree-focused-row-enter.png')
+        await closeFixtureTab()
 
         const wide=await viewport()
         await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(800,650);return true})()`)

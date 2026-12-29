@@ -56,3 +56,18 @@ test('persisted config alone does not satisfy rendered nested hierarchy; bounded
     assert.match(nested,/assert\.equal\(sub\.indent,group\.indent\+20\)/)
     assert.match(nested,/evidence\.lastFixtureHierarchy=/)
 })
+
+test('real keyboard navigation gate proves trusted input, visible depth, collapse/reopen, scope and exact SSH launch',()=>{
+    for(const flag of ['trustedKeyboardNavigationNoLaunch','keyboardSearchCaretPreserved','focusedRowEnterExactLoopback','keyboardImeScoped'])assert.match(driver,new RegExp('evidence.checks.'+flag+'=true'))
+    assert.match(driver,/down.trusted&&up.trusted/)
+    assert.match(driver,/down.prevented,true\);assert.equal\(up.prevented,true/)
+    assert.match(driver,/parent collapsed and children removed/)
+    assert.match(driver,/parent reopened with visible children/)
+    assert.match(driver,/trustedKey\('Home'\)/)
+    assert.match(driver,/trustedKey\('End'\)/)
+    assert.match(driver,/trustedKey\('ArrowDown',\{modifiers:2,consumed:false\}\)/)
+    assert.match(driver,/caret-1/)
+    assert.match(driver,/connections>beforeRowAttempt/)
+    assert.match(driver,/afterRowEnter.length,beforeRowEnter.length\+1/)
+    assert.match(driver,/!afterRowEnter.includes\(fixture.serial\)/)
+})
