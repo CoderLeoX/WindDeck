@@ -64,7 +64,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'logging-v2-smoke.mjs'='3ae58e1c38073c716de4366d94a4caedccc7b23ca411403f379fff720fd79991'
-              'logging-v2-gui.mjs'='18edf071bab8061a6785c6fe4efde36dec50792660a70af75264e62726d087fa'
+              'logging-v2-gui.mjs'='4310b7fbf0b2d830579bb8525e326681b722f64d320e8d780f3d41f7e608cd6f'
               'logging-peer.py'='9934453b057cb2b2804c556beeaaefd2c1d963c3c2dc366935c34232079e2ca3'
               'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'

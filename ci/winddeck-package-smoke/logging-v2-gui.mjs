@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readFile,readdir,writeFile,stat} from 'node:fs/promises'
+import {readFile,readdir,writeFile,stat,realpath} from 'node:fs/promises'
 import {join,basename} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -52,8 +52,8 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await action('Start recording');await nativePicker('Cancel');await stateIs('Not recording');await wait('cancel message',()=>cdp.eval(`(${panel()})?.textContent.includes('no directory selected')`));assert.equal((await actualRaw()).length,0);ev.checks.nativePickerCancelNoFile=true;await shot('rc9-logging-picker-cancel.png')
    await clock(1);await action('Start recording');await nativePicker('Select');await stateIs('Recording · waiting for RX')
    const empty=await wait('zero-RX actual RAW and text file',async()=>{const f=await actualRaw();return f.length===1&&f[0].b.length===0&&await stat(join(recordingDir,f[0].name.replace(/\.raw$/,'.log'))).then(x=>x.isFile()).catch(()=>false)?f[0]:false})
-   assert.equal(await rx('A1'),0);assert.ok(empty.name.includes('2030-01-01'));assert.equal(await cdp.eval(`(${firstDirectory})?.value`),recordingDir)
-   const rawPath=join(recordingDir,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
+   assert.equal(await rx('A1'),0);assert.ok(empty.name.includes('2030-01-01'));const selectedPath=await cdp.eval(`(${firstDirectory})?.value`);assert.equal((await realpath(selectedPath)).toLowerCase(),(await realpath(recordingDir)).toLowerCase())
+   const rawPath=join(selectedPath,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
    await wait('actual paths shown in panel',()=>cdp.eval(`(()=>{const e=${panel()};return e?.textContent.includes(${js(rawPath)})&&e?.textContent.includes(${js(textPath)})})()`))
    ev.checks.nativePickerSelectUnicodeZeroRXFile=true;await shot('rc9-logging-zero-rx-paths.png')
    await writeFile(control,'RX_RUN');const first=await markerFile('A1',10);await stateIs('Recording RX');await pauseRX('A1');const before=await actualRaw();const beforeSeq=seq(before[0].b,'A1');exactSeq(beforeSeq);assert.equal(beforeSeq[0],1)
