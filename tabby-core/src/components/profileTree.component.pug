@@ -62,6 +62,10 @@
             ng-template(#recursiveGroup let-group let-depth='depth')
                 a.tree-item(
                     (click)='$event.preventDefault(); toggleGroupCollapse(group)',
+                    (keydown)='navigateTree($event, group)',
+                    (keyup)='navigateTree($event, group)',
+                    [attr.data-tree-depth]='depth',
+                    [attr.aria-expanded]='!group.collapsed',
                     [style.paddingLeft.px]='depth * 20',
                     (contextmenu)='groupContextMenu(group, $event)',
                     href='#'
@@ -78,6 +82,9 @@
                         a.tree-item(
                             (dblclick)='launchProfile(profile)',
                             (keydown.enter)='$event.preventDefault(); launchProfile(profile)',
+                            (keydown)='navigateTree($event)',
+                            (keyup)='navigateTree($event)',
+                            [attr.data-tree-depth]='depth + 1',
                             (click)='$event.preventDefault()',
                             [style.paddingLeft.px]='(depth + 1) * 20',
                             (contextmenu)='profileContextMenu(profile, $event)',
