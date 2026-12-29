@@ -9,6 +9,10 @@ jobs:
   windows-peer:
     runs-on: windows-2022
     timeout-minutes: 8
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,12 +35,8 @@ jobs:
           if ((git rev-parse HEAD).Trim() -ne 'a78df4f22825af9712ae9be6c3a4378f7e0ae750') { throw 'source commit mismatch' }
           if ((git rev-parse 'HEAD^{tree}').Trim() -ne 'fc7e47096e6ac34a21a5713c2f49c0059c3bf0a2') { throw 'source tree mismatch' }
           $peer = 'tabby-serial/tests/pythonXmodemPeer.py'
-          $peerFull = (Resolve-Path $peer).Path
-          [IO.File]::WriteAllText($peerFull,[IO.File]::ReadAllText($peerFull).Replace("`r`n","`n"),[Text.UTF8Encoding]::new($false))
           if ((Get-FileHash $peer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7000f5d8b292f72b1810fe5b8d0a6ec546ee524e6ef3394fb17976d8dcc03170') { throw 'original peer mismatch' }
           Copy-Item ../fixture/ci-fixtures/pythonXmodemPeer.py $peer -Force
-          $peerFull = (Resolve-Path $peer).Path
-          [IO.File]::WriteAllText($peerFull,[IO.File]::ReadAllText($peerFull).Replace("`r`n","`n"),[Text.UTF8Encoding]::new($false))
           if ((Get-FileHash $peer -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3') { throw 'patched peer mismatch' }
           $cjs = (Resolve-Path 'tabby-serial/tests/xmodemSerialIntegration.test.cjs').Path
           $text = [IO.File]::ReadAllText($cjs)
@@ -54,21 +54,7 @@ jobs:
           node --experimental-strip-types --import ./scripts/test-register.mjs --test --test-reporter=tap --test-name-pattern='Independent Python' tabby-serial/tests/xmodemSerialIntegration.test.cjs | Tee-Object peer-test.txt
           if ($LASTEXITCODE -ne 0) { throw 'independent Python tests failed' }
           $log = Get-Content peer-test.txt -Raw
-          if ($log -notmatch '(?m)^# pass 3\s* { throw 'not all 3 tests actually passed' }
-          Write-Host 'WINDOWS_PORTABLE_PIPE_XMODEM_PEER_PASS'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-portable-pipe-xmodem-peer-evidence
-          path: source/peer-test.txt
- -or $log -notmatch '(?m)^# fail 0\s* { throw 'not all 3 tests actually passed' }
-          Write-Host 'WINDOWS_PORTABLE_PIPE_XMODEM_PEER_PASS'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-portable-pipe-xmodem-peer-evidence
-          path: source/peer-test.txt
- -or $log -match '(?m)^ok .*Independent Python.*# SKIP') { throw 'not all 3 tests actually passed' }
+          if ($log -notmatch '(?m)^# pass 3\s*$' -or $log -notmatch '(?m)^# fail 0\s*$' -or $log -match '(?m)^ok .*Independent Python.*# SKIP') { throw 'not all 3 tests actually passed' }
           Write-Host 'WINDOWS_PORTABLE_PIPE_XMODEM_PEER_PASS'
       - uses: actions/upload-artifact@v4
         if: always()
