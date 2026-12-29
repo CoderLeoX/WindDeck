@@ -45,7 +45,7 @@ jobs:
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc8-exact-retest.ps1'
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '2a5e900a1a89a3b5c2e1b0d1f915b7ffc4feedb8512b19a277ed0cc52e0a8211'){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -SourceCommit 'dfdc7c5256331206b502566da0e1bd24a6570ec5' -SourceTree 'e13f163c9384486122e7483a51b6550d8cf40964' -SourceProjection 'a5ea29833034060ffdaaed3b5be19b94fcc2f89012cef0c82be1454cec942f30' -SshCount 82
-      - name: Diagnostic only: remaining paths after known End failure
+      - name: Diagnostic only — remaining paths after known End failure
         env:
           WD_RC8_KNOWN_END_FAILURE_PROBE: '1'
         shell: powershell
