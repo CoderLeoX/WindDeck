@@ -1,7 +1,7 @@
-name: WindDeck RC8 real GUI interaction retest on exact previously built package
+name: WindDeck RC8 real GUI interaction rendered-history retest on exact package
 on:
   push:
-    branches: [rc8-interaction-package-retest]
+    branches: [rc8-interaction-package-retest2]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
   workflow_dispatch:
@@ -64,7 +64,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='4248af4c19a0e3f2c60f4b6a18982da5915c63e592dbac793f1f58c50e878b13'
-              'interaction-gui.mjs'='cc7ee18033e1bf31cd1f88a97b788b05c7532547f3a1d3101d7b61e45acea8d1'
+              'interaction-gui.mjs'='223b9dd994479a648ca101fe297cde0d2fc8938b77fb3bb13f69c185db46d81d'
               'interaction-smoke.mjs'='fc10aa41d9d7cdc53b8cef0ca5e98935bb832792fd366c58bc9c564183197299'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
