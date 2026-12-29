@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '4c95ec867b99d880866060bb85440e29d856c85a'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '61655d61366d3367f5e0602bcba6097a1570fa4e'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'a09a348182b0bb41b700e3cf5d89655caa2c4622'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'cf7eb9b12453f8ef750ee135024013333a94655b'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'dab9d4d033204b0e5ed5f2170235bde12c45467457adf41ced587002163bee87'
+    Pin $manifest 'e97923b307f4cc4541b84b9667e9499045277db13d870bac51097643bdc8b014'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -60,22 +60,22 @@ try {
     Write-Host "FUNCTIONAL SOURCE PASS: $($projected.Count) tracked mode/blob/path entries, exact reviewed projection"
     # Standalone snapshot has no inherited upstream tags. Keep the official
     # vars.mjs git-describe mechanism using a local-only version tag. This is
-    # not pushed, signed or treated as a release; the artifact remains RC9.
-    $tag='v0.1.0-rc.9'
+    # not pushed, signed or treated as a release; the artifact remains RC10.
+    $tag='v0.1.0-rc.10'
     $existingTags=@(git.exe tag --list)
     if($LASTEXITCODE -ne 0 -or $existingTags.Count){throw 'Unexpected pre-existing version tags in exact source checkout'}
     Tool local-ci-version git.exe @('tag',$tag,$sourceCommit)
     $describe=(git.exe describe --tags).Trim()
-    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC9 build version tag'}
+    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC10 build version tag'}
     $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
     $checkpoint=$sourceCommit
     Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '129dcaf0ecfc090cdfecf78fb3517b40df7fba54a01c6e9a683fa892211d3925'
     Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '1c35726346258540bfb76f1ceddb95f7ab1ce1c73ff0c573e4343c1737d5093e'
     Pin (Join-Path $work 'tabby-core/test/experimentalPrivacy.test.mjs') 'e107c19a609e99032dc3ea32e616552541ad730dd2fc4a17adeb31faf37be548'
-    Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '525af3a68587ec76f663b19a3d2a7e8c542bff89a0499137803faf32369517d0'
+    Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '224ae7603d24c04ce2461bf242287db3cc6d77e2422b1da21888f0b1c968c61d'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=dab9d4d033204b0e5ed5f2170235bde12c45467457adf41ced587002163bee87" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=e97923b307f4cc4541b84b9667e9499045277db13d870bac51097643bdc8b014" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -90,8 +90,8 @@ if (version.includes('-c')) {
 }
 '@
     $newVersion=@'
-if (version !== '0.1.0-rc.9' || !semver.valid(version)) {
-    throw new Error('Unexpected independent WindDeck RC9 build version: ' + version)
+if (version !== '0.1.0-rc.10' || !semver.valid(version)) {
+    throw new Error('Unexpected independent WindDeck RC10 build version: ' + version)
 }
 '@
     $oldVersion=$oldVersion.Replace("`r`n","`n")
@@ -127,7 +127,7 @@ if (version !== '0.1.0-rc.9' || !semver.valid(version)) {
     $versionProbe=Join-Path $work '.winddeck-ci-version.mjs'
     @'
 import {version} from './scripts/vars.mjs'
-if (version !== '0.1.0-rc.9') throw Error('Wrong RC9 package version: '+version)
+if (version !== '0.1.0-rc.10') throw Error('Wrong RC10 package version: '+version)
 console.log('WINDDECK_PACKAGE_VERSION='+version)
 '@ | Set-Content -LiteralPath $versionProbe -Encoding ASCII
     try { Tool exact-package-version node.exe @($versionProbe) }
@@ -237,7 +237,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       Pin (Join-Path $work $pythonPeerSource) 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3'
       (git.exe diff -- $pythonPeerSource) | Set-Content -LiteralPath "$logs\build-only-xmodem-win-pipe.diff" -Encoding UTF8
       $peerTest='tabby-serial/tests/xmodemSerialIntegration.test.cjs'
-      Pin (Join-Path $work $peerTest) 'ccbb9a5eec177ba41a4bb72a986db55b1b1fd177e012ab33f43bcc00f4b6f49e'
+      Pin (Join-Path $work $peerTest) '04cbead151c8fd7ae0ca029f5323cf8ceda5871d389ba55cb45a11f4117259c3'
       $peerBefore=[IO.File]::ReadAllText((Join-Path $work $peerTest),[Text.UTF8Encoding]::new($false))
       $peerOld="spawn('python3',"
       $peerNew="spawn('python.exe',"
@@ -245,7 +245,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       [IO.File]::WriteAllText((Join-Path $work $peerTest),$peerBefore.Replace($peerOld,$peerNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $peerTest) | Set-Content -LiteralPath "$logs\build-only-xmodem-python.diff" -Encoding UTF8
       Tool candidate-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/closePreparation.test.ts','tabby-core/test/profileTreeWorkbench.test.mjs','tabby-serial/test/dailySessionLog.test.ts','tabby-serial/tests/serialLifecycle.test.cjs','tabby-serial/tests/xmodemRecovery.test.mjs','tabby-serial/tests/xmodemSerialIntegration.test.cjs','tabby-serial/tests/serialIntegratedStress.test.cjs','tabby-serial/tests/serialConfigStress.test.cjs','tabby-core/test/experimentalPrivacy.test.mjs','tabby-serial/tests/serialGuiProfiles.test.cjs','tabby-core/test/profileTreeSessionWorkflow.test.mjs','tabby-electron/test/localIdentityPicker.test.ts')
-      Assert-Tap candidate-tests 164
+      Assert-Tap candidate-tests 165
 
       # New candidate tests use the exact pinned source tree. The QuickBar
       # harness has the same Windows drive-qualified import issue as identity:
@@ -278,11 +278,11 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       try { Tool template-deps node.exe @($compilerProbe) }
       finally { Remove-Item -LiteralPath $compilerProbe -Force }
       Tool template-compiler node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/test/serialLogSettings.template.test.mjs','tabby-core/test/profileTreeOpenSessions.template.test.mjs','tabby-core/test/workspaceSessionStatus.template.test.mjs','tabby-serial/test/currentLogOpener.template.test.mjs','tabby-core/test/winddeckWorkbench.template.test.mjs')
-      Assert-Tap template-compiler 10
+      Assert-Tap template-compiler 11
       Tool workspace-connection node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceConnection.test.mjs')
       Assert-Tap workspace-connection 7
       Tool rc7-new-feature-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeKeyboardNavigation.test.mjs','tabby-terminal/test/pasteConfirmation.test.ts','tabby-terminal/test/cliPasteConfirmation.test.cjs','tabby-serial/test/serialXmodem1k.template.test.mjs','build/test/cliArgumentNormalization.test.cjs')
-      Assert-Tap rc7-new-feature-tests 39
+      Assert-Tap rc7-new-feature-tests 40
       # CI-only drive-qualified ESM import URL normalization; no assertions changed.
       $browseTest='tabby-terminal/test/logBrowseMode.test.cjs'
       Pin (Join-Path $work $browseTest) '8d21d1c3aaedc7066c735ade1cbe182e2238dc9fa0434689ba372d37214034ba'
@@ -294,6 +294,10 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc8-interaction-tests 13
       Tool rc9-recording-entry-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/test/recordingEntry.test.ts','tabby-serial/test/currentLogOpener.template.test.mjs')
       Assert-Tap rc9-recording-entry-tests 10
+      Tool rc10-log-format-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/test/logFormat.test.ts')
+      Assert-Tap rc10-log-format-tests 4
+      Tool rc10-session-management-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeManagement.test.mjs','tabby-core/test/profileTreeFolderVisibility.test.mjs')
+      Assert-Tap rc10-session-management-tests 15
       Tool capture-health-model node.exe @('scripts/test-capture-health.mjs')
       Tool capture-health-lifecycle node.exe @('scripts/test-capture-health-lifecycle.mjs')
       # CI-only Windows ESM URL normalization for the already pinned identity test.
@@ -339,8 +343,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
     Tool package node.exe @('scripts/build-windows.mjs')
     $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
     New-Item -ItemType Directory -Path $out | Out-Null
-    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.9-setup-x64.exe' | Where-Object Length -GT 0)
-    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.9-portable-x64.zip' | Where-Object Length -GT 0)
+    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.10-setup-x64.exe' | Where-Object Length -GT 0)
+    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.10-portable-x64.zip' | Where-Object Length -GT 0)
     if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Expected exactly one installer and portable ZIP'}
     Copy-Item $setup[0].FullName $out
     $target=Join-Path $out ($portable[0].BaseName+'-with-crt.zip')
@@ -376,7 +380,7 @@ Experimental independent Tabby-derived Windows terminal candidate (not an offici
 Original pinned Tabby source (MIT): https://github.com/Eugeny/tabby/tree/$base
 Exact public WindDeck complete source: https://github.com/CoderLeoX/WindDeck/tree/$sourceCommit
 Exact independent source snapshot tree: $tree
-Candidate package version: 0.1.0-rc.9 (runner-local version tag only; no public release/tag)
+Candidate package version: 0.1.0-rc.10 (runner-local version tag only; no public release/tag)
 Bundled Clink v1.7.6 source (GPLv3): https://github.com/chrisant996/clink/tree/d9907d63aa0badd094043e71daae2269c81d0ac2
 The accompanying exact upstream Tabby MIT text and Clink license/CHANGES are retained; Electron/Chromium notices remain in their archive.
 Unsigned engineering candidate for isolated evaluation only; no formal release and no assurance of legal compliance.
