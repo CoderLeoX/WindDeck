@@ -69,7 +69,7 @@ jobs:
               'paste-peer.py'='b61552538c1d04fae7cb2565381a02230489170fbc3fbe2bb516094023457db8'
               'paste-native-confirm.ps1'='2678b1841d95dcd02990418ef2ed855c3bd5acedfe0815039da01fa5e4169290'
               'paste-gui.mjs'='9a3a4b00dabaafeb66058e1bba16821f5f12d1edb86a1366dd73794af4447614'
-              'paste-smoke.mjs'='b678698e614bdcc1241ca7773fc9b71f183e3cad21c301b1a25981376e8d91f3'
+              'paste-smoke.mjs'='8f2e2ce95a045d37ce04f457d4a3f95c8624634ca7e78398e70eee411396be77'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
