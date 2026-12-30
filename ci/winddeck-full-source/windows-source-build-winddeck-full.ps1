@@ -72,7 +72,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '129dcaf0ecfc090cdfecf78fb3517b40df7fba54a01c6e9a683fa892211d3925'
     Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '1c35726346258540bfb76f1ceddb95f7ab1ce1c73ff0c573e4343c1737d5093e'
     Pin (Join-Path $work 'tabby-core/test/experimentalPrivacy.test.mjs') 'e107c19a609e99032dc3ea32e616552541ad730dd2fc4a17adeb31faf37be548'
-    Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') '224ae7603d24c04ce2461bf242287db3cc6d77e2422b1da21888f0b1c968c61d'
+    Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') 'a5fcc74cf2a1166b951262f5398939a4696bb838ab4d94206328ac6859c27491'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
     Tool source-diff-check git.exe @('diff','--cached','--check')
     "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=359806796605fc11e2dffe2679e69e49de9b424bcb2f6d55a9c9859e8534faad" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
