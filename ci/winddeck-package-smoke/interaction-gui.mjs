@@ -766,16 +766,18 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const baseTX=await tx(base);const beforeConfig=await readFile(configFile),beforeFocusRx=await rx(base),beforeFocusPeers=await connections()
    const noUnexpectedTx=async()=>{for(const k of beforePeers)await exact(k,beforeTX[k]);await exact(base,baseTX);assert.equal((await status()).sessions[base].closed,false)}
    const full=()=>cdp.eval("require('@electron/remote').getCurrentWindow().isFullScreen()")
-   await focusTextarea(base);assert.equal(await full(),false);await key('Enter','Enter',13,1);await focusState(true);assert.equal(await full(),false)
+   evidence.rc16FocusKeyTxWitness=[];let priorKeyTx=baseTX
+   async function keyTxWitness(stage){await delay(500);const b=await tx(base);assert.ok(b.subarray(0,priorKeyTx.length).equals(priorKeyTx),'synthetic TX prefix changed');evidence.rc16FocusKeyTxWitness.push({stage,peer:base,beforeBytes:priorKeyTx.length,afterBytes:b.length,deltaHex:b.subarray(priorKeyTx.length).toString('hex'),nativeFullscreen:await full()});priorKeyTx=b}
+   await focusTextarea(base);assert.equal(await full(),false);await key('Enter','Enter',13,1);await focusState(true);assert.equal(await full(),false);await keyTxWitness('AltEnter-enter')
    await wait('focus mode actually hides existing sidebar',()=>cdp.eval(`!(${visible})(document.querySelector('profile-tree'))`))
    await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(800,600);return true})()`)
    await wait('RC16 narrow focus retained',()=>cdp.eval(`innerWidth<832&&(${focusButton})?.getAttribute('aria-pressed')==='true'`));await shot('rc16-focus-alt-enter-narrow.png')
-   await focusTextarea(base);await key('Enter','Enter',13,1);await focusState(false);assert.equal(await full(),false)
+   await focusTextarea(base);await key('Enter','Enter',13,1);await focusState(false);assert.equal(await full(),false);await keyTxWitness('AltEnter-exit')
    await wait('narrow tree remains hidden after focus exit',()=>cdp.eval(`!(${visible})(document.querySelector('profile-tree'))`))
    await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
    await wait('RC16 width and saved tree restored',()=>cdp.eval(`innerWidth>1220&&(${visible})(document.querySelector('profile-tree'))`));await focusTextarea(base)
-   await key('F11','F11',122);await wait('F11 actual native full screen',()=>full());await wait('native fullscreen hides workbench chrome',()=>cdp.eval(`!(${visible})(document.querySelector('.workspace-menubar'))`))
-   await focusTextarea(base);await key('F11','F11',122);await wait('F11 actual native restores window',async()=>!(await full()));await focusState(false)
+   await key('F11','F11',122);await wait('F11 actual native full screen',()=>full());await wait('native fullscreen hides workbench chrome',()=>cdp.eval(`!(${visible})(document.querySelector('.workspace-menubar'))`));await keyTxWitness('F11-enter')
+   await focusTextarea(base);await key('F11','F11',122);await wait('F11 actual native restores window',async()=>!(await full()));await focusState(false);await keyTxWitness('F11-exit')
    await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
    await wait('RC16 restore sidebar and original width',()=>cdp.eval(`innerWidth>1220&&(${visible})(document.querySelector('profile-tree'))`));await noUnexpectedTx();assert.deepEqual(await connections(),beforeFocusPeers);await wait('RX continues through focus and fullscreen',async()=>await rx(base)>beforeFocusRx+10);await assertRxThrough(base,beforeFocusRx+5)
    assert.ok((await readFile(configFile)).equals(beforeConfig),'focus/fullscreen wrote persistent preferences')
