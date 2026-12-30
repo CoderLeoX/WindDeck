@@ -329,6 +329,27 @@ hotkey-hint {
     .workspace-address-locate { flex: 0 0 auto; }
 }
 
+// Address entry stays in the workbench chrome; it cannot resize the terminal.
+.workspace-address-edit { flex: 0 0 auto; }
+.workspace-address-form {
+    display: flex;
+    align-items: center;
+    flex: 1 1 210px;
+    min-width: 0;
+    max-width: 320px;
+    input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 24px;
+        font-size: 12px;
+        padding: 2px 4px;
+    }
+    button { flex: 0 0 auto; }
+}
+.workspace-menubar.workspace-address-editing .workspace-session-address {
+    display: none;
+}
+
 .workspace-toolbar {
     min-height: 34px;
     overflow-x: auto;
