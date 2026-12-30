@@ -25,29 +25,38 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
   // Every raw byte must match a single peer's deterministic sequence. While
   // running only an incomplete final line is permitted, up to three frames lag;
   // after pause+Stop exact peer SHA and full text sequence are mandatory.
+  // A same-endpoint Reconnect preserves the actual writer and its file.
+  // Require exact ordered generations within that endpoint, not an artificial
+  // new file. A1/C1 may never appear in B files, and B1 cannot return after B2.
   async function scan(st,{finalIds=[],freeze={}}={}){
-    const names=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw')),by={}
-    for(const name of names){const b=await readFile(join(recordingDir,name));if(!b.length)continue;const m=/^WD_SOAK_([ABC]\d+)_([0-9]{6})\r\n/.exec(b.toString('ascii'));assert.ok(m,'raw file unknown/corrupt first frame '+name);const id=m[1];assert.ok(st.sessions[id],'raw route not in isolated peer '+id);(by[id]??=[]).push({name,b,first:Number(m[2])})}
+    const names=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw')).sort(),by={},lastGeneration={},fileProof={}
+    const item=id=>(by[id]??={raw:[],text:[],files:new Set(),pending:0})
+    for(const name of names){
+      const route=/^WD-SOAK-([ABC])-/.exec(name)?.[1];assert.ok(route,'unexpected raw filename '+name)
+      const b=await readFile(join(recordingDir,name));if(!b.length)continue;const unit=marker(route+'1',1).length;const complete=Math.floor(b.length/unit)*unit
+      fileProof[name]={bytes:b.length,sha256:sha(b)}
+      for(let i=0;i<complete;i+=unit){const line=b.subarray(i,i+unit),m=/^WD_SOAK_([ABC]\d+)_([0-9]{6})\r\n$/.exec(line.toString('ascii'));assert.ok(m&&m[1][0]===route&&st.sessions[m[1]],'RAW corrupt or cross-endpoint '+name);const id=m[1],g=Number(id.slice(1));assert.ok(!lastGeneration[route]||g>=lastGeneration[route],'raw old generation returned '+id);lastGeneration[route]=g;const v=item(id);assert.ok(line.equals(marker(id,v.raw.length+1)),'RAW gap/duplicate '+id+' at '+(v.raw.length+1));v.raw.push(line);v.files.add(name)}
+      if(complete<b.length){const tail=b.subarray(complete);const possibilities=Object.keys(st.sessions).filter(id=>id[0]===route&&Number(id.slice(1))>=(lastGeneration[route]??1));const id=possibilities.find(id=>marker(id,item(id).raw.length+1).subarray(0,tail.length).equals(tail));assert.ok(id&&!finalIds.includes(id)&&!freeze[id],'unexpected or final incomplete RAW tail');item(id).pending+=tail.length}
+      const textName=name.replace(/\.raw$/,'.log');let text;try{text=await readFile(join(recordingDir,textName),'utf8')}catch(e){if(e.code==='ENOENT'&&!finalIds.length)continue;throw e}
+      fileProof[textName]={bytes:Buffer.byteLength(text),sha256:sha(Buffer.from(text))}
+      const lines=text.split('\n');if(lines.at(-1)==='')lines.pop();else if(!finalIds.length)lines.pop();else assert.fail('incomplete final text line '+name)
+      let lastTextGen=0
+      for(const line of lines){const m=/^(.*?)WD_SOAK_([ABC]\d+)_([0-9]{6})\r?$/.exec(line);assert.ok(m&&m[1].length>0&&m[2][0]===route&&st.sessions[m[2]],'timestamp text corrupt/cross-endpoint '+textName);const id=m[2],v=item(id),g=Number(id.slice(1));assert.ok(g>=lastTextGen,'old generation returned in text '+id);lastTextGen=g;assert.equal(Number(m[3]),v.text.length+1,'timestamp text gap/duplicate '+id);v.text.push(line+'\n')}
+    }
     const out={}
     for(const [id,v] of Object.entries(st.sessions)){
       if(v.closed&&!v.rx)throw Error('closed before first RX '+id)
       assert.equal(v.txBytes,0,'unexpected peer TX '+id);assert.ok(!v.events.some(e=>e.startsWith('peer-error')||e==='unexpected-exec'||e==='rejected-auth'),'peer error '+id+': '+v.events.join(','))
-      const files=(by[id]??[]).sort((a,b)=>a.first-b.first);const raw=Buffer.concat(files.map(x=>x.b));const unit=marker(id,1).length;const full=Math.floor(raw.length/unit),max=freeze[id]?.count??v.rx
-      assert.ok(raw.equals(expected(id,Math.ceil(raw.length/unit)).subarray(0,raw.length)),'RAW gap/duplicate/cross-route '+id)
-      // Peer state may be one published frame behind a concurrently read file.
+      const parts=item(id),raw=Buffer.concat(parts.raw),full=parts.raw.length,max=freeze[id]?.count??v.rx
       assert.ok(full<=max+(finalIds.includes(id)||freeze[id]?0:1),'RAW ahead of peer '+id)
-      if(finalIds.includes(id)||freeze[id]){assert.equal(full,max,'RAW exact count '+id);assert.equal(raw.length,max*unit);assert.equal(sha(raw),freeze[id]?.sha??v.sentSHA256,'RAW exact independent peer SHA '+id)}
+      if(finalIds.includes(id)||freeze[id]){assert.equal(full,max,'RAW exact count '+id);assert.equal(parts.pending,0);assert.equal(raw.length,max*marker(id,1).length);assert.equal(sha(raw),freeze[id]?.sha??v.sentSHA256,'RAW exact independent peer SHA '+id)}
       else assert.ok(full>=Math.max(0,max-3),'RAW pending lag >3 frames '+id)
-      let textCount=0;const textParts=[]
-      for(const f of files){let text;try{text=await readFile(join(recordingDir,f.name.replace(/\.raw$/,'.log')),'utf8')}catch(e){if(e.code==='ENOENT'&&!finalIds.includes(id)&&!freeze[id])continue;throw e}textParts.push(text)
-        const lines=text.split('\n');if(lines.at(-1)==='')lines.pop();else if(!finalIds.includes(id)&&!freeze[id])lines.pop();else assert.fail('incomplete final text line '+id)
-        for(const line of lines){const m=/^(.*?)WD_SOAK_([ABC]\d+)_([0-9]{6})\r?$/.exec(line);assert.ok(m&&m[1].length>0&&m[2]===id&&Number(m[3])===++textCount,'timestamp text gap/duplicate/cross-route '+id)}
-      }
+      const textCount=parts.text.length,textSHA=sha(Buffer.from(parts.text.join('')))
       if(finalIds.includes(id)||freeze[id])assert.equal(textCount,max,'text exact count '+id);else assert.ok(textCount>=Math.max(0,max-3)&&textCount<=max+1,'text pending lag '+id)
-      const textSHA=sha(Buffer.from(textParts.join('')));if(freeze[id])assert.equal(textSHA,freeze[id].textSHA,'text grew/changed after Stop '+id)
-      out[id]={count:full,rawBytes:raw.length,rawSHA256:sha(raw),textCount,textSHA,peerCount:v.rx,peerSHA256:v.sentSHA256,closed:v.closed,paused:v.paused,files:files.map(f=>f.name),firstSent:v.firstSent,lastSent:v.lastSent}
+      if(freeze[id])assert.equal(textSHA,freeze[id].textSHA,'text grew/changed after Stop or across reconnect '+id)
+      out[id]={count:full,rawBytes:raw.length,rawSHA256:sha(raw),textCount,textSHA,peerCount:v.rx,peerSHA256:v.sentSHA256,closed:v.closed,paused:v.paused,files:[...parts.files],firstSent:v.firstSent,lastSent:v.lastSent,pending:parts.pending}
     }
-    return out
+    Object.defineProperty(out,'fileProof',{value:fileProof,enumerable:false});return out
   }
   async function checkpoint(label,elapsed,finalIds=[],freeze={}){
     const st=await status();assert.ok(st);const routes=await scan(st,{finalIds,freeze})
@@ -56,8 +65,9 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
     const geom=await cdp.eval(`(()=>{const b=document.querySelector('tab-body.active'),p=b?.querySelector('ssh-tab');return {bodyWidth:b?.clientWidth,bodyScrollWidth:b?.scrollWidth,bodyScrollLeft:b?.scrollLeft,paneWidth:p?.clientWidth,paneScrollWidth:p?.scrollWidth,paneScrollLeft:p?.scrollLeft,modal:!!document.querySelector('ngb-modal-window')}})()`)
     assert.ok(!geom.modal&&geom.bodyWidth>0&&geom.bodyScrollWidth<=geom.bodyWidth+1&&geom.bodyScrollLeft===0&&geom.paneWidth>0&&geom.paneScrollWidth<=geom.paneWidth+1&&geom.paneScrollLeft===0,'actual GUI overflow or modal '+JSON.stringify(geom))
     const layoutErrors=cdp.events.filter(x=>/Cannot read properties of undefined \(reading ['"]x['"]\)|SplitTabDropZoneComponent\.layout/.test(x)).length;assert.equal(layoutErrors,0);evidence.layoutErrors=layoutErrors
-    const entry={label,elapsedMs:Math.round(elapsed),at:new Date().toISOString(),routes,mem,geom,layoutErrors};evidence.checkpoints.push(entry);console.log('WALLCLOCK_CHECKPOINT '+JSON.stringify(entry));if(evidenceDir)await writeFile(join(evidenceDir,'wallclock-soak.json'),JSON.stringify(evidence,null,2));return routes
+    const entry={label,elapsedMs:Math.round(elapsed),at:new Date().toISOString(),routes,actualFiles:routes.fileProof,mem,geom,layoutErrors};evidence.checkpoints.push(entry);console.log('WALLCLOCK_CHECKPOINT '+JSON.stringify(entry));if(evidenceDir)await writeFile(join(evidenceDir,'wallclock-soak.json'),JSON.stringify(evidence,null,2));return routes
   }
+  async function preserve(label){const d=join(evidenceDir,label);await mkdir(d,{recursive:true});for(const n of (await readdir(recordingDir)).filter(n=>/^WD-SOAK-[ABC]-/.test(n)&&/\.raw$|\.log$/.test(n)))await copyFile(join(recordingDir,n),join(d,n));const st=await status();if(st)await writeFile(join(d,'synthetic-peer-state.json'),JSON.stringify(st,null,2))}
   try{
     await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setContentSize(1280,762);return true})()`)
     await wait('actual 1280px package window',()=>cdp.eval('innerWidth===1280'))
@@ -70,7 +80,7 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
         await writeFile(control,'PAUSE_B1');await wait('B1 pause acknowledged',async()=> (await status())?.sessions?.B1?.paused===true)
         const b=await wait('paused B1 exact complete raw and text',async()=>{try{return (await scan(await status(),{finalIds:['B1']})).B1}catch{return false}})
         freeze.B1={count:b.count,sha:b.rawSHA256,textSHA:b.textSHA};await focus('B','B1');await ensureToolbar();await click(toolbarButton('Reconnect'))
-        await wait('old B1 closed',async()=> (await status())?.sessions?.B1?.closed===true);await ready('B2');await writeFile(control,'RUN');await focus('B','B2');await checkpoint('B1-closed-B2-reconnected',performance.now()-start,[],freeze);evidence.phases.push({kind:'planned-reconnect',old:'B1',new:'B2',at:new Date().toISOString(),frozen:freeze.B1});reconnected=true
+        await wait('old B1 closed',async()=> (await status())?.sessions?.B1?.closed===true);await ready('B2');await writeFile(control,'RUN');await focus('B','B2');const b2=await checkpoint('B1-closed-B2-reconnected',performance.now()-start,[],freeze);assert.ok(b2.B2.files.some(f=>b2.B1.files.includes(f)),'same endpoint must preserve existing recording file');evidence.phases.push({kind:'planned-reconnect-same-endpoint-continuous-writer',old:'B1',new:'B2',at:new Date().toISOString(),frozen:freeze.B1,sharedFiles:b2.B2.files.filter(f=>b2.B1.files.includes(f))});reconnected=true
       }
       if(elapsed>=next){const ids=['A','B','C'],r=ids[Math.floor(next/step)%3];await focus(r,r==='B'&&reconnected?'B2':r+'1');await ensureToolbar();await checkpoint('periodic',performance.now()-start,[],freeze);next+=step}
       await delay(250)
@@ -83,10 +93,10 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
     await writeFile(control,'POSTSTOP');await wait('post-Stop RX reaches every still connected peer',async()=>{const s=(await status())?.sessions;return s&&exactIds.every(id=>s[id]?.postStopSent===true&&s[id].rx===freeze[id].count+1&&!s[id].closed)})
     await delay(1200);await checkpoint('poststop-raw-and-text-unchanged',performance.now()-start,[],freeze);await shot('wallclock-stop.png')
     for(const id of exactIds){await focus(id[0],id);await command('Close focused pane');await wait('exact peer closed '+id,async()=> (await status())?.sessions?.[id]?.closed===true)}
-    const st=await status();assert.deepEqual(Object.keys(st.sessions).sort(),['A1','B1','B2','C1']);assert.ok(Object.values(st.sessions).every(x=>x.closed&&x.txBytes===0));evidence.routes=await scan(st,{freeze});evidence.oldB1Frozen=freeze.B1;evidence.postStopFreeze=true;evidence.allPeerClosed=true;evidence.zeroTX=true
+    const st=await status();assert.deepEqual(Object.keys(st.sessions).sort(),['A1','B1','B2','C1']);assert.ok(Object.values(st.sessions).every(x=>x.closed&&x.txBytes===0));evidence.routes=await scan(st,{freeze});evidence.actualFiles=evidence.routes.fileProof;evidence.oldB1Frozen=freeze.B1;evidence.postStopFreeze=true;evidence.allPeerClosed=true;evidence.zeroTX=true
     // Preserve only explicit synthetic log files, never configuration or credentials.
-    if(evidenceDir){const d=join(evidenceDir,'synthetic-logs');await mkdir(d,{recursive:true});const ns=await readdir(recordingDir);assert.ok(ns.every(n=>/\.raw$|\.log$/.test(n)),'unexpected evidence file');for(const n of ns)await copyFile(join(recordingDir,n),join(d,n))}
+    if(evidenceDir)await preserve('synthetic-logs')
     evidence.actualRealLocalDateCrossed=evidence.startedLocalDate!==new Date().toLocaleDateString('en-CA');evidence.finishedAt=new Date().toISOString();evidence.pass=true;return evidence
-  }catch(error){evidence.failure=String(error?.message??error);await shot('wallclock-failure.png').catch(()=>undefined);throw error}
+  }catch(error){evidence.failure=String(error?.message??error);await writeFile(control,'PAUSE_ALL').catch(()=>undefined);await delay(500);if(evidenceDir)await preserve('synthetic-failure-snapshot').catch(()=>undefined);await shot('wallclock-failure.png').catch(()=>undefined);throw error}
   finally{if(evidenceDir)await writeFile(join(evidenceDir,'wallclock-soak.json'),JSON.stringify(evidence,null,2));await writeFile(control,'STOP')}
 }

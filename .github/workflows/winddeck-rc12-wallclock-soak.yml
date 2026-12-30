@@ -46,7 +46,7 @@ jobs:
           $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
           $hashes=[ordered]@{
             'soak-peer.py'='1daebd719b3b95bdc461cd8cc608ea35524a556a4f267879dc9453ce01e99b8b'
-            'soak-gui.mjs'='c065478bb7280b325e5a0b680984f3604f48441b7a5ccc3d4c1cd0685a4b45ef'
+            'soak-gui.mjs'='1ee8e8dad361b3be46d4520ed0e337a61a0fb116b84391d57c742925683bca25'
             'soak-smoke.mjs'='5ba6098da6ac4c773910b90e3b227753ed9ea7628dc553cb08073eec16eca4df'
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
             'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
