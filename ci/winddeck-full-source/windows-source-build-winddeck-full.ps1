@@ -288,7 +288,15 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Pin (Join-Path $work $browseTest) '8d21d1c3aaedc7066c735ade1cbe182e2238dc9fa0434689ba372d37214034ba'
       $browseBefore=[IO.File]::ReadAllText((Join-Path $work $browseTest),[Text.UTF8Encoding]::new($false))
       if([regex]::Matches($browseBefore,[regex]::Escape($quickOld)).Count -ne 1){throw 'Pinned log browsing import expression drift'}
-      [IO.File]::WriteAllText((Join-Path $work $browseTest),$browseBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
+      # The extraction-style RC8 test creates only SerialSession.handleReceivedBytes.
+      # Model the new RX counter/refresh observer as a fixture dependency, not a product change.
+      $receiverOld="    const receiver=new Receive();receiver.xmodem={splitReceive:ordinary=>({protocol:Buffer.alloc(0),ordinary})}"
+      $receiverNew=$receiverOld+";receiver.rxBytes=0;let trafficRefreshes=0;receiver.scheduleTrafficRefresh=()=>{assert.equal(receiver.rxBytes,6);trafficRefreshes++}"
+      $callOld="    receiver.handleReceivedBytes(Buffer.from('SERIAL'),new Date(0))"
+      $callNew=$callOld+";assert.equal(receiver.rxBytes,6);assert.equal(trafficRefreshes,1)"
+      if([regex]::Matches($browseBefore,[regex]::Escape($receiverOld)).Count -ne 1 -or [regex]::Matches($browseBefore,[regex]::Escape($callOld)).Count -ne 1){throw 'Pinned extraction mock drift'}
+      $browseAdapted=$browseBefore.Replace($quickOld,$quickNew).Replace($receiverOld,$receiverNew).Replace($callOld,$callNew)
+      [IO.File]::WriteAllText((Join-Path $work $browseTest),$browseAdapted,[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $browseTest) | Set-Content -LiteralPath "$logs\build-only-log-browse-test-url.diff" -Encoding UTF8
       Tool rc8-interaction-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-terminal/test/logBrowseMode.test.cjs','tabby-core/test/profileTreeProfileLinks.test.mjs')
       Assert-Tap rc8-interaction-tests 13
