@@ -436,6 +436,11 @@ export class AppRootComponent {
             this.workspaceAddressInput?.nativeElement.focus()
             return
         }
+        // Native modal dismissal can re-emit the active tab's focus. Capture
+        // this specific editor and pane before crossing the dialog boundary.
+        const editor = this.workspaceAddressInput?.nativeElement
+        const activeTab = this.app.activeTab
+        const activeLeaf = this.currentConnectionTab
         this.workspaceAddressLaunching = true
         // Use the canonical, validated destination rather than retaining raw input.
         this.workspaceAddressDraft = profile.name
@@ -469,6 +474,19 @@ export class AppRootComponent {
             this.logger.warn('Address-bar connection could not launch')
         } finally {
             this.workspaceAddressLaunching = false
+            // Return focus only to the same still-visible editor. Window focus
+            // may have returned to xterm while the native dialog was closing.
+            if (editor && editor === this.workspaceAddressInput?.nativeElement && editor.isConnected &&
+                editor.getClientRects().length && this.canEditWorkspaceAddress && this.workspaceAddressEditing &&
+                this.workspaceAddressDraft === profile.name && this.app.activeTab === activeTab &&
+                this.currentConnectionTab === activeLeaf) {
+                const focused = document.activeElement
+                if (!focused || focused === document.body || focused === document.documentElement ||
+                    editor.closest('.workspace-address-form')?.contains(focused) ||
+                    focused.matches('textarea.xterm-helper-textarea')) {
+                    editor.focus()
+                }
+            }
         }
     }
 

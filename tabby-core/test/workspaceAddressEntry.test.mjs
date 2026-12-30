@@ -17,11 +17,28 @@ const cls = ast.statements.find(x => ts.isClassDeclaration(x) && x.name?.text ==
 const names = ['canEditWorkspaceAddress','beginWorkspaceAddressEdit','cancelWorkspaceAddressEdit','workspaceAddressKeydown','submitWorkspaceAddress']
 const methods = cls.members.filter(x => names.includes(x.name?.getText(ast))).map(x => x.getText(ast))
 assert.equal(methods.length, names.length)
-const Actual = new Function('parseWorkspaceSSHAddress', ts.transpileModule('class Actual{'+methods.join('\n')+'} return Actual', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText)(parseWorkspaceSSHAddress)
+const makeActual = new Function('parseWorkspaceSSHAddress','document', ts.transpileModule('class Actual{'+methods.join('\n')+'} return Actual', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText)
+const serviceAst=ts.createSourceFile('app.service.ts',read('../src/services/app.service.ts'),ts.ScriptTarget.Latest,true)
+const serviceClass=serviceAst.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='AppService')
+const windowFocusHook=serviceClass.members.find(ts.isConstructorDeclaration).body.statements.find(x=>x.getText(serviceAst).startsWith('hostWindow.windowFocused$.subscribe')).getText(serviceAst)
+const installWindowFocus=new Function('hostWindow','document',windowFocusHook)
 
 function fixture(){
+    const document={activeElement:null,body:{},documentElement:{}}
+    const Actual=makeActual(parseWorkspaceSSHAddress,document)
     const root = new Actual()
     const calls=[], warnings=[], focus=[], dialogs=[], responses=[]
+    const terminal={matches:x=>x==='textarea.xterm-helper-textarea',closest:()=>null}
+    const other={matches:()=>false,closest:()=>null}
+    let visible=true
+    const form={contains:e=>e===editor,getClientRects:()=>visible?[{}]:[]}
+    const editor={isConnected:true,getClientRects:()=>visible?[{}]:[],closest:()=>form,matches:()=>false,focus:()=>{focus.push('input');document.activeElement=editor}}
+    const activeTab={emitFocused:()=>{focus.push('terminal');document.activeElement=terminal}}
+    root.app={activeTab,_activeTab:activeTab};root.currentConnectionTab={}
+    let windowFocused
+    installWindowFocus.call(root.app,{windowFocused$:{subscribe:f=>windowFocused=f}},document)
+    root.workspaceAddressInput={nativeElement:editor}
+    const setVisible=v=>visible=v
     root.showWorkbench=true;root.workspaceFocusLayout=false;root.workspaceAddressEditing=false
     root.hasProtocol=type=>type==='ssh'
     root.config={store:{commandBlacklist:[],ssh:{verifyHostKeys:true}},save:()=>{throw Error('must not save')}}
@@ -29,9 +46,8 @@ function fixture(){
     root.platform={showMessageBox:async options=>{dialogs.push(options);const response=responses.shift();return typeof response==='function'?response():{response:response??1}}}
     root.profiles={launchProfile:async p=>{calls.push(p)}}
     root.logger={warn:m=>warnings.push(m)}
-    root.workspaceAddressInput={nativeElement:{focus:()=>focus.push('input')}}
     root.workspaceAddressButton={nativeElement:{focus:()=>focus.push('button')}}
-    return {root,calls,warnings,focus,dialogs,responses}
+    return {root,calls,warnings,focus,dialogs,responses,document,terminal,other,editor,form,setVisible,windowFocused:()=>windowFocused()}
 }
 function event(fields={}){
     let prevented=0,stopped=0
@@ -107,6 +123,53 @@ test('Cancel is no connection or save; disabled or changed host-key verification
     responses.push(()=>{root.workspaceAddressDraft='other.example';return {response:0}})
     await root.submitWorkspaceAddress(event());assert.deepEqual(calls,[])
     assert.equal(root.workspaceAddressDraft,'other.example')
+})
+
+test('native Cancel, disabled host-key warning and dialog failure restore the same editor after terminal refocus',async()=>{
+    for(const kind of ['cancel','host-key-off','failure']){
+        const f=fixture(),{root,calls,focus,dialogs,responses,document,editor,terminal,warnings}=f
+        root.beginWorkspaceAddressEdit();await delay();focus.splice(0)
+        root.workspaceAddressDraft='host.example'
+        if(kind==='host-key-off')root.config.store.ssh.verifyHostKeys=false
+        responses.push(()=>{document.activeElement=terminal;if(kind==='failure')throw Error('native dialog failed');return {response:1}})
+        await root.submitWorkspaceAddress(event())
+        assert.deepEqual(calls,[]);assert.equal(root.workspaceAddressEditing,true);assert.equal(document.activeElement,editor)
+        assert.deepEqual(focus,['input']);assert.equal(dialogs.length,1)
+        assert.equal(warnings.length,kind==='failure'?1:0)
+        f.windowFocused();assert.deepEqual(focus,['input'],'late window-reacquire must not override focused address editor')
+        root.workspaceAddressKeydown(event({key:'Escape'}));await delay();assert.equal(root.workspaceAddressEditing,false)
+    }
+})
+
+test('restoration rejects stale draft, hidden/recreated editor, switched tab or pane and separately focused control; success stays with terminal',async()=>{
+    for(const mutate of [
+        f=>{f.root.workspaceAddressDraft='another.example'},
+        f=>{f.root.workspaceAddressEditing=false},
+        f=>{f.root.workspaceFocusLayout=true},
+        f=>{f.root.app.activeTab={}},
+        f=>{f.root.currentConnectionTab={}},
+        f=>{f.setVisible(false)},
+        f=>{f.editor.isConnected=false},
+        f=>{f.root.workspaceAddressInput={nativeElement:{}}},
+        f=>{f.document.activeElement=f.other},
+    ]){
+        const f=fixture();f.root.beginWorkspaceAddressEdit();await delay();f.focus.splice(0);f.root.workspaceAddressDraft='host.example'
+        f.responses.push(()=>{f.document.activeElement=f.terminal;mutate(f);return {response:1}})
+        await f.root.submitWorkspaceAddress(event());assert.deepEqual(f.focus,[]);assert.deepEqual(f.calls,[])
+    }
+    const f=fixture();f.root.beginWorkspaceAddressEdit();await delay();f.focus.splice(0);f.root.workspaceAddressDraft='host.example'
+    f.responses.push(()=>{f.document.activeElement=f.terminal;return {response:0}})
+    await f.root.submitWorkspaceAddress(event());assert.equal(f.calls.length,1);assert.deepEqual(f.focus,[]);assert.equal(f.document.activeElement,f.terminal)
+})
+
+test('window-focus hook preserves only a visible focused address form; terminal/tab/profile/other modal focus keeps original dispatch',()=>{
+    const f=fixture();f.document.activeElement=f.editor;f.windowFocused()
+    assert.deepEqual(f.focus,[])
+    f.setVisible(false);f.windowFocused();assert.deepEqual(f.focus,['terminal'])
+    f.setVisible(true);f.document.activeElement=f.terminal;f.windowFocused()
+    f.document.activeElement=f.other;f.windowFocused()
+    f.document.activeElement=f.document.body;f.document.body.closest=()=>null;f.windowFocused()
+    assert.deepEqual(f.focus,['terminal','terminal','terminal','terminal'])
 })
 
 test('modified, repeated or IME Enter does not submit; only ordinary Enter or explicit Go can submit',()=>{

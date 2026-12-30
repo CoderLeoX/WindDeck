@@ -134,7 +134,14 @@ export class AppService {
             }
         })
 
-        hostWindow.windowFocused$.subscribe(() => this._activeTab?.emitFocused())
+        hostWindow.windowFocused$.subscribe(() => {
+            // The address form owns its focused controls after a native
+            // confirmation dialog. Do not override that explicit DOM focus.
+            const addressForm = document.activeElement?.closest('.workspace-address-form')
+            if (!addressForm?.getClientRects().length) {
+                this._activeTab?.emitFocused()
+            }
+        })
     }
 
     addTabRaw (tab: BaseTabComponent, index: number|null = null): void {
