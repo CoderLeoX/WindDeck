@@ -1,5 +1,5 @@
 import { isAbsolute, dirname } from 'node:path'
-import { DailySessionLog, idleLogStatus, type DailyLogOptions, type DailyLogStatus } from './dailySessionLog'
+import { DailySessionLog, idleLogStatus, defaultTimestampFormat, type DailyLogOptions, type DailyLogStatus } from './dailySessionLog'
 export interface SerialRecordingSettings {
     autoStart:boolean
     directory:string
@@ -21,9 +21,9 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
         directory: typeof config.directory === 'string' ? config.directory : '',
         filenamePattern: typeof config.filenamePattern === 'string' ? config.filenamePattern : '{profile}-{port}-{date}-{session}',
         maxFileSizeMiB: typeof config.maxFileSizeMiB === 'number' && Number.isInteger(config.maxFileSizeMiB) && config.maxFileSizeMiB >= 0 && config.maxFileSizeMiB <= 4096 ? config.maxFileSizeMiB : 0,
-        ...(config.maxTextFileSizeMiB===undefined?{}:{maxTextFileSizeMiB:typeof config.maxTextFileSizeMiB === 'number' && Number.isInteger(config.maxTextFileSizeMiB) && config.maxTextFileSizeMiB >= 0 && config.maxTextFileSizeMiB <= 4096 ? config.maxTextFileSizeMiB : 0}),
+        maxTextFileSizeMiB:typeof config.maxTextFileSizeMiB === 'number' && Number.isInteger(config.maxTextFileSizeMiB) && config.maxTextFileSizeMiB >= 0 && config.maxTextFileSizeMiB <= 4096 ? config.maxTextFileSizeMiB : 0,
         timestampText: config.timestampText === true,
-        ...(typeof config.timestampFormat === "string" ? { timestampFormat:config.timestampFormat } : {}),
+        timestampFormat:typeof config.timestampFormat === "string" ? config.timestampFormat : defaultTimestampFormat,
         ...(config.captureHealth === true ? { captureHealth: true } : {}),
         // Preserve the documented default for omitted settings, but do not
         // interpret malformed values as consent to retain protocol RX.
