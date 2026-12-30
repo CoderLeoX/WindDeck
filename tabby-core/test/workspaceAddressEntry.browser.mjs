@@ -1,0 +1,126 @@
+// Actual Angular/Pug address entry using a synthetic profile-launch adapter.
+// No network transport or physical device is opened by this renderer fixture.
+import assert from 'node:assert/strict'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import ts from 'typescript'
+import pug from 'pug'
+import * as sass from 'sass'
+import { build } from 'esbuild'
+import { chromium } from 'playwright-core'
+
+const require=createRequire(import.meta.url)
+const root=fileURLToPath(new URL('../../',import.meta.url))
+const read=p=>readFileSync(resolve(root,p),'utf8')
+const executable=process.env.CHROMIUM_EXECUTABLE
+assert.ok(executable,'Set CHROMIUM_EXECUTABLE')
+const source=read('tabby-core/src/components/appRoot.component.ts')
+const ast=ts.createSourceFile('appRoot.component.ts',source,ts.ScriptTarget.Latest,true)
+const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='AppRootComponent')
+const names=['canEditWorkspaceAddress','beginWorkspaceAddressEdit','cancelWorkspaceAddressEdit','workspaceAddressKeydown','submitWorkspaceAddress']
+const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
+assert.equal(methods.length,names.length)
+const body=ts.transpileModule('class Actual{'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+const style=sass.compileString(read('tabby-core/src/components/appRoot.component.scss')).css
+const rootPug=read('tabby-core/src/components/appRoot.component.pug')
+const sections=rootPug.slice(rootPug.indexOf('    .workspace-session-address('),rootPug.indexOf('    .workspace-layout-menu.ms-auto'))
+const snippet=String.raw`nav.workspace-menubar([class.workspace-address-editing]='canEditWorkspaceAddress && workspaceAddressEditing')
+    button.btn Session
+    button.btn View
+    button.btn Tools
+`+sections+String.raw`    button.btn.ms-auto(type='button', (click)='workspaceSessionAddress = null') Idle fixture
+    button.btn(type='button', (click)='workspaceFocusLayout = !workspaceFocusLayout') Focus fixture
+textarea(aria-label='Terminal adapter', (input)='terminalInput = $event.target.value')
+button.btn(type='button', (click)='oldConfig.ssh.verifyHostKeys = !oldConfig.ssh.verifyHostKeys') Host key fixture
+section.test-message-box(*ngIf='dialog', role='dialog', [attr.aria-label]='dialog.message')
+    p {{dialog.message}}
+    p {{dialog.detail}}
+    button.btn(*ngFor='let button of dialog.buttons;let i=index', type='button', [attr.data-default]='i===dialog.defaultId', (click)='respond(i)') {{button}}
+`
+const template=pug.render(snippet,{doctype:'html',pretty:true})
+const entry=`
+import 'zone.js';
+import '@angular/compiler';
+import {Component,Pipe,ViewChild} from '@angular/core';
+import {CommonModule} from '@angular/common';
+import {bootstrapApplication} from '@angular/platform-browser';
+import {parseWorkspaceSSHAddress} from ${JSON.stringify(resolve(root,'tabby-core/src/components/workspaceAddress.ts'))};
+${body}
+class TranslatePipe{transform(x){return x}};Pipe({name:'translate',standalone:true})(TranslatePipe)
+class Fixture extends Actual {
+ constructor(){super();this.showWorkbench=true;this.workspaceFocusLayout=false;this.workspaceAddressEditing=false;this.workspaceAddressDraft='';this.workspaceAddressError=false;this.canLocateWorkspaceSession=true;
+ this.workspaceSessionAddress='SSH / nested / Existing saved identity';this.terminalInput='';this.oldConfig={commandBlacklist:[],ssh:{verifyHostKeys:true}};this.config={store:this.oldConfig,save:()=>{throw Error('Unexpected config save')}};this.locates=0;this.launched=[];this.warnings=[];this.events=[];this.dialogs=[];this.dialog=null;
+ this.translate={instant:(s,v)=>v?.address?s.replace('{address}',v.address):s};this.platform={showMessageBox:options=>{this.dialog=options;this.dialogs.push(options);return new Promise(r=>this.dialogResolve=r)}};
+ this.logger={warn:m=>this.warnings.push(m)};this.profiles={launchProfile:async p=>this.launched.push(p)};
+ document.addEventListener('keydown',e=>this.events.push(e.key));window.fixture=this;
+ window.snapshot=()=>({launched:this.launched,events:this.events,terminalInput:this.terminalInput,locates:this.locates,config:this.oldConfig,dialogs:this.dialogs,dialog:this.dialog,editing:this.workspaceAddressEditing,focus:this.workspaceFocusLayout,warnings:this.warnings,active:document.activeElement?.getAttribute('aria-label')});
+ } hasProtocol(type){return type==='ssh'}locateWorkspaceSession(){this.locates++}respond(i){this.dialog=null;this.dialogResolve({response:i})}
+}
+ViewChild('workspaceAddressInput')(Fixture.prototype,'workspaceAddressInput');
+ViewChild('workspaceAddressButton')(Fixture.prototype,'workspaceAddressButton');
+Component({selector:'app-root',standalone:true,imports:[CommonModule,TranslatePipe],template:${JSON.stringify(template)},styles:[${JSON.stringify(style)}]})(Fixture)
+bootstrapApplication(Fixture).catch(console.error)
+`
+const temp=mkdtempSync(join(tmpdir(),'winddeck-address-entry-'))
+const file=join(temp,'fixture.mjs'),out=join(temp,'app.js')
+writeFileSync(file,entry)
+await build({entryPoints:[file],outfile:out,bundle:true,format:'iife',nodePaths:[resolve(root,'node_modules')],logLevel:'warning'})
+const bootstrap=readFileSync(require.resolve('bootstrap/dist/css/bootstrap.min.css'),'utf8')
+const html=`<!doctype html><html><head><meta charset="utf-8"><style>${bootstrap}
+body{margin:0;background:#16212a;color:#e2e9ef}app-root{--theme-bg-more-2:#22303a;--theme-secondary:#43535f;--theme-fg:#dce8ef}.btn{color:#dce8ef}.workspace-address-form button{width:26px}.workspace-address-form i{display:inline-block;width:8px}.workspace-address-edit i{display:inline-block;width:8px}textarea{width:90%;height:30vh}.test-message-box{border:1px solid #678;padding:8px;position:absolute;top:120px;left:120px;width:500px;background:#22303a}</style></head><body><app-root></app-root><script src="/app.js"></script></body></html>`
+const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(out))}else{res.setHeader('Content-Type','text/html');res.end(html)}})
+await new Promise(r=>server.listen(0,'127.0.0.1',r))
+let browser
+try{
+ browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']})
+ const page=await browser.newPage({viewport:{width:800,height:600}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
+ await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.snapshot)
+ const snap=()=>page.evaluate(()=>window.snapshot())
+ const address=page.getByRole('button',{name:'Enter SSH address'}),input=page.getByRole('textbox',{name:'SSH host address'})
+ const go=page.getByRole('button',{name:'Connect address'}),cancel=page.getByRole('button',{name:'Cancel address editing'})
+ await page.getByRole('button',{name:'Locate saved session'}).click();assert.equal((await snap()).locates,1)
+ await address.click();await page.waitForFunction(()=>window.snapshot().active==='SSH host address')
+ assert.equal(await input.isVisible(),true);assert.equal(await page.locator('.workspace-session-address').isVisible(),false)
+ const initial=await snap()
+ await input.fill('ssh://127.0.0.1:2222')
+ for(const k of ['Home','End','ArrowLeft','ArrowRight','Alt+Enter','Control+Enter'])await input.press(k)
+ assert.deepEqual((await snap()).launched,[]);assert.deepEqual((await snap()).dialogs,[]);assert.deepEqual((await snap()).events,initial.events)
+ assert.equal((await snap()).terminalInput,'')
+ for(const e of [input,go,cancel]){const b=await e.boundingBox();assert.ok(b&&b.width>20&&b.x>=0&&b.x+b.width<=800)}
+ await page.getByRole('textbox',{name:'Terminal adapter'}).click();assert.deepEqual((await snap()).launched,[])
+ await input.click();await input.press('Escape');assert.equal(await input.count(),0);await page.waitForFunction(()=>window.snapshot().active==='Enter SSH address')
+ await address.click();await input.fill('ssh://user:secret@host');await go.click();assert.equal(await input.getAttribute('aria-invalid'),'true');assert.equal(await input.inputValue(),'');assert.deepEqual((await snap()).launched,[]);assert.deepEqual((await snap()).dialogs,[])
+ // The renderer uses the real production confirmation call; the native
+ // platform adapter is synthetic here and cannot itself create a socket.
+ await input.fill('ssh://127.0.0.1:2222');await input.press('Enter');const dialog=page.getByRole('dialog')
+ await dialog.waitFor();assert.deepEqual((await snap()).launched,[]);assert.equal((await snap()).dialogs.length,1)
+ assert.match(await dialog.innerText(),/ssh:\/\/127\.0\.0\.1:2222 using current SSH settings/)
+ for(const term of ['saved credentials','proxy','jump host','login scripts','port forwarding','reuse','Recent sessions','tab recovery','Host key verification'])assert.ok((await dialog.innerText()).includes(term),term)
+ assert.equal(await dialog.getByRole('button',{name:'Cancel'}).getAttribute('data-default'),'true')
+ // Repeated Enter/Go while confirmation pending still cannot launch or open a second dialog.
+ await input.press('Enter');assert.equal((await snap()).dialogs.length,1);assert.deepEqual((await snap()).launched,[])
+ await dialog.getByRole('button',{name:'Connect',exact:true}).click();await page.waitForFunction(()=>window.snapshot().launched.length===1)
+ assert.deepEqual((await snap()).launched,[{type:'ssh',name:'ssh://127.0.0.1:2222',options:{host:'127.0.0.1',port:2222}}])
+ await input.waitFor({state:'detached'});assert.equal(await page.locator('.workspace-session-address').isVisible(),true)
+ await page.getByRole('button',{name:'Idle fixture'}).click();await page.waitForFunction(()=>!document.querySelector('.workspace-session-address'));assert.equal(await address.isVisible(),true)
+ await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'})
+ assert.equal((await snap()).launched.length,1);assert.equal(await input.inputValue(),'ssh://host.example:22')
+ await cancel.click();assert.equal(await input.count(),0)
+ await page.getByRole('button',{name:'Focus fixture'}).click();assert.equal(await address.count(),0)
+ await page.getByRole('button',{name:'Focus fixture'}).click();assert.equal(await address.isVisible(),true)
+ await page.getByRole('button',{name:'Host key fixture'}).click()
+ await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();assert.match(await dialog.innerText(),/requires SSH host key verification/)
+ assert.equal(await dialog.getByRole('button',{name:'Connect',exact:true}).count(),0);await dialog.getByRole('button',{name:'OK',exact:true}).click();await dialog.waitFor({state:'detached'})
+ assert.equal((await snap()).launched.length,1);assert.equal((await snap()).config.ssh.verifyHostKeys,false)
+ await page.getByRole('button',{name:'Host key fixture'}).click()
+ await input.fill('host.example');await go.click();await dialog.waitFor();assert.equal((await snap()).launched.length,1)
+ await dialog.getByRole('button',{name:'Connect',exact:true}).click();await page.waitForFunction(()=>window.snapshot().launched.length===2)
+ assert.deepEqual((await snap()).launched[1],{type:'ssh',name:'ssh://host.example:22',options:{host:'host.example',port:22}})
+ await page.setViewportSize({width:1280,height:800});await address.waitFor();assert.equal(await address.isVisible(),true)
+ const final=await snap();assert.deepEqual(final.config,{commandBlacklist:[],ssh:{verifyHostKeys:true}});assert.equal(final.dialogs.length,4);assert.equal(final.terminalInput,'');assert.deepEqual(final.warnings,[]);assert.deepEqual(errors,[])
+ console.log('WORKSPACE_ADDRESS_BROWSER_PASS: real Pug/Angular trusted buttons+keyboard, 800px/restore, exact 2 explicitly confirmed launch adapters, cancel and host-key-off blocked, no unintended adapter input')
+}finally{await browser?.close();server.close();rmSync(temp,{recursive:true,force:true})}
