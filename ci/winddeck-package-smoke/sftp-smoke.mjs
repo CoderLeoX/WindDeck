@@ -66,7 +66,7 @@ function diagnosticLines(raw){
 async function summarizeFailure(err){
  console.error('PACKAGED_SMOKE_DIAGNOSTIC '+JSON.stringify({phase,normal,exitCode:app?.exitCode??null,signal:app?.signalCode??null,errorType:err?.name??'Error'}))
  console.error('SFTP_REAL_FAILURE '+String(err?.message??err).slice(0,300))
- try{if(cdp&&phase.startsWith('sftp-')){const observed=await cdp.eval(`(()=>{const p=document.querySelector('sftp-panel');const active=document.activeElement;const simple=e=>{const r=e.getBoundingClientRect();return{tag:e.tagName,label:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),text:e.tagName==='BUTTON'?e.innerText.slice(0,80):'',visible:!!e.getClientRects().length,disabled:e.disabled??false,rect:[r.x,r.y,r.width,r.height],active:e===active}};return{panel:!!p,localPane:!!p?.querySelector('.local-pane'),localRows:p?.querySelectorAll('.local-list button').length??0,remoteRows:p?.querySelectorAll('.body .list-group-item').length??0,activeTag:active?.tagName,activeLabel:active?.getAttribute('aria-label'),controls:p?[...p.querySelectorAll('button,input')].map(simple):[],notifications:[...document.querySelectorAll('.toast,.alert,.notification')].filter(e=>e.getClientRects().length).map(e=>e.innerText.slice(0,200)),width:innerWidth,height:innerHeight}})()`);console.error('SFTP_ACTUAL_DOM '+JSON.stringify(observed));if(a.evidence){await writeFile(join(a.evidence,'sftp-diagnostic.json'),JSON.stringify(observed,null,2));await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-failed-window.png'),Buffer.from(shot.data,'base64'))}}}catch(e){console.error('SFTP_DIAGNOSTIC_FAILURE '+e.name)}
+ try{if(cdp&&phase.startsWith('sftp-')){const observed=await cdp.eval(`(()=>{const p=document.querySelector('sftp-panel');const active=document.activeElement;const simple=e=>{const r=e.getBoundingClientRect();return{tag:e.tagName,label:e.getAttribute('aria-label'),placeholder:e.getAttribute('placeholder'),text:e.tagName==='BUTTON'?e.innerText.slice(0,80):'',visible:!!e.getClientRects().length,disabled:e.disabled??false,rect:[r.x,r.y,r.width,r.height],active:e===active}};return{panel:!!p,localPane:!!p?.querySelector('.local-pane'),localRows:p?.querySelectorAll('.local-list button').length??0,remoteRows:p?.querySelectorAll('.body .list-group-item').length??0,activeTag:active?.tagName,activeLabel:active?.getAttribute('aria-label'),localOpenWitness:window.__wdSftpLocalWitness??[],localOpenExpanded:window.__wdSftpLocalTarget?.getAttribute('aria-expanded')??null,localOpenTargetConnected:!!window.__wdSftpLocalTarget?.isConnected,controls:p?[...p.querySelectorAll('button,input')].map(simple):[],notifications:[...document.querySelectorAll('.toast,.alert,.notification')].filter(e=>e.getClientRects().length).map(e=>e.innerText.slice(0,200)),width:innerWidth,height:innerHeight}})()`);console.error('SFTP_ACTUAL_DOM '+JSON.stringify(observed));if(a.evidence){await writeFile(join(a.evidence,'sftp-diagnostic.json'),JSON.stringify(observed,null,2));await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-failed-window.png'),Buffer.from(shot.data,'base64'))}}}catch(e){console.error('SFTP_DIAGNOSTIC_FAILURE '+e.name)}
  const sources={error:String(err?.message??err),...diagnosticTails}
  if(markerCreated)for(const name of ['main-process-errors.log','log.txt','connection-chromium.log'])sources[name]=await boundedTail(join(portable,name))
  for(const [name,raw] of Object.entries(sources))for(const line of diagnosticLines(raw))console.error('SMOKE_DIAGNOSTIC '+name+': '+line)
@@ -101,7 +101,25 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('local-remote-listing')
  phaseLog('open-sftp-toolbar');await click('ssh-tab terminal-toolbar button','SFTP')
  phaseLog('wait-remote-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .body .list-group')&&document.querySelector('sftp-panel .body').innerText.includes('remote-source.bin')`),20000)
- phaseLog('open-local-pane');await click('sftp-panel .header button','Local files')
+ phaseLog('open-local-pane')
+ // The local pane is a toggle. Admit exactly one trusted click on the
+ // same rendered enabled button, not a blind repeat after a slow layout.
+ const localButton=await poll(()=>cdp.eval(`(()=>{const candidates=[...document.querySelectorAll('sftp-panel .header button')].filter(e=>e.getClientRects().length&&!e.disabled&&e.innerText.trim()==='Local files');if(candidates.length!==1)return false;const e=candidates[0];if(e.getAttribute('aria-expanded')!=='false'||document.querySelector('sftp-panel .local-pane'))return false;e.scrollIntoView({block:'nearest',inline:'nearest'});window.__wdSftpLocalTarget=e;return true})()`),15000)
+ assert.equal(localButton,true)
+ const localHit=()=>cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget;if(!e?.isConnected||e.disabled||e.getAttribute('aria-expanded')!=='false'||document.querySelector('sftp-panel .local-pane'))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width>0&&r.height>0&&e.contains(document.elementFromPoint(x,y))?{x,y,w:r.width,h:r.height}:null})()`)
+ const localP=await poll(localHit,15000);await cdp.call('Input.dispatchMouseEvent',{x:localP.x,y:localP.y,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+ const localQ=await localHit()
+ assert.ok(localQ&&Math.abs(localQ.x-localP.x)<1&&Math.abs(localQ.y-localP.y)<1&&Math.abs(localQ.w-localP.w)<1&&Math.abs(localQ.h-localP.h)<1,'Local files exact hit changed during hover')
+ assert.equal(await cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget;if(!e?.isConnected)return false;window.__wdSftpLocalWitness=[];for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdSftpLocalWitness.push({type:event.type,trusted:event.isTrusted,button:event.button,buttons:event.buttons,within:e.contains(event.target)}),{capture:true,once:true});return true})()`),true)
+ phaseLog('open-local-pane-trusted-click')
+ await cdp.call('Input.dispatchMouseEvent',{x:localQ.x,y:localQ.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+ await cdp.call('Input.dispatchMouseEvent',{x:localQ.x,y:localQ.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+ const localWitness=await poll(()=>cdp.eval(`window.__wdSftpLocalWitness?.length===3?window.__wdSftpLocalWitness:null`),5000)
+ assert.deepEqual(localWitness,['mousedown','mouseup','click'].map((type,i)=>({type,trusted:true,button:0,buttons:i===0?1:0,within:true})))
+ phaseLog('wait-local-pane-open')
+ const localState=await poll(()=>cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget,p=document.querySelector('sftp-panel .local-pane'),i=p?.querySelector('input[aria-label="Local directory"]');return e?.isConnected&&e.getAttribute('aria-expanded')==='true'&&p?.getClientRects().length&&i?.getClientRects().length&&!i.disabled?{expanded:true,pane:true}:false})()`),15000)
+ assert.deepEqual(localState,{expanded:true,pane:true})
+ const localOpenWitness={point:localQ,events:localWitness,state:localState}
  phaseLog('fill-local-directory');await fill('sftp-panel input[aria-label="Local directory"]',sftpLocal)
  phaseLog('navigate-local-directory');await click('sftp-panel .local-pane button','Go')
  phaseLog('wait-local-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)
@@ -190,7 +208,7 @@ async function runSftpAndConnection(cdp,info){
  assert.ok(hostAccepted,'Reconnect did not prove a matching current host key prompt')
  const reconnected=await connection('Connected');assert.equal(reconnected.disconnectEnabled,true)
  await waitRenderedText(cdp,'SYNTHETIC-SSH-READY')
- return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls}
+ return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls,localOpenWitness}
 }
 
 try{

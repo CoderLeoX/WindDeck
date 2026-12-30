@@ -100,6 +100,11 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await key(edge,edge,edge==='Home'?36:35)
    await wait('trusted preset updates only requested field',()=>cdp.eval(`window.__wdPresetTrusted===true&&(${sel})?.value===''&&(${input})?.value===${js(value)}`))
  }
+ async function assertNoPresetTX(s,phase){
+   await delay(200)
+   const sent=(await status())?.sessions?.[s]?.tx
+   assert.equal(sent,'',`unexpected SSH TX during ${phase}: ${sent}`)
+ }
  const presetPattern='%n_%Y-%m-%d',presetStamp='[%Y-%m-%d %H:%M:%S.%e] %v'
  async function presetValues(scope){
    return cdp.eval(`(()=>{const r=document.querySelector(${js(scope)});if(!r)return null;const a=t=>r.querySelector('input[aria-label="'+t+'"]')?.value;const checkbox=t=>[...r.querySelectorAll('.form-line')].find(e=>e.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=checkbox]')?.checked;const size=t=>[...r.querySelectorAll('.form-line')].find(e=>e.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=number]')?.value;return {name:a('Log file name pattern'),stamp:a('Log timestamp format'),directory:a('SSH log directory'),raw:a('Maximum raw log size in MiB')??size('Maximum raw log size'),text:a('Maximum text log size in MiB'),timestamp:checkbox('Timestamped text alongside raw'),auto:checkbox('Auto-start recording')}})()`)
@@ -255,17 +260,20 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    ev.checks.actualSshProfilePresetSelection=true
    await writeFile(control,'HOLD_RX');await launch('WD-PRESET-TEST','A8');await stateIs('Not recording')
    assert.deepEqual(await presetValues(panelSel),savedPreset)
+   await assertNoPresetTX('A8','opening preset panel')
    const nameField=q(panelSel+' input[aria-label="Log file name pattern"]'),stampField=q(panelSel+' input[aria-label="Log timestamp format"]')
-   await fill(nameField,'CUSTOM_%n_%Y-%m-%d');assert.equal((await presetValues(panelSel)).name,'CUSTOM_%n_%Y-%m-%d')
+   await fill(nameField,'CUSTOM_%n_%Y-%m-%d');assert.equal((await presetValues(panelSel)).name,'CUSTOM_%n_%Y-%m-%d');await assertNoPresetTX('A8','manual filename')
    await choosePreset(panelSel,'Log file name preset','Home','Log file name pattern',presetPattern)
-   assert.deepEqual(await presetValues(panelSel),savedPreset)
-   await fill(stampField,'[%S] %v');assert.equal((await presetValues(panelSel)).stamp,'[%S] %v')
+   assert.deepEqual(await presetValues(panelSel),savedPreset);await assertNoPresetTX('A8','filename Home')
+   await fill(stampField,'[%S] %v');assert.equal((await presetValues(panelSel)).stamp,'[%S] %v');await assertNoPresetTX('A8','manual timestamp')
+   await choosePreset(panelSel,'Log timestamp preset','End','Log timestamp format','[%Y-%m-%d %H:%M:%S.%e %z] %v')
+   assert.deepEqual(await presetValues(panelSel),{...savedPreset,stamp:'[%Y-%m-%d %H:%M:%S.%e %z] %v'});await assertNoPresetTX('A8','timestamp End')
    await choosePreset(panelSel,'Log timestamp preset','Home','Log timestamp format',presetStamp)
-   assert.deepEqual(await presetValues(panelSel),savedPreset)
+   assert.deepEqual(await presetValues(panelSel),savedPreset);await assertNoPresetTX('A8','timestamp Home')
    await shot('rc13-preset-ssh-online.png')
    ev.checks.actualSshOnlineExplicitPresetSelection=true
    await clock(1);await action('Start recording')
-   const a8=await presetDiskCase('A8')
+   const a8=await presetDiskCase('A8');await assertNoPresetTX('A8','stopped recording')
    await click(auto);await action('Save logging settings to profile')
    await wait('preset settings explicitly saved',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`))
    await closePane();await restoreClock()
@@ -273,12 +281,29 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await clock(1);await launch('WD-PRESET-TEST','A9');await stateIs('Recording · waiting for RX')
    assert.deepEqual(await presetValues(panelSel),{...savedPreset,auto:true})
    await shot('rc13-preset-ssh-restart-recording.png')
-   const a9=await presetDiskCase('A9')
+   const a9=await presetDiskCase('A9');await assertNoPresetTX('A9','restart and stopped recording')
    assert.notEqual(a8.raw,a9.raw);assert.equal(sha(await readFile(join(recordingDir,a8.raw))),a8.rawSHA256)
    assert.equal(sha(await readFile(join(recordingDir,a8.text))),a8.textSHA256)
    ev.checks.actualPresetRecordingLockedAndExactBytes=true
    ev.checks.actualPresetSaveRestartAndNoOverwrite=true
+   await assertNoPresetTX('A8','closed profile after Save and restart')
+   ev.checks.actualPresetNoUnintendedSshTX=true
    ev.presets={profileAndOnline:true,realGuiKeyboard:true,initial:savedPreset,afterRestart:{...savedPreset,auto:true},cases:[a8,a9]}
+   // Exact ordinary terminal Home/End should still emit one protocol escape
+   // each with the xterm textarea focused; no command is executed by this peer.
+   await openLogPanel();await click(menuButton())
+   await wait('SSH log panel closed',()=>cdp.eval(`!(${panel()})`))
+   await wait('actual xterm textarea focus',()=>cdp.eval(`(()=>{const e=document.querySelector('ssh-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`))
+   await key('Home','Home',36)
+   const homeBytes=Buffer.from([27,79,72])
+   await wait('exact normal SSH Home TX',async()=>((await status())?.sessions?.A9?.tx)===homeBytes.toString('base64'))
+   await key('End','End',35)
+   const homeEndBytes=Buffer.from([27,79,72,27,79,70])
+   await wait('exact normal SSH Home/End TX',async()=>((await status())?.sessions?.A9?.tx)===homeEndBytes.toString('base64'))
+   await delay(200)
+   assert.equal((await status())?.sessions?.A9?.tx,homeEndBytes.toString('base64'))
+   ev.checks.actualNormalSshNavigationTXPreserved=true
+   ev.presets.formTXBytes=0;ev.presets.ordinaryTerminalTXHex=homeEndBytes.toString('hex')
    await closePane();await restoreClock()
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev

@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or !$env:GH_ACTIONS_READ_TOKEN){throw 'Require disposable GitHub runner with read-only token'}
 $root='https://api.github.com/repos/CoderLeoX/WindDeck'
 $headers=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-$run=[long]52670200886;$commit='eef1676cc49b9bdaa153fc1804afccec847dd7bc'
+$run=[long]52673219229;$commit='59ae085dcd660abb8300cf466f452f7a72bdfc6e'
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $buildEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
@@ -42,7 +42,7 @@ $src=Get-Content -LiteralPath "$buildEvidence\source.txt" -Raw
 foreach($fragment in "SOURCE_COMMIT=$SourceCommit","TREE=$SourceTree","FUNCTIONAL_SOURCE_PROJECTION=$SourceProjection","CI_COMMIT=$commit"){
  if(!$src.Contains($fragment)){throw "Exact source evidence mismatch: $fragment"}
 }
-$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=171;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=12;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=41;'rc8-interaction-tests.log'=13;'rc9-recording-entry-tests.log'=13;'independent-identity.log'=12;'rc10-log-format-tests.log'=9;'rc10-session-management-tests.log'=15;'rc11-explorer-and-search-tests.log'=9;'rc12-focus-layout-tests.log'=5;'rc13-session-address-tests.log'=4}
+$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=171;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=12;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=41;'rc8-interaction-tests.log'=13;'rc9-recording-entry-tests.log'=13;'independent-identity.log'=12;'rc10-log-format-tests.log'=9;'rc10-session-management-tests.log'=15;'rc11-explorer-and-search-tests.log'=9;'rc12-focus-layout-tests.log'=5;'rc13-session-address-tests.log'=4;'rc13-form-focus-tests.log'=1}
 foreach($name in $testCounts.Keys){
  $tap=Get-Content -LiteralPath (Join-Path $buildEvidence $name) -Raw
  foreach($line in "# tests $($testCounts[$name])","# pass $($testCounts[$name])",'# fail 0','# skipped 0'){

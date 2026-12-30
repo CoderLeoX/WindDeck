@@ -4,12 +4,17 @@ import {openGuiSsh,waitRenderedText} from './gui-smoke-lib.mjs'
 import {fileURLToPath} from 'node:url'
 import {writeFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
+import {createHash} from 'node:crypto'
 
 const js=JSON.stringify
 const bracket = text => Buffer.from('\x1b[200~'+text+'\x1b[201~')
 const marker = (name,nonce) => 'WD_PASTE_'+name+'_'+nonce.replace(/[^A-Za-z0-9]/g,'')
 export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,control,app,exe,env,run,nonce,evidenceDir}) {
- const proofs=[]
+ const proofs=[],steps=[]
+ let stage='setup',rightProof=null,expectedA=Buffer.alloc(0),expectedB=Buffer.alloc(0),expectedC=Buffer.alloc(0)
+ const phase=name=>{stage=name;steps.push({stage:name,at:Date.now()});console.error('PASTE_GUI_PHASE '+name)}
+ const hash=b=>({bytes:b.length,sha256:createHash('sha256').update(b).digest('hex')})
+ const redact=value=>{let x=String(value??'');for(const p of [user,password,nonce])if(p)for(const v of [p,encodeURIComponent(p),Buffer.from(p).toString('base64'),Buffer.from(p).toString('base64url')])x=x.split(v).join('[synthetic-redacted]');return x.slice(0,700)}
  const current = async (s) => Buffer.from((await status())?.sessions?.[s]?.tx??'','base64')
  const exact=async (s,expected)=> {
    await poll(async()=> (await current(s)).equals(expected),15000)
@@ -17,7 +22,8 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
    assert.ok((await current(s)).equals(expected),'Unexpected/duplicate peer TX on '+s)
  }
  const native=async (kind,name,action)=> {
-  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',name,'-Action',action,'-Kind',kind],{windowsHide:true,timeout:25000})
+  let stdout
+  try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',name,'-Action',action,'-Kind',kind],{windowsHide:true,timeout:25000}))}catch(e){const line=String(e.stderr??'').split(/\r?\n/).find(x=>x.startsWith('NATIVE_DIALOG_ERROR '));if(line)try{const rows=JSON.parse(line.slice('NATIVE_DIALOG_ERROR '.length));console.error('PASTE_NATIVE_DIAGNOSTIC '+JSON.stringify({kind,action,rows:(Array.isArray(rows)?rows:[rows]).slice(0,12)}))}catch{}throw e}
   const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.defaultCancel&&r.matchingCommandText&&r.action===action&&r.kind===kind);proofs.push({kind,action,defaultCancel:r.defaultCancel});return r
  }
  const clipboard=async text=>{
@@ -34,10 +40,32 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10})
   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10})
  }
- const rightPaste=async()=>{
-   const pos=await poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('tab-body.active ssh-tab .xterm-screen')].find(x=>x.getClientRects().length);if(!e)return false;const r=e.getBoundingClientRect();return {x:r.left+Math.min(40,r.width/2),y:r.top+Math.min(40,r.height/2)}})()`),15000)
-   await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mousePressed',button:'right',buttons:2,clickCount:1})
-   await cdp.call('Input.dispatchMouseEvent',{...pos,type:'mouseReleased',button:'right',buttons:0,clickCount:1})
+ const rightPaste=async session=>{
+   const mark='SYNTHETIC-SSH-READY-'+session
+   const anchor=await poll(()=>cdp.eval(`(()=>{const panes=[...document.querySelectorAll('tab-body.active ssh-tab')].filter(e=>e.getClientRects().length&&e.querySelector('.xterm-rows')?.textContent.includes(${js(mark)}));if(panes.length!==1)return false;const e=panes[0].querySelector('.xterm-screen');if(!e?.getClientRects().length)return false;window.__wdPasteRightScreen=e;window.__wdPasteRightPane=panes[0];return true})()`),15000)
+   assert.equal(anchor,true)
+   const hit=()=>cdp.eval(`(()=>{const e=window.__wdPasteRightScreen,p=window.__wdPasteRightPane;if(!e?.isConnected||!p?.isConnected||!p.closest('tab-body.active')||!p.querySelector('.xterm-rows')?.textContent.includes(${js(mark)}))return null;const r=e.getBoundingClientRect(),x=r.left+Math.min(40,r.width/2),y=r.top+Math.min(40,r.height/2);return r.width>0&&r.height>0&&e.contains(document.elementFromPoint(x,y))?{x,y,w:r.width,h:r.height}:null})()`)
+   const p=await poll(hit,15000);await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+   const q=await hit();assert.ok(q&&Math.abs(q.x-p.x)<1&&Math.abs(q.y-p.y)<1&&Math.abs(q.w-p.w)<1&&Math.abs(q.h-p.h)<1,'exact xterm right click point moved')
+   assert.equal(await cdp.eval(`(()=>{const e=window.__wdPasteRightScreen,p=window.__wdPasteRightPane;if(!e?.isConnected||!p?.isConnected)return false;window.__wdPasteRightWitness=[];for(const type of ['mousedown','mouseup','contextmenu'])p.addEventListener(type,event=>window.__wdPasteRightWitness.push({type:event.type,at:Date.now(),trusted:event.isTrusted,button:event.button,buttons:event.buttons,within:e.contains(event.target)}),{capture:true,once:true});return true})()`),true)
+   // The actual terminal distinguishes a short (<250ms) right click from a
+   // native context menu. Never sleep or perform a CDP read between down/up.
+   await cdp.call('Input.dispatchMouseEvent',{x:q.x,y:q.y,type:'mousePressed',button:'right',buttons:2,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{x:q.x,y:q.y,type:'mouseReleased',button:'right',buttons:0,clickCount:1})
+   return q
+ }
+ async function proveRightPaste(point){
+   // A platform-native confirmation can block renderer evaluation. Collect
+   // witnesses after exact native approval, not while it is pending.
+   const events=await cdp.eval('window.__wdPasteRightWitness??[]')
+   const m=events.filter(x=>x.type==='mousedown'||x.type==='mouseup'),ctx=events.filter(x=>x.type==='contextmenu')
+   assert.deepEqual(m.map(({at,...x})=>x),[{type:'mousedown',trusted:true,button:2,buttons:2,within:true},{type:'mouseup',trusted:true,button:2,buttons:0,within:true}])
+   assert.ok(m[1].at-m[0].at>=0&&m[1].at-m[0].at<250,'right click exceeded terminal short-click threshold')
+   // A custom terminal handler may prevent the browser contextmenu. If it
+   // is emitted, it must also belong to the exact pane; mousedown and mouseup
+   // are the actual application paste trigger and both are mandatory.
+   assert.ok(ctx.length<=1&&ctx.every(x=>x.trusted&&x.button===2&&x.within))
+   return {point,events,shortClickMs:m[1].at-m[0].at}
  }
  const connect=async s=>{
   await openGuiSsh(cdp,{info:{...info,port:info.ports[s]},user,password,portPaths})
@@ -64,31 +92,30 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
  const cliDone=async op=>{
   await Promise.race([op.result,delay(15000).then(()=>{throw Error('CLI process did not exit')})])
  }
- let expectedA=Buffer.alloc(0),expectedB=Buffer.alloc(0)
  try {
-  await connect('A')
+  phase('connect-A');await connect('A')
   const aIndex=await active();assert.ok(aIndex>=0,'No rendered active tab')
-  const cancel=marker('CANCEL',nonce);await clipboard(cancel+'\r\nsecond')
+  phase('clipboard-keyboard-cancel');const cancel=marker('CANCEL',nonce);await clipboard(cancel+'\r\nsecond')
   await keyPaste();await native('Clipboard',cancel,'Cancel');await exact('A',expectedA)
-  const close=marker('CLOSE',nonce);await clipboard(close+'\r\nsecond')
+  phase('clipboard-keyboard-native-close');const close=marker('CLOSE',nonce);await clipboard(close+'\r\nsecond')
   await keyPaste();await native('Clipboard',close,'Close');await exact('A',expectedA)
-  const approved=marker('RIGHT',nonce);await clipboard(approved+'\r\nsecond')
-  await rightPaste();await native('Clipboard',approved,'Paste')
+  phase('clipboard-right-click');const approved=marker('RIGHT',nonce);await clipboard(approved+'\r\nsecond')
+  const rightPoint=await rightPaste('A');phase('clipboard-right-native-approval');await native('Clipboard',approved,'Paste');rightProof=await proveRightPaste(rightPoint)
   expectedA=Buffer.concat([expectedA,bracket(approved+'\rsecond')]);await exact('A',expectedA)
-  const single=marker('SINGLE',nonce);await clipboard(single);await keyPaste()
+  phase('clipboard-single-line');const single=marker('SINGLE',nonce);await clipboard(single);await keyPaste()
   expectedA=Buffer.concat([expectedA,bracket(single)]);await exact('A',expectedA)
   // Two live independently authenticated endpoints prove CLI is bound to an
   // original actual terminal rather than the terminal active after approval.
-  await connect('B')
+  phase('connect-B');await connect('B')
   const bIndex=await active();assert.ok(bIndex>=0&&bIndex!==aIndex,'Expected two real terminal tabs')
   const actualWrappedTarget=await cdp.eval(`(()=>{const ssh=[...document.querySelectorAll('tab-body.active ssh-tab')].filter(x=>x.getClientRects().length);const focused=ssh.find(x=>x.closest('.focused'))??ssh.find(x=>x.contains(document.activeElement));return !!focused?.closest('split-tab')&&!!focused.querySelector('.xterm-helper-textarea')})()`)
   assert.equal(actualWrappedTarget,true,'Actual focused SSH terminal must be wrapped by SplitTab')
-  const cliCancel=marker('CLI_CANCEL',nonce);let op=await cli(cliCancel)
+  phase('cli-cancel');const cliCancel=marker('CLI_CANCEL',nonce);let op=await cli(cliCancel)
   await native('CLI',cliCancel,'Cancel');await cliDone(op);await exact('A',expectedA);await exact('B',expectedB)
-  const cliSend=marker('CLI_SEND',nonce);op=await cli(cliSend)
+  phase('cli-approved');const cliSend=marker('CLI_SEND',nonce);op=await cli(cliSend)
   await native('CLI',cliSend,'Paste');await cliDone(op)
   expectedB=Buffer.concat([expectedB,Buffer.from(cliSend)]);await exact('B',expectedB);await exact('A',expectedA)
-  const cliStale=marker('CLI_STALE',nonce);op=await cli(cliStale);await native('CLI',cliStale,'Observe')
+  phase('cli-stale-target');const cliStale=marker('CLI_STALE',nonce);op=await cli(cliStale);await native('CLI',cliStale,'Observe')
   let switched=false,restored=false
   try {if(await clickTab(aIndex)){await waitActive(aIndex);switched=true;if(await clickTab(bIndex)){await waitActive(bIndex);restored=true}}}catch{}
   await native('CLI',cliStale,switched?'Paste':'Cancel');await cliDone(op)
@@ -97,18 +124,27 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   // Do not synthesize session state or call internal methods; the actual
   // Paramiko transport closes and the real terminal reacts.
   await clickTab(bIndex);await waitActive(bIndex)
-  const stale=marker('DISCONNECT',nonce);await clipboard(stale+'\r\nsecond')
+  phase('clipboard-disconnect-pending');const stale=marker('DISCONNECT',nonce);await clipboard(stale+'\r\nsecond')
   await keyPaste();await native('Clipboard',stale,'Observe')
   await writeFile(control,'B')
   await poll(async()=>(await status())?.sessions?.B?.closed,15000)
   await poll(()=>cdp.eval(`(()=>{const rows=[...document.querySelectorAll('ssh-tab .xterm-rows')];return rows.some(x=>x.getClientRects().length&&x.textContent.includes('session closed'))||![...document.querySelectorAll('tab-header')].filter(x=>x.getClientRects().length).some((_,i)=>i===${bIndex})})()`),15000)
   await native('Clipboard',stale,'Paste');await exact('A',expectedA);await exact('B',expectedB)
-  await connect('C')
+  phase('connect-C');await connect('C')
   await exact('C',Buffer.alloc(0))
-  const recovery=marker('RECOVERY',nonce);await clipboard(recovery);await keyPaste();await exact('C',bracket(recovery))
-  const result={pass:true,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,actualWrappedTarget,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,activeTargetAwayBackVerified:restored,targetChangeMethod:restored?'actual DOM header event away and back while native modal pending':switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,physicalDevice:false,syntheticLoopbackOnly:true}
+  phase('clipboard-recovery');const recovery=marker('RECOVERY',nonce);await clipboard(recovery);await keyPaste();expectedC=bracket(recovery);await exact('C',expectedC)
+  const result={pass:true,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,actualWrappedTarget,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,activeTargetAwayBackVerified:restored,targetChangeMethod:restored?'actual DOM header event away and back while native modal pending':switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,rightProof,steps,physicalDevice:false,syntheticLoopbackOnly:true}
   if(evidenceDir){await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(evidenceDir+'/paste-recovery.png',Buffer.from(shot.data,'base64'));await writeFile(evidenceDir+'/paste-safety-gui.json',JSON.stringify(result,null,2))}
   return result
+ } catch(error) {
+  // Only the disposable fixture has access to this peer/clipboard. Persist
+  // counts and hashes, never the peer TX bytes or any synthetic credentials.
+  const failure={stage,errorType:error?.name??'Error',errorMessage:redact(error?.message??error),steps,nativeProofs:proofs,rightProof,syntheticLoopbackOnly:true,physicalDevice:false}
+  try{const st=await status();failure.peers=Object.fromEntries(Object.entries(st?.sessions??{}).filter(([s])=>['A','B','C'].includes(s)).map(([s,v])=>[s,{closed:!!v.closed,tx:hash(Buffer.from(v.tx??'','base64')),expected:hash(({A:expectedA,B:expectedB,C:expectedC})[s]),events:(v.events??[]).filter(e=>/^(password-auth|session-channel|pty|shell|ready-sent|peer-error:)/.test(e)).slice(0,20)}]))}catch{}
+  try{failure.dom=await cdp.eval(`(()=>{const r=e=>{const b=e?.getBoundingClientRect();return b?[b.x,b.y,b.width,b.height]:null};const panes=[...document.querySelectorAll('tab-body.active ssh-tab')].map(e=>({rect:r(e),screen:r(e.querySelector('.xterm-screen')),focused:e.contains(document.activeElement),ready:['A','B','C'].filter(s=>e.querySelector('.xterm-rows')?.textContent.includes('SYNTHETIC-SSH-READY-'+s))}));return {width:innerWidth,height:innerHeight,panes,activeTag:document.activeElement?.tagName,modal:!!document.querySelector('ngb-modal-window'),rightWitness:window.__wdPasteRightWitness??[]}})()`)}catch{}
+  console.error('PASTE_GUI_FAILURE '+JSON.stringify(failure))
+  if(evidenceDir){try{await writeFile(evidenceDir+'/paste-gui-failure.json',JSON.stringify(failure,null,2));await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(evidenceDir+'/paste-gui-failure.png',Buffer.from(shot.data,'base64'))}catch(e){console.error('PASTE_FAILURE_EVIDENCE '+String(e?.name??'Error'))}}
+  throw error
  } finally {
   await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000})
  }

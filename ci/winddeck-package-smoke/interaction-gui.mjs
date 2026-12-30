@@ -412,8 +412,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
   await cycleTo('B','B1');const stopPeers=await connections();const stopTx=Object.fromEntries(await Promise.all(stopPeers.map(async s=>[s,await tx(s)])))
   await activateFocus(true);await logMenu('B1')
-  const stopHit=await wait('actual enabled B1 Stop pointer hit immediately before click',()=>cdp.eval(`(()=>{const e=${logStop('B1')};if(!e||e.disabled)return false;const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
-  assert.equal(stopHit,true);await click(logStop('B1'))
+  // Panel layout can settle after scrollIntoView or mouse hover. The exact
+  // enabled Stop target must remain stable and actually receive one trusted
+  // click before attributing any delayed recording close to the product.
+  assert.equal(await cdp.eval(`(()=>{const e=${logStop('B1')};if(!e||e.disabled)return false;e.scrollIntoView({block:'center',inline:'nearest'});return true})()`),true)
+  const stopPoint=()=>cdp.eval(`(()=>{const p=${logPanel('B1')},e=${logStop('B1')};if(!p||!e||e.disabled)return null;const a=p.getBoundingClientRect(),r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return x>=a.left&&x<=a.right&&y>=a.top&&y<=a.bottom&&e.contains(document.elementFromPoint(x,y))?{x,y,scrollTop:p.scrollTop,panelHeight:p.clientHeight,scrollHeight:p.scrollHeight}:null})()`)
+  const sameStop=(a,b)=>a&&b&&Math.abs(a.x-b.x)<.5&&Math.abs(a.y-b.y)<.5&&a.scrollTop===b.scrollTop&&a.panelHeight===b.panelHeight&&a.scrollHeight===b.scrollHeight
+  const stopHit=await wait('actual B1 Stop stable precise pointer hit',async()=>{const a=await stopPoint();if(!a)return false;await delay(200);const b=await stopPoint();return sameStop(a,b)?b:false})
+  await cdp.call('Input.dispatchMouseEvent',{x:stopHit.x,y:stopHit.y,type:'mouseMoved',button:'none',buttons:0})
+  await delay(150)
+  const stopAfterHover=await stopPoint();assert.ok(sameStop(stopHit,stopAfterHover),'actual B1 Stop moved after pointer hovered')
+  assert.equal(await cdp.eval(`(()=>{const e=${logStop('B1')};if(!e||e.disabled)return false;window.__wdB1StopClick=null;e.addEventListener('click',event=>{window.__wdB1StopClick={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),label:e.textContent.trim()}},{capture:true,once:true});return true})()`),true)
+  evidence.focusB1StopPointer={before:stopHit,afterHover:stopAfterHover}
+  await cdp.call('Input.dispatchMouseEvent',{x:stopHit.x,y:stopHit.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{x:stopHit.x,y:stopHit.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  const stopWitness=await wait('one actual trusted B1 Stop button click delivered',()=>cdp.eval('window.__wdB1StopClick'),3000)
+  assert.deepEqual(stopWitness,{trusted:true,button:0,within:true,label:'Stop recording and flush'})
+  evidence.focusB1StopPointer.witness=stopWitness
   await wait('actual B1 Stop flush completed',async()=>await logState('B1','closed')&&await cdp.eval(`!!(${logPanel('B1')})&&!(${logStop('B1')})`))
   await closeLogMenu('B1')
   const stoppedRaw=await focusRaw('B1',5),stopRx=await rx('B1')

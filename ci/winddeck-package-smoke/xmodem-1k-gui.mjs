@@ -31,14 +31,14 @@ export function installXmodemPeer (key, path, expected) {
     }
     const assert = (condition, message) => { if (!condition) throw Error(message) }
     const state = {
-        listCalls: 0, opens: [], active: null, transfers: [], faults: [], manualPhases: [], manual: null,
+        listCalls: 0, opens: [], active: null, transfers: [], faults: [], unexpectedTx: [], manualPhases: [], manual: null,
         snapshot () {
-            return { listCalls: this.listCalls, opens: this.opens, active: !!this.active, transfers: this.transfers, faults: this.faults, manualPhases: this.manualPhases, manualActive: !!this.manual }
+            return { listCalls: this.listCalls, opens: this.opens, active: !!this.active, transfers: this.transfers, faults: this.faults, unexpectedTx: this.unexpectedTx, manualPhases: this.manualPhases, manualActive: !!this.manual }
         },
         // Deny every ordinary byte unless a finite exact frame list was explicitly armed.
         beginManual (name, frames) {
             assert(this.active && !this.active.transfer && !this.manual, 'Synthetic manual phase not ready')
-            assert(['complete', 'cancel', 'browse', 'disconnect', 'xmodem'].includes(name), 'Unknown manual phase')
+            assert(['complete', 'cancel', 'browse', 'disconnect', 'xmodem', 'home-end'].includes(name), 'Unknown manual phase')
             assert(!this.manualPhases.some(x => x.name===name), 'Manual phase cannot be replayed')
             assert(Array.isArray(frames) && frames.length>=1 && frames.length<=3 && frames.every(f=>Array.isArray(f)&&f.length>=1&&f.length<=256&&f.every(b=>Number.isInteger(b)&&b>=0&&b<=255)), 'Invalid manual test frames')
             const m={ name, expected:frames.map(f=>[...f]), actual:[], times:[], complete:false }
@@ -112,6 +112,7 @@ export function installXmodemPeer (key, path, expected) {
                         assert(want && bytes.length===want.length && bytes.every((b,i)=>b===want[i]), 'Unexpected/duplicate manual bytes: '+m.name)
                         m.actual.push(bytes);m.times.push(performance.now());return
                     }
+                    if(!t)state.unexpectedTx.push(Array.from(buffer).slice(0,256))
                     assert(t, 'Unexpected bytes before explicit receiver handshake')
                     if (buffer.length === 1 && buffer[0] === 4) {
                         assert(t.data.length >= expected.length && t.data.length < expected.length + 128 && t.data.slice(0,expected.length).every((v,i)=>v===expected[i]) && t.data.slice(expected.length).every(v=>v===26), 'Corrupt payload or padding at EOT')
@@ -440,20 +441,26 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         // RC13 native keyboard preset interaction in the real serial panel.
         const presetFields=()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');const a=t=>p?.querySelector('input[aria-label="'+t+'"]')?.value;const checkbox=t=>[...p.querySelectorAll('.form-line')].find(x=>x.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=checkbox]')?.checked;return {name:a('Log file name pattern'),stamp:a('Log timestamp format'),directory:a('Log directory'),raw:a('Maximum raw log size in MiB'),text:a('Maximum text log size in MiB'),timestamp:checkbox('Timestamped text alongside raw'),auto:checkbox('Auto-start recording'),protocol:checkbox('Include XMODEM RX in raw log')}})()`)
         const presetDisabled=disabled=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel'),a=p?.querySelector('select[aria-label="Log file name preset"]'),b=p?.querySelector('select[aria-label="Log timestamp preset"]');return !!a&&!!b&&a.disabled===${disabled}&&b.disabled===${disabled}})()`)
-        async function choosePreset(aria,field,value){
+        const assertPresetNoTX=async phase=>{await delay(150);const s=await stats(cdp);assert.equal(s.active,true,`serial disconnected during ${phase}: ${JSON.stringify(s.unexpectedTx)}`);assert.deepEqual(s.faults,[]);assert.deepEqual(s.unexpectedTx,[])}
+        async function choosePreset(aria,field,value,edge='Home'){
             const sel=`${serialPane} select[aria-label="${aria}"]`,input=`${serialPane} input[aria-label="${field}"]`
             await wait('select actual visible '+aria,()=>cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled||e.value!==''||!e.getClientRects().length)return false;e.scrollIntoView({block:'center',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!(e===h||e.contains(h)))return false;e.focus();return document.activeElement===e})()`))
             await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});window.__wdSerialPresetTrusted=false;e.addEventListener('change',event=>window.__wdSerialPresetTrusted=event.isTrusted,{once:true});return true})()`)
-            await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36})
-            await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36})
+            await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:edge,code:edge,windowsVirtualKeyCode:edge==='Home'?36:35})
+            await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:edge,code:edge,windowsVirtualKeyCode:edge==='Home'?36:35})
             await wait('actual serial preset from trusted keyboard',()=>cdp.eval(`window.__wdSerialPresetTrusted===true&&document.querySelector(${js(sel)})?.value===''&&document.querySelector(${js(input)})?.value===${js(value)}`))
+            await assertPresetNoTX(aria+' '+edge)
         }
         const originalPresetFields=await presetFields()
         const serialPresetName='%n_%Y-%m-%d',serialPresetTimestamp='[%Y-%m-%d %H:%M:%S.%e] %v'
         assert.equal(originalPresetFields.timestamp,true);assert.equal(originalPresetFields.directory,serialLogDir)
         await wait('both serial presets editable',()=>presetDisabled(false))
+        await assertPresetNoTX('initial form')
         await choosePreset('Log file name preset','Log file name pattern',serialPresetName)
         assert.deepEqual(await presetFields(),{...originalPresetFields,name:serialPresetName})
+        const beforeTimestamp=await presetFields()
+        await choosePreset('Log timestamp preset','Log timestamp format','[%Y-%m-%d %H:%M:%S.%e %z] %v','End')
+        assert.deepEqual(await presetFields(),{...beforeTimestamp,stamp:'[%Y-%m-%d %H:%M:%S.%e %z] %v'})
         await choosePreset('Log timestamp preset','Log timestamp format',serialPresetTimestamp)
         const selectedPresetFields={...originalPresetFields,name:serialPresetName,stamp:serialPresetTimestamp}
         assert.deepEqual(await presetFields(),selectedPresetFields)
@@ -461,6 +468,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(customName)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return true})()`))
         await cdp.call('Input.insertText',{text:'CUSTOM_%n_%Y-%m-%d'})
         await wait('custom filename remains manually editable',async()=> (await presetFields()).name==='CUSTOM_%n_%Y-%m-%d')
+        await assertPresetNoTX('manual filename')
         await choosePreset('Log file name preset','Log file name pattern',serialPresetName)
         assert.deepEqual(await presetFields(),selectedPresetFields)
         assert.ok(await cdp.eval(`document.querySelector(${js(serialPane)}).textContent.includes('Example: Session_')&&document.querySelector(${js(serialPane)}).textContent.includes('Sample RX')`))
@@ -479,6 +487,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         await click(cdp,serialPane+' button','Stop recording and flush');await wait('ordinary serial flush status',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`))
         const stoppedText=await readFile(logPath);assert.ok(stoppedText.equals(ordinaryText),'text output changed on final Stop after complete lines')
         await wait('serial presets editable after Stop',()=>presetDisabled(false))
+        await assertPresetNoTX('stopped recording')
         const lines=ordinaryText.toString('utf8').split(/(?<=\n)/).filter(Boolean)
         assert.equal(lines.length,2)
         for(const line of lines)assert.match(line,/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] WD_SERIAL_LOG_RX_[AB]\r?\n$/)
@@ -544,12 +553,28 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
             assert.equal(sha(Buffer.from(t.data.slice(0,payload.length))),evidence.fixturePayloadSha256)
             evidence[mode]={frames:t.frames,payloadSha256:evidence.fixturePayloadSha256,reset128:true}
         }
+        // Keep all original five manual phases; explicitly arm only the two
+        // normal terminal key sequences after the existing XMODEM tests.
+        const priorManual=(await stats(cdp)).manualPhases
+        assert.equal(priorManual.length,5);assert.ok(priorManual.every(m=>m.complete))
+        await click(cdp,toolbar,'XMODEM')
+        await wait('normal focused serial textarea',()=>cdp.eval(`(()=>{const e=document.querySelector('serial-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`))
+        await fixture(cdp,`(f.beginManual('home-end',[[27,91,72],[27,91,70]]),true)`)
+        for(const [i,k,v] of [[1,'Home',36],[2,'End',35]]){
+            await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code:k,windowsVirtualKeyCode:v})
+            await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code:k,windowsVirtualKeyCode:v})
+            await wait('normal serial '+k+' exact TX',async()=> (await stats(cdp)).manualPhases.at(-1)?.actual.length===i)
+        }
+        await fixture(cdp,'(f.endManual(),true)')
+        const normalNav=(await stats(cdp)).manualPhases.at(-1)
+        assert.deepEqual(normalNav.actual,[[27,91,72],[27,91,70]]);assert.ok(normalNav.complete)
+        evidence.serialLogPresetGui.formTXBytes=0;evidence.serialLogPresetGui.ordinaryTerminalTXHex='1b5b481b5b46'
         await click(cdp,toolbar,'Disconnect')
         await wait('synthetic transport closed',async()=> !(await stats(cdp)).active)
         await click(cdp,'tab-header.active .buttons button','×')
         await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
         const final=await stats(cdp)
-        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,3);assert.equal(final.manualPhases.length,5);assert.ok(final.manualPhases.every(m=>m.complete))
+        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,3);assert.equal(final.manualPhases.length,6);assert.equal(final.manualPhases.filter(m=>m.name!=='home-end').length,5);assert.ok(final.manualPhases.every(m=>m.complete));assert.deepEqual(final.unexpectedTx,[])
         evidence.opens=final.opens;evidence.pass=true
         await fixture(cdp,'(f.dispose(),true)')
         if(evidenceDir)await writeFile(join(evidenceDir,'xmodem-1k-gui.json'),JSON.stringify(evidence,null,2))
