@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or !$env:GH_ACTIONS_READ_TOKEN){throw 'Require disposable GitHub runner with read-only token'}
 $root='https://api.github.com/repos/CoderLeoX/WindDeck'
 $headers=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-$run=[long]52647090346;$commit='76ab8eb19295a991051e9128f77bcba6ffc2e7e4'
+$run=[long]52651207111;$commit='5d6a15ff1d9a6886640dcb6434693e6044384d01'
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $buildEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
