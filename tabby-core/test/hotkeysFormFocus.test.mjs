@@ -12,11 +12,14 @@ const code = ts.transpileModule(`class Probe { ${getter.getText(ast)} }; return 
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText
 
-test('focused form inputs and selects suppress terminal hotkeys without silencing xterm textarea', () => {
+test('focused inputs, selects and ordinary textareas suppress terminal hotkeys without silencing xterm textarea', () => {
     let focused = 'input'
     // This small DOM adapter supports normal CSS :focus selector lists. A
     // separate Chromium test exercises native select keyboard events.
-    const document = { querySelectorAll: selector => selector.split(',').map(x => x.trim()).includes(focused + ':focus') ? [{}] : [] }
+    const document = { querySelectorAll: selector => selector.split(',').map(x => x.trim()).some(x =>
+        x === focused + ':focus' ||
+        (focused === 'textarea' && x === 'textarea:focus:not(.xterm-helper-textarea)'),
+    ) ? [{}] : [] }
     const Probe = new Function('document', 'filter', code)(document, filter)
     const service = Object.assign(new Probe(), { _hotkey: new Subject() })
     const received = []
@@ -27,6 +30,12 @@ test('focused form inputs and selects suppress terminal hotkeys without silencin
     service._hotkey.next('end')
     assert.deepEqual(received, [])
     focused = 'textarea'
+    service._hotkey.next('home')
+    service._hotkey.next('end')
+    service._hotkey.next('ctrl-c')
+    service._hotkey.next('delete-previous-word')
+    assert.deepEqual(received, [])
+    focused = 'xterm-helper-textarea'
     service._hotkey.next('home')
     service._hotkey.next('end')
     focused = 'body'

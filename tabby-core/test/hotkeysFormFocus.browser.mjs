@@ -28,7 +28,7 @@ const config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s,stor
 const hotkeys=new HotkeysService({run:f=>f()},config,[{provide:()=>[]}],{platform:Platform.Windows});
 class SerialFixture{init(){${serial}}}
 class SSHFixture{init(){${ssh}}}
-const tx={serial:[],ssh:[]},mk=(Cls,k)=>Object.assign(new Cls(),{hasFocus:false,hotkeys,subscribeUntilDestroyed(o,f){o.subscribe(f)},sendInput(s){tx[k].push(Array.from(new TextEncoder().encode(s)))}})
+const tx={serial:[],ssh:[]},mk=(Cls,k)=>Object.assign(new Cls(),{hasFocus:false,hotkeys,subscribeUntilDestroyed(o,f){o.subscribe(f)},sendNavigationHotkey(s){tx[k].push(Array.from(new TextEncoder().encode(s)))}})
 const panes={serial:mk(SerialFixture,'serial'),ssh:mk(SSHFixture,'ssh')};Object.values(panes).forEach(p=>p.init());
 window.tx=tx;window.setPane=p=>Object.entries(panes).forEach(([k,v])=>v.hasFocus=k===p);
 window.changes=[];document.querySelector('#preset').addEventListener('change',e=>{window.changes.push({value:e.target.value,trusted:e.isTrusted});e.target.value=''});
@@ -37,7 +37,7 @@ setTimeout(()=>window.ready=true,0);
 const b=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']})
 try{
  const p=await b.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message))
- await p.setContent('<select id="preset"><option value="" disabled selected>Preset</option><option value="first">First</option><option value="last">Last</option></select><input id="custom"><textarea id="terminal"></textarea>')
+ await p.setContent('<select id="preset"><option value="" disabled selected>Preset</option><option value="first">First</option><option value="last">Last</option></select><input id="custom"><textarea id="draft"></textarea><textarea id="terminal" class="xterm-helper-textarea"></textarea>')
  await p.addScriptTag({content:rjs});await p.addScriptTag({content:code});await p.waitForFunction(()=>window.ready)
  const results={}
  for(const protocol of ['serial','ssh']){
@@ -50,6 +50,8 @@ try{
   assert.deepEqual(form.tx[protocol==='serial'?'ssh':'serial'],[])
   await p.evaluate(()=>{window.tx.serial=[];window.tx.ssh=[]})
   await p.locator('#custom').focus();await p.keyboard.press('Home');await p.keyboard.press('End')
+  assert.deepEqual(await p.evaluate(k=>window.tx[k],protocol),[])
+  await p.locator('#draft').focus();await p.keyboard.press('Home');await p.keyboard.press('End')
   assert.deepEqual(await p.evaluate(k=>window.tx[k],protocol),[])
   await p.locator('#terminal').focus();await p.keyboard.press('Home');await p.keyboard.press('End')
   const terminal=await p.evaluate(()=>window.tx)
