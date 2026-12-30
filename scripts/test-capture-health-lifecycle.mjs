@@ -37,8 +37,8 @@ if(process.argv[2]==='collector'){
     })
     process.send('started')
 }else{
-    assert.equal(normalizeSerialRecordingSettings().captureHealth,undefined)
-    assert.equal(normalizeSerialRecordingSettings({captureHealth:'true'}).captureHealth,undefined)
+    assert.equal(normalizeSerialRecordingSettings().captureHealth,false)
+    assert.equal(normalizeSerialRecordingSettings({captureHealth:'true'}).captureHealth,false)
     assert.equal(normalizeSerialRecordingSettings({captureHealth:true}).captureHealth,true)
     const children=[],base=await mkdtemp(join(tmpdir(),'winddeck-health-lifecycle-'))
     const script=fileURLToPath(import.meta.url), watch=fileURLToPath(new URL('watch-capture-health.mjs',import.meta.url))

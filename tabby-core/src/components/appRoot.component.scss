@@ -291,8 +291,19 @@ hotkey-hint {
     border-bottom: 1px solid var(--theme-secondary);
 }
 
+// Focus mode only changes presentation. Keep the mounted panel instances,
+// tab components and recording/connection lifecycles intact.
+.workspace-focus-hidden {
+    display: none !important;
+}
+
 .workspace-menubar {
     height: 28px;
+
+    .workspace-focus-toggle[aria-pressed='true'] {
+        background: var(--theme-secondary);
+        font-weight: 600;
+    }
 }
 
 .workspace-toolbar {

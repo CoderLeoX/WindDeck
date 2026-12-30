@@ -1,8 +1,45 @@
 @import '../../../tabby-ssh/src/components/sshTab.component.scss';
 
 :host {
+    min-width: 0;
+    min-height: 0;
+
     select {
         width: auto;
+    }
+
+    // Serial has more actions than the generic terminal toolbar. Wrap while
+    // visible instead of compressing/clipping action labels at narrow widths.
+    &.toolbar-pinned, &.toolbar-revealed {
+        > terminal-toolbar {
+            height: auto;
+            min-height: 40px;
+            overflow: visible;
+
+            ::ng-deep .content {
+                min-width: 0;
+                flex-wrap: wrap;
+
+                > * {
+                    flex-shrink: 0;
+                    max-width: 100%;
+                }
+            }
+        }
+    }
+
+    // The pinned serial toolbar participates in flex layout so its wrapping
+    // rows reserve exactly their height. The unpinned toolbar remains an overlay.
+    &.toolbar-pinned {
+        > terminal-toolbar {
+            position: static;
+            order: -1;
+            flex: 0 0 auto;
+        }
+
+        > .terminal-toolbar-spacer {
+            display: none;
+        }
     }
 
     .serial-traffic-status {
@@ -17,6 +54,10 @@
     }
 
     .serial-workbench-panel {
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
         padding: 0.5rem 1rem;
         border-bottom: 1px solid var(--bs-border-color);
     }
@@ -27,18 +68,29 @@
 
     .serial-payload-controls {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
         gap: 0.5rem;
+        min-width: 0;
+
+        // Bootstrap form-control is width:100%; a non-shrinking file input
+        // otherwise pushes Start/Cancel out of the pane and scrollIntoView
+        // horizontally displaces the entire terminal.
+        textarea, input[type=file] {
+            flex: 1 1 12rem;
+            min-width: 0;
+            max-width: 100%;
+            width: auto;
+        }
 
         textarea {
-            flex: 1 1 auto;
-            min-width: 0;
             resize: vertical;
         }
-    }
 
-    .serial-payload-controls > :not(textarea) {
-        flex-shrink: 0;
+        select, button {
+            flex: 0 0 auto;
+            max-width: 100%;
+        }
     }
 
     .serial-payload-feedback {

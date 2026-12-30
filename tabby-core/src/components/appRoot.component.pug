@@ -20,8 +20,8 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
     .workspace-menu(ngbDropdown, placement='bottom-start')
         button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View
         .dropdown-menu(ngbDropdownMenu)
-            button(ngbDropdownItem, [disabled]='!showWindowsProfileControls', (click)='toggleProfileTree()')
-                i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar')
+            button(ngbDropdownItem, [disabled]='!showWindowsProfileControls || workspaceFocusLayout', (click)='toggleProfileTree()')
+                i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar || workspaceFocusLayout')
                 span(translate) Session tree
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', translate) Split to the right
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', translate) Split down
@@ -31,6 +31,32 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
         .dropdown-menu(ngbDropdownMenu)
             button(ngbDropdownItem, (click)='showCommands()', translate) Commands
             button(ngbDropdownItem, (click)='runWorkspaceAction("settings:open")', translate) Settings
+    .workspace-layout-menu.ms-auto(ngbDropdown, placement='bottom-end')
+        button.btn.workspace-menu-button(
+            type='button',
+            ngbDropdownToggle,
+            [attr.aria-label]='"Layout"|translate'
+        )
+            i.fas.fa-table-columns.me-1
+            span(translate) Layout
+        .dropdown-menu(ngbDropdownMenu)
+            button(ngbDropdownItem, [disabled]='!showWindowsProfileControls || workspaceFocusLayout', (click)='toggleProfileTree()')
+                i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar || workspaceFocusLayout')
+                span(translate) Session tree
+            button(ngbDropdownItem, *ngIf='quickBarProvider', [disabled]='workspaceFocusLayout', (click)='toggleQuickBarPanel()')
+                i.fas.fa-check.me-2([class.invisible]='!config.store.terminal.showQuickBarPanel || workspaceFocusLayout')
+                span(translate) Saved commands
+            button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='toggleSessionStatusBar()')
+                i.fas.fa-check.me-2([class.invisible]='!showSessionStatusBar || workspaceFocusLayout')
+                span(translate) Session status bar
+    button.btn.workspace-menu-button.workspace-focus-toggle(
+        type='button',
+        [attr.aria-label]='(workspaceFocusLayout ? "Exit focus layout" : "Focus layout")|translate',
+        [attr.aria-pressed]='workspaceFocusLayout',
+        (click)='toggleWorkspaceFocusLayout()'
+    )
+        i.fas.fa-expand.me-1
+        span {{(workspaceFocusLayout ? "Exit focus layout" : "Focus layout")|translate}}
 
 .workspace-toolbar(*ngIf='showWorkbench', role='toolbar', [attr.aria-label]='"Connection toolbar"|translate')
     button.btn.workspace-action.workspace-primary(type='button', (click)='openProtocol()', [attr.aria-label]='"Quick connect"|translate')
@@ -55,7 +81,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
     button.btn.workspace-action.workspace-secondary(type='button', (click)='openProfileManager()', [attr.aria-label]='"Manage profiles"|translate', [attr.title]='"Manage profiles"|translate')
         i.fas.fa-folder-open
         span(translate) Sessions
-    button.btn.workspace-action.workspace-secondary(type='button', (click)='toggleProfileTree()', [disabled]='!showWindowsProfileControls', [attr.aria-pressed]='showProfileSidebar', [attr.aria-label]='"Session tree"|translate', [attr.title]='"Session tree"|translate')
+    button.btn.workspace-action.workspace-secondary(type='button', (click)='toggleProfileTree()', [disabled]='!showWindowsProfileControls || workspaceFocusLayout', [attr.aria-pressed]='showProfileSidebar && !workspaceFocusLayout', [attr.aria-label]='"Session tree"|translate', [attr.title]='"Session tree"|translate')
         i.fas.fa-table-columns
         span(translate) Sidebar
     .workspace-divider
@@ -90,6 +116,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
 .window.d-flex
     profile-tree(
         *ngIf='ready && showProfileSidebar',
+        [class.workspace-focus-hidden]='workspaceFocusLayout',
         [class.mac-inset]='hostApp.platform == Platform.macOS \
         && !hostWindow.isFullscreen \
         && config.store.appearance.frame == "thin"'
@@ -209,7 +236,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             )
 
 // A shortcut strip is separate from the read-only active-session status.
-.workspace-quick-actions(*ngIf='showWorkbench', [attr.aria-label]='"Workspace shortcuts"|translate')
+.workspace-quick-actions(*ngIf='showWorkbench', [class.workspace-focus-hidden]='workspaceFocusLayout', [attr.aria-label]='"Workspace shortcuts"|translate')
     button.btn.workspace-action(type='button', (click)='showCommands()')
         i.fas.fa-list
         span(translate) Commands
@@ -223,7 +250,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
         button.btn.workspace-action(type='button', (click)='runWorkspaceAction("terminal:manage-quickbar")')
             i.fas.fa-pencil-alt
             span(translate) Edit QuickBar
-.workspace-quickbar-panel(*ngIf='showWorkbench && quickBarProvider && config.store.terminal.showQuickBarPanel', [attr.aria-label]='"Saved command groups"|translate')
+.workspace-quickbar-panel(*ngIf='showWorkbench && quickBarProvider && config.store.terminal.showQuickBarPanel', [class.workspace-focus-hidden]='workspaceFocusLayout', [attr.aria-label]='"Saved command groups"|translate')
     .quickbar-target([attr.title]='quickBarProvider.target')
         i.fas.fa-crosshairs.me-1
         span(*ngIf='quickBarProvider.target; else quickBarNoTarget') {{quickBarProvider.target}}
@@ -241,7 +268,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             ) {{item.title}}
         span.quickbar-empty(*ngIf='!quickBarProvider.groups.length', translate) Add a saved command using Edit QuickBar
 
-footer.workspace-session-status(*ngIf='showSessionStatusBar', [attr.aria-label]='"Session status"|translate')
+footer.workspace-session-status(*ngIf='showSessionStatusBar', [class.workspace-focus-hidden]='workspaceFocusLayout', [attr.aria-label]='"Session status"|translate')
     ng-container(*ngIf='sessionStatus as status; else noSessionStatus')
         span.workspace-session-kind {{status.protocol}}
         span.workspace-session-title([attr.title]='status.title') {{status.title}}
