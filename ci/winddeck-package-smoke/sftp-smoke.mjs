@@ -120,7 +120,7 @@ async function runSftpAndConnection(cdp,info){
   assert.deepEqual(observed,{sentinel:name,back,forward})
   return observed
  }
- const peerListings=async()=>((await status()).events.filter(e=>e.startsWith('nav-list:')||e.startsWith('nav-denied:')))
+ const peerListings=async()=>((await status()).events.filter(e=>e.startsWith('nav-list:')||e.startsWith('nav-denied:')||e.startsWith('nav-pending:')))
  const expectedListing=async(before,tail)=>{
   const v=await poll(async()=>{const events=await peerListings();return events.length>=before+tail.length?events:null},10000)
   assert.deepEqual(v.slice(before),tail,'Wrong exact directory request sequence')
@@ -153,7 +153,19 @@ async function runSftpAndConnection(cdp,info){
  await visit('up',['nav-list:/'],'remote-source.bin',true,false,()=>hit(labelControl('Remote parent directory')))
  await visit('back after up',['nav-list:/nav-b'],'nav-b-marker.txt',true,true,()=>hit(labelControl('Remote directory back')))
  await visit('forward to root',['nav-list:/'],'remote-source.bin',true,false,()=>hit(labelControl('Remote directory forward')))
- assert.equal(navigation.length,9)
+ // Real stale navigation: hold the first server listing until a second
+ // path has actually been entered in the renderer. Its late response
+ // must never become a history item or replace the visible second list.
+ const beforeRace=(await peerListings()).length
+ const staleWitness=await enterPath('/nav-slow')
+ await expectedListing(beforeRace,['nav-pending:/nav-slow'])
+ assert.equal(await cdp.eval(`!document.querySelector('sftp-panel .body .list-group')`),true)
+ const currentWitness=await enterPath('/nav-a')
+ await writeFile(join(root,'nav-release'),'release isolated listing')
+ const raceDisplay=await listed('nav-a-marker.txt',true,false)
+ navigation.push({action:'late listing discarded',display:raceDisplay,peer:await expectedListing(beforeRace,['nav-pending:/nav-slow','nav-list:/nav-slow','nav-list:/nav-a']),witness:currentWitness,staleWitness})
+ await visit('back skips stale path',['nav-list:/'],'remote-source.bin',true,true,()=>hit(labelControl('Remote directory back')))
+ assert.equal(navigation.length,11)
  phaseLog('open-local-pane')
  // The local pane is a toggle. Admit exactly one trusted click on the
  // same rendered enabled button, not a blind repeat after a slow layout.
@@ -276,7 +288,7 @@ try{
  await writeFile(join(newOverride,'config.yaml'),'synthetic-new-env-override-sentinel\n')
  const beforeOld=await snapshot(old),beforeTerminus=await snapshot(legacy),beforeNewOverride=await snapshot(newOverride)
  phase='start-loopback-fixture'
- assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await mkdir(join(sftpRemote,'nav-a'));await mkdir(join(sftpRemote,'nav-b'));await writeFile(join(sftpRemote,'nav-a','nav-a-marker.txt'),'fixture A');await writeFile(join(sftpRemote,'nav-b','nav-b-marker.txt'),'fixture B');await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
+ assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await mkdir(join(sftpRemote,'nav-a'));await mkdir(join(sftpRemote,'nav-b'));await mkdir(join(sftpRemote,'nav-slow'));await writeFile(join(sftpRemote,'nav-slow','nav-slow-marker.txt'),'fixture slow');await writeFile(join(sftpRemote,'nav-a','nav-a-marker.txt'),'fixture A');await writeFile(join(sftpRemote,'nav-b','nav-b-marker.txt'),'fixture B');await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
  fixture=spawn(a.python,[fileURLToPath(new URL('./sftp_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce,'--sftp-root',sftpRemote],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
  fixture.stderr?.on('data',b=>remember('peer',b))
  fixtureWatch=watchChild(fixture,'fixture')
