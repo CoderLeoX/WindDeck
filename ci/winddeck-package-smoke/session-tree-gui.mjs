@@ -370,6 +370,36 @@ try{
         assert.ok(Math.abs(restored.treeWidth-wide.treeWidth)<=1,'sidebar width preference lost')
         await assertNested()
         evidence.checks.narrowRestore=true
+        // Real native context-menu entry: duplicate endpoint review must not
+        // launch a terminal or copy the original synthetic username.
+        async function duplicateReview(){
+            await groupMenu(fixture.ssh,'Duplicate endpoint (review settings)...')
+            assert.equal(await cdp.eval(`(${field('Name')})?.value`),fixture.ssh+' copy')
+            assert.equal(await cdp.eval(`(${field('Host')})?.value`),'127.0.0.1')
+            assert.equal(await cdp.eval(`Number((${field('Port')})?.value)`),probePort)
+            assert.notEqual(await cdp.eval(`(${field('Username')})?.value`),fixture.user,'duplicate copied source username')
+        }
+        const beforeManage=connections, tabsManage=await tabNames(),configManage=await stableDigest()
+        await duplicateReview();await cancel()
+        assert.equal(await stableDigest(),configManage)
+        assert.equal(connections,beforeManage);assert.deepEqual(await tabNames(),tabsManage)
+        await duplicateReview();await fillField('Name','WD-RC10-SAFE-DUPLICATE');await fillField('Port','1')
+        await save()
+        await wait('duplicate endpoint saved with new name',async()=> (await treeRows()).some(e=>e.name==='WD-RC10-SAFE-DUPLICATE'))
+        assert.equal(connections,beforeManage);assert.deepEqual(await tabNames(),tabsManage)
+        assert.ok((await configText()).includes('WD-RC10-SAFE-DUPLICATE'))
+        evidence.checks.nativeDuplicateCancelAndSaveNoConnection=true
+        await screenshot('session-tree-native-duplicate-saved.png')
+        const expandedRows=(await treeRows()).filter(e=>[fixture.ssh,fixture.serial,'WD-RC10-SAFE-DUPLICATE'].includes(e.name)).length
+        assert.equal(expandedRows,3)
+        await click('button[aria-label="Collapse all folders"]')
+        await wait('actual collapse hides saved child profiles',async()=> !(await treeRows()).some(e=>[fixture.ssh,fixture.serial,'WD-RC10-SAFE-DUPLICATE'].includes(e.name)))
+        assert.equal(connections,beforeManage);assert.deepEqual(await tabNames(),tabsManage)
+        await click('button[aria-label="Expand all folders"]')
+        await wait('actual expand restores saved profiles',async()=> (await treeRows()).filter(e=>[fixture.ssh,fixture.serial,'WD-RC10-SAFE-DUPLICATE'].includes(e.name)).length===3)
+        assert.equal(connections,beforeManage);assert.deepEqual(await tabNames(),tabsManage)
+        evidence.checks.expandCollapseAllWithoutConnection=true
+
     }else{
         assert.ok(await persisted(),'config after actual new process lost fixtures')
         await wait('visible persistent group and children',async()=>{const rows=await treeRows();return [fixture.group,fixture.subgroup,fixture.ssh,fixture.serial].every(n=>rows.some(x=>x.name===n))})

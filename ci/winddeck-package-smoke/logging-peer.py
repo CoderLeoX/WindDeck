@@ -6,7 +6,7 @@ state=pathlib.Path(args.state);control=pathlib.Path(args.control)
 user=os.environ['SMOKE_USER'];password=os.environ['SMOKE_PASSWORD'];key=paramiko.ECDSAKey.generate();lock=threading.RLock();sessions={};ports={};counts={};threads=[]
 def report():
  with lock:
-  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'tx':base64.b64encode(v['tx']).decode(),'closed':v['closed'],'rx':v['rx']} for k,v in sessions.items()}}))
+  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'tx':base64.b64encode(v['tx']).decode(),'closed':v['closed'],'rx':v['rx'],'burst':v.get('burst',[])} for k,v in sessions.items()}}))
   for attempt in range(50):
    try:os.replace(tmp,state);break
    except PermissionError:
@@ -33,6 +33,7 @@ def serve(conn,s):
   if ch is None or not server.shell.wait(30):raise RuntimeError('missing shell')
   ch.settimeout(.05);add(s,'ready-sent')
   next_rx=0
+  seen_bursts=set()
   while t.is_active():
    if control.exists() and control.read_text().strip()=='STOP':break
    if control.exists() and control.read_text().strip()=='RX_RUN' and time.monotonic()>=next_rx:
@@ -40,6 +41,20 @@ def serve(conn,s):
     ch.sendall(('WD_RX_%s_%05d\r\n'%(s,seq)).encode())
     with lock:sessions[s]['rx']=seq;report()
     next_rx=time.monotonic()+(.01 if seq<100 else .15)
+   # Test-only deterministic RX; a command may be held in the control file, but
+   # a session sends each named burst only once. Never execute remote TX.
+   mode=control.read_text().strip() if control.exists() else ''
+   if mode.startswith('BURST:') and mode not in seen_bursts:
+    _,label,n=mode.split(':');n=int(n)
+    if not label.isalnum() or n<1 or n>768:raise RuntimeError('bad burst request')
+    seen_bursts.add(mode);digest=hashlib.sha256();total=0
+    for i in range(n):
+     prefix=('WD_BURST_%s_%s_%05d:'%(s,label,i)).encode()
+     data=prefix+b'x'*(4096-len(prefix)-2)+b'\r\n'
+     ch.sendall(data);digest.update(data);total+=len(data)
+     time.sleep(.015) # keep below recording worst-case UTF-8/timestamp queue budget
+    with lock:
+     sessions[s].setdefault('burst',[]).append({'label':label,'lines':n,'bytes':total,'sha256':digest.hexdigest()});report()
    try:data=ch.recv(65536)
    except socket.timeout:continue
    if not data:break

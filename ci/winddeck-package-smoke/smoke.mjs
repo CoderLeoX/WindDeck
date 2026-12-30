@@ -99,19 +99,34 @@ async function actualQuickBarAndRx(cdp,info){
 
 
 async function verifyActualRecording(cdp,info){
- const logClick=()=>poll(()=>cdp.eval(`(()=>{const b=[...document.querySelectorAll('ssh-tab terminal-toolbar button')].find(x=>x.getClientRects().length&&x.textContent.trim()==='Log');if(!b)return false;b.click();return true})()`),15000)
- await logClick()
- const menu=await poll(()=>cdp.eval(`(()=>{const buttons=[...document.querySelectorAll('body button')].filter(x=>x.getClientRects().length);const b=buttons.find(x=>x.textContent.trim()==='Open current text log');const stop=buttons.find(x=>x.textContent.trim()==='Stop recording and flush');const status=[...document.querySelectorAll('[role=status]')].find(x=>x.textContent.includes('raw bytes'));return b&&!b.disabled&&stop&&!stop.disabled&&status?.textContent.includes('recording')?{currentButtonEnabled:true,stopEnabled:true,state:status.textContent.trim()}:false})()`),15000)
+ const expected=Buffer.concat([Buffer.from('SYNTHETIC-SSH-READY\r\n'),Buffer.from('ECHO:'+nonce+'\r\n'),Buffer.from('WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n','latin1'),Buffer.from('ECHO:'+quickbarNonce+'\r\n')])
+ // RC9 has an inline recording panel, not the old SSH Log dropdown.
+ // Trusted pointer events target the actual toolbar button only after a
+ // hit-test (no adjacent Ports/SFTP control, no test-only Angular calls).
+ const logClick=async open=>{
+  const point=()=>cdp.eval(`(()=>{const all=[...document.querySelectorAll('ssh-tab terminal-toolbar button')].filter(x=>x.getClientRects().length&&x.textContent.trim()==='Logs (recording)'&&!x.disabled);if(all.length!==1)return false;const b=all[0],r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&b.contains(h)?{x,y}:false})()`)
+  const hover=await poll(point,15000)
+  await cdp.call('Input.dispatchMouseEvent',{...hover,type:'mouseMoved',button:'none'})
+  const p=await poll(point,15000)
+  await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  await poll(()=>cdp.eval(`(()=>{const p=document.querySelector('ssh-tab .ssh-recording-panel');return !!(p&&p.getClientRects().length)===${open}})()`),15000)
+ }
+ await logClick(true)
+ const menu=await poll(()=>cdp.eval(`(()=>{const panel=document.querySelector('ssh-tab .ssh-recording-panel');if(!panel?.getClientRects().length)return false;const buttons=[...panel.querySelectorAll('button')].filter(x=>x.getClientRects().length),b=buttons.find(x=>x.textContent.trim()==='Open current text log'),stop=buttons.find(x=>x.textContent.trim()==='Stop recording and flush');const state=[...panel.querySelectorAll('[role=status]')].find(x=>x.textContent.trim()==='Recording RX');const written=panel.innerText.includes('Raw written ${expected.length} bytes; pending raw 0 bytes');return b&&!b.disabled&&stop&&!stop.disabled&&state&&written?{currentButtonEnabled:true,stopEnabled:true,state:state.textContent.trim(),rawProgressVerified:true}:false})()`),15000)
  const filesBefore=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw')||x.endsWith('.log'))
  assert.equal(filesBefore.filter(x=>x.endsWith('.raw')).length,1);assert.equal(filesBefore.filter(x=>x.endsWith('.log')).length,1)
  const current=filesBefore.find(x=>x.endsWith('.log'));assert.ok(current.includes('127.0.0.1')&&current.includes(String(info.port)),'writer path lacks live endpoint')
+ const rawBefore=filesBefore.find(x=>x.endsWith('.raw'))
+ const pathsVisible=await cdp.eval(`(()=>{const p=document.querySelector('ssh-tab .ssh-recording-panel');return !!p?.innerText.includes(${JSON.stringify(join(recordingDir,rawBefore))})&&!!p?.innerText.includes(${JSON.stringify(join(recordingDir,current))})})()`)
+ assert.ok(pathsVisible,'Actual RAW and text paths not visible in the SSH recording panel')
  // The exact writer path and enabled real Open-current button are verified.
  // The hosted runner has no stable external viewer association. Prior run
  // actually launched Notepad but it held the temporary file on cleanup.
  // Do not spawn an uncontrolled viewer; retain unverified association boundary.
  const opened=false
  const logErrors=await cdp.eval(`(()=>[...document.querySelectorAll('[role=alert]')].filter(x=>x.getClientRects().length&&/log|recording/i.test(x.textContent)).map(x=>x.textContent.trim()))()`);assert.deepEqual(logErrors,[])
- await logClick()
+ await logClick(false)
  // Close the actual active SSH tab while recording. This must drain the writer
  // through the shared close-preparation path, with no separate stop workaround.
  await poll(()=>cdp.eval(`(()=>{const a=[...document.querySelectorAll('tab-header.active .buttons button')].find(x=>x.textContent.trim()==='×');if(!a)return false;a.click();return true})()`),15000)
@@ -125,11 +140,10 @@ async function verifyActualRecording(cdp,info){
  assert.ok(exclusive.includes('RAW_TEXT_EXCLUSIVE_READ_PASS'),'Writer still held file after real SSH tab close')
  const raw=Buffer.concat(await Promise.all(files.filter(x=>x.endsWith('.raw')).map(x=>readFile(join(recordingDir,x)))))
  const text=Buffer.concat(await Promise.all(files.filter(x=>x.endsWith('.log')).map(x=>readFile(join(recordingDir,x)))))
- const expected=Buffer.concat([Buffer.from('SYNTHETIC-SSH-READY\r\n'),Buffer.from('ECHO:'+nonce+'\r\n'),Buffer.from('WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n','latin1'),Buffer.from('ECHO:'+quickbarNonce+'\r\n')])
  assert.ok(raw.equals(expected),'RX log byte stream differs from actual peer output')
  for(const secret of [txOnly,password]){assert.ok(!raw.includes(Buffer.from(secret))&&!text.includes(Buffer.from(secret)),'Sensitive or TX-only payload was recorded')}
  assert.ok(text.includes(Buffer.from('SYNTHETIC-SSH-READY'))&&text.includes(Buffer.from('ECHO:'+quickbarNonce)),'Missing recorded text sidecar content')
- return {autoStarted:true,currentButtonEnabled:menu.currentButtonEnabled,writerPathBoundToEndpoint:true,systemViewerExactPath:opened,systemViewerAssociationUnverified:!opened,actualTabCloseDrained:true,writerHandlesClosed:true,rxExact:true,rxBytes:raw.length,textBytes:text.length,txOnlyAbsent:true,passwordAbsent:true}
+ return {autoStarted:true,currentButtonEnabled:menu.currentButtonEnabled,writerPathBoundToEndpoint:true,rawAndTextPathsVisible:true,rawProgressVerified:menu.rawProgressVerified,systemViewerExactPath:opened,systemViewerAssociationUnverified:!opened,actualTabCloseDrained:true,writerHandlesClosed:true,rxExact:true,rxBytes:raw.length,textBytes:text.length,txOnlyAbsent:true,passwordAbsent:true}
 }
 
 try{

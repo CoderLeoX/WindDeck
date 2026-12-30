@@ -151,7 +151,24 @@ try{
   if(!company)await cleanup('scoped-firewall',()=>removeOutboundGate(firewallRules))
   if(markerCreated&&!company)await cleanup('portable-fixture-data',()=>rm(portable,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
  }
- if(!company&&(!fixtureWatch||fixtureWatch.done))await cleanup('isolated-peer-and-log-root',()=>rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
+ if(!company&&(!fixtureWatch||fixtureWatch.done)){
+  // Native Open log/directory deliberately launches Windows viewers. Release only
+  // the exact unique fixture viewers before recursive deletion; never global kill.
+  await cleanup('exact-fixture-viewers',async()=>{
+   const leaf=root.split(/[\\/]/).at(-1);assert.match(leaf,/^package-connection-smoke-[A-Za-z0-9]+$/)
+   const ps=`$ErrorActionPreference='Stop'; if($env:GITHUB_ACTIONS -ne 'true'){throw 'Disposable CI required'}
+    $leaf=$env:WD_FIXTURE_LOG_ROOT_LEAF; if($leaf -notmatch '^package-connection-smoke-[A-Za-z0-9]+$'){throw 'Unexpected fixture identity'}
+    $dir=$env:WD_FIXTURE_LOG_DIRECTORY; if(!(Test-Path -LiteralPath $dir -PathType Container)){throw 'Fixture directory missing'}
+    $shell=New-Object -ComObject Shell.Application; $closed=0
+    foreach($w in @($shell.Windows())){try{$p=[string]$w.Document.Folder.Self.Path; $name=[IO.Path]::GetFileName([string]$w.FullName); if($name -ieq 'explorer.exe' -and $p -and $p.Contains($leaf) -and [IO.Path]::GetFileName($p.TrimEnd([char]92)) -eq [IO.Path]::GetFileName($dir)){ $w.Quit();$closed++ }}catch{}}
+    foreach($p in @(Get-CimInstance Win32_Process -Filter "Name='notepad.exe'" | Where-Object {$_.CommandLine -and $_.CommandLine.Contains($leaf) -and $_.CommandLine -match '\\.log'})){
+      $v=Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue; if($v -and $v.ProcessName -ieq 'notepad'){[void]$v.CloseMainWindow();if(!$v.WaitForExit(5000)){$again=Get-CimInstance Win32_Process -Filter ('ProcessId='+$p.ProcessId);if($again.Name -ieq 'notepad.exe' -and $again.CommandLine -and $again.CommandLine.Contains($leaf) -and $again.CommandLine -match '\\.log'){Stop-Process -Id $p.ProcessId -Force}};$closed++}
+    }
+    Start-Sleep -Milliseconds 500; Write-Output ('Exact fixture viewers released: '+$closed)`
+   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',ps],{env:{...process.env,WD_FIXTURE_LOG_ROOT_LEAF:leaf,WD_FIXTURE_LOG_DIRECTORY:recordingDir},windowsHide:true,timeout:15000});console.log(stdout.trim())
+  })
+  await cleanup('isolated-peer-and-log-root',()=>rm(root,{recursive:true,force:true,maxRetries:8,retryDelay:500}))
+ }
  if(errors.length)throw Error('Smoke cleanup failed; discard disposable runner')
 }
 

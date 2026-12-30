@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {readFile,readdir,writeFile,stat} from 'node:fs/promises'
+import {readFile,readdir,writeFile,stat,realpath} from 'node:fs/promises'
 import {join,basename} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -11,7 +11,12 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
  const wait=(label,fn,timeout=20000)=>poll(fn,timeout,100).catch(e=>{throw Error(label+': '+e.message)})
- async function click(expr,count=1){const p=await wait('UI target '+expr.slice(0,150),()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(e.contains(h)||h.contains(e))?{x,y}:null})()`));await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:i})}}
+ async function click(expr,count=1){
+ const get=()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(e===h||e.contains(h))?{x,y,label:e.textContent.trim()}:null})()`)
+ const p=await wait('stable UI target '+expr.slice(0,150),async()=>{const a=await get();if(!a)return null;await delay(300);const b=await get();return b&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1&&a.label===b.label?b:null});
+ const {x,y}=p;await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseMoved',button:'none'});await delay(200);const at=await get();assert.ok(at&&Math.abs(at.x-x)<1&&Math.abs(at.y-y)<1&&at.label===p.label,'UI target moved before click');
+ await cdp.eval(`(()=>{window.__wdActualClicks=[];document.addEventListener('click',e=>{window.__wdActualClicks.push(e.target.closest('button,a,input')?.textContent.trim()??e.target.tagName)}, {capture:true,once:true});return true})()`);for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseReleased',button:'left',buttons:0,clickCount:i})};console.log('ACTUAL_CLICK',p.label,JSON.stringify(await cdp.eval('window.__wdActualClicks')))
+ }
  async function key(k,code,num,modifiers=0){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num,modifiers});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num,modifiers})}
  async function fill(expr,value){await wait('focus field',()=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled||e.readOnly)return false;e.focus();e.select();return document.activeElement===e})()`));await cdp.call('Input.insertText',{text:value})}
  const row=name=>text('profile-tree a.tree-item[data-tree-depth]',name)
@@ -20,7 +25,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  const pane=()=>`[...document.querySelectorAll('ssh-tab')].find(e=>(${visible})(e)&&e.querySelector('.xterm-rows'))`
  const panelSel='.ssh-recording-panel'
  const panel=()=>q(panelSel)
- const menuButton=()=>`[...(${pane()})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim().startsWith('Logs ('))`
+ const menuButton=()=>`[...(${pane()})?.querySelectorAll('button')??[]].find(e=>(${visible})(e)&&e.textContent.trim().startsWith('Logs ('))`
  const panelText=t=>text(panelSel+' button',t)
  const panelStatus=()=>cdp.eval(`(()=>{const e=${panel()};return e?.querySelector('.d-flex.flex-wrap.gap-2 [role=status]')?.textContent.trim()??null})()`)
  const panelAlert=()=>cdp.eval(`(()=>{const e=${panel()};return e?.querySelector('[role=alert]')?.textContent.trim()??null})()`)
@@ -41,14 +46,14 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  function sha(b){return createHash('sha256').update(b).digest('hex')}
  try{
    await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()")
-   await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
+   await delay(1500);await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
    await writeFile(control,'HOLD_RX');await launch('WD-LOG-A','A1');await stateIs('Not recording');assert.equal(await rx('A1'),0)
    const firstDirectory=q(panelSel+' input[aria-label="SSH log directory"]');assert.equal(await cdp.eval(`(${firstDirectory})?.value`),'')
    await action('Start recording');await nativePicker('Cancel');await stateIs('Not recording');await wait('cancel message',()=>cdp.eval(`(${panel()})?.textContent.includes('no directory selected')`));assert.equal((await actualRaw()).length,0);ev.checks.nativePickerCancelNoFile=true;await shot('rc9-logging-picker-cancel.png')
    await clock(1);await action('Start recording');await nativePicker('Select');await stateIs('Recording · waiting for RX')
    const empty=await wait('zero-RX actual RAW and text file',async()=>{const f=await actualRaw();return f.length===1&&f[0].b.length===0&&await stat(join(recordingDir,f[0].name.replace(/\.raw$/,'.log'))).then(x=>x.isFile()).catch(()=>false)?f[0]:false})
-   assert.equal(await rx('A1'),0);assert.ok(empty.name.includes('2030-01-01'));assert.equal(await cdp.eval(`(${firstDirectory})?.value`),recordingDir)
-   const rawPath=join(recordingDir,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
+   assert.equal(await rx('A1'),0);assert.ok(empty.name.includes('2030-01-01'));const selectedPath=await cdp.eval(`(${firstDirectory})?.value`);assert.equal((await realpath(selectedPath)).toLowerCase(),(await realpath(recordingDir)).toLowerCase())
+   const rawPath=join(selectedPath,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
    await wait('actual paths shown in panel',()=>cdp.eval(`(()=>{const e=${panel()};return e?.textContent.includes(${js(rawPath)})&&e?.textContent.includes(${js(textPath)})})()`))
    ev.checks.nativePickerSelectUnicodeZeroRXFile=true;await shot('rc9-logging-zero-rx-paths.png')
    await writeFile(control,'RX_RUN');const first=await markerFile('A1',10);await stateIs('Recording RX');await pauseRX('A1');const before=await actualRaw();const beforeSeq=seq(before[0].b,'A1');exactSeq(beforeSeq);assert.equal(beforeSeq[0],1)
@@ -57,8 +62,54 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await shot('rc9-logging-recording-rx.png');await action('Open current text log');await delay(300);await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()");await action('Open log directory');await delay(300);await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()");assert.ok(!(await panelAlert()),'Open current log/directory returned alert');ev.checks.actualOpenActionsNoError=true
    await click(text('ssh-tab button','Reconnect'));await ready('A2');await writeFile(control,'RX_RUN');await markerFile('A2',6);await pauseRX('A2');await action('Stop recording and flush');await stateIs('Stopped · flushed')
    const stopped=await actualRaw();const a1=stopped.flatMap(x=>seq(x.b,'A1')),a2=stopped.flatMap(x=>seq(x.b,'A2'));exactSeq(a1);exactSeq(a2);ev.rawMarkers={A1:a1.length,A2:a2.length,files:stopped.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)}))};const sizes=JSON.stringify(stopped.map(x=>[x.name,x.b.length]));const old=await rx('A2');await writeFile(control,'RX_RUN');await wait('peer continues receiving after stop',async()=>await rx('A2')>=old+5);assert.equal(JSON.stringify((await actualRaw()).map(x=>[x.name,x.b.length])),sizes);await pauseRX('A2');ev.checks.reconnectStopDrainsRX=true;await shot('rc9-logging-stopped.png')
+   // New RC10 GUI controls: set the actual fields after the prior test stopped,
+   // then exercise size rotation and calendar rollback within one writer.
+   await openLogPanel();
+   const filenameInput=q(panelSel+' input[aria-label="Log file name pattern"]')
+   const timestampInput=q(panelSel+' input[aria-label="Log timestamp format"]')
+   const sizeInput=q(panelSel+' input[type=number][min="0"][max="4096"]')
+   const pattern='WDCUSTOM_%n_%Y-%m-%d_%H-%M-%S'
+   const stamp='[%Y-%m-%d %H:%M:%S.%e] %v'
+   await fill(filenameInput,pattern);await fill(timestampInput,stamp)
+   await wait('focus numerical size input',()=>cdp.eval(`(()=>{const e=${sizeInput};if(!e||e.disabled||!e.getClientRects().length)return false;e.focus();return document.activeElement===e})()`))
+   await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:'1'})
+   assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern)
+   assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp)
+   assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1')
+   await clock(1);await action('Start recording');await stateIs('Recording · waiting for RX')
+   const custom=async()=>(await actualRaw()).filter(x=>x.name.startsWith('WDCUSTOM_')).sort((a,b)=>Number(a.name.match(/-(\d+)\.raw$/)?.[1])-Number(b.name.match(/-(\d+)\.raw$/)?.[1]))
+   const expectedBursts=[]
+   async function burst(label,n,previousSize){
+     await writeFile(control,'BURST:'+label+':'+n)
+     const peer=await wait('peer burst completed '+label,async()=>((await status())?.sessions?.A2?.burst??[]).find(x=>x.label===label),60000)
+     assert.equal(peer.bytes,n*4096)
+     const expected=Buffer.concat(Array.from({length:n},(_,i)=>{const prefix='WD_BURST_A2_'+label+'_'+String(i).padStart(5,'0')+':';return Buffer.from(prefix+'x'.repeat(4096-prefix.length-2)+'\r\n')}))
+     assert.equal(sha(expected),peer.sha256);expectedBursts.push(expected)
+     await wait('raw exact bytes reached '+label,async()=>{const files=await custom();return files.reduce((a,x)=>a+x.b.length,0)===previousSize+peer.bytes},60000)
+     await writeFile(control,'HOLD_RX')
+   }
+   await burst('day1',640,0)
+   const raw1=await custom();assert.equal(raw1.length,3);assert.deepEqual(raw1.map(x=>x.b.length),[1048576,1048576,524288])
+   assert.ok(raw1.every(x=>x.name.includes('2030-01-01_23-59-50')))
+   await clock(2);await burst('day2',384,2621440)
+   const raw2=await custom();assert.equal(raw2.length,5);assert.deepEqual(raw2.slice(3).map(x=>x.b.length),[1048576,524288])
+   assert.ok(raw2.slice(3).every(x=>x.name.includes('2030-01-02_00-00-10')))
+   await clock(1);await burst('rollback',10,4194304)
+   await action('Stop recording and flush');await stateIs('Stopped · flushed')
+   const raw3=await custom();assert.equal(raw3.length,6);assert.equal(raw3[5].b.length,40960)
+   assert.ok(raw3[5].name.includes('2030-01-01_23-59-50'))
+   assert.deepEqual(raw3.slice(0,5).map(x=>sha(x.b)),raw2.map(x=>sha(x.b)))
+   assert.equal(sha(Buffer.concat(raw3.map(x=>x.b))),sha(Buffer.concat(expectedBursts)))
+   assert.ok(raw3.every(x=>x.b.length<=1048576))
+   const texts=await Promise.all(raw3.map(x=>readFile(join(recordingDir,x.name.replace(/\.raw$/,'.log')),'utf8')))
+   assert.match(texts[0],/\[2030-01-01 23:59:50\.000\] WD_BURST_A2_day1_00000:/)
+   assert.match(texts[3],/\[2030-01-02 00:00:10\.000\] WD_BURST_A2_day2_00000:/)
+   assert.match(texts[5],/\[2030-01-01 23:59:50\.000\] WD_BURST_A2_rollback_00000:/)
+   ev.checks.actualCustomFormatSizeDateRollback=true
+   ev.customFormat={files:raw3.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)})),totalBytes:4235264,combinedSHA256:sha(Buffer.concat(raw3.map(x=>x.b))),rawSizeThreshold:1048576,clock:'simulated renderer date; not a physical midnight'}
+   await shot('rc10-custom-format-size-date.png')
    await restoreClock();await openLogPanel();const auto=`[...document.querySelectorAll(${js(panelSel+' .form-line')})].find(e=>e.querySelector('.title')?.textContent.trim()==='Auto-start recording')?.querySelector('input[type=checkbox]')`;assert.equal(await cdp.eval(`(${auto})?.checked`),false,'manual picker must not silently enable auto recording');await click(auto);await action('Save logging settings to profile');await wait('save success message',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`));ev.checks.explicitAutoSave=true;await closePane()
-   const originalApp=app.pid;if(restart){const next=await restart();cdp=next.cdp;app=next.app;assert.notEqual(app.pid,originalApp);await wait('saved profile restored after real restart',()=>cdp.eval(`!!(${row('WD-LOG-A')})`));await launch('WD-LOG-A','A3');await stateIs('Recording · waiting for RX');await writeFile(control,'RX_RUN');await markerFile('A3',6);await pauseRX('A3');await action('Stop recording and flush');await stateIs('Stopped · flushed');ev.checks.persistenceRestartActual=true;await shot('rc9-logging-autostart-after-restart.png');await closePane()}
+   const originalApp=app.pid;if(restart){const next=await restart();cdp=next.cdp;app=next.app;assert.notEqual(app.pid,originalApp);await wait('saved profile restored after real restart',()=>cdp.eval(`!!(${row('WD-LOG-A')})`));await launch('WD-LOG-A','A3');await stateIs('Recording · waiting for RX');await openLogPanel();assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern);assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp);assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1');ev.checks.customSettingsRestartActual=true;await writeFile(control,'RX_RUN');await markerFile('A3',6);await pauseRX('A3');await action('Stop recording and flush');await stateIs('Stopped · flushed');ev.checks.persistenceRestartActual=true;await shot('rc9-logging-autostart-after-restart.png');await closePane()}
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev
  }catch(e){ev.failed=String(e?.message??e);try{await shot('rc9-logging-test-failure.png')}catch{};await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));throw e}finally{await restoreClock()}

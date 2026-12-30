@@ -10,7 +10,7 @@ $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -or !$env:GH_ACTIONS_READ_TOKEN){throw 'Require disposable GitHub runner with read-only token'}
 $root='https://api.github.com/repos/CoderLeoX/WindDeck'
 $headers=@{Authorization=('Bearer '+$env:GH_ACTIONS_READ_TOKEN);Accept='application/vnd.github+json';'X-GitHub-Api-Version'='2022-11-28'}
-$run=[long]52559478768;$commit='5714c18951175a1f5faec5bb58fb08963c7b0874'
+$run=[long]52641129675;$commit='024f5f666e6903cf964dfe899d760f6ddfb5f4d5'
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $buildEvidence=Join-Path $env:RUNNER_TEMP 'winddeck-prior-build-evidence'
@@ -36,21 +36,21 @@ function Download-Exact([string]$Id,[string]$Digest,[string]$ExpectedName,[strin
 }
 $remoteSource=Invoke-RestMethod -Uri "$root/git/commits/$SourceCommit" -Headers $headers
 if($remoteSource.sha -ne $SourceCommit -or $remoteSource.tree.sha -ne $SourceTree){throw 'Unexpected exact source tree'}
-Download-Exact $env:CANDIDATE_ID $env:CANDIDATE_DIGEST 'winddeck-windows-v0.1-rc9-logging-workbench-candidate-unverified' $out
-Download-Exact $env:SOURCE_EVIDENCE_ID $env:SOURCE_EVIDENCE_DIGEST 'winddeck-rc9-logging-workbench-source-build-evidence' $buildEvidence
+Download-Exact $env:CANDIDATE_ID $env:CANDIDATE_DIGEST 'winddeck-windows-v0.1-rc10-final-integrated-candidate-unverified' $out
+Download-Exact $env:SOURCE_EVIDENCE_ID $env:SOURCE_EVIDENCE_DIGEST 'winddeck-rc10-final-integrated-source-build-evidence' $buildEvidence
 $src=Get-Content -LiteralPath "$buildEvidence\source.txt" -Raw
 foreach($fragment in "SOURCE_COMMIT=$SourceCommit","TREE=$SourceTree","FUNCTIONAL_SOURCE_PROJECTION=$SourceProjection","CI_COMMIT=$commit"){
  if(!$src.Contains($fragment)){throw "Exact source evidence mismatch: $fragment"}
 }
-$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=164;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=10;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=39;'rc8-interaction-tests.log'=13;'rc9-recording-entry-tests.log'=10;'independent-identity.log'=12}
+$testCounts=[ordered]@{'payload-test.log'=11;'ssh-unit.log'=$SshCount;'candidate-tests.log'=165;'next-enhancements.log'=80;'split-layout-lifecycle.log'=4;'template-compiler.log'=11;'workspace-connection.log'=7;'rc7-new-feature-tests.log'=40;'rc8-interaction-tests.log'=13;'rc9-recording-entry-tests.log'=10;'independent-identity.log'=12;'rc10-log-format-tests.log'=4;'rc10-session-management-tests.log'=15}
 foreach($name in $testCounts.Keys){
  $tap=Get-Content -LiteralPath (Join-Path $buildEvidence $name) -Raw
  foreach($line in "# tests $($testCounts[$name])","# pass $($testCounts[$name])",'# fail 0','# skipped 0'){
   if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Exact TAP evidence missing: $name $line"}
  }
 }
-if((Get-Content -LiteralPath "$buildEvidence\exact-package-version.log" -Raw) -notmatch 'WINDDECK_PACKAGE_VERSION=0\.1\.0-rc\.9'){throw 'Candidate version mismatch'}
-$expected=@('winddeck-0.1.0-rc.9-setup-x64.exe','winddeck-0.1.0-rc.9-portable-x64-with-crt.zip','LICENSE-Tabby.txt','LICENSE-Clink-GPLv3.txt','CHANGES-Clink.txt','NOTICE.txt')
+if((Get-Content -LiteralPath "$buildEvidence\exact-package-version.log" -Raw) -notmatch 'WINDDECK_PACKAGE_VERSION=0\.1\.0-rc\.10'){throw 'Candidate version mismatch'}
+$expected=@('winddeck-0.1.0-rc.10-setup-x64.exe','winddeck-0.1.0-rc.10-portable-x64-with-crt.zip','LICENSE-Tabby.txt','LICENSE-Clink-GPLv3.txt','CHANGES-Clink.txt','NOTICE.txt')
 $manifest=@(Get-Content -LiteralPath "$out\SHA256SUMS")
 if($manifest.Count -ne $expected.Count -or @(Get-ChildItem -LiteralPath $out -Recurse -File).Count -ne ($expected.Count+1)){throw 'Unexpected exact package files'}
 foreach($name in $expected){
