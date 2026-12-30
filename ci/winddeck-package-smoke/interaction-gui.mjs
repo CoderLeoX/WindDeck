@@ -50,6 +50,67 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
   await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
   evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
+  // RC13 current session address/Locate: same-name profiles, exact saved
+  // identity, current split leaf and real scroll. No connection or save.
+  const addressText=q('.workspace-address-text')
+  const locateButton=q('.workspace-address-locate')
+  const expectedAddress=g=>'SSH / WD-RC8-GROUP-'+g+' / WD-RC8-SAME'
+  const savedRow=g=>q('.profile-row[data-saved-profile-id="ssh:custom:wd-rc8-'+g+'"][data-saved-profile-type="ssh"]')
+  const groupRow=g=>text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-'+g)
+  const awaitAddress=g=>wait('exact current saved session breadcrumb '+g,()=>cdp.eval(`(${addressText})?.textContent.trim()===${js(expectedAddress(g))}&&(${addressText})?.getAttribute('title')===${js(expectedAddress(g))}`))
+  const locateDisabled=want=>wait('Locate disabled='+want,()=>cdp.eval(`(${locateButton})?.disabled===${want}`))
+  const beforeLocatorPeers=await connections(),beforeLocatorTx=Object.fromEntries(await Promise.all(beforeLocatorPeers.map(async k=>[k,await tx(k)])))
+  await awaitAddress('A');await focusS('A1')
+  await select('A','A2');await awaitAddress('A')
+  await select('B','B1');await awaitAddress('B')
+  await select('A','A1');await awaitAddress('A');await locateDisabled(false)
+  assert.equal(await cdp.eval(`!!(${savedRow('A')})&&!!(${savedRow('B')})`),true)
+  // Use a shorter real window to guarantee that wheel scrolling can move
+  // A offscreen, rather than assuming the 800px viewport has enough overflow.
+  await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,520);return true})()`)
+  await wait('short viewport with visible saved tree',()=>cdp.eval('innerHeight<550&&!!document.querySelector("profile-tree")'))
+  async function ensureGroupVisible(g){
+   await wait('group row actual visible hit '+g,()=>cdp.eval(`(()=>{const e=${groupRow(g)};if(!e)return false;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
+  }
+  // Collapse A (explicit ordinary tree action), then locate the exact saved
+  // A row while A1 is active. B remains expanded despite identical name.
+  await ensureGroupVisible('A');await click(groupRow('A'))
+  await wait('exact saved A row collapsed, B remains',()=>cdp.eval(`!(${savedRow('A')})&&!!(${savedRow('B')})&&(${groupRow('A')})?.getAttribute('aria-expanded')==='false'`))
+  const beforeLocateConfig=await readFile(configFile),beforeLocateCollapse=await cdp.eval('localStorage.profileGroupCollapsed')
+  // Real wheel input scrolls the tree down; the locator must reveal A rather
+  // than leave the row clipped or focus/start a terminal.
+  const treePoint=await wait('actual scrollable session tree point',()=>point(q('profile-tree .profile-tree')))
+  await cdp.call('Input.dispatchMouseEvent',{...treePoint,type:'mouseWheel',deltaX:0,deltaY:2200})
+  await wait('tree actually scrolled A header and its next row offscreen',()=>cdp.eval(`(()=>{const g=${groupRow('A')},t=document.querySelector('profile-tree .profile-tree');return !!g&&!!t&&t.scrollTop>10&&g.getBoundingClientRect().bottom+30<t.getBoundingClientRect().top})()`))
+  const beforeScroll=await cdp.eval(`document.querySelector('profile-tree .profile-tree').scrollTop`)
+  const locateHit=await wait('enabled Locate actual hit-test',()=>cdp.eval(`(()=>{const e=${locateButton};if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!e.contains(document.elementFromPoint(x,y)))return null;window.__wdLocateTrusted=null;e.addEventListener('click',event=>{window.__wdLocateTrusted={trusted:event.isTrusted,within:e.contains(event.target)}},{once:true});return {x,y}})()`))
+  await cdp.call('Input.dispatchMouseEvent',{...locateHit,type:'mouseMoved',button:'none',buttons:0})
+  await cdp.call('Input.dispatchMouseEvent',{...locateHit,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{...locateHit,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  await wait('trusted Locate click',()=>cdp.eval('window.__wdLocateTrusted?.trusted&&window.__wdLocateTrusted?.within'))
+  const located=await wait('exact A saved row expanded and scrolled into actual visible tree',()=>cdp.eval(`(()=>{const a=${savedRow('A')},b=${savedRow('B')},tree=document.querySelector('profile-tree .profile-tree');if(!a||!b||!tree)return null;const r=a.getBoundingClientRect(),t=tree.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.top>=t.top-1&&r.bottom<=t.bottom+1&&a.contains(document.elementFromPoint(x,y))&&a.classList.contains('profile-row-active')?{id:a.dataset.savedProfileId,type:a.dataset.savedProfileType,scrollTop:tree.scrollTop,bStillExpanded:(${groupRow('B')})?.getAttribute('aria-expanded')==='true'}:null})()`))
+  assert.equal(located.id,'ssh:custom:wd-rc8-A');assert.equal(located.type,'ssh');assert.equal(located.bStillExpanded,true);assert.ok(located.scrollTop<beforeScroll,'Locate did not reveal scrolled-out exact row')
+  assert.equal(await cdp.eval('localStorage.profileGroupCollapsed'),beforeLocateCollapse,'Locate unexpectedly persisted folder preference')
+  assert.ok((await readFile(configFile)).equals(beforeLocateConfig),'Locate unexpectedly wrote profile/config')
+  await awaitAddress('A');await focusS('A1');assert.deepEqual(await connections(),beforeLocatorPeers);for(const k of beforeLocatorPeers)await exact(k,beforeLocatorTx[k])
+  evidence.checks.breadcrumbExactSameNameGroupsAndSplitLeaf=true;evidence.checks.breadcrumbRealLocateExactSavedRowNoSaveOrTx=true;evidence.breadcrumbLocate={beforeScroll,...located}
+  await shot('rc13-breadcrumb-located-exact-A.png')
+  // Restore ordinary expanded preference via real UI (Locate intentionally
+  // did not persist its temporary expansion). Preserve every older gate.
+  await ensureGroupVisible('A');await click(groupRow('A'));await wait('A collapsed for preference restore',()=>cdp.eval(`!(${savedRow('A')})`))
+  await ensureGroupVisible('A');await click(groupRow('A'));await wait('A explicitly restored expanded',()=>cdp.eval(`!!(${savedRow('A')})`))
+  await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
+  await wait('original full viewport restored before old gates',()=>cdp.eval('innerHeight>740&&!!document.querySelector("profile-tree")'))
+  // Search is user-owned; Locate must disable rather than clear it.
+  const treeSearch=q('profile-tree input[placeholder="Search sessions"]')
+  await click(treeSearch);await cdp.call('Input.insertText',{text:'WD-RC8-SAME'})
+  await locateDisabled(true);await awaitAddress('A')
+  assert.equal(await cdp.eval(`(${treeSearch})?.value`),'WD-RC8-SAME')
+  await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+  await wait('user explicitly cleared tree search',()=>cdp.eval(`(${treeSearch})?.value===''&&!!(${savedRow('A')})&&!!(${savedRow('B')})`));await locateDisabled(false)
+  await focusTextarea('A1');assert.deepEqual(await connections(),beforeLocatorPeers);for(const k of beforeLocatorPeers)await exact(k,beforeLocatorTx[k])
+  evidence.checks.breadcrumbSearchFilterPreserved=true
+
   // RC12 layout acceptance, before every previous interaction gate. Real SSH
   // peers remain live, and real package raw bytes must grow without replacement.
   const focusButton=q('.workspace-focus-toggle')
@@ -111,7 +172,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const startRaw=await focusRaw('A1',5),baseLayout=await rx('A1')
   await cdp.eval(`(()=>{window.__wdFocusFixtureNodes=${js(panelSelectors)}.map(s=>document.querySelector(s));window.__wdFocusFixturePanes=[...document.querySelectorAll('ssh-tab')];return true})()`)
   const sameMounted=()=>cdp.eval(`(()=>{return window.__wdFocusFixtureNodes.every((n,i)=>n&&n===document.querySelector(${js(panelSelectors)}[i]))&&window.__wdFocusFixturePanes.every(n=>n.isConnected)})()`)
-  await activateFocus(true);assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
+  await activateFocus(true);await locateDisabled(true);await awaitAddress('A');assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
   await click(layoutButton)
   for(const name of ['Session tree','Saved commands','Session status bar'])assert.equal(await cdp.eval(`(${layoutMenuItem(name)})?.disabled`),true,'focus must not change saved panel setting')
   await key('Escape','Escape',27)
@@ -122,15 +183,15 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0);assert.deepEqual(await connections(),['A1','A2','B1'])
   const widths=[]
   widths.push(await layoutSize(1024));assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
-  widths.push(await layoutSize(800));assert.deepEqual(await visiblePanels(),[false,false,false,false]);await shot('rc12-focus-800.png')
+  widths.push(await layoutSize(800));await locateDisabled(true);assert.deepEqual(await visiblePanels(),[false,false,false,false]);await shot('rc12-focus-800.png')
   // Keyboard activation is sent to the real focus-exit button, not the terminal.
   await wait('keyboard Exit target focused',()=>cdp.eval(`(()=>{const e=${focusButton};e?.focus();if(document.activeElement!==e)return false;window.__wdFocusKeyboardClick=false;e.addEventListener('click',event=>{window.__wdFocusKeyboardClick=event.isTrusted&&event.detail===0},{once:true});return true})()`))
   // CDP rawKeyDown Enter omits the character event native button activation
   // requires. Use a full Enter key event; verify its trusted keyboard click.
   await cdp.call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'})
   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
-  await focusState(false);await wait('trusted keyboard Exit button activation',()=>cdp.eval('window.__wdFocusKeyboardClick===true'))
-  await layoutSize(1280);await wait('restored original four workspace panels',async()=>(await visiblePanels()).every(Boolean))
+  await focusState(false);await wait('trusted keyboard Exit button activation',()=>cdp.eval('window.__wdFocusKeyboardClick===true'));await locateDisabled(true)
+  await layoutSize(1280);await wait('restored original four workspace panels',async()=>(await visiblePanels()).every(Boolean));await locateDisabled(false)
   await configPref('showProfileTree',true);await configPref('showSessionStatusBar',true)
   // Explicit layout preferences persist; entering/exiting transient focus may not reset them.
   await click(layoutButton);await click(layoutMenuItem('Session status bar'));await wait('status explicitly hidden',async()=>!(await visiblePanels())[3]);await configPref('showSessionStatusBar',false)
@@ -139,9 +200,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await click(layoutButton);await click(layoutMenuItem('Saved commands'));await wait('quickbar explicitly hidden',async()=>!(await visiblePanels())[2]);await configPref('showQuickBarPanel',false)
   await activateFocus(true);await activateFocus(false);assert.equal((await visiblePanels())[2],false);await configPref('showQuickBarPanel',false)
   await click(layoutButton);await click(layoutMenuItem('Saved commands'));await wait('quickbar restored',async()=>(await visiblePanels())[2]);await configPref('showQuickBarPanel',true)
-  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree explicitly hidden',async()=>!(await visiblePanels())[0]);await configPref('showProfileTree',false)
+  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree explicitly hidden',async()=>!(await visiblePanels())[0]);await locateDisabled(true);await awaitAddress('A');await configPref('showProfileTree',false)
   await activateFocus(true);await activateFocus(false);assert.equal((await visiblePanels())[0],false);await configPref('showProfileTree',false)
-  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree restored',async()=>(await visiblePanels())[0]);await configPref('showProfileTree',true)
+  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree restored',async()=>(await visiblePanels())[0]);await locateDisabled(false);await configPref('showProfileTree',true);evidence.checks.breadcrumbDisabledFocusNarrowHiddenTree=true
   await n(2,1);await focusTextarea('A1');await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0);assert.deepEqual(await connections(),['A1','A2','B1'])
   const exitRaw=await focusRaw('A1',focusedRaw.seq+2);assert.equal(exitRaw.name,focusedRaw.name);assert.equal(digest(exitRaw.b.subarray(0,focusedRaw.b.length)),digest(focusedRaw.b))
   evidence.checks.focusHidesMountedPanelsAndKeyboardExit=true;evidence.checks.focusLayoutPreferencesIndependentlyPersist=true;evidence.checks.focusLiveRxRawPrefixNoTxNoReconnect=true;evidence.focusLayout={widths,initial:{bytes:startRaw.b.length,sha256:digest(startRaw.b)},focused:{bytes:focusedRaw.b.length,sha256:digest(focusedRaw.b)},exited:{bytes:exitRaw.b.length,sha256:digest(exitRaw.b)},rawContiguousThrough:exitRaw.seq}

@@ -91,6 +91,41 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await closePane()
    return detail
  }
+ // Use trusted Chromium keyboard input on the hit-tested native select.
+ // Home/End chooses first/last enabled item without a programmatic value/change.
+ async function choosePreset(scope,aria,edge,field,value){
+   const sel=q(scope+' select[aria-label="'+aria+'"]'),input=q(scope+' input[aria-label="'+field+'"]')
+   await wait('reachable preset '+aria,()=>cdp.eval(`(()=>{const e=${sel};if(!e||e.disabled||!e.getClientRects().length||e.value!=='')return false;e.scrollIntoView({block:'center',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!(e===h||e.contains(h)))return false;e.focus();return document.activeElement===e})()`))
+   await cdp.eval(`(()=>{const e=${sel};window.__wdPresetTrusted=false;e.addEventListener('change',event=>window.__wdPresetTrusted=event.isTrusted,{once:true});return true})()`)
+   await key(edge,edge,edge==='Home'?36:35)
+   await wait('trusted preset updates only requested field',()=>cdp.eval(`window.__wdPresetTrusted===true&&(${sel})?.value===''&&(${input})?.value===${js(value)}`))
+ }
+ const presetPattern='%n_%Y-%m-%d',presetStamp='[%Y-%m-%d %H:%M:%S.%e] %v'
+ async function presetValues(scope){
+   return cdp.eval(`(()=>{const r=document.querySelector(${js(scope)});if(!r)return null;const a=t=>r.querySelector('input[aria-label="'+t+'"]')?.value;const checkbox=t=>[...r.querySelectorAll('.form-line')].find(e=>e.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=checkbox]')?.checked;const size=t=>[...r.querySelectorAll('.form-line')].find(e=>e.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=number]')?.value;return {name:a('Log file name pattern'),stamp:a('Log timestamp format'),directory:a('SSH log directory'),raw:a('Maximum raw log size in MiB')??size('Maximum raw log size'),text:a('Maximum text log size in MiB'),timestamp:checkbox('Timestamped text alongside raw'),auto:checkbox('Auto-start recording')}})()`)
+ }
+ async function presetDisabled(scope,disabled){
+   return cdp.eval(`(()=>{const r=document.querySelector(${js(scope)}),a=r?.querySelector('select[aria-label="Log file name preset"]'),b=r?.querySelector('select[aria-label="Log timestamp preset"]');return !!a&&!!b&&a.getClientRects().length>0&&b.getClientRects().length>0&&a.disabled===${disabled}&&b.disabled===${disabled}})()`)
+ }
+ async function presetDiskCase(s){
+   await stateIs('Recording · waiting for RX')
+   await wait('recording locks both preset selectors',()=>presetDisabled(panelSel,true))
+   await writeFile(control,'RX_RUN');await markerFile(s,8);await pauseRX(s)
+   const count=await rx(s)
+   await wait('all preset RX admitted',async()=>(await actualRaw()).flatMap(x=>seq(x.b,s)).length===count)
+   await action('Stop recording and flush');await stateIs('Stopped · flushed')
+   const raw=(await actualRaw()).filter(x=>seq(x.b,s).length)
+   assert.equal(raw.length,1)
+   assert.match(raw[0].name,/^WD-PRESET-TEST_2030-01-01-[a-f0-9]+-0001\.raw$/)
+   const expected=Buffer.from(Array.from({length:count},(_,i)=>'WD_RX_'+s+'_'+String(i+1).padStart(5,'0')+'\r\n').join(''))
+   assert.ok(raw[0].b.equals(expected),'preset changed exact raw bytes')
+   const textPath=raw[0].name.replace(/\.raw$/,'.log')
+   const body=await readFile(join(recordingDir,textPath))
+   const expectedText=Buffer.from(expected.toString('utf8').split(/(?<=\n)/).filter(Boolean).map(line=>'[2030-01-01 23:59:50.000] '+line).join(''))
+   assert.ok(body.equals(expectedText),'actual preset readable lines differ')
+   await wait('both presets editable after Stop',()=>presetDisabled(panelSel,false))
+   return {session:s,markers:count,raw:raw[0].name,rawBytes:raw[0].b.length,rawSHA256:sha(raw[0].b),text:textPath,textBytes:body.length,textSHA256:sha(body)}
+ }
  try{
    await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()")
    await delay(1500);await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
@@ -196,6 +231,55 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    ev.health={configFileOptIn:true,actualGuiStartStop:true,actualRestart:true,physicalCOM:false,
       resetSemantics:'profile has no override; inherited true. Actual reset mutation covered by source ConfigProxy regression.',
       cases:[on,onReload,off,reset]}
+   // RC13: real existing Profile Settings surface, then live SSH panel. Keep
+   // A1-A7 and B1 exact assertions intact; only this disposable profile changes.
+   const profileScope='ngb-modal-window'
+   await click(text('.workspace-toolbar button.workspace-action','Sessions'))
+   await wait('Profiles manager visible',()=>cdp.eval(`!!(${text('h3','Profiles')})`))
+   await click(text('.collapse-item span.no-wrap','WD-PRESET-TEST'))
+   await wait('actual saved SSH profile editor',()=>cdp.eval("!!document.querySelector('ngb-modal-window')"))
+   await click(text('ngb-modal-window a.nav-link','Logging'))
+   await wait('both profile presets visible and editable',()=>presetDisabled(profileScope,false))
+   const original=await presetValues(profileScope)
+   assert.equal(original.name,'PERSIST_%n_%Y-%m-%d');assert.equal(original.stamp,'[%S] %v')
+   assert.equal(original.raw,'7');assert.equal(original.text,'3');assert.equal(original.timestamp,true);assert.equal(original.auto,false)
+   await choosePreset(profileScope,'Log file name preset','Home','Log file name pattern',presetPattern)
+   assert.deepEqual(await presetValues(profileScope),{...original,name:presetPattern})
+   await choosePreset(profileScope,'Log timestamp preset','Home','Log timestamp format',presetStamp)
+   const savedPreset={...original,name:presetPattern,stamp:presetStamp}
+   assert.deepEqual(await presetValues(profileScope),savedPreset)
+   assert.ok(await cdp.eval(`document.querySelector('ngb-modal-window').textContent.includes('Example: Session_')&&document.querySelector('ngb-modal-window').textContent.includes('Sample RX')`))
+   await shot('rc13-preset-ssh-profile.png')
+   await click(text('ngb-modal-window .modal-footer button','Save'))
+   await wait('profile settings modal dismissed',()=>cdp.eval("!document.querySelector('ngb-modal-window')"))
+   ev.checks.actualSshProfilePresetSelection=true
+   await writeFile(control,'HOLD_RX');await launch('WD-PRESET-TEST','A8');await stateIs('Not recording')
+   assert.deepEqual(await presetValues(panelSel),savedPreset)
+   const nameField=q(panelSel+' input[aria-label="Log file name pattern"]'),stampField=q(panelSel+' input[aria-label="Log timestamp format"]')
+   await fill(nameField,'CUSTOM_%n_%Y-%m-%d');assert.equal((await presetValues(panelSel)).name,'CUSTOM_%n_%Y-%m-%d')
+   await choosePreset(panelSel,'Log file name preset','Home','Log file name pattern',presetPattern)
+   assert.deepEqual(await presetValues(panelSel),savedPreset)
+   await fill(stampField,'[%S] %v');assert.equal((await presetValues(panelSel)).stamp,'[%S] %v')
+   await choosePreset(panelSel,'Log timestamp preset','Home','Log timestamp format',presetStamp)
+   assert.deepEqual(await presetValues(panelSel),savedPreset)
+   await shot('rc13-preset-ssh-online.png')
+   ev.checks.actualSshOnlineExplicitPresetSelection=true
+   await clock(1);await action('Start recording')
+   const a8=await presetDiskCase('A8')
+   await click(auto);await action('Save logging settings to profile')
+   await wait('preset settings explicitly saved',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`))
+   await closePane();await restoreClock()
+   const presetPid=app.pid,presetNext=await restart();cdp=presetNext.cdp;app=presetNext.app;assert.notEqual(app.pid,presetPid)
+   await clock(1);await launch('WD-PRESET-TEST','A9');await stateIs('Recording · waiting for RX')
+   assert.deepEqual(await presetValues(panelSel),{...savedPreset,auto:true})
+   await shot('rc13-preset-ssh-restart-recording.png')
+   const a9=await presetDiskCase('A9')
+   assert.notEqual(a8.raw,a9.raw);assert.equal(sha(await readFile(join(recordingDir,a8.raw))),a8.rawSHA256)
+   assert.equal(sha(await readFile(join(recordingDir,a8.text))),a8.textSHA256)
+   ev.checks.actualPresetRecordingLockedAndExactBytes=true
+   ev.checks.actualPresetSaveRestartAndNoOverwrite=true
+   ev.presets={profileAndOnline:true,realGuiKeyboard:true,initial:savedPreset,afterRestart:{...savedPreset,auto:true},cases:[a8,a9]}
+   await closePane();await restoreClock()
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev
  }catch(e){ev.failed=String(e?.message??e);try{await shot('rc9-logging-test-failure.png')}catch{};await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));throw e}finally{await restoreClock()}

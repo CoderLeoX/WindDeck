@@ -437,8 +437,38 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         }
         await wait('actual timestamp text opt-in and format shown before Start',()=>cdp.eval(`(()=>{const e=${timestamp},f=document.querySelector('serial-recording-panel input[aria-label="Log timestamp format"]');return !!e&&e.checked&&!e.disabled&&!!f&&!f.disabled})()`))
         evidence.ordinaryTimestampEnabledBeforeStart=true
+        // RC13 native keyboard preset interaction in the real serial panel.
+        const presetFields=()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');const a=t=>p?.querySelector('input[aria-label="'+t+'"]')?.value;const checkbox=t=>[...p.querySelectorAll('.form-line')].find(x=>x.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=checkbox]')?.checked;return {name:a('Log file name pattern'),stamp:a('Log timestamp format'),directory:a('Log directory'),raw:a('Maximum raw log size in MiB'),text:a('Maximum text log size in MiB'),timestamp:checkbox('Timestamped text alongside raw'),auto:checkbox('Auto-start recording'),protocol:checkbox('Include XMODEM RX in raw log')}})()`)
+        const presetDisabled=disabled=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel'),a=p?.querySelector('select[aria-label="Log file name preset"]'),b=p?.querySelector('select[aria-label="Log timestamp preset"]');return !!a&&!!b&&a.disabled===${disabled}&&b.disabled===${disabled}})()`)
+        async function choosePreset(aria,field,value){
+            const sel=`${serialPane} select[aria-label="${aria}"]`,input=`${serialPane} input[aria-label="${field}"]`
+            await wait('select actual visible '+aria,()=>cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled||e.value!==''||!e.getClientRects().length)return false;e.scrollIntoView({block:'center',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!(e===h||e.contains(h)))return false;e.focus();return document.activeElement===e})()`))
+            await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});window.__wdSerialPresetTrusted=false;e.addEventListener('change',event=>window.__wdSerialPresetTrusted=event.isTrusted,{once:true});return true})()`)
+            await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36})
+            await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36})
+            await wait('actual serial preset from trusted keyboard',()=>cdp.eval(`window.__wdSerialPresetTrusted===true&&document.querySelector(${js(sel)})?.value===''&&document.querySelector(${js(input)})?.value===${js(value)}`))
+        }
+        const originalPresetFields=await presetFields()
+        const serialPresetName='%n_%Y-%m-%d',serialPresetTimestamp='[%Y-%m-%d %H:%M:%S.%e] %v'
+        assert.equal(originalPresetFields.timestamp,true);assert.equal(originalPresetFields.directory,serialLogDir)
+        await wait('both serial presets editable',()=>presetDisabled(false))
+        await choosePreset('Log file name preset','Log file name pattern',serialPresetName)
+        assert.deepEqual(await presetFields(),{...originalPresetFields,name:serialPresetName})
+        await choosePreset('Log timestamp preset','Log timestamp format',serialPresetTimestamp)
+        const selectedPresetFields={...originalPresetFields,name:serialPresetName,stamp:serialPresetTimestamp}
+        assert.deepEqual(await presetFields(),selectedPresetFields)
+        const customName=serialPane+' input[aria-label="Log file name pattern"]'
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(customName)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return true})()`))
+        await cdp.call('Input.insertText',{text:'CUSTOM_%n_%Y-%m-%d'})
+        await wait('custom filename remains manually editable',async()=> (await presetFields()).name==='CUSTOM_%n_%Y-%m-%d')
+        await choosePreset('Log file name preset','Log file name pattern',serialPresetName)
+        assert.deepEqual(await presetFields(),selectedPresetFields)
+        assert.ok(await cdp.eval(`document.querySelector(${js(serialPane)}).textContent.includes('Example: Session_')&&document.querySelector(${js(serialPane)}).textContent.includes('Sample RX')`))
+        await shot(cdp,evidenceDir,'rc13-preset-serial-online.png')
         await click(cdp,serialPane+' button','Start recording')
         const rawPath=await wait('zero-RX actual serial raw file',async()=>{try{const nn=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(serialLogDir,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
+        await wait('recording disables serial presets',()=>presetDisabled(true))
+        assert.match(rawPath.replaceAll('\\','/').split('/').at(-1),/^.+_\d{4}-\d{2}-\d{2}-[a-f0-9]+-0001\.raw$/)
         const serialRX=Buffer.from('WD_SERIAL_LOG_RX_A\r\nWD_SERIAL_LOG_RX_B\r\n')
         assert.ok(await fixture(cdp,`f.active.inject(${js([...serialRX])}),true`))
         await wait('ordinary exact serial RX disk bytes',async()=> (await readFile(rawPath)).equals(serialRX))
@@ -448,6 +478,14 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         await shot(cdp,evidenceDir,'rc9-serial-recording-real-gui.png')
         await click(cdp,serialPane+' button','Stop recording and flush');await wait('ordinary serial flush status',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`))
         const stoppedText=await readFile(logPath);assert.ok(stoppedText.equals(ordinaryText),'text output changed on final Stop after complete lines')
+        await wait('serial presets editable after Stop',()=>presetDisabled(false))
+        const lines=ordinaryText.toString('utf8').split(/(?<=\n)/).filter(Boolean)
+        assert.equal(lines.length,2)
+        for(const line of lines)assert.match(line,/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] WD_SERIAL_LOG_RX_[AB]\r?\n$/)
+        const restored=lines.map(line=>line.replace(/^\[.*?\] /,'')).join('')
+        assert.ok(Buffer.from(restored).equals(serialRX),'serial preset text payload differs from exact raw')
+        evidence.serialLogPresetGui={pass:true,trustedKeyboard:true,selectedPresetFields,disabledDuringRecording:true,manualEdit:true,preview:true,rawName:rawPath.replaceAll('\\','/').split('/').at(-1),rawBytes:serialRX.length,rawSHA256:sha(serialRX),textSHA256:sha(ordinaryText),textBytes:ordinaryText.length,exactTimestampedPayload:true}
+
         assert.ok(await fixture(cdp,`f.active.inject(${js([...Buffer.from('WD_AFTER_STOP\r\n')])}),true`))
         await delay(250);assert.ok((await readFile(rawPath)).equals(serialRX),'serial recorder wrote raw after Stop');assert.ok((await readFile(logPath)).equals(stoppedText),'serial recorder wrote text after Stop')
         evidence.serialOrdinaryRecording={pass:true,zeroRXRaw:true,exactRawSHA256:sha(serialRX),bytes:serialRX.length,readableText:true,textSHA256:sha(stoppedText),timestampEnabledBeforeStart:true,actualPathVisible:true,bothPathsVisible:true,noFurtherWritesAfterStop:true,syntheticNativeBoundary:true,physicalCOM:false}

@@ -99,6 +99,12 @@ try{
       ...(health===undefined?{}:{captureHealth:health})}
    profiles.push({id:'ssh:custom:wd-rc12-'+id,name,group,type:'ssh',disableDynamicTitle:true,options})
  }
+ // Dedicated RC13 fixture: starts with valid custom formats; no legacy case is changed.
+ const presetOptions=structuredClone(profiles[0].options)
+ presetOptions.recording={...presetOptions.recording,directory:recordingDir,autoStart:false,
+   filenamePattern:'PERSIST_%n_%Y-%m-%d',timestampFormat:'[%S] %v',timestampText:true,
+   maxFileSizeMiB:7,maxTextFileSizeMiB:3}
+ profiles.push({id:'ssh:custom:wd-rc13-preset',name:'WD-PRESET-TEST',group:'wd-rc8-A',type:'ssh',disableDynamicTitle:true,options:presetOptions})
  const groups=[...['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s})),
    {id:'wd-health-explicit',name:'WD-HEALTH-EXPLICIT'},
    {id:'wd-health-inherited',name:'WD-HEALTH-INHERITED',defaults:{ssh:{options:{recording:{captureHealth:true}}}}}]
