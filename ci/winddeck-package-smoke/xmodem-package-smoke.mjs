@@ -214,7 +214,7 @@ try{
    }
    phase='actual-received-log-close-drain';guiEvidence.receivedLog=await verifyActualRecording(cdp,info);
    phase='actual-serial-profile-gui';guiEvidence.serialProfile=await verifySerialProfileGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence});assert.ok(guiEvidence.serialProfile.pass);
-   phase='actual-xmodem-1k-gui';guiEvidence.xmodem1k=await verifyXmodem1kGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence});assert.ok(guiEvidence.xmodem1k.pass);
+   phase='actual-xmodem-1k-gui';guiEvidence.xmodem1k=await verifyXmodem1kGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run});assert.ok(guiEvidence.xmodem1k.pass);
    guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()

@@ -111,6 +111,112 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await focusTextarea('A1');assert.deepEqual(await connections(),beforeLocatorPeers);for(const k of beforeLocatorPeers)await exact(k,beforeLocatorTx[k])
   evidence.checks.breadcrumbSearchFilterPreserved=true
 
+  // RC14 open-session finder: only existing terminal object identities.
+  // Preserve all RC13 saved-search and Locator tests and the original peer bytes.
+  async function runOpenSessionFinderGate(){
+   const peers=await connections()
+   const initialTx=Object.fromEntries(await Promise.all(peers.map(async k=>[k,await tx(k)])))
+   const configBefore=await readFile(configFile)
+   const finder=q('open-session-finder-modal'),input=q('open-session-finder-modal input')
+   const focusToggle=q('.workspace-focus-toggle')
+   const orders={}
+   for(const [group,session] of [['A','A2'],['B','B1'],['A','A1']]){
+    await select(group,session)
+    orders[session]=await wait('exact active open row ordinal '+session,()=>cdp.eval(`(()=>{const e=document.querySelector('.open-session-row[aria-current="true"]'),o=e?.querySelector('.open-session-order')?.textContent.trim();return e?.querySelector('.open-session-title')?.textContent.trim()==='WD-RC8-SAME'&&/^\\d+\\/3$/.test(o)?o:null})()`))
+   }
+   assert.equal(new Set(Object.values(orders)).size,3,'distinct live pane identities need different ordinals')
+   const resultRow=o=>`[...document.querySelectorAll('open-session-finder-modal .open-finder-row')].find(e=>e.querySelector('.badge')?.textContent.trim()===${js(o)})`
+   const rows=()=>cdp.eval(`[...document.querySelectorAll('open-session-finder-modal .open-finder-row')].map(e=>({title:e.querySelector('.open-finder-title')?.textContent.trim(),order:e.querySelector('.badge')?.textContent.trim(),active:e.getAttribute('aria-current')==='true'}))`)
+   async function exactPointerClick(expr,label){
+    await cdp.eval(`(()=>{const e=${expr};e?.scrollIntoView({block:'nearest',inline:'nearest'})})()`)
+    const stable=async()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+    const hit=await wait('actual Finder hit '+label,async()=>{const p=await stable();if(!p)return false;await delay(100);const z=await stable();return z&&Math.abs(z.x-p.x)<.5&&Math.abs(z.y-p.y)<.5?z:false})
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseMoved',button:'none',buttons:0});await delay(100)
+    const after=await stable();assert.ok(after&&Math.abs(after.x-hit.x)<.5&&Math.abs(after.y-hit.y)<.5)
+    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e)return false;window.__wdOpenFindClick=null;e.addEventListener('click',ev=>{window.__wdOpenFindClick={trusted:ev.isTrusted,exact:e.contains(ev.target)}},{capture:true,once:true});return true})()`),true)
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    assert.deepEqual(await wait('trusted Finder click '+label,()=>cdp.eval('window.__wdOpenFindClick')),{trusted:true,exact:true})
+   }
+   async function openFinder(fromTree=false){
+    if(fromTree){await exactPointerClick(q('profile-tree .open-session-finder'),'tree magnifier')}
+    else{
+     await exactPointerClick(text('.workspace-menubar button.workspace-menu-button','Session'),'Session menu')
+     await exactPointerClick(text('.workspace-menubar .dropdown-menu.show button','Find open sessions'),'Find open sessions')
+    }
+    await wait('native Angular finder and its autofocus',()=>cdp.eval(`(()=>{const e=${input},m=${finder};return !!e&&!!m&&document.activeElement===e&&m.closest('ngb-modal-window')?.classList.contains('show')})()`))
+    // Real NgbModal's opening transition may restore focus during the first frame.
+    await delay(350)
+    await wait('settled Finder input focus',()=>cdp.eval(`document.activeElement===${input}`))
+   }
+   const closedFinder=()=>wait('Finder modal actually removed',()=>cdp.eval(`!${finder}&&!document.querySelector('ngb-modal-window')`))
+   async function findQuery(query,expected){
+    await cdp.call('Input.insertText',{text:query})
+    await wait('exact Finder query and result count '+expected,async()=>await cdp.eval(`(${input})?.value===${js(query)}`)&&(await rows()).length===expected)
+   }
+   async function trustedKey(expr,k,num,beforeRelease=async()=>{}){
+    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.focus();if(document.activeElement!==e)return false;window.__wdOpenFindKeys=[];const observe=ev=>window.__wdOpenFindKeys.push({type:ev.type,key:ev.key,trusted:ev.isTrusted,exact:ev.target===e&&document.activeElement===e});e.addEventListener('keydown',observe,{capture:true,once:true});e.addEventListener('keyup',observe,{capture:true,once:true});return true})()`),true)
+    await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code:k,windowsVirtualKeyCode:num})
+    await delay(80);await beforeRelease()
+    await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code:k,windowsVirtualKeyCode:num})
+    const events=await wait('two trusted Finder key events '+k,()=>cdp.eval('window.__wdOpenFindKeys?.length===2?window.__wdOpenFindKeys:null'))
+    assert.deepEqual(events,['keydown','keyup'].map(type=>({type,key:k,trusted:true,exact:true})))
+   }
+   const checkNoTX=async()=>{assert.deepEqual(await connections(),peers);for(const s of peers){assert.equal((await status()).sessions[s].closed,false);await exact(s,initialTx[s])}}
+   // Preserve the original saved-profile search and its Locator-disabled state.
+   await click(treeSearch);await cdp.call('Input.insertText',{text:'WD-RC8-SAME'})
+   await locateDisabled(true)
+   await openFinder()
+   assert.deepEqual((await rows()).map(x=>x.order).sort(),Object.values(orders).sort())
+   await findQuery('WD-RC8-SAME',3)
+   await trustedKey(input,'Enter',13)
+   assert.equal((await rows()).length,3,'ambiguous Enter should leave finder open');await focusS('A1')
+   await trustedKey(input,'Home',36);await trustedKey(input,'End',35)
+   const rowB=resultRow(orders.B1)
+   // Keyboard on modal result buttons is not a terminal event either.
+   await trustedKey(rowB,'Home',36);await trustedKey(rowB,'End',35)
+   await checkNoTX()
+   await exactPointerClick(rowB,'B1 exact duplicate ordinal');await closedFinder();await focusS('B1')
+   assert.equal(await cdp.eval(`(${treeSearch})?.value`),'WD-RC8-SAME','Finder modified saved-profile search')
+   await locateDisabled(true);await checkNoTX()
+   await click(treeSearch);await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('explicit original search clear',()=>cdp.eval(`(${treeSearch})?.value===''&&!!(${savedRow('A')})&&!!(${savedRow('B')})`));await locateDisabled(false)
+   evidence.checks.finderExactDuplicateAndSavedFilterPreserved=true
+   // The sidebar search opens the same independent finder. Unique Enter
+   // selects on release, then focuses the exact existing split leaf.
+   await openFinder(true);await findQuery('WD-RC8-SAME '+orders.A2,1)
+   await trustedKey(input,'Enter',13,async()=>{assert.equal(await focused(),'B1','Enter-down must not switch terminal')})
+   await closedFinder();await focusS('A2');await checkNoTX()
+   evidence.checks.finderSidebarUniqueEnterReleaseExactSplit=true
+   // Focus mode keeps only the menu entry; the finder does not unhide tree,
+   // persist panel settings or start sessions at 800px actual renderer width.
+   await exactPointerClick(focusToggle,'Focus layout')
+   await wait('actual focus on',()=>cdp.eval(`(${focusToggle})?.getAttribute('aria-pressed')==='true'`))
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(800,600);return true})()`)
+   await wait('narrow Focus with hidden sidebar',()=>cdp.eval(`innerWidth<832&&!(${visible})(document.querySelector('profile-tree'))`))
+   await openFinder();await findQuery('WD-RC8-SAME '+orders.A1,1)
+   const geometry=await wait('narrow Finder fully within renderer',()=>cdp.eval(`(()=>{const e=${finder},r=e?.getBoundingClientRect();return r&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1?{width:innerWidth,height:innerHeight,modalWidth:r.width}:null})()`))
+   await shot('rc14-open-session-finder-narrow.png')
+   await trustedKey(input,'Escape',27)
+   await wait('Escape cleared Finder filter without closing',()=>cdp.eval(`(${input})?.value===''&&!!${finder}`))
+   await findQuery('WD-RC8-SAME '+orders.A1,1)
+   const rowA1=resultRow(orders.A1)
+   await trustedKey(rowA1,'Enter',13,async()=>{assert.equal(await focused(),'A2','row Enter-down must not switch')})
+   await closedFinder();await focusS('A1')
+   assert.equal(await cdp.eval(`(${focusToggle})?.getAttribute('aria-pressed')`),'true')
+   await checkNoTX()
+   await openFinder()
+   await trustedKey(input,'Escape',27);await closedFinder();await focusS('A1')
+   await exactPointerClick(focusToggle,'Exit focus layout')
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
+   await wait('original layout restored',()=>cdp.eval(`innerWidth>1220&&innerHeight>740&&(${focusToggle})?.getAttribute('aria-pressed')==='false'&&(${visible})(document.querySelector('profile-tree'))`))
+   await locateDisabled(false);await focusTextarea('A1');await checkNoTX()
+   assert.ok((await readFile(configFile)).equals(configBefore),'Finder unexpectedly changed configuration')
+   evidence.openSessionFinder={orders,geometry,peers,zeroAdditionalTx:true}
+   evidence.checks.finderFocusNarrowEscapeAndNoUnexpectedTx=true
+  }
+  await runOpenSessionFinderGate()
+
   // RC12 layout acceptance, before every previous interaction gate. Real SSH
   // peers remain live, and real package raw bytes must grow without replacement.
   const focusButton=q('.workspace-focus-toggle')
@@ -207,6 +313,86 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const exitRaw=await focusRaw('A1',focusedRaw.seq+2);assert.equal(exitRaw.name,focusedRaw.name);assert.equal(digest(exitRaw.b.subarray(0,focusedRaw.b.length)),digest(focusedRaw.b))
   evidence.checks.focusHidesMountedPanelsAndKeyboardExit=true;evidence.checks.focusLayoutPreferencesIndependentlyPersist=true;evidence.checks.focusLiveRxRawPrefixNoTxNoReconnect=true;evidence.focusLayout={widths,initial:{bytes:startRaw.b.length,sha256:digest(startRaw.b)},focused:{bytes:focusedRaw.b.length,sha256:digest(focusedRaw.b)},exited:{bytes:exitRaw.b.length,sha256:digest(exitRaw.b)},rawContiguousThrough:exitRaw.seq}
   await shot('rc12-focus-layout-restored.png')
+  // RC14 additive Dock gate: actual trusted menu and mirrored edge resize,
+  // while the original three SSH endpoints and active pane remain live.
+  function dockHit(expr){return cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)}
+  async function dockTrustedClick(expr,label){
+   const hit=await wait('Dock exact pointer hit '+label,()=>dockHit(expr))
+   await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+   const again=await wait('Dock stable hover hit '+label,()=>dockHit(expr))
+   assert.ok(Math.abs(hit.x-again.x)<1&&Math.abs(hit.y-again.y)<1,'Dock target moved during hover '+label)
+   assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return false;window.__wdDockTrusted=null;e.addEventListener('click',ev=>{window.__wdDockTrusted={trusted:ev.isTrusted,within:e.contains(ev.target),button:ev.button}},{capture:true,once:true});return true})()`),true)
+   await cdp.call('Input.dispatchMouseEvent',{...again,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...again,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   const witness=await wait('Dock trusted click '+label,()=>cdp.eval('window.__wdDockTrusted'))
+   assert.deepEqual(witness,{trusted:true,within:true,button:0});evidence.dockClickWitnesses??=[];evidence.dockClickWitnesses.push({label,witness})
+  }
+  const dockGeometry=()=>cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber');if(!t||!m||!g||!(${visible})(t))return null;const rr=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};return {tree:rr(t),main:rr(m),grab:rr(g),right:t.classList.contains('workspace-dock-right'),innerWidth,innerHeight,documentWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth,storedSide:localStorage.profileTreeDockSide??null,storedWidth:Number(localStorage.profileTreeWidth??300)}})()`)
+  const dockState=right=>wait('actual Dock visual order '+right,async()=>{const g=await dockGeometry();return g&&g.right===right&&(right?g.main.x<g.tree.x&&g.grab.x<=g.tree.x+2:g.tree.x<g.main.x&&g.grab.x>=g.tree.x+g.tree.w-10)&&g.documentWidth<=g.innerWidth+1&&g.bodyWidth<=g.innerWidth+1&&g.main.w>=639?g:false})
+  async function dockTo(right){
+   await dockTrustedClick(layoutButton,'open Layout')
+   await dockTrustedClick(layoutMenuItem(right?'Dock sidebar right':'Dock sidebar left'),right?'Dock right':'Dock left')
+   const g=await dockState(right);assert.equal(g.storedSide,right?'right':'left');return g
+  }
+  async function dockSize(w,h){
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(${w},${h});return true})()`)
+   return wait('exact actual CSS viewport '+w+'x'+h,()=>cdp.eval(`innerWidth===${w}&&innerHeight===${h}`))
+  }
+  async function dockDrag(dx){
+   const expr=q('profile-tree .grabber'),p=await wait('actual Dock grabber hit',()=>dockHit(expr))
+   assert.equal(await cdp.eval(`(()=>{const e=${expr};window.__wdDockGrabDown=null;e.addEventListener('mousedown',ev=>{window.__wdDockGrabDown={trusted:ev.isTrusted,within:e.contains(ev.target),button:ev.button}},{capture:true,once:true});return true})()`),true)
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   try{for(let i=1;i<=8;i++){await cdp.call('Input.dispatchMouseEvent',{x:p.x+dx*i/8,y:p.y,type:'mouseMoved',button:'left',buttons:1});await delay(22)}}finally{await cdp.call('Input.dispatchMouseEvent',{x:p.x+dx,y:p.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})}
+   assert.deepEqual(await wait('trusted actual Dock resize down',()=>cdp.eval('window.__wdDockGrabDown')),{trusted:true,within:true,button:0})
+  }
+  const dockPeers=await connections(),dockTx=Object.fromEntries(await Promise.all(dockPeers.map(async s=>[s,await tx(s)])))
+  const dockRaw=await focusRaw('A1',5),dockRx=await rx('A1'),dockCfg=await readFile(configFile)
+  const dockLeft=await dockState(false);assert.ok(dockLeft.storedSide===null||dockLeft.storedSide==='left','fresh profile must default left')
+  const originalDockWidth=dockLeft.storedWidth
+  await dockSize(1280,520)
+  await wait('Dock live tree and split leaf mounted',()=>cdp.eval(`(()=>{window.__wdDockTree=document.querySelector('profile-tree');window.__wdDockLeaf=${pane('A1')};window.__wdDockAllPanes=[...document.querySelectorAll('ssh-tab')];return !!window.__wdDockTree&&!!window.__wdDockLeaf})()`))
+  const dockTreePoint=await wait('Dock actual tree wheel hit',()=>dockHit(q('profile-tree .profile-tree')))
+  await cdp.call('Input.dispatchMouseEvent',{...dockTreePoint,type:'mouseWheel',deltaX:0,deltaY:1800})
+  const dockScroll=await wait('Dock tree actually scrolled',()=>cdp.eval(`(()=>{const n=document.querySelector('profile-tree .profile-tree');return n&&n.scrollTop>10?n.scrollTop:false})()`))
+  const dockRight=await dockTo(true)
+  const sameDockMounted=()=>cdp.eval(`window.__wdDockTree===document.querySelector('profile-tree')&&window.__wdDockLeaf.isConnected&&window.__wdDockAllPanes.every(e=>e.isConnected)`)
+  assert.equal(await sameDockMounted(),true);assert.equal(await cdp.eval(`document.querySelector('profile-tree .profile-tree').scrollTop`),dockScroll)
+  // While the user is filtering, moving the dock must not call config.save(),
+  // rebuild the tree or clear that query. Retain same saved leaf identity.
+  await click(treeSearch);await cdp.call('Input.insertText',{text:'WD-RC8-SAME'});await locateDisabled(true)
+  await dockTo(false);assert.equal(await sameDockMounted(),true);assert.equal(await cdp.eval(`(${treeSearch})?.value`),'WD-RC8-SAME');await awaitAddress('A');await locateDisabled(true)
+  await click(treeSearch);await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+  await wait('Dock user search explicitly cleared',()=>cdp.eval(`(${treeSearch})?.value===''&&!!(${savedRow('A')})&&!!(${savedRow('B')})`));await locateDisabled(false)
+  const rightResize=await dockTo(true)
+  await dockDrag(-30)
+  const grew=await wait('right grabber drag left increases width',async()=>{const g=await dockGeometry();return g&&Math.abs(g.tree.w-rightResize.tree.w-30)<=2?g:false})
+  await activateFocus(true);assert.equal(await sameDockMounted(),true);assert.equal((await visiblePanels())[0],false)
+  await dockTrustedClick(layoutButton,'open Layout in Focus');assert.equal(await cdp.eval(`(${layoutMenuItem('Dock sidebar left')})?.disabled`),true);await key('Escape','Escape',27)
+  await activateFocus(false);const focusRestored=await dockState(true);assert.equal(await sameDockMounted(),true);assert.ok(Math.abs(focusRestored.tree.w-grew.tree.w)<=1)
+  await shot('rc14-dock-right-focused-session.png')
+  // Drive the exact 600 maximum and 840/839 CSS-pixel boundary. Narrow
+  // handling may unmount the sidebar as before, but must not touch leaf.
+  await dockDrag(-450)
+  const maxDock=await wait('right dock max600',async()=>{const g=await dockGeometry();return g&&Math.abs(g.tree.w-600)<=1&&g.storedWidth===600&&Math.abs(g.main.w-680)<=2?g:false})
+  await dockSize(840,360)
+  const minDock=await dockState(true);assert.ok(Math.abs(minDock.tree.w-200)<=1&&Math.abs(minDock.main.w-640)<=2);assert.equal(minDock.storedWidth,600)
+  await dockSize(839,360);await wait('Dock narrow tree hidden without preference change',()=>cdp.eval(`!document.querySelector('profile-tree')&&localStorage.profileTreeDockSide==='right'&&Number(localStorage.profileTreeWidth)===600`));await locateDisabled(true)
+  await dockTrustedClick(layoutButton,'open Layout narrow');assert.equal(await cdp.eval(`(${layoutMenuItem('Dock sidebar left')})?.disabled`),true);await key('Escape','Escape',27)
+  await dockSize(1280,520)
+  const restoredDock=await dockState(true);assert.ok(Math.abs(restoredDock.tree.w-600)<=1&&restoredDock.storedWidth===600)
+  assert.equal(await cdp.eval('window.__wdDockLeaf.isConnected&&window.__wdDockAllPanes.every(e=>e.isConnected)'),true)
+  await dockDrag(600-originalDockWidth)
+  const originalWidthRestored=await wait('restore previous saved width from right edge',async()=>{const g=await dockGeometry();return g&&Math.abs(g.tree.w-originalDockWidth)<=2&&Math.abs(g.storedWidth-originalDockWidth)<=2?g:false})
+  await dockTo(false);await layoutSize(1280);await wait('old UI fully restored after Dock',async()=>(await visiblePanels()).every(Boolean))
+  await n(2,1);await focusTextarea('A1');await focusS('A1');await awaitAddress('A');await locateDisabled(false)
+  assert.equal(await cdp.eval('window.__wdDockLeaf.isConnected&&window.__wdDockAllPanes.every(e=>e.isConnected)'),true)
+  assert.ok((await readFile(configFile)).equals(dockCfg),'Dock wrote saved profile/config')
+  assert.deepEqual(await connections(),dockPeers);for(const s of dockPeers){await exact(s,dockTx[s]);assert.equal((await status()).sessions[s].closed,false)}
+  await wait('continuous A1 RX through Dock',async()=>await rx('A1')>=dockRx+5)
+  const dockEndRaw=await focusRaw('A1',dockRaw.seq+2);assert.equal(dockRaw.name,dockEndRaw.name);assert.equal(digest(dockEndRaw.b.subarray(0,dockRaw.b.length)),digest(dockRaw.b))
+  evidence.checks.dockTrustedLayoutFlipSearchScrollSameTreeNoTx=true;evidence.checks.dockMirroredDragFocusAndNarrowWidthPersistence=true;evidence.checks.dockRawPrefixExactSameThreePeers=true
+  evidence.dockLayout={initial:dockLeft,right:dockRight,grew,focusRestored,maxDock,minDock,restoredDock,originalWidthRestored,scrollTopPreserved:dockScroll,peerCount:dockPeers.length,rawInitialBytes:dockRaw.b.length,rawFinalBytes:dockEndRaw.b.length}
+  await shot('rc14-dock-left-restored.png')
   // Actual CDK pane drag after the Focus gate; preserve every prior peer and
   // restore initial A1/A2 geometry before the unchanged search/browse gates.
   const splitRoot=()=>`(${pane('A1')})?.closest('split-tab')`
@@ -456,6 +642,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   for(const s of connBefore.filter(s=>s!=='A2')){assert.equal((await status()).sessions[s].closed,false);await exact(s,allTX[s])}
   assert.deepEqual(await connections(),connBefore);await exact('A2',allTX.A2)
   evidence.checks.explorerFocusAndExactCloseNativeDefaultCancel=true
+  // RC14 fresh snapshot after the existing exact native close: no stale
+  // terminal remains matchable and duplicate ranks change with live count.
+  await click(text('.workspace-menubar button.workspace-menu-button','Session'))
+  await click(text('.workspace-menubar .dropdown-menu.show button','Find open sessions'))
+  const freshFinderInput=q('open-session-finder-modal input')
+  await wait('fresh Finder input focused',()=>cdp.eval(`document.activeElement===${freshFinderInput}`))
+  await cdp.call('Input.insertText',{text:'WD-RC8-SAME'})
+  const freshFinder=await wait('only four currently open leaves after A2 close',()=>cdp.eval(`(()=>{const rows=[...document.querySelectorAll('open-session-finder-modal .open-finder-row')];return rows.length===4?rows.map(e=>e.querySelector('.badge')?.textContent.trim()):null})()`))
+  assert.deepEqual([...freshFinder].sort(),['1/4','2/4','3/4','4/4'])
+  await key('Escape','Escape',27)
+  await wait('clear fresh Finder filter',()=>cdp.eval(`(${freshFinderInput})?.value===''`))
+  await key('Escape','Escape',27)
+  await wait('fresh Finder closed without connection or input',()=>cdp.eval("!document.querySelector('open-session-finder-modal')"))
+  assert.deepEqual(await connections(),connBefore)
+  for(const s of connBefore)await exact(s,allTX[s])
+  assert.equal((await status()).sessions.A2.closed,true)
+  evidence.checks.finderClosedExactLeafNoLongerListed=true
   await shot('rc11-explorer-exact-close.png')
   // Restore three A panes to retain every previous command-palette close test.
   await cycleTo('A','A1');await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A4');await n(3,2)
@@ -489,7 +692,19 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const stoppedAfter=await readFile(join(recordingDir,stoppedRaw.name));assert.equal(digest(stoppedAfter),digest(stoppedRaw.b),'Stop in focus failed to drain/freeze raw')
   assert.deepEqual(await connections(),stopPeers);for(const s of stopPeers)await exact(s,stopTx[s]);assert.equal((await status()).sessions.B1.closed,false)
   await activateFocus(false);evidence.checks.focusActualStopDrainsAndSSHStaysOpen=true
-  await shot('rc8-profile-closed.png');evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
+  await shot('rc8-profile-closed.png');
+  // Additive restart preparation only after all original live gates passed.
+  // Close the two remaining disposable loopback sessions through their normal
+  // focused pane command, then set the persisted preference via the actual UI.
+  for(let i=2;i>0;i--){await click(badge('B'));await wait('B pane active for isolated restart',async()=>String(await focused()).startsWith('B'));await command('Close focused pane');await n(0,i-1)}
+  await wait('all original synthetic peers normally closed before restart',async()=>{const statuses=(await status())?.sessions;return statuses&&stopPeers.every(s=>statuses[s]?.closed===true)})
+  assert.deepEqual(await connections(),stopPeers);for(const s of stopPeers)await exact(s,stopTx[s])
+  await wait('ordinary tab recovery state saved empty after explicit close',()=>cdp.eval(`(()=>{try{return JSON.parse(localStorage.tabsRecovery??'[]').length===0}catch{return false}})()`))
+  const restartDock=await dockTo(true)
+  assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
+  evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
+  await shot('rc14-dock-before-restart.png')
+  evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
  }catch(error){if(evidenceDir){let fixtureDom;try{fixtureDom=await cdp.eval(`(()=>({width:innerWidth,sidebar:!!document.querySelector('profile-tree'),rows:[...document.querySelectorAll('profile-tree a.tree-item[data-tree-depth]')].map(e=>({text:e.textContent.trim(),depth:e.dataset.treeDepth,next:e.nextElementSibling?.className,expanded:e.getAttribute('aria-expanded')})),active:document.activeElement?.tagName,locked:document.querySelectorAll('.log-browse-resume').length}))()`);await shot('rc8-interaction-failure.png')}catch{};await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,fixtureDom,failed:String(error?.message??error)},null,2))};throw error}
  finally{await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000});await writeFile(control,'STOP')}
 }

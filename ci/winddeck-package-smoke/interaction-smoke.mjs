@@ -120,6 +120,39 @@ try{
  phase='actual-rc8-interaction-gui'
  guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password,configFile:fixturePaths.configFile})
  assert.ok(guiEvidence.pass);guiEvidence.layoutErrors=layoutErrorCount(cdp.events);assert.equal(guiEvidence.layoutErrors,0)
+ phase='rc14-full-process-dock-persistence'
+ assert.equal(guiEvidence.dockRestartPrepared?.right,true)
+ assert.equal(guiEvidence.dockRestartPrepared?.originalPeersClosed,true)
+ const previousPid=app.pid,expectedDockWidth=guiEvidence.dockRestartPrepared.storedWidth
+ // The GUI gate finished every old live assertion and closed only its own
+ // synthetic sessions. Process restart is deliberately after that, not a
+ // relaunch while a live terminal is being used. Reuse exact portable path.
+ await cdp.eval(`(()=>{setTimeout(()=>require('@electron/remote').app.quit(),100);return true})()`)
+ await poll(()=>appWatch.done,15000);assert.equal(app.exitCode,0,'first exact package graceful exit failed')
+ cdp.close();cdp=null
+ await poll(async()=>!(await artifactProcesses(artifactPrograms)).length,10000)
+ const restartDebug=await reservePort();normal=false
+ app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+restartDebug],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
+ appWatch=watchChild(app,'dock-restarted-package');assert.notEqual(app.pid,previousPid,'expected newly started process')
+ for(const [name,stream] of [['stdout',app.stdout],['stderr',app.stderr]]){let tail='';stream.on('data',b=>{remember(name,b);tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
+ const restartedPage=await poll(async()=>{appWatch.check();if(!await checkListener(restartDebug,app.pid,exe))return null;try{const r=await fetch('http://127.0.0.1:'+restartDebug+'/json/list',{signal:AbortSignal.timeout(1000)});return(await r.json()).find(x=>x.type==='page'&&x.url.startsWith('file:')&&x.webSocketDebuggerUrl)}catch{return null}},30000)
+ validatePage(restartedPage.url,dirname(exe));await checkListener(restartDebug,app.pid,exe)
+ const restartWS=new URL(restartedPage.webSocketDebuggerUrl);assert.equal(restartWS.hostname,'127.0.0.1');assert.equal(Number(restartWS.port),restartDebug)
+ cdp=new CDP(restartWS.toString());await cdp.call('Runtime.enable')
+ const restartIdentity=await poll(async()=>{appWatch.check();try{return await cdp.eval(`(()=>{if(!window.pluginModules||!document.querySelector('app-root'))return null;const a=require('@electron/remote').app;return {safeMode:!!window.safeModeReason,name:a.getName(),exe:a.getPath('exe'),userData:a.getPath('userData'),sessionData:a.getPath('sessionData')}})()`)}catch{return null}},45000)
+ assert.equal(restartIdentity.safeMode,false);assert.equal(restartIdentity.name,identity.name);assert.ok(samePath(restartIdentity.exe,exe)&&samePath(restartIdentity.userData,portable)&&inside(portable,restartIdentity.sessionData))
+ await poll(()=>{appWatch.check();return normal||cdp.events.some(x=>x.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))},15000)
+ await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(1280,660);return true})()`)
+ const restartedDock=await poll(async()=>{appWatch.check();return cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber');if(!t||!m||!g||!t.getClientRects().length||innerWidth!==1280)return null;const tr=t.getBoundingClientRect(),mr=m.getBoundingClientRect(),gr=g.getBoundingClientRect();if(!t.classList.contains('workspace-dock-right')||mr.left>=tr.left||gr.left>tr.left+2)return null;return {storedSide:localStorage.profileTreeDockSide,storedWidth:Number(localStorage.profileTreeWidth??300),sidebarWidth:tr.width,contentWidth:mr.width,sessionTabs:document.querySelectorAll('ssh-tab,serial-tab').length,focus:document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed'),documentWidth:document.documentElement.scrollWidth,innerWidth}})()`)},20000)
+ assert.equal(restartedDock.storedSide,'right');assert.equal(restartedDock.storedWidth,expectedDockWidth);assert.ok(Math.abs(restartedDock.sidebarWidth-expectedDockWidth)<=2)
+ assert.equal(restartedDock.sessionTabs,0,'isolated restart unexpectedly reopened a session');assert.equal(restartedDock.focus,'false');assert.ok(restartedDock.documentWidth<=restartedDock.innerWidth+1)
+ await delay(500)
+ assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab,serial-tab").length'),0)
+ assert.equal(await cdp.eval(`JSON.parse(localStorage.tabsRecovery??'[]').length`),0,'isolated restart recovery state must stay empty')
+ const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
+ guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
+ guiEvidence.checks.dockRightAndWidthPersistActualProcessRestart=true
+ if(a.evidence){await cdp.call('Page.enable');const png=Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true})).data,'base64');assert.ok(png.length>1000&&png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));await writeFile(join(a.evidence,'rc14-dock-actual-restart.png'),png);await writeFile(join(a.evidence,'interaction-gui.json'),JSON.stringify(guiEvidence,null,2))}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)

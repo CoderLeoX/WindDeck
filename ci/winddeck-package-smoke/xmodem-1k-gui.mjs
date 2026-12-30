@@ -5,6 +5,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, unlink, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { createNativeRawReveal } from './native-raw-reveal.mjs'
 import { poll, delay, samePath } from './smoke-lib.mjs'
 
 const key = '__winddeckXmodem1kFixture'
@@ -269,6 +272,119 @@ async function verifyPacedGui(cdp,file,evidenceDir) {
     out.pass=true;return out
 }
 
+// RC14: ordinary Send bytes editor navigation must be local native editing,
+// never terminal input. Keep the existing synthetic COM deny-by-default;
+// do not arm a manual phase or XMODEM receiver in this test.
+async function verifyDraftTextareaSafety(cdp,evidenceDir) {
+    const mode='serial-tab select[aria-label="Payload format"]'
+    const draftFormat={
+        text:{selector:'serial-tab textarea[placeholder="Text payload"]',full:'WD_DRAFT abc',prefix:'WD_DRAFT '},
+        hex:{selector:'serial-tab textarea[placeholder="00 FF 41"]',full:'00 FF 41',prefix:'00 FF '},
+    }
+    const prior=await stats(cdp)
+    assert.ok(prior.active&&!prior.manualActive)
+    assert.deepEqual(prior.unexpectedTx,[])
+    const run=promisify(execFile)
+    // Only this disposable synthetic Windows CI job owns the generated
+    // clipboard sentinel, not a user's clipboard. Clear it on exit.
+    const clipboard=async (action,text='')=>{
+        const b64=Buffer.from(text).toString('base64')
+        const statements={
+            set:`$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'));[Windows.Forms.Clipboard]::SetText($s)`,
+            get:'$s=[Windows.Forms.Clipboard]::GetText();[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s))',
+            clear:'[Windows.Forms.Clipboard]::Clear()',
+        }
+        const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;"+statements[action]],{windowsHide:true,timeout:10000})
+        return action==='get'?Buffer.from(stdout.trim(),'base64').toString('utf8'):null
+    }
+    const read=sel=>cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});return e?{focused:document.activeElement===e,value:e.value,start:e.selectionStart,end:e.selectionEnd,disabled:e.disabled,readOnly:e.readOnly}:null})()`)
+    const focused=async sel=>assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!(h===e||e.contains(h)))return false;e.focus();return document.activeElement===e})()`))
+    const key=async (sel,k,code,vk,ctrl=false)=>{
+        assert.ok((await read(sel))?.focused,'ordinary editor lost focus before key '+k)
+        if(ctrl){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Control',code:'ControlLeft',windowsVirtualKeyCode:17,nativeVirtualKeyCode:17,modifiers:2});await delay(70)}
+        const fields={key:k,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,modifiers:ctrl?2:0}
+        await cdp.call('Input.dispatchKeyEvent',{...fields,type:'rawKeyDown'});await delay(80)
+        await cdp.call('Input.dispatchKeyEvent',{...fields,type:'keyUp'})
+        if(ctrl)await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Control',code:'ControlLeft',windowsVirtualKeyCode:17,nativeVirtualKeyCode:17,modifiers:0})
+        await delay(100)
+    }
+    const zero=async phase=>{
+        await delay(250)
+        const curr=await stats(cdp)
+        assert.equal(curr.active,true,'ordinary draft disconnected peer in '+phase+': '+JSON.stringify(curr.unexpectedTx))
+        assert.deepEqual(curr.unexpectedTx,[],phase+' unexpected wire bytes')
+        assert.deepEqual(curr.faults,prior.faults,phase+' synthetic peer faults')
+        assert.deepEqual(curr.opens,prior.opens);assert.deepEqual(curr.transfers,prior.transfers);assert.deepEqual(curr.manualPhases,prior.manualPhases);assert.equal(curr.manualActive,false)
+        assert.ok((await cdp.eval(`document.querySelector('.serial-traffic-status')?.textContent`)).includes('TX queued 0 B'))
+    }
+    const choose=async (wanted,edge,vk)=>{
+        await focused(mode);await key(mode,edge,edge,vk)
+        await wait('native payload format '+wanted,()=>cdp.eval(`document.querySelector(${js(mode)})?.value===${js(wanted)}`))
+        await zero('format '+wanted)
+    }
+    const result={pass:false,physicalCOM:false,syntheticNativeBoundary:true,zeroTX:false,drafts:[]}
+    try {
+        await click(cdp,toolbar,'Send bytes')
+        await wait('native payload format selector visible',()=>cdp.eval(`!!document.querySelector(${js(mode)})`))
+        for(const [kind,edge,vk] of [['text','Home',36],['hex','End',35]]){
+            await choose(kind,edge,vk)
+            const {selector,full,prefix}=draftFormat[kind]
+            await wait('visible exact '+kind+' ordinary textarea',()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});return !!e&&!e.disabled&&!e.readOnly&&!e.classList.contains('xterm-helper-textarea')&&!!e.getClientRects().length})()`))
+            await focused(selector)
+            await cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});e.select();return document.activeElement===e})()`)
+            await cdp.call('Input.insertText',{text:full})
+            await wait('actual native '+kind+' draft insertion',async()=> (await read(selector))?.value===full)
+            await zero(kind+' insertion')
+            await cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});window.__wdDraftKeyWitness=[];for(const type of ['keydown','keyup','copy','input'])e.addEventListener(type,event=>{const row={type,key:event.key,ctrl:event.ctrlKey===true,trusted:event.isTrusted,within:event.target===e,inputType:event.inputType};setTimeout(()=>{row.prevented=event.defaultPrevented;window.__wdDraftKeyWitness.push(row)},0)});return true})()`)
+            await key(selector,'Home','Home',36)
+            await wait(kind+' native Home caret start',async()=>{const a=await read(selector);return a?.focused&&a.value===full&&a.start===0&&a.end===0})
+            await zero(kind+' Home')
+            await key(selector,'End','End',35)
+            await wait(kind+' native End caret end',async()=>{const a=await read(selector);return a?.focused&&a.value===full&&a.start===full.length&&a.end===full.length})
+            await zero(kind+' End')
+            await key(selector,'a','KeyA',65,true)
+            await wait(kind+' native Select All',async()=>{const a=await read(selector);return a?.focused&&a.value===full&&a.start===0&&a.end===full.length})
+            const sentinel='WD_DRAFT_COPY_SENTINEL_'+kind
+            await clipboard('set',sentinel);assert.equal(await clipboard('get'),sentinel)
+            await key(selector,'c','KeyC',67,true)
+            await wait(kind+' native clipboard Ctrl+C exact',async()=> (await clipboard('get'))===full)
+            await zero(kind+' Ctrl+C')
+            await key(selector,'End','End',35)
+            await wait(kind+' native End after copy',async()=>{const a=await read(selector);return a?.focused&&a.start===full.length&&a.end===full.length})
+            await key(selector,'Backspace','Backspace',8,true)
+            await wait(kind+' native Ctrl+Backspace deletes previous word',async()=>{const a=await read(selector);return a?.focused&&a.value===prefix&&a.start===prefix.length&&a.end===prefix.length})
+            await zero(kind+' Ctrl+Backspace')
+            const witnesses=await cdp.eval('window.__wdDraftKeyWitness')
+            const down=witnesses.filter(x=>x.type==='keydown'&&x.key!=='Control')
+            assert.deepEqual(down.map(x=>[x.key,x.ctrl]),[['Home',false],['End',false],['a',true],['c',true],['End',false],['Backspace',true]])
+            assert.ok(down.every(x=>x.trusted&&x.within&&x.prevented===false),kind+' ordinary keyboard was consumed')
+            assert.ok(witnesses.some(x=>x.type==='copy'&&x.trusted&&x.within&&x.prevented===false))
+            assert.ok(witnesses.some(x=>x.type==='input'&&x.trusted&&x.within),kind+' missing trusted native word deletion input')
+            result.drafts.push({kind,homeCaret:0,endCaret:full.length,copyExact:true,wordDeleted:true,after:prefix,zeroTX:true,witnesses})
+            await shot(cdp,evidenceDir,'rc14-draft-'+kind+'-editing.png')
+            // Remove generated draft through native keyboard, restoring the
+            // exact preceding empty Send and layout smoke initial state.
+            await key(selector,'a','KeyA',65,true);await key(selector,'Backspace','Backspace',8)
+            await wait(kind+' draft cleared through native editing',async()=> (await read(selector))?.value==='')
+            await zero(kind+' clear')
+        }
+        await choose('text','Home',36)
+        await wait('text payload was restored empty',async()=> (await read(draftFormat.text.selector))?.value==='')
+        await click(cdp,toolbar,'Send bytes')
+        await wait('draft panel closed',()=>cdp.eval(`!document.querySelector(${js(mode)})`))
+        await zero('closed editor')
+        result.zeroTX=true;result.pass=true;return result
+    } catch(error) {
+        result.failure=String(error?.message??error).slice(0,500)
+        try { result.peer=await stats(cdp);result.witnesses=await cdp.eval('window.__wdDraftKeyWitness??[]');result.text=await read(draftFormat.text.selector);result.hex=await read(draftFormat.hex.selector) } catch {}
+        await shot(cdp,evidenceDir,'rc14-draft-edit-failure.png').catch(()=>undefined)
+        throw error
+    } finally {
+        await clipboard('clear').catch(()=>undefined)
+        if(evidenceDir)await writeFile(join(evidenceDir,'rc14-draft-edit-gui.json'),JSON.stringify(result,null,2)).catch(()=>undefined)
+    }
+}
+
 // Additional RC12 package-only layout gate. Keep the native peer deny-by-default;
 // no manual phase is armed and no protocol handshake is injected during this gate.
 async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
@@ -392,7 +508,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
     }
 }
 
-export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
+export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,run}) {
     assert.equal(process.platform,'win32')
     assert.equal(process.env.GITHUB_ACTIONS,'true','Disposable CI only')
     assert.equal(new URL(cdp.ws.url).hostname,'127.0.0.1')
@@ -442,6 +558,26 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         const presetFields=()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');const a=t=>p?.querySelector('input[aria-label="'+t+'"]')?.value;const checkbox=t=>[...p.querySelectorAll('.form-line')].find(x=>x.querySelector('.title')?.textContent.trim().startsWith(t))?.querySelector('input[type=checkbox]')?.checked;return {name:a('Log file name pattern'),stamp:a('Log timestamp format'),directory:a('Log directory'),raw:a('Maximum raw log size in MiB'),text:a('Maximum text log size in MiB'),timestamp:checkbox('Timestamped text alongside raw'),auto:checkbox('Auto-start recording'),protocol:checkbox('Include XMODEM RX in raw log')}})()`)
         const presetDisabled=disabled=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel'),a=p?.querySelector('select[aria-label="Log file name preset"]'),b=p?.querySelector('select[aria-label="Log timestamp preset"]');return !!a&&!!b&&a.disabled===${disabled}&&b.disabled===${disabled}})()`)
         const assertPresetNoTX=async phase=>{await delay(150);const s=await stats(cdp);assert.equal(s.active,true,`serial disconnected during ${phase}: ${JSON.stringify(s.unexpectedTx)}`);assert.deepEqual(s.faults,[]);assert.deepEqual(s.unexpectedTx,[])}
+        const nativeReveal=createNativeRawReveal({run,getOwnerPid:()=>appPid,exe,recordingDir:serialLogDir,evidenceDir,scope:'serial'})
+        evidence.nativeRawReveal=[]
+        async function verifyNativeRawReveal(label,rawPath,state){
+            await wait('RAW path and status displayed',()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');return !!p&&p.textContent.includes(${js(rawPath)})&&[...p.querySelectorAll('[role=status]')].some(x=>x.textContent.trim()===${js(state)})})()`))
+            const result=await nativeReveal.verify(rawPath,label,async()=>{
+                const locate=()=>cdp.eval(`(()=>{const e=${visible(serialPane+' button',label)};if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(h===e||e.contains(h))?{x,y}:false})()`)
+                const xy=await wait('actual RAW button stable and hit',async()=>{const a=await locate();if(!a)return false;await delay(150);const b=await locate();return b&&Math.abs(a.x-b.x)<.5&&Math.abs(a.y-b.y)<.5?b:false})
+                await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mouseMoved',button:'none'});await delay(150)
+                const hit=await locate();assert.ok(hit&&Math.abs(hit.x-xy.x)<.5&&Math.abs(hit.y-xy.y)<.5,'RAW button moved before click')
+                await cdp.eval(`(()=>{window.__wdSerialRawReveal=null;document.addEventListener('click',e=>{window.__wdSerialRawReveal={trusted:e.isTrusted,label:e.target.closest('button')?.textContent.trim()}},{capture:true,once:true});return true})()`)
+                await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+                await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+                assert.deepEqual(await cdp.eval('window.__wdSerialRawReveal'),{trusted:true,label})
+            })
+            await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()")
+            await wait('serial RAW action without alert',()=>cdp.eval("!document.querySelector('serial-recording-panel [role=alert]')"))
+            await assertPresetNoTX(label)
+            evidence.nativeRawReveal.push({...result,state,trustedClick:true,zeroUnintendedTX:true})
+        }
+
         async function choosePreset(aria,field,value,edge='Home'){
             const sel=`${serialPane} select[aria-label="${aria}"]`,input=`${serialPane} input[aria-label="${field}"]`
             await wait('select actual visible '+aria,()=>cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled||e.value!==''||!e.getClientRects().length)return false;e.scrollIntoView({block:'center',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!(e===h||e.contains(h)))return false;e.focus();return document.activeElement===e})()`))
@@ -477,6 +613,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         const rawPath=await wait('zero-RX actual serial raw file',async()=>{try{const nn=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(serialLogDir,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
         await wait('recording disables serial presets',()=>presetDisabled(true))
         assert.match(rawPath.replaceAll('\\','/').split('/').at(-1),/^.+_\d{4}-\d{2}-\d{2}-[a-f0-9]+-0001\.raw$/)
+        await verifyNativeRawReveal('Reveal current RAW file',rawPath,'Recording · waiting for RX')
         const serialRX=Buffer.from('WD_SERIAL_LOG_RX_A\r\nWD_SERIAL_LOG_RX_B\r\n')
         assert.ok(await fixture(cdp,`f.active.inject(${js([...serialRX])}),true`))
         await wait('ordinary exact serial RX disk bytes',async()=> (await readFile(rawPath)).equals(serialRX))
@@ -488,6 +625,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         const stoppedText=await readFile(logPath);assert.ok(stoppedText.equals(ordinaryText),'text output changed on final Stop after complete lines')
         await wait('serial presets editable after Stop',()=>presetDisabled(false))
         await assertPresetNoTX('stopped recording')
+        await verifyNativeRawReveal('Reveal last available RAW file',rawPath,'Stopped · flushed')
         const lines=ordinaryText.toString('utf8').split(/(?<=\n)/).filter(Boolean)
         assert.equal(lines.length,2)
         for(const line of lines)assert.match(line,/^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] WD_SERIAL_LOG_RX_[AB]\r?\n$/)
@@ -519,6 +657,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         evidence.serialTrafficStatus={pass:true,configuration:'115200 · 8N1 · No flow control',beforeReset:expectedRx,afterReset:0,newRX:4,txQueued:0,hexClearDoesNotResetTraffic:true,syntheticNativeBoundary:true}
         await shot(cdp,evidenceDir,'rc10-serial-traffic-counters.png')
         await click(cdp,toolbar,'RX hex')
+        evidence.draftTextareaSafety=await verifyDraftTextareaSafety(cdp,evidenceDir)
         evidence.narrowSerial=await verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir})
         evidence.pacedSerial=await verifyPacedGui(cdp,file,evidenceDir)
         await click(cdp,toolbar,'XMODEM')

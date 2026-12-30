@@ -4,6 +4,7 @@ import {join,basename} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
 import {poll,delay} from './smoke-lib.mjs'
+import {createNativeRawReveal} from './native-raw-reveal.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceDir,recordingDir,badDir,configFile,password,restart}) {
@@ -37,6 +38,29 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  function seq(b,session){return [...b.toString('utf8').matchAll(new RegExp('WD_RX_'+session+'_(\\d+)\\r?\\n','g'))].map(x=>Number(x[1]))}
  function exactSeq(s){assert.ok(s.length>=3,'insufficient actual logged markers');for(let i=1;i<s.length;i++)assert.equal(s[i],s[i-1]+1,'missing/duplicate received marker')}
  async function nativePicker(Action){const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./logging-native-folder.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Action',Action,'-Directory',recordingDir],{windowsHide:true,timeout:25000});const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.nativeDialog&&r.action===Action);return r}
+ const rawReveal=createNativeRawReveal({run,getOwnerPid:()=>app.pid,exe,recordingDir,evidenceDir,scope:'ssh'})
+ ev.rawRevealNative=[]
+ async function verifyRawReveal(label,rawName,session,statePrefix){
+   await stateIs(statePrefix)
+   const expected=join(recordingDir,rawName)
+   const displayed=await wait('exact RAW path displayed',async()=>{
+     const p=await cdp.eval(`(()=>{const root=${panel()};const e=[...root?.querySelectorAll('.small')??[]].find(n=>n.textContent.trim().startsWith('Raw: '));return e?.textContent.trim().slice(5)??null})()`)
+     if(!p)return false
+     try{return (await realpath(p)).toLowerCase()===(await realpath(expected)).toLowerCase()?p:false}catch{return false}
+   })
+   const tx=(await status())?.sessions?.[session]?.tx
+   const result=await rawReveal.verify(expected,label,async()=>{
+     await cdp.eval(`(()=>{window.__wdActualRawRevealClick=null;document.addEventListener('click',e=>{window.__wdActualRawRevealClick={trusted:e.isTrusted,label:e.target.closest('button')?.textContent.trim()}},{capture:true,once:true});return true})()`)
+     await click(panelText(label))
+     const witness=await cdp.eval('window.__wdActualRawRevealClick')
+     assert.deepEqual(witness,{trusted:true,label},'Native RAW reveal requires a trusted actual exact-button click')
+   })
+   // Explorer opened and closed the synthetic window. Refocus only this test app.
+   await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()")
+   await wait('RAW reveal no error after native action',async()=>!(await panelAlert()))
+   assert.equal((await status())?.sessions?.[session]?.tx,tx,'RAW locator sent unexpected terminal bytes')
+   ev.rawRevealNative.push({...result,session,displayed,state:statePrefix,txUnchanged:true,trustedClick:true})
+ }
  async function closePane(){await click(text('.workspace-menubar button.workspace-menu-button','Tools'));await click(text('.workspace-menubar .dropdown-menu.show button','Commands'));await wait('palette',()=>cdp.eval("!!document.querySelector('selector-modal input.form-control')"));await fill(q('selector-modal input.form-control'),'Close focused pane');await click(text('selector-modal a.list-group-item .title','Close focused pane'));await wait('shell pane closed',()=>cdp.eval(`!(${pane()})`))}
  async function pauseRX(s){await writeFile(control,'HOLD_RX');let previous=-1;await wait('peer RX held',async()=>{const now=(await status())?.sessions?.[s]?.rx??0;if(now===previous)return true;previous=now;await delay(300);return false})}
  const rx=async s=>(await status())?.sessions?.[s]?.rx??0
@@ -143,12 +167,17 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    const rawPath=join(selectedPath,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
    await wait('actual paths shown in panel',()=>cdp.eval(`(()=>{const e=${panel()};return e?.textContent.includes(${js(rawPath)})&&e?.textContent.includes(${js(textPath)})})()`))
    ev.checks.nativePickerSelectUnicodeZeroRXFile=true;await shot('rc9-logging-zero-rx-paths.png')
+   await verifyRawReveal('Reveal current RAW file',empty.name,'A1','Recording · waiting for RX');ev.checks.actualNativeRawRevealZeroRX=true
    await writeFile(control,'RX_RUN');const first=await markerFile('A1',10);await stateIs('Recording RX');await pauseRX('A1');const before=await actualRaw();const beforeSeq=seq(before[0].b,'A1');exactSeq(beforeSeq);assert.equal(beforeSeq[0],1)
    await clock(2);await writeFile(control,'RX_RUN');await wait('simulated midnight second raw file with actual RX',async()=>{const f=await actualRaw();return f.length===2&&f.some(x=>x.name.includes('2030-01-02')&&seq(x.b,'A1').length>=5)});await pauseRX('A1');const second=await actualRaw();const allA1=second.flatMap(x=>seq(x.b,'A1'));exactSeq(allA1);assert.equal(second[0].name.includes('2030-01-01'),true);assert.equal(second[1].name.includes('2030-01-02'),true);ev.checks.crossMidnightSimulatedActualRX=true;ev.simulatedCalendarBoundary=true;ev.checks.rawAndTextReceived=true
    for(const f of second){const txt=await readFile(join(recordingDir,f.name.replace(/\.raw$/,'.log')),'utf8');assert.ok(txt.includes('WD_RX_A1_'),'missing actual readable text RX')}
+   await wait('all held A1 RX admitted',async()=>(await actualRaw()).flatMap(x=>seq(x.b,'A1')).length===await rx('A1'))
+   await verifyRawReveal('Reveal current RAW file',second[1].name,'A1','Recording RX');ev.checks.actualNativeRawRevealDateRotation=true
    await shot('rc9-logging-recording-rx.png');await action('Open current text log');await delay(300);await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()");await action('Open log directory');await delay(300);await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()");assert.ok(!(await panelAlert()),'Open current log/directory returned alert');ev.checks.actualOpenActionsNoError=true
    await click(text('ssh-tab button','Reconnect'));await ready('A2');await writeFile(control,'RX_RUN');await markerFile('A2',6);await pauseRX('A2');await action('Stop recording and flush');await stateIs('Stopped · flushed')
-   const stopped=await actualRaw();const a1=stopped.flatMap(x=>seq(x.b,'A1')),a2=stopped.flatMap(x=>seq(x.b,'A2'));exactSeq(a1);exactSeq(a2);ev.rawMarkers={A1:a1.length,A2:a2.length,files:stopped.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)}))};const sizes=JSON.stringify(stopped.map(x=>[x.name,x.b.length]));const old=await rx('A2');await writeFile(control,'RX_RUN');await wait('peer continues receiving after stop',async()=>await rx('A2')>=old+5);assert.equal(JSON.stringify((await actualRaw()).map(x=>[x.name,x.b.length])),sizes);await pauseRX('A2');ev.checks.reconnectStopDrainsRX=true;await shot('rc9-logging-stopped.png')
+   const stopped=await actualRaw();const lastRaw=stopped.find(x=>seq(x.b,'A2').length);assert.ok(lastRaw)
+   await verifyRawReveal('Reveal last available RAW file',lastRaw.name,'A2','Stopped · flushed');ev.checks.actualNativeRawRevealLastAfterReconnect=true
+   const a1=stopped.flatMap(x=>seq(x.b,'A1')),a2=stopped.flatMap(x=>seq(x.b,'A2'));exactSeq(a1);exactSeq(a2);ev.rawMarkers={A1:a1.length,A2:a2.length,files:stopped.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)}))};const sizes=JSON.stringify(stopped.map(x=>[x.name,x.b.length]));const old=await rx('A2');await writeFile(control,'RX_RUN');await wait('peer continues receiving after stop',async()=>await rx('A2')>=old+5);assert.equal(JSON.stringify((await actualRaw()).map(x=>[x.name,x.b.length])),sizes);await pauseRX('A2');ev.checks.reconnectStopDrainsRX=true;await shot('rc9-logging-stopped.png')
    // New RC10 GUI controls: set the actual fields after the prior test stopped,
    // then exercise size rotation and calendar rollback within one writer.
    await openLogPanel();
@@ -182,6 +211,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await burst('day1',640,0)
    const raw1=await custom();assert.equal(raw1.length,3);assert.deepEqual(raw1.map(x=>x.b.length),[1048576,1048576,524288])
    assert.ok(raw1.every(x=>x.name.includes('2030-01-01_23-59-50')))
+   await verifyRawReveal('Reveal current RAW file',raw1[2].name,'A2','Recording RX');ev.checks.actualNativeRawRevealSizeRotation=true
    await clock(2);await burst('day2',384,2621440)
    const raw2=await custom();assert.equal(raw2.length,5);assert.deepEqual(raw2.slice(3).map(x=>x.b.length),[1048576,524288])
    assert.ok(raw2.slice(3).every(x=>x.name.includes('2030-01-02_00-00-10')))
