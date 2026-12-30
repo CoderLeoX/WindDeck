@@ -130,6 +130,15 @@ export class CurrentLogOpener {
                         return
                     }
                     if (!file.isFile()) throw Error('Not a regular RAW file')
+                    // Explorer may open the directory without selecting an empty
+                    // file still held by the writer. Keep directory access explicit.
+                    const state = recording.status.state
+                    if (file.size === 0 && (state === 'recording' || state === 'closing')) {
+                        setError(state === 'recording'
+                            ? 'No RX was recorded in the current RAW file yet. Wait for RX and try again, or use Open log directory.'
+                            : 'The empty RAW file is still closing. Wait for Stop to finish, or use Open log directory.')
+                        return
+                    }
                     // Reveal only; unlike Open, do not launch the associated viewer.
                     this.platform.showItemInFolder(path)
                 } catch {

@@ -24,7 +24,7 @@ const controllers=new Map()
 for(const route of ['serial','ssh']){
     const recorder=new SerialRecordingController(undefined,(options,notify)=>new DailySessionLog(
         {...options,maxSegmentBytes:8,maxTextSegmentBytes:12},notify,{now:()=>new Date(2026,11,27,0,0,1)}))
-    controllers.set(route,{recorder,directory:join(directory,route),generation:null,generationId:0})
+    controllers.set(route,{recorder,directory:join(directory,route,'日志 录像'),generation:null,generationId:0})
 }
 const state=entry=>{
     const c=entry.recorder
@@ -41,7 +41,7 @@ const methodSource=(file,name,methods)=>{
     return methods.map(m=>{const x=cls.members.find(x=>x.name?.getText(ast)===m);assert.ok(x,m);return x.getText(ast)}).join('\n')
 }
 const methodNames=['rawLogLabel','revealRawLog','currentLogLabel','openingCurrentLog','openLogError','openCurrentLog']
-const adapter=(route,file,name)=>ts.transpileModule('class '+route+'Actual {\n'+methodSource(file,name,methodNames)+'\n}',
+const adapter=(route,file,name)=>ts.transpileModule('class '+route+'Actual {\n'+methodSource(file,name,[...methodNames,route==='Serial'?'openDirectory':'openLogDirectory'])+'\n}',
     {compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const transpile=file=>ts.transpileModule(read(file),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText
 const entry=`
@@ -51,7 +51,7 @@ const route=new URL(location.href).searchParams.get('route'), directory=${JSON.s
 const endpoint=kind=>'/api/'+route+'/'+kind;
 async function request(kind){const res=await fetch(endpoint(kind)); if(!res.ok)throw Error('fixture operation failed'); return res.json()}
 const platform={openPath:async path=>{window.calls.open.push(path);return ''},showItemInFolder:path=>window.calls.reveal.push(path)};
-const nativeFs={lstat:async path=>{const result=await request('lstat?path='+encodeURIComponent(path));return {isFile:()=>result.regular}}};
+const nativeFs={lstat:async path=>{const result=await request('lstat?path='+encodeURIComponent(path));return {isFile:()=>result.regular,size:result.size}}};
 const load=(code,modules={})=>{const m={exports:{}};new Function('require','exports','module',code)(name=>{if(!modules[name])throw Error(name);return modules[name]},m.exports,m);return m.exports};
 const deadline=load(${JSON.stringify(transpile('tabby-terminal/src/recording/serialDeadline.ts'))});
 const {CurrentLogOpener}=load(${JSON.stringify(transpile('tabby-terminal/src/recording/currentLogOpener.ts'))},{'node:fs/promises':nativeFs,'./serialDeadline':deadline});
@@ -92,7 +92,7 @@ class Fixture extends Actual {
     async removeRaw(){await request('remove')}
     async revealRawLog(){await super.revealRawLog();window.appRef?.tick()}
     async openCurrentLog(){await super.openCurrentLog();window.appRef?.tick()}
-    openDirectory(){}openLogDirectory(){}updateSettings(){}saveSettings(){}saveRecordingSettings(){}updateRecordingSetting(){}chooseRecordingDirectory(){}
+    async openDirectory(){await super.openDirectory();window.appRef?.tick()}async openLogDirectory(){await super.openLogDirectory();window.appRef?.tick()}updateSettings(){}saveSettings(){}saveRecordingSettings(){}updateRecordingSetting(){}chooseRecordingDirectory(){}
 }
 Component({selector:'test-fixture',standalone:true,imports:[CommonModule,FormsModule,Settings],schemas:[CUSTOM_ELEMENTS_SCHEMA],
  template:route==='serial'?${JSON.stringify(templates.serial)}:${JSON.stringify(templates.ssh)},
@@ -115,7 +115,7 @@ const server=createServer(async(req,res)=>{
         else if(action==='remove'){await rm(c.currentRawLogPath)}
         else if(action==='lstat'){
             const path=url.searchParams.get('path');assert.equal(path,c.currentRawLogPath)
-            await lstat(path).then(s=>res.end(JSON.stringify({regular:s.isFile()})),()=>res.end(JSON.stringify({regular:false})))
+            await lstat(path).then(s=>res.end(JSON.stringify({regular:s.isFile(),size:s.size})),()=>res.end(JSON.stringify({regular:false})))
             return
         }else assert.equal(action,'state')
         res.setHeader('Content-Type','application/json');res.end(JSON.stringify(state(e)))
@@ -137,36 +137,51 @@ try{
         await page.getByRole('button',{name:'Start recording',exact:true}).click()
         await page.waitForFunction(()=>window.fixture.recording.currentRawLogPath)
         assert.equal(await reveal.textContent(),'Reveal current RAW file')
-        await reveal.click();await waitCalls(1)
+        await reveal.click()
+        await page.getByRole('alert').filter({hasText:/Wait for RX.*Open log directory/}).waitFor()
         const recorder=controllers.get(route).recorder
         assert.equal((await readFile(recorder.currentRawLogPath)).length,0)
+        assert.equal(await page.evaluate(()=>window.calls.reveal.length),0)
+        assert.equal(await page.evaluate(()=>window.calls.open.length),0)
+        await page.getByRole('button',{name:'Open log directory',exact:true}).click()
+        await page.waitForFunction(()=>window.calls.open.length===1)
+        assert.equal(await page.evaluate(()=>window.calls.open[0]),recorder.actualDirectory)
         await page.evaluate(()=>window.fixture.append(27,'12345678901234567'))
-        await reveal.click();await waitCalls(2)
+        await reveal.click();await waitCalls(1)
         const old=recorder.currentRawLogPath
         assert.deepEqual(await readFile(old),Buffer.from('7'))
         await page.evaluate(()=>window.fixture.append(28,'next'))
         // Same visible control dispatches a single trusted click, not direct method.
-        await reveal.click();await waitCalls(3)
+        await reveal.click();await waitCalls(2)
         const next=recorder.currentRawLogPath
         assert.notEqual(next,old);assert.match(next,/2026-12-28.*\.raw$/)
         assert.deepEqual(await readFile(next),Buffer.from('next'))
-        assert.equal(await page.evaluate(()=>window.calls.reveal[2]),next)
+        assert.equal(await page.evaluate(()=>window.calls.reveal[1]),next)
         await page.getByRole('button',{name:'Open current text log',exact:true}).click()
-        await page.waitForFunction(()=>window.calls.open.length===1)
-        assert.equal(await page.evaluate(()=>window.calls.open[0]),recorder.currentLogPath)
+        await page.waitForFunction(()=>window.calls.open.length===2)
+        assert.equal(await page.evaluate(()=>window.calls.open[1]),recorder.currentLogPath)
         await page.getByRole('button',{name:'Stop recording and flush',exact:true}).click()
         await page.waitForFunction(()=>window.fixture.recording.status.state==='closed')
         assert.equal(await reveal.textContent(),'Reveal last available RAW file')
-        await reveal.click();await waitCalls(4)
-        assert.equal(await page.evaluate(()=>window.calls.reveal[3]),next)
+        await reveal.click();await waitCalls(3)
+        assert.equal(await page.evaluate(()=>window.calls.reveal[2]),next)
         await page.evaluate(()=>window.fixture.removeRaw())
         await reveal.click()
         await page.getByRole('alert').filter({hasText:'Could not reveal the RAW file'}).waitFor()
-        assert.equal(await page.evaluate(()=>window.calls.reveal.length),4)
-        assert.equal(await page.evaluate(()=>window.calls.open.length),1)
+        assert.equal(await page.evaluate(()=>window.calls.reveal.length),3)
+        assert.equal(await page.evaluate(()=>window.calls.open.length),2)
+        await page.getByRole('button',{name:'Start recording',exact:true}).click()
+        await page.waitForFunction(()=>window.fixture.recording.status.state==='recording')
+        await page.getByRole('button',{name:'Stop recording and flush',exact:true}).click()
+        await page.waitForFunction(()=>window.fixture.recording.status.state==='closed')
+        const emptyLast=recorder.currentRawLogPath
+        assert.notEqual(emptyLast,next)
+        assert.equal((await readFile(emptyLast)).length,0)
+        await reveal.click();await waitCalls(4)
+        assert.equal(await page.evaluate(()=>window.calls.reveal[3]),emptyLast)
         assert.deepEqual(errors,[])
-        assert.deepEqual(await page.evaluate(()=>window.clickWitness),Array(5).fill(true))
-        results.push({route,width:360,height:380,rawRevealCalls:4,textOpenCalls:1,trustedClicks:5,missingRejected:true,noRX:true,sizeRollover:true,midnightRollover:true,errors})
+        assert.deepEqual(await page.evaluate(()=>window.clickWitness),Array(6).fill(true))
+        results.push({route,width:360,height:380,rawRevealCalls:4,textOpenCalls:1,directoryOpenCalls:1,trustedClicks:6,missingRejected:true,activeEmptyWait:true,closedEmptyReveal:true,sizeRollover:true,midnightRollover:true,errors})
         await page.close()
     }
     console.log(JSON.stringify({pass:true,results}))

@@ -311,7 +311,7 @@ test('last-incomplete warning from failed writer is not displayed on new recordi
     }finally{gate.resolve('');await c.dispose()}
 })
 
-test('explicit RAW locator is disabled before consent and clearly identifies an empty current/last slice',()=>temp(async dir=>{
+test('explicit RAW locator stays inert before consent, explains active empty RAW, and preserves stopped empty reveal',()=>temp(async dir=>{
     const c=new SerialRecordingController(),{p,calls}=panel(c)
     try{
         await c.prepareConnection({directory:dir,autoStart:false},'fixture','COM-FAKE')
@@ -325,13 +325,62 @@ test('explicit RAW locator is disabled before consent and clearly identifies an 
         assert.equal(p.rawLabel,'Reveal current RAW file')
         assert.equal(c.status.writtenRawBytes,0)
         await p.revealRaw()
-        assert.deepEqual(calls,{open:[],reveal:[raw]})
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        assert.match(p.error!,/Wait for RX.*Open log directory/)
+        assert.equal(p.opening,false)
+        assert.equal(c.status.state,'recording')
         assert.equal((await readFile(raw!)).length,0)
+        await p.openDirectory()
+        assert.deepEqual(calls,{open:[dir],reveal:[]})
+        assert.equal(p.error,null)
         await c.stop()
         assert.equal(p.rawLabel,'Reveal last available RAW file')
         await p.revealRaw()
-        assert.deepEqual(calls,{open:[],reveal:[raw,raw]})
+        assert.deepEqual(calls,{open:[dir],reveal:[raw]})
+        assert.equal(p.error,null)
+        assert.equal((await readFile(raw!)).length,0)
     }finally{await c.dispose()}
+}))
+
+test('first RX queued during a real active empty file click is drained and revealed without mutating it',()=>temp(async dir=>{
+    const entered=deferred(),gate=deferred()
+    const unicodeDir=join(dir,'日志 录像')
+    const c=new SerialRecordingController(undefined,(options,notify)=>new DailySessionLog(options,notify,{
+        now:()=>at(27),storage:{mkdir:async path=>{await mkdir(path,{recursive:true})},openExclusive:async path=>{
+            const handle=await open(path,'ax')
+            return {write:async(data,offset,length,position)=>{
+                if(path.endsWith('.raw')){entered.resolve();await gate.promise}
+                return await handle.write(data,offset,length,position)
+            },sync:()=>handle.sync(),close:()=>handle.close()}
+        }}
+    }))
+    const {p,calls}=panel(c)
+    try{
+        await start(c,unicodeDir,{timestampText:true})
+        await c.flush()
+        const raw=c.currentRawLogPath!
+        assert.equal((await readFile(raw)).length,0)
+        await p.revealRaw()
+        assert.match(p.error!,/Wait for RX.*Open log directory/)
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        const bytes=Buffer.from([0,255,128,10])
+        assert.equal(c.append(bytes,false,at(27)),true)
+        await entered.promise
+        const pending=p.revealRaw()
+        assert.equal(p.opening,true)
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        gate.resolve()
+        await pending
+        assert.equal(c.currentRawLogPath,raw)
+        assert.deepEqual(calls,{open:[],reveal:[raw]})
+        assert.deepEqual(await readFile(raw),bytes)
+        assert.equal(c.status.writtenRawBytes,bytes.length)
+        assert.equal(p.error,null)
+        await c.stop()
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[raw,raw]})
+        assert.deepEqual(await readFile(raw),bytes)
+    }finally{gate.resolve();await c.dispose()}
 }))
 
 test('RAW locator tracks queued size and day rollover despite independent readable-text slices',()=>temp(async dir=>{

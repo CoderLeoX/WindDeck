@@ -8,7 +8,7 @@
 2. 点击会话工具栏的 **Logs**，也可以使用会话右键菜单中的 **Session logging…**。
 3. 选择 **Browse** 指定绝对路径。本次首次开始且目录为空时，也可直接点击 **Start recording** 选择目录；取消目录选择不会开始记录。
 4. 按需求设置文件名、时间戳和文件大小。点击 **Start recording**。即使尚无 RX 数据，也会立即创建实际文件并显示路径。
-5. **Open current text log / Open current raw log** 打开当前分片，**Open log directory** 打开目录。
+5. **Open current text log / Open current raw log** 打开当前分片，**Reveal current RAW file** 仅在文件管理器定位原始分片，不打开关联程序。录制中若 RAW 仍为空，会提示先等待 RX 再定位；此时可以使用 **Open log directory** 打开目录。停止后的空文件仍可定位。
 6. 结束时使用 **Stop recording and flush**；等待状态显示 **Stopped · flushed**。停止后，后续接收数据不会进入该日志。
 
 ## 文件名及时间戳
