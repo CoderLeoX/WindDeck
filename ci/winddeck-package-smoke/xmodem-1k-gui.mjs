@@ -276,7 +276,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
     const serialPane='serial-recording-panel', workbench='serial-tab .serial-workbench-panel'
     const geometry=()=>cdp.eval(`(()=>{
         const h=document.querySelector('serial-tab'), b=h?.closest('tab-body'), p=h?.querySelector('.serial-workbench-panel'), t=h?.querySelector('terminal-toolbar'), c=h?.querySelector(':scope > .content'), tree=document.querySelector('profile-tree')
-        if(!h||!b||!p||!t||!c||!tree)return null
+        if(!h||!b||!p||!t||!c)return null
         const rect=e=>{const r=e.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}}
         const shape=e=>({client:e.clientWidth,scroll:e.scrollWidth,left:e.scrollLeft,clientHeight:e.clientHeight,scrollHeight:e.scrollHeight,top:e.scrollTop,rect:rect(e)})
         const buttons=[...t.querySelectorAll('button')].filter(e=>e.getClientRects().length).map(e=>{const r=rect(e),ar=t.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,h=document.elementFromPoint(x,y);return {name:e.textContent.trim(),contained:r.left>=ar.left-1&&r.right<=ar.right+1&&r.top>=ar.top-1&&r.bottom<=ar.bottom+1,reachable:e.disabled||!!h&&(h===e||e.contains(h))}})
@@ -285,10 +285,14 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         const overflow=[...b.querySelectorAll('*')].filter(e=>{const r=rect(e);return r.width>0&&(r.right>br.right+1||r.left<br.left-1||e.scrollWidth>e.clientWidth+1)}).map(describe).slice(0,80)
         const children=[...b.children].map(describe)
         const originalLeft=b.scrollLeft, intended=b.scrollWidth-b.clientWidth;b.scrollLeft=intended;const probeLeft=b.scrollLeft, afterProbeHost=rect(h),afterProbeFields=[...p.querySelectorAll('button,input,select,textarea')].filter(e=>e.getClientRects().length).map(rect);b.scrollLeft=originalLeft
-        return {innerWidth,innerHeight,sidebarWidth:rect(tree).width,pinned:h.classList.contains('toolbar-pinned'),revealed:h.classList.contains('toolbar-revealed'),toolbarPosition:getComputedStyle(t).position,terminalTop:rect(c).top,body:shape(b),host:shape(h),panel:shape(p),toolbar:shape(t),buttons,fields,overflow,children,scrollProbe:{originalLeft,intended,probeLeft,afterProbeHost,afterProbeFields,restored:b.scrollLeft}}
+        return {innerWidth,innerHeight,sidebarWidth:tree?rect(tree).width:0,sidebarPresent:!!tree,pinned:h.classList.contains('toolbar-pinned'),revealed:h.classList.contains('toolbar-revealed'),toolbarPosition:getComputedStyle(t).position,terminalTop:rect(c).top,body:shape(b),host:shape(h),panel:shape(p),toolbar:shape(t),buttons,fields,overflow,children,scrollProbe:{originalLeft,intended,probeLeft,afterProbeHost,afterProbeFields,restored:b.scrollLeft}}
     })()`)
     const assertHorizontal=(g,label)=>{
-        assert.ok(g&&g.sidebarWidth>100,`${label}: no visible sidebar fixture`)
+        assert.ok(g,`${label}: missing actual serial layout geometry`)
+        // Production canShowWindowsProfileTree hides the tree below 840px
+        // (640px work area + 200px tree). Preserve the 840px boundary test.
+        if(g.innerWidth>=840){assert.ok(g.sidebarPresent&&g.sidebarWidth>=199,`${label}: no visible sidebar fixture`);assert.ok(g.body.rect.left>=g.sidebarWidth-1,`${label}: serial pane overlaps sidebar`)}
+        else{assert.equal(g.sidebarPresent,false,`${label}: narrow responsive sidebar should be absent`);assert.equal(g.sidebarWidth,0);assert.ok(Math.abs(g.body.rect.left)<=1&&Math.abs(g.body.client-g.innerWidth)<=1,`${label}: compact serial pane must use entire width`)}
         for(const k of ['body','host','panel','toolbar']){assert.ok(g[k].client>0,`${label}: missing width ${k}`);assert.ok(g[k].scroll<=g[k].client+1,`${label}: ${k} horizontal overflow ${g[k].scroll}/${g[k].client}`);assert.equal(g[k].left,0,`${label}: ${k} unexpectedly scrolled horizontally`)}
         assert.ok(g.fields.every(r=>r.left>=g.body.rect.left-1&&r.right<=g.body.rect.right+1),`${label}: panel field clipped horizontally`)
         assert.ok(g.buttons.every(r=>r.contained&&r.reachable),`${label}: toolbar clipped ${JSON.stringify(g.buttons.filter(x=>!x.contained||!x.reachable))}`)
@@ -307,11 +311,17 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
     }
     const point=async expression=>wait('actual hover/control target',()=>cdp.eval(`(()=>{const e=${expression};if(!e||!e.getClientRects().length)return false;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(h===e||e.contains(h))?{x,y}:false})()`))
     const move=async expression=>cdp.call('Input.dispatchMouseEvent',{...await point(expression),type:'mouseMoved',button:'none'})
-    const pinState=()=>cdp.eval(`(()=>{const h=document.querySelector('serial-tab');return {pinned:h.classList.contains('toolbar-pinned'),revealed:h.classList.contains('toolbar-revealed'),opacity:Number(getComputedStyle(h.querySelector('terminal-toolbar')).opacity)}})()`)
+    const pinState=()=>cdp.eval(`(()=>{const h=document.querySelector('serial-tab'),t=h.querySelector('terminal-toolbar'),cs=getComputedStyle(t),r=t.getBoundingClientRect(),hr=h.getBoundingClientRect();const ty=cs.transform==='none'?0:new DOMMatrixReadOnly(cs.transform).m42;return {pinned:h.classList.contains('toolbar-pinned'),revealed:h.classList.contains('toolbar-revealed'),opacity:Number(cs.opacity),ty,toolbarTop:r.top,toolbarBottom:r.bottom,hostTop:hr.top,hostBottom:hr.bottom}})()`)
+    // Opacity changes before the 250ms translate animation has completed.
+    // Only wait for the real position, not hit-testing: strict reachability
+    // still has to pass independently and can fail a genuinely obscured button.
+    const revealedReady=s=>s.revealed&&s.opacity===1&&Math.abs(s.ty)<.5&&Math.abs(s.toolbarTop-s.hostTop)<=1&&s.toolbarBottom<=s.hostBottom+1
+    const hiddenReady=s=>!s.revealed&&s.opacity===0&&Math.abs(s.ty+100)<.5&&s.toolbarBottom<=s.hostTop+1
     const pinInitially=(await pinState()).pinned
     const size=async(width,height)=>{
         await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setContentSize(${width},${height});return true})()`)
-        await wait('actual serial window '+width+'x'+height,()=>cdp.eval(`Math.abs(innerWidth-${width})<=2&&Math.abs(innerHeight-${height})<=2`))
+        await wait('actual serial window '+width+'x'+height,()=>cdp.eval(`Math.abs(innerWidth-${width})<=2&&Math.abs(innerHeight-${height})<=2&&(${width}!==840||innerWidth>=840)`))
+        await wait('actual responsive tree mounted for window width',()=>cdp.eval(`(()=>{const t=document.querySelector('profile-tree');return innerWidth>=840?!!t&&t.getBoundingClientRect().width>=199:!t})()`))
         // Observe actual xterm canvas/viewport and pane dimensions; require
         // stable geometry across at least three separate renderer probes.
         let last='', stable=0; await wait('xterm canvas/viewport stable after resize',async()=>{
@@ -324,24 +334,24 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         await wait('default XMODEM file state restored',async()=> (await controls(cdp))?.startDisabled===true)
     }
     try{
-        if(!pinInitially){await move(`document.querySelector('serial-tab .toolbar-pin-button')`);await wait('toolbar revealed to pin',async()=>{const s=await pinState();return s.revealed&&s.opacity===1});await click(cdp,toolbar,'Pin');await wait('toolbar pinned',async()=> (await pinState()).pinned)}
+        if(!pinInitially){await move(`document.querySelector('serial-tab .toolbar-pin-button')`);await wait('toolbar revealed to pin',async()=>{const s=await pinState();return revealedReady(s)});await click(cdp,toolbar,'Pin');await wait('toolbar pinned',async()=>{const s=await pinState();return s.pinned&&Math.abs(s.ty)<.5&&Math.abs(s.toolbarTop-s.hostTop)<=1})}
         await click(cdp,toolbar,'Send bytes');await click(cdp,toolbar,'XMODEM');await selectFile(cdp,file)
         evidence.preflight=[]
-        for(const [width,height] of [[1280,762],[1024,762],[800,762],[800,600]]){
+        for(const [width,height] of [[1280,762],[1024,762],[840,762],[800,762],[800,600]]){
             await size(width,height);const g=await geometry(),xterm=await cdp.eval(`(()=>{const h=document.querySelector('serial-tab');return [...h.querySelectorAll('.xterm,.xterm-screen,.xterm-viewport,canvas')].map(e=>{const r=e.getBoundingClientRect(),cs=getComputedStyle(e);return{tag:e.tagName,cls:e.className,rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height},attrWidth:e.width,attrHeight:e.height,clientWidth:e.clientWidth,scrollWidth:e.scrollWidth,overflowX:cs.overflowX,position:cs.position}})})()`)
             evidence.preflight.push({width,height,geometry:g,xterm});await shot(cdp,evidenceDir,`rc12-preflight-${width}x${height}.png`)
         }
-        for(const [width,height] of [[1280,762],[1024,762],[800,762]]){
+        for(const [width,height] of [[1280,762],[1024,762],[840,762],[800,762]]){
             await size(width,height)
             const before=await geometry();assertHorizontal(before,`${width} pinned`);assert.equal(before.toolbarPosition,'static');assert.ok(before.toolbar.rect.bottom<=before.terminalTop+1,`${width}: pinned toolbar overlaps terminal`)
             const fieldHits=await assertFieldsReachable();const after=await geometry();assertHorizontal(after,`${width} after scrollIntoView`)
-            await move(visible(toolbar,'Unpin'));await click(cdp,toolbar,'Unpin');await wait('actual serial unpinned/revealed',async()=>{const s=await pinState();return !s.pinned&&s.revealed&&s.opacity===1})
+            await move(visible(toolbar,'Unpin'));await click(cdp,toolbar,'Unpin');await wait('actual serial unpinned/revealed',async()=>{const s=await pinState();return !s.pinned&&revealedReady(s)})
             const revealed=await geometry();assertHorizontal(revealed,`${width} hover overlay`);assert.equal(revealed.toolbarPosition,'absolute')
             // Moving off the overlay must restore hidden state and not resize the terminal.
-            await cdp.call('Input.dispatchMouseEvent',{x:12,y:12,type:'mouseMoved',button:'none'});await wait('actual serial hover hidden',async()=>{const s=await pinState();return !s.revealed&&s.opacity===0})
-            await move(`document.querySelector('serial-tab .toolbar-pin-button')`);await wait('actual serial hover revealed',async()=>{const s=await pinState();return s.revealed&&s.opacity===1})
+            await cdp.call('Input.dispatchMouseEvent',{x:12,y:12,type:'mouseMoved',button:'none'});await wait('actual serial hover hidden',async()=>{const s=await pinState();return hiddenReady(s)})
+            await move(`document.querySelector('serial-tab .toolbar-pin-button')`);await wait('actual serial hover revealed',async()=>{const s=await pinState();return revealedReady(s)})
             const hover=await geometry();assertHorizontal(hover,`${width} reveal after mouse hover`)
-            await click(cdp,toolbar,'Pin');await wait('actual serial pinned again',async()=> (await pinState()).pinned)
+            await click(cdp,toolbar,'Pin');await wait('actual serial pinned again',async()=>{const s=await pinState();return s.pinned&&Math.abs(s.ty)<.5&&Math.abs(s.toolbarTop-s.hostTop)<=1})
             // Real toolbar toggles must remain reachable; no actual transport input.
             await click(cdp,toolbar,'RX hex');await wait('actual RX hex panel shown',()=>cdp.eval(`!!document.querySelector('serial-tab .serial-rx-hex-panel')`));await click(cdp,toolbar,'RX hex');await wait('actual RX hex panel hidden',()=>cdp.eval(`!document.querySelector('serial-tab .serial-rx-hex-panel')`))
             await click(cdp,toolbar,'Logs (closed)');await wait('actual Logs panel shown',()=>cdp.eval(`!!document.querySelector('serial-recording-panel')`));assert.ok(await cdp.eval(`(()=>{const e=${visible(serialPane+' button','Start recording')};if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true})()`));await point(visible(serialPane+' button','Start recording'));await click(cdp,toolbar,'Logs (closed)');await wait('actual Logs panel hidden',()=>cdp.eval(`!document.querySelector('serial-recording-panel')`))
@@ -354,11 +364,11 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         // cancellation. No manual phase/handshake is armed, so any wire TX fails.
         await click(cdp,senderPanel+' button','Send');await wait('empty Send remains safely rejected',()=>cdp.eval(`document.querySelector(${js(senderPanel+' [role="status"]')})?.textContent.includes('Enter text to send')`))
         await click(cdp,xmodemPanelButtons,'Start');await wait('narrow XMODEM waits for receiver',async()=>/Waiting for receiver/.test((await controls(cdp))?.status??''));await click(cdp,xmodemPanelButtons,'Cancel');await wait('narrow XMODEM Cancel restored',async()=> (await controls(cdp))?.cancelDisabled===true);await delay(250)
-        await clearFile();await size(800,600)
+        await clearFile();await size(800,600);evidence.shortDual=await geometry();assertHorizontal(evidence.shortDual,'800x600 pinned dual panel');evidence.shortDualFieldHits=await assertFieldsReachable()
         // At short height keep both sender/XMODEM open while exercising actual
         // Logs Start/Stop; layout must make them reachable without horizontal movement.
         await click(cdp,toolbar,'Logs (closed)');const directory=join(dirname(configFile),'WD-RC12-Narrow-Serial 日志'),logDir=serialPane+' input[aria-label="Log directory"]'
-        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(logDir)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return true})()`));await cdp.call('Input.insertText',{text:directory});const scrollLog=async(label)=>{assert.ok(await cdp.eval(`(()=>{const e=${visible(serialPane+' button',label)};if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true})()`));await point(visible(serialPane+' button',label));const g=await geometry();assert.ok(['body','host','panel','toolbar'].every(k=>g[k].left===0),label+': log controls horizontally scrolled');return g};evidence.narrowLogStart=await scrollLog('Start recording');await click(cdp,serialPane+' button','Start recording')
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(logDir)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return true})()`));await cdp.call('Input.insertText',{text:directory});const scrollLog=async(label)=>{assert.ok(await cdp.eval(`(()=>{const e=${visible(serialPane+' button',label)};if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true})()`));await point(visible(serialPane+' button',label));const g=await geometry();assertHorizontal(g,'800x600 '+label);const log=await cdp.eval(`(()=>{const e=document.querySelector('serial-recording-panel'),r=e.getBoundingClientRect();return {client:e.clientWidth,scroll:e.scrollWidth,left:e.scrollLeft,clientHeight:e.clientHeight,scrollHeight:e.scrollHeight,top:e.scrollTop,rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom}}})()`);assert.ok(log.client>0&&log.clientHeight>20&&log.scroll<=log.client+1&&log.left===0,`Log panel unreachable/overflow ${JSON.stringify(log)}`);g.logPanel=log;return g};evidence.narrowLogStart=await scrollLog('Start recording');await click(cdp,serialPane+' button','Start recording')
         const rawPath=await wait('narrow real zero-RX file',async()=>{try{const nn=(await readdir(directory)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(directory,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
         const rx=Buffer.from('WD_RC12_NARROW_RX\r\n');await fixture(cdp,`(f.active.inject(${js([...rx])}),true)`);await wait('narrow real raw exact bytes',async()=> (await readFile(rawPath)).equals(rx))
         evidence.narrowLogStop=await scrollLog('Stop recording and flush');await click(cdp,serialPane+' button','Stop recording and flush');await wait('narrow Stop status',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`));await fixture(cdp,`(f.active.inject([90,90]),true)`);await delay(250);assert.ok((await readFile(rawPath)).equals(rx));evidence.narrowRecording={sha256:sha(rx),bytes:rx.length,noFurtherWritesAfterStop:true}
