@@ -16,4 +16,5 @@ test('dual-pane SFTP template parses and preserves actual explicit desktop trans
     assert.match(html, /canUploadLocal/)
     assert.match(html, /canDownloadLocal/)
     assert.match(html, /selectRemote\(item\)/)
+    for (const method of ['goBack', 'goForward', 'refreshRemote', 'refreshLocal', 'editPath']) assert.ok(html.includes(method + "()"))
 })

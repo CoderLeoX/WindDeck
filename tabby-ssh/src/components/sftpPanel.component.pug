@@ -1,4 +1,10 @@
 .header
+    button.btn.btn-link.btn-sm.flex-shrink-0(type='button', title='Back', aria-label='Remote directory back', [disabled]='!canGoBack', (click)='goBack()')
+        i.fas.fa-arrow-left
+    button.btn.btn-link.btn-sm.flex-shrink-0(type='button', title='Forward', aria-label='Remote directory forward', [disabled]='!canGoForward', (click)='goForward()')
+        i.fas.fa-arrow-right
+    button.btn.btn-link.btn-sm.flex-shrink-0(type='button', title='Up', aria-label='Remote parent directory', [disabled]='path === "/" || fileList === null', (click)='goUp()')
+        i.fas.fa-level-up-alt
     input.form-control.flex-grow-1.w-0(
         *ngIf='editingPath !== null',
         type='text',
@@ -17,7 +23,10 @@
 
     .breadcrumb-spacer.flex-grow-1.h-100((dblclick)='editPath()')
 
-    button.btn.btn-link.btn-sm.flex-shrink-0.d-flex((click)='navigate(path)')
+    button.btn.btn-link.btn-sm.flex-shrink-0.d-flex(type='button', title='Edit remote directory', aria-label='Edit remote directory', (click)='editPath()')
+        i.fas.fa-edit
+
+    button.btn.btn-link.btn-sm.flex-shrink-0.d-flex(type='button', [disabled]='fileList === null', (click)='refreshRemote()')
         i.fas.fa-sync-alt.me-1
         div(translate) Refresh
 
@@ -63,6 +72,8 @@
             input.form-control(type='text', [(ngModel)]='localPathInput', (keydown.enter)='navigateLocal(localPathInput)', aria-label='Local directory', placeholder='Absolute local directory')
             button.btn.btn-secondary(type='button', (click)='navigateLocal(localPathInput)', [disabled]='!localPathInput', translate) Go
             button.btn.btn-secondary(type='button', (click)='chooseLocalDirectory()', translate) Browse
+            button.btn.btn-secondary(type='button', title='Refresh local directory', aria-label='Refresh local directory', [disabled]='!localListing', (click)='refreshLocal()')
+                i.fas.fa-sync-alt
         .input-group.input-group-sm.mb-2
             input.form-control(type='text', [(ngModel)]='uploadName', aria-label='Remote destination filename', placeholder='Remote destination filename')
             button.btn.btn-primary(type='button', [disabled]='!canUploadLocal', (click)='uploadSelectedLocal()', translate) Upload →

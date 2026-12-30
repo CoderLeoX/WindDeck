@@ -314,3 +314,16 @@ test('explicit close and session replacement emit one close event and invalidate
         assert.equal(owner.sftpPanelVisible, false)
     }
 })
+
+test('local refresh uses the listed directory identity and clears stale selection', async () => {
+    const f = await panelFixture()
+    const calls = []
+    f.panel.platform.listLocalFiles = async (p, identity) => {
+        calls.push([p, identity])
+        return { path: p, identity, parent: '/', entries: [] }
+    }
+    await f.panel.refreshLocal()
+    assert.deepEqual(calls, [['/local', 'dir-id']])
+    assert.equal(f.panel.localSelected, null)
+    assert.equal(f.panel.canUploadLocal, false)
+})
