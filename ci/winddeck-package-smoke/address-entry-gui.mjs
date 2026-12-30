@@ -22,11 +22,11 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:i})}
   if(label){const w=await wait('trusted click '+label,()=>cdp.eval('window.__wdAddrWitness'));assert.deepEqual(w,{trusted:true,within:true,button:0});ev.witnesses.push({label,...w})}
  }
- async function key(k,code,n,modifiers=0){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:n,modifiers});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:n,modifiers})}
+ async function key(k,code,n,modifiers=0){const down={type:k==='Enter'&&!modifiers?'keyDown':'rawKeyDown',key:k,code,windowsVirtualKeyCode:n,modifiers};if(k==='Enter'&&!modifiers)down.text='\r';await cdp.call('Input.dispatchKeyEvent',down);await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:n,modifiers})}
  const address=q('button[aria-label="Enter SSH address"]'),input=q('input[aria-label="SSH host address"]'),go=q('button[aria-label="Connect address"]'),cancel=q('button[aria-label="Cancel address editing"]')
  const endpoint='ssh://127.0.0.1:'+info.ports.B
  async function open(){await click(address,1,'Address');await wait('actual focused address input',()=>cdp.eval(`document.activeElement===(${input})`))}
- async function fill(value){await click(input);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value})}
+ async function fill(value){await click(input);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value});await wait('input reflects exact fixture draft',()=>cdp.eval(`(${input})?.value===${js(value)}`))}
  async function native(action){
   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./address-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',endpoint,'-Action',action],{windowsHide:true,timeout:25000})
   const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.action===action&&r.defaultCancel&&r.matchingDisclosure&&r.matchingEndpoint);ev.native.push(r);return r
@@ -51,7 +51,7 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   await noNew();await open();await fill(endpoint)
   for(const k of [['Home','Home',36],['End','End',35],['ArrowLeft','ArrowLeft',37],['ArrowRight','ArrowRight',39],['Enter','Enter',13,1],['Enter','Enter',13,2]])await key(...k)
   await noNew();assert.equal(await recent(),beforeRecent);await fill('ssh://synthetic:address-secret@127.0.0.1');await click(go,1,'Reject credentials');await wait('invalid credential cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
-  await fill('127.0.0.1:65536');await key('Enter','Enter',13);await wait('invalid port cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
+  await fill('127.0.0.1:65536');await click(go,1,'Reject invalid port');await wait('invalid port cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
   await fill('0x7f000001');await click(go,1,'Reject numeric shorthand');await wait('ambiguous address rejected',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
   await fill('ssh://[::1]:22');await key('Enter','Enter',13);await wait('IPv6 visibly unsupported',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&document.querySelector('.workspace-address-form [role=alert]')?.textContent.includes('IPv6')`));await noNew()
   // Real native clipboard paste: single-line HTML can normalize CR/LF before
@@ -90,6 +90,6 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   const final=await snapshot();assert.equal(tx(final.A1).length,0);assert.ok(tx(final.B1).equals(Buffer.from(nonce)));ev.pass=true;ev.zeroUnexpectedTX=true
   if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2))
   return ev
- }catch(err){ev.failure=String(err?.message??err).replaceAll(password,'[redacted]').replaceAll(nonce,'[nonce]');if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2));throw err}
+ }catch(err){ev.failure=String(err?.message??err).replaceAll(password,'[redacted]').replaceAll(nonce,'[nonce]');try{ev.failureState=await cdp.eval(`(()=>{const e=${input};return {inputPresent:!!e,active:document.activeElement?.getAttribute('aria-label')==='SSH host address',invalid:e?.getAttribute('aria-invalid')??null,length:e?.value?.length??null}})()`)}catch{};if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2));throw err}
  finally{await writeFile(control,'STOP')}
 }
