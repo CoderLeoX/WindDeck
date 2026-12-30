@@ -30,6 +30,8 @@
     .small.text-muted Timestamp format (local time; %v is RX text, must be last).
     input.form-control.form-control-sm(*ngIf='config.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='update("timestampFormat", $event)', [disabled]='disabled', aria-label='Log timestamp format')
     .small(*ngIf='config.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
+    .small.text-muted(*ngIf='config.timestampText') Readable text file size (MiB), 0 disables the independent text size limit.
+    input.form-control.form-control-sm(*ngIf='config.timestampText', type='number', min='0', max='4096', step='1', [ngModel]='config.maxTextFileSizeMiB || 0', (ngModelChange)='update("maxTextFileSizeMiB", $event)', [disabled]='disabled', aria-label='Maximum text log size in MiB')
 .form-line
     .header
         .title Include XMODEM RX in raw log

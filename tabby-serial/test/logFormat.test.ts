@@ -46,3 +46,88 @@ test('saved settings carry format, invalid format is rejected without profile mu
     assert.equal(saves,1)
     assert.equal((profile.options.recording as any).timestampFormat,'[%H:%M:%S.%e] %v')
 }))
+
+test('independent UTF-8 text size cap retains raw segment count and exactly the rendered content',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog({...opts,maxSegmentBytes:1024,maxTextSegmentBytes:16},notify,{sessionId:'txt',now:()=>before}))
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'[%H:%M:%S.%e] %v'},'Board','COM3'))
+    const payload=Buffer.from('中🙂文\n甲乙丙\nA\n')
+    assert.ok(c.append(payload,false,before));await c.flush()
+    const current=c.currentLogPath!
+    assert.match(current,/-text-\d+\.log$/)
+    assert.equal(current,c.status.textPath)
+    await c.stop()
+    const files=(await readdir(dir)).filter(x=>x.endsWith('.log'))
+    const base=files.find(x=>!x.includes('-text-'))!
+    const parts=[base,...files.filter(x=>x.includes('-text-')).sort()]
+    const slices=await Promise.all(parts.map(p=>readFile(join(dir,p))))
+    assert.ok(slices.length>1);assert.ok(slices.every(b=>b.length>0&&b.length<=16))
+    assert.ok(slices.every(b=>!b.toString('utf8').includes('\ufffd')))
+    assert.equal(Buffer.concat(slices).toString(),'[23:59:58.123] 中🙂文\n[23:59:58.123] 甲乙丙\n[23:59:58.123] A\n')
+    const raw=(await readdir(dir)).filter(n=>n.endsWith('.raw'));assert.equal(raw.length,1)
+    assert.deepEqual(await readFile(join(dir,raw[0])),payload)
+}))
+test('independent text and raw size both combine with midnight, no overwrite or text empty trailing slice',()=>temp(async dir=>{
+    const log=new DailySessionLog({directory:dir,profile:'dual',port:'COM3',timestampText:true,timestampFormat:'%v',maxSegmentBytes:6,maxTextSegmentBytes:4},undefined,{sessionId:'dual'})
+    log.append(Buffer.from('你好'),true,before);log.append(Buffer.from('abcdef'),true,after)
+    const state=await log.close();assert.equal(state.state,'closed')
+    const files=await readdir(dir)
+    const raw=files.filter(x=>x.endsWith('.raw')).sort()
+    assert.deepEqual(await Promise.all(raw.map(async x=>(await readFile(join(dir,x))).toString('utf8'))),['你好','abcdef'])
+    for(const [i,x] of raw.entries()){
+        const stem=x.slice(0,-4)
+        const parts=[stem+'.log',...files.filter(n=>n.startsWith(stem+'-text-')).sort()]
+        const data=await Promise.all(parts.map(p=>readFile(join(dir,p))))
+        assert.ok(data.every(b=>b.length<=4&&b.length>0));assert.equal(Buffer.concat(data).toString('utf8'),i?'abcdef':'你好')
+    }
+    const another=new DailySessionLog({directory:dir,profile:'dual',port:'COM3',timestampText:true,timestampFormat:'%v',maxSegmentBytes:6,maxTextSegmentBytes:4},undefined,{sessionId:'dual'})
+    another.append(Buffer.from('new'),true,before)
+    assert.equal((await another.close()).state,'failed')
+    assert.equal((await readFile(join(dir,raw[0]))).toString(),'你好')
+}))
+test('text exclusive collision preserves old file and accounts committed RAW; close decoder at final UTF8 boundary',()=>temp(async dir=>{
+    const log=new DailySessionLog({directory:dir,profile:'collision',port:'COM3',timestampText:true,timestampFormat:'%v',maxTextSegmentBytes:4},undefined,{sessionId:'fixed'})
+    log.append(Buffer.from('1234'),true,before);await log.flush()
+    const raw=log.snapshot().rawPath!, existing=raw.slice(0,-4)+'-text-0002.log'
+    const {writeFile}=await import('node:fs/promises')
+    await writeFile(existing,'OLD')
+    log.append(Buffer.from('x'),true,before)
+    const state=await log.close();assert.equal(state.state,'failed');assert.equal(state.writtenRawBytes,5);assert.equal(state.uncertainRawBytes,0)
+    assert.equal((await readFile(existing)).toString(),'OLD');assert.equal((await readFile(raw)).toString(),'1234x')
+    const ending=new DailySessionLog({directory:dir,profile:'ending',port:'COM3',timestampText:true,timestampFormat:'%v',maxTextSegmentBytes:4},undefined,{sessionId:'end'})
+    ending.append(Buffer.from([0x31,0x32,0x33,0x34,0xe4]),true,before)
+    const final=await ending.close();assert.equal(final.state,'closed');assert.equal((await readFile(final.textPath!)).toString(),'\ufffd')
+}))
+test('text rotation handles actual partial writes, subsequent text failure does not miscount committed raw',()=>temp(async dir=>{
+    const fs=await import('node:fs/promises')
+    let fail=false
+    let textWrites=0
+    const storage={
+        mkdir:async(path:string)=>{await fs.mkdir(path,{recursive:true})},
+        openExclusive:async(path:string)=>{
+            const file=await fs.open(path,'ax')
+            return {
+                write:async(data:Buffer,offset:number,length:number,position:null)=>{
+                    if(path.endsWith('.log')){
+                        textWrites++
+                        if(fail&&path.includes('-text-'))throw Error('ENOSPC text')
+                        return file.write(data,offset,Math.min(2,length),position)
+                    }
+                    return file.write(data,offset,length,position)
+                },
+                sync:()=>file.sync(),close:()=>file.close(),
+            }
+        },
+    }
+    const log=new DailySessionLog({directory:dir,profile:'partial',port:'COM3',timestampText:true,timestampFormat:'%v',maxTextSegmentBytes:4},undefined,{storage,sessionId:'partial'})
+    log.append(Buffer.from('abcde'),true,before);await log.flush()
+    assert.ok(textWrites>=3)
+    const raw=log.snapshot().rawPath!
+    assert.equal((await readFile(raw.slice(0,-4)+'.log')).toString(),'abcd')
+    assert.equal((await readFile(log.snapshot().textPath!)).toString(),'e')
+    fail=true
+    log.append(Buffer.from('next'),true,before)
+    const s=await log.close()
+    assert.equal(s.state,'failed');assert.match(s.error!,/ENOSPC text/)
+    assert.equal(s.writtenRawBytes,9);assert.equal(s.rawPendingBytes,0);assert.equal(s.uncertainRawBytes,0)
+    assert.equal((await readFile(raw)).toString(),'abcdenext')
+}))

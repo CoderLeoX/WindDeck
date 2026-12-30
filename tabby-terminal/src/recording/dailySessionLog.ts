@@ -29,6 +29,8 @@ export interface DailyLogOptions {
     maxPendingBytes?: number
     /** Maximum captured raw bytes per segment; zero or omitted disables size rotation. */
     maxSegmentBytes?: number
+    /** Optional independent cap for readable UTF-8 text files. */
+    maxTextSegmentBytes?: number
     captureHealth?: boolean
     /** Explicit recording start verifies the output file, even before RX. */
     openInitialSegment?: boolean
@@ -122,6 +124,9 @@ export class DailySessionLog {
     private segment=0
     private segmentRawBytes=0
     private segmentLimit:number
+    private textLimit:number
+    private textSegmentBytes=0
+    private textPart=0
     private decoder=new StringDecoder('utf8')
     private textBoundary=false
     private freshLine=true
@@ -144,6 +149,9 @@ export class DailySessionLog {
         const size=options.maxSegmentBytes??0
         if(!Number.isSafeInteger(size)||size<0||size>4096*1024*1024)throw Error('Invalid log size limit')
         this.segmentLimit=size||Infinity
+        const textSize=options.maxTextSegmentBytes??0
+        if(!Number.isSafeInteger(textSize)||textSize<0||textSize>4096*1024*1024||(textSize>0&&textSize<4))throw Error('Invalid text log size limit')
+        this.textLimit=textSize||Infinity
         if(!Number.isSafeInteger(this.limit)||this.limit<=0)throw Error('Invalid log memory limit')
         this.timestampFormat=options.timestampFormat??defaultTimestampFormat
         logFilename(this.pattern,this.now(),options.profile,options.port,this.id,1)
@@ -261,12 +269,38 @@ export class DailySessionLog {
             out+=piece
             this.freshLine=piece.endsWith('\n')
         }
-        await this.writeAll(this.text,Buffer.from(out))
+        const bytes=Buffer.from(out)
+        for(let offset=0;offset<bytes.length;){
+            // Split the rendered text independently, at Unicode scalar boundaries.
+            // Preserve line state/decoder and do not split or rewrite raw RX.
+            let end=Math.min(bytes.length,offset+this.textLimit-this.textSegmentBytes)
+            while(end>offset&&end<bytes.length&&(bytes[end]&0xc0)===0x80)end--
+            if(end===offset){
+                await this.rotateTextFile()
+                continue
+            }
+            await this.writeAll(this.text!,bytes.subarray(offset,end))
+            this.textSegmentBytes+=end-offset
+            offset=end
+        }
+    }
+    private async rotateTextFile():Promise<void> {
+        const file=this.text!
+        // The raw file stays open. No text path is published until exclusive
+        // open succeeds, and any sync/close error follows the existing failure path.
+        this.text=undefined
+        try{await file.sync()}finally{await file.close()}
+        const path=this.status.rawPath!.slice(0,-4)+'-text-'+pad(++this.textPart,4)+'.log'
+        this.text=await this.storage.openExclusive(path)
+        this.status.textPath=path
+        this.textSegmentBytes=0
+        this.publish()
     }
     private async finishFiles():Promise<void> {
         let failure:unknown
-        const raw=this.raw,text=this.text
-        if(text){try{await this.writeText(this.decoder.end(),this.lastReceivedAt??this.now())}catch(e){failure=e}}
+        const raw=this.raw
+        if(this.text){try{await this.writeText(this.decoder.end(),this.lastReceivedAt??this.now())}catch(e){failure=e}}
+        const text=this.text
         this.raw=undefined;this.text=undefined
         for(const file of [raw,text])if(file){
             try{await file.sync()}catch(e){failure??=e}
@@ -290,6 +324,7 @@ export class DailySessionLog {
         if(this.options.timestampText){
             const textPath=join(this.options.directory,stem+'.log')
             this.text=await this.storage.openExclusive(textPath);this.status.textPath=textPath
+            this.textSegmentBytes=0;this.textPart=1
         }
         this.publish()
     }

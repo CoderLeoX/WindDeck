@@ -35,3 +35,16 @@ test('real serial template renders line state and counters and has explicit non-
     assert.match(html,/\(click\)="resetTrafficCounters\(\)"/)
     assert.match(html,/\(click\)="clearRxHex\(\)"/)
 })
+
+
+test('real serial template exposes explicit paced checkbox, interval, one-time Send and cancel',()=>{
+ const source=readFileSync(new URL('../src/components/serialTab.component.pug',import.meta.url),'utf8')
+ const html=pug.render(source,{pretty:true})
+ const parsed=parseTemplate(html,'serialTab.component.html')
+ assert.deepEqual(parsed.errors??[],[],parsed.errors?.map(e=>e.msg).join('\n'))
+ assert.match(html,/aria-label="Send text line by line"/)
+ assert.match(html,/min="100" max="10000"/)
+ assert.match(html,/aria-label="Cancel paced serial send"/)
+ assert.match(html,/Explicit one-time send, max 128 lines \/ 4096 bytes/)
+ assert.match(html,/{{payloadMode === 'text' && pacedSendEnabled \? 'Send lines' : 'Send'}}/)
+})

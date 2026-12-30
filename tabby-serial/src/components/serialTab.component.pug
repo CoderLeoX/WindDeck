@@ -44,15 +44,16 @@ serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPane
 button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='recoverCH340()')
     | CH340: temporarily switch to {{retryBaud}} baud, then reconnect at {{profile.options.baudrate}}
 
-.serial-workbench-panel(*ngIf='payloadPanelOpen || receiveHexDump || xmodemPanelOpen || xmodemBusy')
-    .serial-payload-panel(*ngIf='payloadPanelOpen')
+.serial-workbench-panel(*ngIf='payloadPanelOpen || receiveHexDump || xmodemPanelOpen || xmodemBusy || pacedSending')
+    .serial-payload-panel(*ngIf='payloadPanelOpen || pacedSending')
         .serial-payload-controls
-            select.form-select.form-select-sm([(ngModel)]='payloadMode', aria-label='Payload format')
+            select.form-select.form-select-sm([(ngModel)]='payloadMode', [disabled]='pacedSending', aria-label='Payload format')
                 option(value='text', translate) UTF-8 text
                 option(value='hex', translate) Hexadecimal bytes
             textarea.form-control.form-control-sm(
                 *ngIf='payloadMode === "text"',
                 [(ngModel)]='textPayload',
+                [disabled]='pacedSending',
                 maxlength='4096',
                 rows='2',
                 placeholder='Text payload'
@@ -64,12 +65,21 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
                 rows='2',
                 placeholder='00 FF 41'
             )
-            select.form-select.form-select-sm(*ngIf='payloadMode === "text"', [(ngModel)]='lineEnding', aria-label='Line ending')
+            select.form-select.form-select-sm(*ngIf='payloadMode === "text"', [(ngModel)]='lineEnding', [disabled]='pacedSending', aria-label='Line ending')
                 option(value='none', translate) No line ending
                 option(value='cr') CR
                 option(value='lf') LF
                 option(value='crlf') CRLF
-            button.btn.btn-sm.btn-primary((click)='sendSerialPayload()', [disabled]='!session || !session.open || xmodemBusy || logBrowseMode', translate) Send
+            button.btn.btn-sm.btn-primary((click)='sendSerialPayload()', [disabled]='!session || !session.open || xmodemBusy || logBrowseMode || pacedSending') {{payloadMode === 'text' && pacedSendEnabled ? 'Send lines' : 'Send'}}
+        .d-flex.align-items-center.gap-2.flex-wrap.mt-1(*ngIf='payloadMode === "text"')
+            label.form-check.mb-0
+                input.form-check-input(type='checkbox', [(ngModel)]='pacedSendEnabled', [disabled]='pacedSending', aria-label='Send text line by line')
+                span.form-check-label Send line by line
+            ng-container(*ngIf='pacedSendEnabled')
+                input.form-control.form-control-sm.w-auto(type='number', [(ngModel)]='pacedIntervalMs', min='100', max='10000', step='100', [disabled]='pacedSending', aria-label='Line send interval in milliseconds')
+                span.text-muted ms between lines
+                button.btn.btn-sm.btn-outline-danger((click)='cancelPacedSend()', [disabled]='!pacedSending', aria-label='Cancel paced serial send') Cancel
+                span.text-muted Selected line ending replaces each line separator; None preserves the entered text. Explicit one-time send, max 128 lines / 4096 bytes.
         .serial-payload-feedback(role='status')
             .text-danger(*ngIf='payloadError') {{payloadError}}
             .text-muted(*ngIf='payloadStatus') {{payloadStatus}}

@@ -89,7 +89,7 @@ export abstract class Frontend {
 
     abstract findNext (term: string, searchOptions?: SearchOptions): SearchState
     abstract findPrevious (term: string, searchOptions?: SearchOptions): SearchState
-    abstract cancelSearch (): void
+    abstract cancelSearch (focus?: boolean): void
 
     abstract saveState (): any
     abstract restoreState (state: string): void

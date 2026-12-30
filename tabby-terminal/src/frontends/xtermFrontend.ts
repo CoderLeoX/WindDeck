@@ -851,9 +851,9 @@ export class XTermFrontend extends Frontend {
         )
     }
 
-    cancelSearch (): void {
+    cancelSearch (focus = true): void {
         this.search.clearDecorations()
-        this.focus()
+        if (focus) { this.focus() }
     }
 
     saveState (): any {

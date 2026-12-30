@@ -358,5 +358,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .small.text-muted Timestamp format (local time; %v is RX text, must be last).
                 input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecording("timestampFormat", $event)', [disabled]='false', aria-label='Log timestamp format')
                 .small(*ngIf='recordingSettings.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
+                .small.text-muted(*ngIf='recordingSettings.timestampText') Readable text file size (MiB), 0 disables the independent text size limit.
+                input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxTextFileSizeMiB || 0', (ngModelChange)='updateRecording("maxTextFileSizeMiB", $event)', [disabled]='false', aria-label='Maximum text log size in MiB')
 
 div([ngbNavOutlet]='nav')

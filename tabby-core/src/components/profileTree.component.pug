@@ -63,6 +63,8 @@
                             *ngFor='let entry of sessions; trackBy: trackOpenSession',
                             type='button',
                             (click)='activateOpenSession(entry)',
+                            (contextmenu)='openSessionContextMenu(entry, $event)',
+                            aria-haspopup='menu',
                             [class.open-session-active]='entry.active',
                             [attr.aria-current]='entry.active ? "true" : null',
                             [attr.title]='entry.title'
