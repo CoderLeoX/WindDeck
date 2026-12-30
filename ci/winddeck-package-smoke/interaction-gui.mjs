@@ -3,9 +3,10 @@ import {poll,delay} from './smoke-lib.mjs'
 import {writeFile,readFile,readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {createHash} from 'node:crypto'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
-export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password}){
+export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
  const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
@@ -49,25 +50,126 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
   await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
   evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
-  // Real Windows xterm scrollback selection: browser Range is used only for
-  // geometry. Trusted mouse and the actual Windows search hotkey perform it.
-  await wait('xterm scrollback marker for search',async()=>await rx('A1')>=30)
-  const selected=await wait('visible real RX row geometry',()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`))
-  await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
-  await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
-  await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
-  await key('F','KeyF',70,10)
-  const searchInput=inner(pane('A1'),'search-panel input.search-input')
-  await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
-  await wait('actual selected query found one matching scrollback marker',()=>cdp.eval(`(${inner(pane('A1'),'search-panel .result-counter')})?.textContent.trim()==='1 / 1'`))
-  await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
-  await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
-  assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
+  // RC12 layout acceptance, before every previous interaction gate. Real SSH
+  // peers remain live, and real package raw bytes must grow without replacement.
+  const focusButton=q('.workspace-focus-toggle')
+  const layoutButton=q('.workspace-layout-menu button.workspace-menu-button')
+  const panelSelectors=['profile-tree','.workspace-quick-actions','.workspace-quickbar-panel','footer.workspace-session-status']
+  const visiblePanels=()=>cdp.eval(`[${panelSelectors.map(x=>`!!(${visible})(document.querySelector(${js(x)}))`).join(',')}]`)
+  const focusState=want=>wait('actual focus layout state '+want,()=>cdp.eval(`(()=>{const e=${focusButton};return e?.getAttribute('aria-pressed')===${js(String(want))}&&e?.textContent.trim()===${js(want?'Exit focus layout':'Focus layout')};})()`))
+  const activateFocus=async want=>{await click(focusButton);await focusState(want)}
+  const layoutMenuItem=t=>text('.workspace-layout-menu .dropdown-menu.show button',t)
+  const logButton=s=>`[...(${pane(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Log')`
+  const logStop=()=>text('body .dropdown-menu.show button','Stop recording and flush')
+  const logStatus=()=>cdp.eval(`document.querySelector('body .dropdown-menu.show [role=status]')?.textContent.trim()??null`)
+  async function logMenu(s){
+   await click(logButton(s))
+   await wait('active pane recording state and Stop accessible',async()=>String(await logStatus()).startsWith('recording')&&await cdp.eval(`(()=>{const e=${logStop()};return !!e&&!e.disabled})()`))
+  }
+  const digest=b=>createHash('sha256').update(b).digest('hex')
+  async function focusRaw(s,minimum){
+   return wait('actual raw file contains contiguous RX '+s+'/'+minimum,async()=>{
+    const ns=(await readdir(recordingDir)).filter(x=>x.endsWith('.raw'))
+    for(const name of ns){const b=await readFile(join(recordingDir,name));const seq=[...b.toString('utf8').matchAll(new RegExp('WD_RX_'+s+'_(\\d+)\\r\\n','g'))].map(m=>Number(m[1]));if(seq.length<minimum)continue
+     assert.equal(seq[0],1);seq.forEach((v,i)=>assert.equal(v,i+1,'focus raw gap/duplicate '+s));return {name,b,seq:seq.length}
+    }
+    return false
+   })
+  }
+  const layoutSize=async width=>{
+   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setSize(${width},800);return true})()`)
+   return wait('window width and reachable focus exit '+width,()=>cdp.eval(`(()=>{const e=${focusButton},r=e?.getBoundingClientRect(),d=document.documentElement;return Math.abs(innerWidth-${width})<32&&d.scrollWidth<=innerWidth+1&&document.body.scrollWidth<=innerWidth+1&&r&&r.left>=0&&r.right<=innerWidth+1?{width:innerWidth,documentWidth:d.scrollWidth,bodyWidth:document.body.scrollWidth,focusRight:r.right}:null})()`))
+  }
+  async function configPref(name,want){
+   const pattern=new RegExp('(?:^|[\\s,{])"?'+name+'"?\\s*:\\s*'+String(want)+'(?:[\\s},]|$)','m')
+   // All three Windows/default values are true; ConfigProxy deletes default-valued keys.
+   const present=new RegExp('(?:^|[\\s,{])"?'+name+'"?\\s*:','m')
+   await wait('saved layout preference '+name+'='+want,async()=>{const cfg=await readFile(configFile,'utf8');return pattern.test(cfg)||(want===true&&!present.test(cfg))})
+  }
+  assert.ok(configFile,'RC12 layout needs isolated package config path')
+  await wait('all four workspace panels initially visible',async()=>(await visiblePanels()).every(Boolean))
+  await focusState(false)
+  const startRaw=await focusRaw('A1',5),baseLayout=await rx('A1')
+  await cdp.eval(`(()=>{window.__wdFocusFixtureNodes=${js(panelSelectors)}.map(s=>document.querySelector(s));window.__wdFocusFixturePanes=[...document.querySelectorAll('ssh-tab')];return true})()`)
+  const sameMounted=()=>cdp.eval(`(()=>{return window.__wdFocusFixtureNodes.every((n,i)=>n&&n===document.querySelector(${js(panelSelectors)}[i]))&&window.__wdFocusFixturePanes.every(n=>n.isConnected)})()`)
+  await activateFocus(true);assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
+  await click(layoutButton)
+  for(const name of ['Session tree','Saved commands','Session status bar'])assert.equal(await cdp.eval(`(${layoutMenuItem(name)})?.disabled`),true,'focus must not change saved panel setting')
   await key('Escape','Escape',27)
-  await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
+  await logMenu('A1');await shot('rc12-focus-log-stop-accessible.png');await key('Escape','Escape',27)
+  await wait('live RX advances in focus',async()=>await rx('A1')>=baseLayout+8)
+  const focusedRaw=await focusRaw('A1',baseLayout+6)
+  assert.equal(focusedRaw.name,startRaw.name);assert.equal(digest(focusedRaw.b.subarray(0,startRaw.b.length)),digest(startRaw.b),'focus changed existing raw bytes')
+  await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0);assert.deepEqual(await connections(),['A1','A2','B1'])
+  const widths=[]
+  widths.push(await layoutSize(1024));assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
+  widths.push(await layoutSize(800));assert.deepEqual(await visiblePanels(),[false,false,false,false]);await shot('rc12-focus-800.png')
+  // Keyboard activation is sent to the real focus-exit button, not the terminal.
+  await wait('keyboard Exit target focused',()=>cdp.eval(`(()=>{const e=${focusButton};e?.focus();return document.activeElement===e})()`))
+  await key('Enter','Enter',13);await focusState(false)
+  await layoutSize(1280);await wait('restored original four workspace panels',async()=>(await visiblePanels()).every(Boolean))
+  await configPref('showProfileTree',true);await configPref('showSessionStatusBar',true)
+  // Explicit layout preferences persist; entering/exiting transient focus may not reset them.
+  await click(layoutButton);await click(layoutMenuItem('Session status bar'));await wait('status explicitly hidden',async()=>!(await visiblePanels())[3]);await configPref('showSessionStatusBar',false)
+  await activateFocus(true);await activateFocus(false);assert.equal((await visiblePanels())[3],false);await configPref('showSessionStatusBar',false)
+  await click(layoutButton);await click(layoutMenuItem('Session status bar'));await wait('status explicitly restored',async()=>(await visiblePanels())[3]);await configPref('showSessionStatusBar',true)
+  await click(layoutButton);await click(layoutMenuItem('Saved commands'));await wait('quickbar explicitly hidden',async()=>!(await visiblePanels())[2]);await configPref('showQuickBarPanel',false)
+  await activateFocus(true);await activateFocus(false);assert.equal((await visiblePanels())[2],false);await configPref('showQuickBarPanel',false)
+  await click(layoutButton);await click(layoutMenuItem('Saved commands'));await wait('quickbar restored',async()=>(await visiblePanels())[2]);await configPref('showQuickBarPanel',true)
+  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree explicitly hidden',async()=>!(await visiblePanels())[0]);await configPref('showProfileTree',false)
+  await activateFocus(true);await activateFocus(false);assert.equal((await visiblePanels())[0],false);await configPref('showProfileTree',false)
+  await click(layoutButton);await click(layoutMenuItem('Session tree'));await wait('tree restored',async()=>(await visiblePanels())[0]);await configPref('showProfileTree',true)
+  await n(2,1);await focusTextarea('A1');await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0);assert.deepEqual(await connections(),['A1','A2','B1'])
+  const exitRaw=await focusRaw('A1',focusedRaw.seq+2);assert.equal(exitRaw.name,focusedRaw.name);assert.equal(digest(exitRaw.b.subarray(0,focusedRaw.b.length)),digest(focusedRaw.b))
+  evidence.checks.focusHidesMountedPanelsAndKeyboardExit=true;evidence.checks.focusLayoutPreferencesIndependentlyPersist=true;evidence.checks.focusLiveRxRawPrefixNoTxNoReconnect=true;evidence.focusLayout={widths,initial:{bytes:startRaw.b.length,sha256:digest(startRaw.b)},focused:{bytes:focusedRaw.b.length,sha256:digest(focusedRaw.b)},exited:{bytes:exitRaw.b.length,sha256:digest(exitRaw.b)},rawContiguousThrough:exitRaw.seq}
+  await shot('rc12-focus-layout-restored.png')
+  // Real Windows xterm scrollback selection: browser Range is geometry only.
+  // Stabilize the synthetic A1 marker stream just for this trusted drag and
+  // search. This does not pause sibling peers, RX processing, or input.
+  await wait('xterm scrollback marker for search',async()=>await rx('A1')>=30)
+  await writeFile(control,'PAUSE_SEARCH_A1')
+  let pauseAt
+  try{
+   await wait('synthetic A1 search pause acknowledged',async()=> (await status())?.sessions?.A1?.searchPaused===true)
+   pauseAt=await rx('A1')
+   const siblingBefore={A2:await rx('A2'),B1:await rx('B1')}
+   await wait('siblings still receiving during A1 search pause',async()=>await rx('A2')>=siblingBefore.A2+2&&await rx('B1')>=siblingBefore.B1+2)
+   assert.equal(await rx('A1'),pauseAt,'A1 marker stream moved after pause ACK')
+   const geometry=()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`)
+   const selected=await wait('stable visible real RX row geometry',async()=>{
+    const a=await geometry();if(!a)return false
+    await delay(300)
+    const b=await geometry()
+    return b&&a.token===b.token&&Math.abs(a.x1-b.x1)<.5&&Math.abs(a.x2-b.x2)<.5&&Math.abs(a.y-b.y)<.5?b:false
+   })
+   assert.equal(await rx('A1'),pauseAt,'A1 markers must remain paused through geometry')
+   await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+   await key('F','KeyF',70,10)
+   const searchInput=inner(pane('A1'),'search-panel input.search-input')
+   await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
+   await wait('actual selected query found one matching scrollback marker',()=>cdp.eval(`(${inner(pane('A1'),'search-panel .result-counter')})?.textContent.trim()==='1 / 1'`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
+   assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
+   await key('Escape','Escape',27)
+   await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
+   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   assert.deepEqual(await connections(),['A1','A2','B1'])
+   evidence.checks.searchSelectedHistoryLocalNoTX=true
+   assert.equal(await rx('A1'),pauseAt,'A1 synthetic stream advanced while search selected')
+   evidence.checks.searchStablePeerGeometry=true
+  }finally{
+   // On success or failure, release the fixture-only pause before the
+   // continuous RX/log browse regressions or the outer STOP cleanup.
+   await writeFile(control,'RESUME_SEARCH_A1')
+  }
+  await wait('synthetic A1 search resume acknowledged',async()=> (await status())?.sessions?.A1?.searchPaused===false)
+  await wait('A1 stream resumes before live log browsing',async()=>await rx('A1')>=pauseAt+2)
   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
   assert.deepEqual(await connections(),['A1','A2','B1'])
-  evidence.checks.searchSelectedHistoryLocalNoTX=true
+  evidence.checks.searchA1ResumedBeforeLiveBrowse=true
 
   await wait('initial scrollback available',async()=>await rx('A1')>=100);await focusTextarea('A1');await command('Browse logs with manual input locked')
   await wait('real browse resume control',()=>cdp.eval(`!!(${inner(pane('A1'),'.log-browse-resume')})`));assert.equal(await cdp.eval(`!!(${inner(pane('A2'),'.log-browse-resume')})`),false)
@@ -113,6 +215,15 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   for(let i=3;i>0;i--){await click(badge('A'));await wait('A pane active',async()=>String(await focused()).startsWith('A'));await command('Close focused pane');await n(i-1,2)}
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
+  await cycleTo('B','B1');const stopPeers=await connections();const stopTx=Object.fromEntries(await Promise.all(stopPeers.map(async s=>[s,await tx(s)])))
+  await activateFocus(true);await logMenu('B1');await click(logStop())
+  await wait('actual B1 Stop flush completed',async()=>{if(!await logStatus())await click(logButton('B1'));return String(await logStatus()).startsWith('closed')})
+  await key('Escape','Escape',27)
+  const stoppedRaw=await focusRaw('B1',5),stopRx=await rx('B1')
+  await wait('B1 SSH RX remains live after Stop',async()=>await rx('B1')>=stopRx+8)
+  const stoppedAfter=await readFile(join(recordingDir,stoppedRaw.name));assert.equal(digest(stoppedAfter),digest(stoppedRaw.b),'Stop in focus failed to drain/freeze raw')
+  assert.deepEqual(await connections(),stopPeers);for(const s of stopPeers)await exact(s,stopTx[s]);assert.equal((await status()).sessions.B1.closed,false)
+  await activateFocus(false);evidence.checks.focusActualStopDrainsAndSSHStaysOpen=true
   await shot('rc8-profile-closed.png');evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
  }catch(error){if(evidenceDir){let fixtureDom;try{fixtureDom=await cdp.eval(`(()=>({width:innerWidth,sidebar:!!document.querySelector('profile-tree'),rows:[...document.querySelectorAll('profile-tree a.tree-item[data-tree-depth]')].map(e=>({text:e.textContent.trim(),depth:e.dataset.treeDepth,next:e.nextElementSibling?.className,expanded:e.getAttribute('aria-expanded')})),active:document.activeElement?.tagName,locked:document.querySelectorAll('.log-browse-resume').length}))()`);await shot('rc8-interaction-failure.png')}catch{};await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,fixtureDom,failed:String(error?.message??error)},null,2))};throw error}
  finally{await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000});await writeFile(control,'STOP')}

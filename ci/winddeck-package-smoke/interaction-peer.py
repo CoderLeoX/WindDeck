@@ -6,12 +6,15 @@ state=pathlib.Path(args.state);control=pathlib.Path(args.control)
 user=os.environ['SMOKE_USER'];password=os.environ['SMOKE_PASSWORD'];key=paramiko.ECDSAKey.generate();lock=threading.RLock();sessions={};ports={};counts={};threads=[]
 def report():
  with lock:
-  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'tx':base64.b64encode(v['tx']).decode(),'closed':v['closed'],'rx':v['rx']} for k,v in sessions.items()}}))
+  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'tx':base64.b64encode(v['tx']).decode(),'closed':v['closed'],'rx':v['rx'],'searchPaused':v['searchPaused']} for k,v in sessions.items()}}))
   for attempt in range(50):
    try:os.replace(tmp,state);break
    except PermissionError:
     if attempt==49:raise
     time.sleep(.02)
+def read_control():
+ try:return control.read_text().strip()
+ except (FileNotFoundError,PermissionError):return ''
 def add(s,e):
  with lock:sessions[s]['events'].append(e);report()
 class Server(paramiko.ServerInterface):
@@ -33,9 +36,19 @@ def serve(conn,s):
   if ch is None or not server.shell.wait(30):raise RuntimeError('missing shell')
   ch.settimeout(.05);ch.sendall(b'\x1b[?2004h');add(s,'ready-sent')
   next_rx=0
+  search_paused=False
   while t.is_active():
-   if control.exists() and control.read_text().strip()=='STOP':break
-   if time.monotonic()>=next_rx:
+   command=read_control()
+   if command=='STOP':break
+   # Only synthetic A1's outgoing marker stream pauses. ACK is published
+   # after previous send/report has completed; receive/TX and other peers
+   # stay live. Ignore transient empty control-file reads during replacement.
+   if s=='A1' and command in ('PAUSE_SEARCH_A1','RESUME_SEARCH_A1'):
+    paused=command=='PAUSE_SEARCH_A1'
+    if paused!=search_paused:
+     search_paused=paused
+     with lock:sessions[s]['searchPaused']=paused;report()
+   if not search_paused and time.monotonic()>=next_rx:
     with lock:seq=sessions[s]['rx']+1
     ch.sendall(('WD_RX_%s_%05d\r\n'%(s,seq)).encode())
     with lock:sessions[s]['rx']=seq;report()
@@ -53,11 +66,11 @@ def serve(conn,s):
   with lock:sessions[s]['closed']=True;report()
   conn.close()
 def listen(sock,label):
- while not(control.exists() and control.read_text().strip()=='STOP'):
+ while read_control()!='STOP':
   try:conn,_=sock.accept()
   except socket.timeout:continue
   with lock:
-   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'tx':b'','closed':False,'rx':0};report()
+   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'tx':b'','closed':False,'rx':0,'searchPaused':False};report()
   th=threading.Thread(target=serve,args=(conn,s),daemon=True);threads.append(th);th.start()
  sock.close()
 listeners=[]
@@ -66,5 +79,5 @@ for label in ('A','B'):
 report()
 for x in listeners:
  th=threading.Thread(target=listen,args=x,daemon=True);th.start()
-while not(control.exists() and control.read_text().strip()=='STOP'):time.sleep(.1)
+while read_control()!='STOP':time.sleep(.1)
 for th in threads:th.join(timeout=2)

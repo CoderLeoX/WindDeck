@@ -118,7 +118,7 @@ try{
  if(native?.nativeProbeFailure)throw Error('Packaged native '+native.nativeProbeFailure+' '+native.errorType+': '+native.errorText)
  assert.ok(native.sameModules,'Actual rendered modules differ from package-resolved modules');assert.ok(inside(identity.resources,native.sshPath)&&inside(identity.resources,native.serialPath));assert.ok(typeof native.sshBinary==='string'&&typeof native.serialBinary==='string'&&inside(identity.resources,native.sshBinary)&&inside(identity.resources,native.serialBinary),'Actual packaged native binaries not loaded');assert.ok(native.kexCount>0);assert.ok(native.portsArePaths&&Number.isInteger(native.portCount))
  phase='actual-rc8-interaction-gui'
- guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password})
+ guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password,configFile:fixturePaths.configFile})
  assert.ok(guiEvidence.pass);guiEvidence.layoutErrors=layoutErrorCount(cdp.events);assert.equal(guiEvidence.layoutErrors,0)
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()

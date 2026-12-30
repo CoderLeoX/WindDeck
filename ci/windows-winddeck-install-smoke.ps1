@@ -5,7 +5,7 @@ param([Parameter(Mandatory=$true)][string]$Setup,[Parameter(Mandatory=$true)][st
 $ErrorActionPreference='Stop'
 # Do not run against a real user system. This is a GitHub-hosted disposable OS acceptance fixture.
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or !$env:RUNNER_TEMP -or !$env:CI){throw 'Disposable Windows GHA runner only'}
-if($DisplayName -cne 'WindDeck' -or $ExeName -cne 'WindDeck.exe' -or $Version -cne '0.1.0-rc.11'){throw 'Invalid fixed candidate identity'}
+if($DisplayName -cne 'WindDeck' -or $ExeName -cne 'WindDeck.exe' -or $Version -cne '0.1.0-rc.12'){throw 'Invalid fixed candidate identity'}
 $registeredDisplayName="$DisplayName $Version"
 # electron-builder app-builder-lib 26.16.1 locked NSIS uses UUID.v5(appId, 50e065bc-3134-11e6-9bab-38c9862bdaf3).
 $oldGuid='71445fac-d6ef-5436-9da7-5a323762d7f5' # org.tabby

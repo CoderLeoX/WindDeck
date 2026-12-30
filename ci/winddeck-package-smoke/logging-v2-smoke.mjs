@@ -86,7 +86,23 @@ try{
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.ports?.A?r:null},15000)
  await writeFile(badDir,'intentional synthetic ordinary file');const profiles=['A','B'].map(s=>({id:'ssh:custom:wd-rc8-'+s,name:s==='A'?'WD-LOG-A':'WD-LOG-BAD',group:'wd-rc8-'+s,type:'ssh',disableDynamicTitle:true,options:{host:'127.0.0.1',port:info.ports[s],user,auth:'password',password,x11:false,agentForward:false,privateKeys:[],scripts:[],reuseSession:false,recording:{autoStart:false,directory:s==='A'?'':badDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:0,recordProtocolRx:true}}}))
- await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups:['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s})),ssh:{verifyHostKeys:true,knownHosts:['A','B'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
+ // Health is intentionally a config-file opt-in (no product GUI toggle).
+ // Seed only isolated synthetic profiles. Their live logger is driven entirely
+ // through the real GUI; the normal profile's absent key remains default off.
+ for(const [id,name,group,health] of [
+   ['health-on','WD-HEALTH-ON','wd-health-explicit',true],
+   ['health-off','WD-HEALTH-OFF','wd-health-inherited',false],
+   ['health-reset','WD-HEALTH-RESET','wd-health-inherited',undefined],
+ ]){
+   const options=structuredClone(profiles[0].options)
+   options.recording={...options.recording,directory:recordingDir,autoStart:true,
+      ...(health===undefined?{}:{captureHealth:health})}
+   profiles.push({id:'ssh:custom:wd-rc12-'+id,name,group,type:'ssh',disableDynamicTitle:true,options})
+ }
+ const groups=[...['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s})),
+   {id:'wd-health-explicit',name:'WD-HEALTH-EXPLICIT'},
+   {id:'wd-health-inherited',name:'WD-HEALTH-INHERITED',defaults:{ssh:{options:{recording:{captureHealth:true}}}}}]
+ await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups,ssh:{verifyHostKeys:true,knownHosts:['A','B'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='verify-scoped-firewall'

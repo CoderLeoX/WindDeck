@@ -44,6 +44,53 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  async function clock(day){await cdp.eval(`(()=>{if(!window.__wdLogNativeDate){window.__wdLogNativeDate=Date;const N=Date;window.Date=class extends N{constructor(...a){super(...(a.length?a:[window.__wdLogTestEpoch]))}}}const N=window.__wdLogNativeDate;window.__wdLogTestEpoch=new N(2030,0,${day},${day===1?23:0},${day===1?59:0},${day===1?50:10}).getTime();return true})()`)}
  async function restoreClock(){await cdp.eval("(()=>{if(window.__wdLogNativeDate){window.Date=window.__wdLogNativeDate;delete window.__wdLogNativeDate;delete window.__wdLogTestEpoch}return true})()").catch(()=>{})}
  function sha(b){return createHash('sha256').update(b).digest('hex')}
+ async function healthNames(){return (await readdir(recordingDir)).filter(n=>/^capture-health-[0-9a-f]+\.jsonl$/.test(n)).sort()}
+ async function healthCase(name,s,enabled,{save=false}={}){
+   const before=await healthNames(),oldHashes=Object.fromEntries(await Promise.all(before.map(async n=>[n,sha(await readFile(join(recordingDir,n)))])))
+   await writeFile(control,'HOLD_RX');await wait('saved health fixture '+name,()=>cdp.eval(`!!(${row(name)})`));await launch(name,s)
+   await stateIs('Recording · waiting for RX')
+   let newName=null
+   if(enabled){
+     newName=await wait('actual opt-in health heartbeat file '+s,async()=>{
+       const fresh=(await healthNames()).filter(n=>!before.includes(n))
+       return fresh.length===1?fresh[0]:false
+     })
+     await wait('initial health checkpoint '+s,async()=>{
+       try{return (await readFile(join(recordingDir,newName),'utf8')).split('\n').filter(Boolean).some(x=>JSON.parse(x).state==='heartbeat')}catch{return false}
+     },20000)
+   }else assert.deepEqual(await healthNames(),before,'explicit opt-out must not create health log')
+   await writeFile(control,'RX_RUN');await markerFile(s,10);await pauseRX(s)
+   const expectedCount=await rx(s)
+   await wait('all synthetic health RX admitted '+s,async()=>(await actualRaw()).flatMap(x=>seq(x.b,s)).length===expectedCount)
+   await action('Stop recording and flush');await stateIs('Stopped · flushed')
+   const raw=(await actualRaw()).filter(x=>seq(x.b,s).length)
+   assert.equal(raw.length,1,'small health run must produce one actual RAW')
+   const expected=Buffer.from(Array.from({length:expectedCount},(_,i)=>'WD_RX_'+s+'_'+String(i+1).padStart(5,'0')+'\r\n').join(''))
+   assert.ok(raw[0].b.equals(expected),'health RX changed, dropped, or duplicated')
+   const detail={session:s,enabled,markers:expectedCount,rawBytes:expected.length,rawSHA256:sha(expected),sidecars:0}
+   if(enabled){
+     const final=await wait('health close checkpoint '+s,async()=>{
+       try{const body=await readFile(join(recordingDir,newName),'utf8');const rows=body.trim().split('\n').map(x=>JSON.parse(x));return rows.at(-1)?.state==='closed'?{body,rows}:false}catch{return false}
+     },20000)
+     assert.equal(final.rows.at(-1).offset,expected.length)
+     for(let i=0;i<final.rows.length;i++){
+       const row=final.rows[i];assert.deepEqual(Object.keys(row).sort(),['generation','offset','sequence','state','version'])
+       assert.equal(row.version,1);assert.equal(row.sequence,i+1)
+       assert.match(row.generation,/^[0-9a-f]{32}$/);assert.equal(row.generation,final.rows[0].generation)
+       assert.ok(Number.isSafeInteger(row.offset)&&row.offset>=0&&row.offset<=expected.length)
+       if(i)assert.ok(row.offset>=final.rows[i-1].offset)
+       assert.ok(i===final.rows.length-1?row.state==='closed':row.state==='heartbeat')
+     }
+     assert.doesNotMatch(final.body,/WD_RX_|WD_BURST_|password|user/i)
+     const fresh=(await healthNames()).filter(n=>!before.includes(n))
+     assert.deepEqual(fresh,[newName]);detail.sidecars=1;detail.sidecarSHA256=sha(Buffer.from(final.body));detail.checkpoints=final.rows.length;detail.closedOffset=final.rows.at(-1).offset
+   }else assert.deepEqual(await healthNames(),before,'disabled profile created an unexpected sidecar')
+   for(const [n,hash] of Object.entries(oldHashes))assert.equal(sha(await readFile(join(recordingDir,n))),hash,'closed health log was changed')
+   if(save){await action('Save logging settings to profile');await wait('health profile ordinary save confirmed',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`))}
+   await shot('rc12-health-'+s+'-'+(enabled?'enabled':'disabled')+'.png')
+   await closePane()
+   return detail
+ }
  try{
    await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()")
    await delay(1500);await wait('saved profiles ready',()=>cdp.eval(`!!(${row('WD-LOG-A')})&&!!(${row('WD-LOG-BAD')})`))
@@ -132,6 +179,23 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await shot('rc10-custom-format-size-date.png')
    await restoreClock();await openLogPanel();const auto=`[...document.querySelectorAll(${js(panelSel+' .form-line')})].find(e=>e.querySelector('.title')?.textContent.trim()==='Auto-start recording')?.querySelector('input[type=checkbox]')`;assert.equal(await cdp.eval(`(${auto})?.checked`),false,'manual picker must not silently enable auto recording');await click(auto);await action('Save logging settings to profile');await wait('save success message',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`));ev.checks.explicitAutoSave=true;await closePane()
    const originalApp=app.pid;if(restart){const next=await restart();cdp=next.cdp;app=next.app;assert.notEqual(app.pid,originalApp);await wait('saved profile restored after real restart',()=>cdp.eval(`!!(${row('WD-LOG-A')})`));await launch('WD-LOG-A','A3');await stateIs('Recording · waiting for RX');await openLogPanel();assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern);assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp);assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1');assert.equal(await cdp.eval(`(${textSizeInput})?.value`),'1');ev.checks.customSettingsRestartActual=true;await writeFile(control,'RX_RUN');await markerFile('A3',6);await pauseRX('A3');await action('Stop recording and flush');await stateIs('Stopped · flushed');ev.checks.persistenceRestartActual=true;await shot('rc9-logging-autostart-after-restart.png');await closePane()}
+   // Original A1/A2/A3 exercises all logging options without captureHealth.
+   // Its absence must not silently create a health sidecar.
+   assert.deepEqual(await healthNames(),[])
+   ev.checks.defaultHealthOffNoSidecar=true
+   const on=await healthCase('WD-HEALTH-ON','A4',true,{save:true})
+   assert.ok(restart,'real health persistence requires an actual package restart')
+   const healthPid=app.pid
+   const healthNext=await restart();cdp=healthNext.cdp;app=healthNext.app;assert.notEqual(app.pid,healthPid)
+   const onReload=await healthCase('WD-HEALTH-ON','A5',true)
+   ev.checks.healthExplicitTrueSaveRestart=true
+   const off=await healthCase('WD-HEALTH-OFF','A6',false)
+   ev.checks.healthExplicitFalseOverridesGroup=true
+   const reset=await healthCase('WD-HEALTH-RESET','A7',true)
+   ev.checks.healthAbsentOverrideInheritsGroup=true
+   ev.health={configFileOptIn:true,actualGuiStartStop:true,actualRestart:true,physicalCOM:false,
+      resetSemantics:'profile has no override; inherited true. Actual reset mutation covered by source ConfigProxy regression.',
+      cases:[on,onReload,off,reset]}
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev
  }catch(e){ev.failed=String(e?.message??e);try{await shot('rc9-logging-test-failure.png')}catch{};await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));throw e}finally{await restoreClock()}
