@@ -49,7 +49,10 @@ test('real Pug and Angular parse the current-log button and the actual Angular a
     },module,module.exports)
     const dir=await mkdtemp(join(tmpdir(),'current-log-template-'))
     const c=new SerialRecordingController(),opened=[],revealed=[]
-    const panel=new module.exports.SerialRecordingPanelComponent({openPath:async path=>{opened.push(path);return ''},showItemInFolder:path=>revealed.push(path)})
+    const panel=new module.exports.SerialRecordingPanelComponent()
+    const platform={openPath:async path=>{opened.push(path);return ''},showItemInFolder:path=>revealed.push(path)}
+    panel.opener=new CurrentLogOpener(platform,()=>panel.recording)
+    panel.starter=new ManualRecordingStart({pickDirectory:async()=>null},()=>null,()=>{})
     panel.recording=c
     try {
         await c.prepareConnection({directory:dir,autoStart:true,timestampText:true},'fixture','COM6')

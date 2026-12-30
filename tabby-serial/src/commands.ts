@@ -1,6 +1,8 @@
 import { Injectable } from '@angular/core'
 import { CommandProvider, Command, CommandContext, CommandLocation, TranslateService } from 'tabby-core'
 
+import { recordingCommands } from 'tabby-terminal'
+
 import { SerialTabComponent } from './components/serialTab.component'
 
 /** @hidden */
@@ -21,13 +23,6 @@ export class SerialCommandProvider extends CommandProvider {
             locations: [],
             hotkey: 'restart-serial-session',
             run: async () => tab.reconnect(),
-        }, ...(tab.recordingAvailable ? [{
-            id: 'serial:show-logging',
-            label: this.translate.instant('Session logging…'),
-            locations: [CommandLocation.TabHeaderMenu, CommandLocation.TabBodyMenu],
-            group: 'terminal:misc',
-            weight: 1.006,
-            run: async () => tab.showRecordingPanel(),
-        }] : [])]
+        }, ...recordingCommands('serial',tab,[CommandLocation.TabHeaderMenu,CommandLocation.TabBodyMenu],label=>this.translate.instant(label))]
     }
 }

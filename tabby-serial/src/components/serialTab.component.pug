@@ -39,7 +39,7 @@ terminal-toolbar([tab]='this')
     span.ms-auto.text-muted(title='RX raw received bytes and TX bytes submitted to the local serial queue, including protocol bytes. TX does not prove remote delivery. Counts reset for each connection.') RX {{session?.rxBytes || 0}} B · TX queued {{session?.txQueuedBytes || 0}} B
     button.btn.btn-sm.btn-link((click)='resetTrafficCounters()', [disabled]='!session?.open', aria-label='Reset serial traffic counters') Reset
 
-serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [(settings)]='recordingSettings', [profileName]='profile.name', [port]='profile.options.port', [connected]='!!session?.open', [closingTab]='recordingClosingTab', [sessionIdentity]='session', [configStore]='config', [profileIdentity]='profile')
+serial-recording-panel(*ngIf='hostApp.platform !== Platform.Web && recordingPanelOpen', [recording]='recording', [starter]='logStarter', [opener]='logOpener', [(settings)]='recordingSettings', [connected]='!!session?.open', [closingTab]='recordingClosingTab', [configStore]='config', [profileIdentity]='profile')
 
 button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='recoverCH340()')
     | CH340: temporarily switch to {{retryBaud}} baud, then reconnect at {{profile.options.baudrate}}

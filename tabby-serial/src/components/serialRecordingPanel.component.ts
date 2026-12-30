@@ -1,5 +1,5 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core'
-import { ConfigService, PlatformService } from 'tabby-core'
+import { ConfigService } from 'tabby-core'
 import { ManualRecordingStart, recordingStatusLabel, canSaveProfileRecordingSettings, saveProfileRecordingSettings } from 'tabby-terminal'
 import { SerialRecordingController, type SerialRecordingSettings } from '../serialRecording'
 import { CurrentLogOpener } from '../currentLogOpener'
@@ -12,21 +12,22 @@ import { CurrentLogOpener } from '../currentLogOpener'
 export class SerialRecordingPanelComponent {
     @Input() recording!: SerialRecordingController
     @Input() settings?: Partial<SerialRecordingSettings>|null
-    @Input() profileName = ''
-    @Input() port = ''
     @Input() connected = false
-    @Input() sessionIdentity: object|null = null
     @Input() configStore?: ConfigService
     @Input() profileIdentity?: {id:string,type:string,isBuiltin:boolean,isTemplate:boolean}
     @Input() closingTab = false
     @Output() settingsChange = new EventEmitter<SerialRecordingSettings>()
-    private readonly opener: CurrentLogOpener
-    private readonly starter: ManualRecordingStart
+    @Input() opener!: CurrentLogOpener
+    @Input() starter!: ManualRecordingStart
+    private destroyed = false
+    private startingHere = false
+    private openingHere = false
+    private openingToken?: object
     savingSettings=false
     settingsMessage:string|null=null
     settingsSaveFailed=false
 
-    get openingCurrentLog (): boolean { return this.opener.opening }
+    get openingCurrentLog (): boolean { return this.openingHere||this.opener.opening }
     get openLogError (): string|null { return this.opener.error }
     get currentLogLabel (): string { return this.opener.label }
     get rawLogLabel (): string { return this.opener.rawLabel }
@@ -35,31 +36,40 @@ export class SerialRecordingPanelComponent {
     get statusLabel (): string { return this.recording.isPaused?'Paused · RX not recorded':recordingStatusLabel(this.recording.status) }
     get canSaveSettings (): boolean { return !!this.configStore&&!!this.profileIdentity&&canSaveProfileRecordingSettings(this.configStore,this.profileIdentity) }
 
-    constructor (platform: PlatformService) {
-        this.opener = new CurrentLogOpener(platform, () => this.recording)
-        this.starter=new ManualRecordingStart(platform,()=>this.connected&&!this.closingTab&&this.sessionIdentity?{
-            recording:this.recording,session:this.sessionIdentity,profile:this.profileName,endpoint:this.port,settings:this.settings,
-        }:null,settings=>this.updateSettings(settings))
+    ngOnDestroy (): void {
+        // A collapsed panel may not complete its own pending action, but it
+        // never destroys (or cancels) the same tab's direct-menu action owner.
+        this.destroyed=true
+        if(this.startingHere)this.starter.cancelPending()
+        if(this.openingHere&&this.openingToken)this.opener.cancelPending(this.openingToken)
     }
-
-    ngOnDestroy (): void { this.opener.destroy();this.starter.destroy() }
-    async openCurrentLog (): Promise<void> { await this.opener.open() }
-    async revealRawLog (): Promise<void> { await this.opener.revealRaw() }
+    private async openHere (action: () => Promise<void>): Promise<void> {
+        if(this.destroyed||this.openingHere||this.opener.opening)return
+        this.openingHere=true
+        const task=action()
+        this.openingToken=this.opener.pendingToken
+        try{await task}finally{this.openingHere=false;this.openingToken=undefined}
+    }
+    async openCurrentLog (): Promise<void> { await this.openHere(()=>this.opener.open()) }
+    async revealRawLog (): Promise<void> { await this.openHere(()=>this.opener.revealRaw()) }
 
     updateSettings (settings:SerialRecordingSettings):void {
+        if(this.destroyed)return
         this.settings=settings
         this.settingsMessage=null
         this.starter.clearError()
         this.settingsChange.emit(settings)
     }
     async start (): Promise<void> {
+        if(this.destroyed||this.starter.pending)return
         this.opener.clearError()
-        await this.starter.start()
+        this.startingHere=true
+        try{await this.starter.start()}finally{this.startingHere=false}
     }
-    async stop (): Promise<void> { await this.recording.stop() }
-    async openDirectory (): Promise<void> { await this.opener.openDirectory() }
+    async stop (): Promise<void> { if(!this.destroyed)await this.recording.stop() }
+    async openDirectory (): Promise<void> { await this.openHere(()=>this.opener.openDirectory()) }
     async saveSettings ():Promise<void> {
-        if(!this.canSaveSettings||!this.configStore||!this.profileIdentity||this.savingSettings||this.startingRecording||this.recording.needsClose||this.closingTab)return
+        if(this.destroyed||!this.canSaveSettings||!this.configStore||!this.profileIdentity||this.savingSettings||this.startingRecording||this.recording.needsClose||this.closingTab)return
         this.savingSettings=true
         try{
             const error=await saveProfileRecordingSettings(this.configStore,this.profileIdentity,this.settings??{})

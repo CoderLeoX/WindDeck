@@ -59,11 +59,11 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             this.lastRecordingError = null
         }
     }))
-    private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recording)
+    private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recordingClosingTab?undefined:this.recording,5000,()=>[this.session,this.profile,this.profile?.id,this.profile?.name])
     private readonly logStarter=new ManualRecordingStart(this.platform,()=>{
         const session=this.session
-        return this.recordingAvailable&&!this.recordingClosingTab&&session?.open?{
-            recording:this.recording,session,profile:this.profile.name,endpoint:session.recordingEndpoint,settings:this.recordingSettings,
+        return this.recordingAvailable&&!this.recordingClosingTab&&!this.savingRecordingSettings&&!this.choosingRecordingDirectory&&session?.open?{
+            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,profileIdentity:this.profile,endpoint:session.recordingEndpoint,settings:this.recordingSettings,
         }:null
     },settings=>{this.recordingSettings=settings})
     private finalDestroy?: Promise<void>
@@ -128,6 +128,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     get recordingAvailable ():boolean { return this.hostApp.platform!==Platform.Web }
     showRecordingPanel ():void { if(this.recordingAvailable&&!this.recordingClosingTab)this.recordingPanelOpen=true }
+    get canStartRecording ():boolean {return this.recordingAvailable&&!!this.session?.open&&this.recording.canStart&&this.canEditRecordingSettings}
     get startingRecording ():boolean { return this.logStarter.pending }
     get startLogError ():string|null { return this.logStarter.error }
     get recordingStatusLabel ():string { return this.recording.isPaused?'Paused · RX not recorded':recordingStatusLabel(this.recording.status) }
@@ -164,16 +165,20 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         }finally{this.savingRecordingSettings=false}
     }
     async startRecording (): Promise<void> {
+        if(!this.canStartRecording)return
         this.logOpener.clearError()
-        await this.logStarter.start()
+        if(!await this.logStarter.start()&&this.logStarter.error&&this.logStarter.error!=='Log recording not started: no directory selected.'&&!this.recordingClosingTab)this.showRecordingPanel()
     }
     async stopRecording (): Promise<void> { await this.recording.stop() }
-    async openCurrentLog (): Promise<void> { await this.logOpener.open() }
-    async revealRawLog (): Promise<void> { await this.logOpener.revealRaw() }
-    async openLogDirectory (): Promise<void> { await this.logOpener.openDirectory() }
+    async openCurrentLog (): Promise<void> { await this.logOpener.open();if(this.logOpener.error)this.showRecordingPanel() }
+    async revealRawLog (): Promise<void> { await this.logOpener.revealRaw();if(this.logOpener.error)this.showRecordingPanel() }
+    async openLogDirectory (): Promise<void> { await this.logOpener.openDirectory();if(this.logOpener.error)this.showRecordingPanel() }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
-        if (!this.recordingClose.pending) this.invalidateConnection()
+        if (!this.recordingClose.pending) {
+            this.logStarter.cancelPending();this.logOpener.cancelPending()
+            this.invalidateConnection()
+        }
         return this.recordingClose.prepare(owner)
     }
 
@@ -185,7 +190,10 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
         if (this.finalDestroy) return this.finalDestroy
         const token = owner ?? {}
         if (this.recordingClose.pending && !this.recordingClose.owns(token)) return
-        if (!this.recordingClose.pending) this.invalidateConnection()
+        if (!this.recordingClose.pending) {
+            this.logStarter.cancelPending();this.logOpener.cancelPending()
+            this.invalidateConnection()
+        }
         this.finalDestroy = Promise.resolve().then(async () => {
             if (!await this.prepareForClose(token)) {
                 this.cancelPreparedClose(token)
