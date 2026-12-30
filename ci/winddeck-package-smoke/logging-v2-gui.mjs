@@ -293,15 +293,35 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    // each with the xterm textarea focused; no command is executed by this peer.
    await openLogPanel();await click(menuButton())
    await wait('SSH log panel closed',()=>cdp.eval(`!(${panel()})`))
-   await wait('actual xterm textarea focus',()=>cdp.eval(`(()=>{const e=document.querySelector('ssh-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`))
-   await key('Home','Home',36)
+   // Focus and sample the live xterm before each independent navigation
+   // action; do not resend a key if its actual peer bytes differ. Record the
+   // precise observed bytes even on failure for diagnosis.
+   const focusTerminal=()=>cdp.eval(`(()=>{const e=document.querySelector('ssh-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`)
+   const keyFocus=()=>cdp.eval(`document.activeElement?.matches('ssh-tab .xterm-helper-textarea')===true`)
+   await cdp.eval(`(()=>{window.__wdNavKeyTrace=[];for(const type of ['keydown','keyup'])document.addEventListener(type,e=>{if(e.key==='Home'||e.key==='End')window.__wdNavKeyTrace.push({type,key:e.key,code:e.code,trusted:e.isTrusted,repeat:e.repeat,target:e.target?.className,active:document.activeElement?.className,time:e.timeStamp})},true);return true})()`)
+   const navEvidence=[]
+   ev.presets.normalNavigation=navEvidence
+   const actualNavBytes=async()=>Buffer.from((await status())?.sessions?.A9?.tx??'','base64')
+   async function normalNavigation(k,v,expected){
+      await wait('actual xterm textarea focus '+k,focusTerminal)
+      await delay(300)
+      assert.ok(await keyFocus(),'terminal focus changed before '+k)
+      const before=(await actualNavBytes()).toString('hex')
+      try{
+         await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code:k,windowsVirtualKeyCode:v})
+         await delay(80) // a real key hold, rather than same-timestamp CDP down/up
+         await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code:k,windowsVirtualKeyCode:v})
+         await wait('exact normal SSH '+k+' TX',async()=>(await actualNavBytes()).equals(expected))
+         await delay(300)
+         assert.ok((await actualNavBytes()).equals(expected),'duplicate normal SSH '+k+' TX')
+      }finally{
+         navEvidence.push({key:k,before,expected:expected.toString('hex'),actual:(await actualNavBytes()).toString('hex'),focus:await keyFocus(),events:await cdp.eval('window.__wdNavKeyTrace')})
+      }
+   }
    const homeBytes=Buffer.from([27,79,72])
-   await wait('exact normal SSH Home TX',async()=>((await status())?.sessions?.A9?.tx)===homeBytes.toString('base64'))
-   await key('End','End',35)
    const homeEndBytes=Buffer.from([27,79,72,27,79,70])
-   await wait('exact normal SSH Home/End TX',async()=>((await status())?.sessions?.A9?.tx)===homeEndBytes.toString('base64'))
-   await delay(200)
-   assert.equal((await status())?.sessions?.A9?.tx,homeEndBytes.toString('base64'))
+   await normalNavigation('Home',36,homeBytes)
+   await normalNavigation('End',35,homeEndBytes)
    ev.checks.actualNormalSshNavigationTXPreserved=true
    ev.presets.formTXBytes=0;ev.presets.ordinaryTerminalTXHex=homeEndBytes.toString('hex')
    await closePane();await restoreClock()

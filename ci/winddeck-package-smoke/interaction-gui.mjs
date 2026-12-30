@@ -355,7 +355,60 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const rxWhile=await rx('A1');await wait('continuous peer RX while browsing',async()=>await rx('A1')>=rxWhile+6);await exact('A1',a1base);await exact('A2',a2base);assert.equal(await cdp.eval(`!!document.querySelector('ngb-modal-window')`),false)
   const afterRx=await viewport('A1');assert.equal(afterRx.first,anchored.first,'read-only history followed live RX unexpectedly');assert.equal(afterRx.lastSequence,anchored.lastSequence,'history visible last row shifted during live RX');evidence.checks.historyViewportStable=true;const rxAtEnd=await rx('A1');await key('End','End',35);await wait('End browses locally to live tail at keystroke',async()=>{const v=await viewport('A1');return v?.lastSequence!==null&&v?.lastSequence>=rxAtEnd-5&&v.first!==anchored.first});evidence.checks.endBrowsesLocally=true;await exact('A1',a1base);await assertRxThrough('A1',rxWhile+5);evidence.checks.manualKeysAndClipboardNoTX=true;evidence.checks.RXContinuous=true;await shot('rc8-log-browse-locked.png')
   await select('A','A2');await focusTextarea('A2');await key('I','KeyI',73,11);await wait('actual all-tabs broadcast mode',()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`));await keyLetter('z');await exact('A2',Buffer.concat([a2base,Buffer.from('z')]));await exact('B1',Buffer.concat([b0,Buffer.from('z')]));await exact('A1',a1base);evidence.checks.broadcastDoesNotReachLockedPane=true
+  // Real protocol Home/End must traverse the same explicit multifocus
+  // target set as ordinary z, never the old direct+native duplicate route.
+  const navBytes=Buffer.from('1b4f481b4f46','hex'),zBytes=Buffer.from('z')
+  const navPeers=['A1','A2','B1']
+  async function actualNavigationKey(session,k,num){
+   const target=inner(pane(session),'.xterm-helper-textarea')
+   assert.equal(await cdp.eval(`(()=>{const e=${target};if(!e||document.activeElement!==e)return false;window.__wdNavEvents=[];const observe=event=>window.__wdNavEvents.push({type:event.type,key:event.key,code:event.code,repeat:event.repeat,trusted:event.isTrusted,exactTarget:event.target===e,focused:document.activeElement===e,time:event.timeStamp});e.addEventListener('keydown',observe,{capture:true,once:true});e.addEventListener('keyup',observe,{capture:true,once:true});return true})()`),true,'exact focused xterm helper required for actual navigation key')
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code:k,windowsVirtualKeyCode:num,modifiers:0})
+   await delay(80)
+   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code:k,windowsVirtualKeyCode:num,modifiers:0})
+   const observed=await wait('trusted actual '+session+' '+k+' keydown/up',()=>cdp.eval('window.__wdNavEvents?.length===2?window.__wdNavEvents:null'))
+   assert.deepEqual(observed.map(({time,...event})=>event),['keydown','keyup'].map(type=>({type,key:k,code:k,repeat:false,trusted:true,exactTarget:true,focused:true})))
+   assert.ok(observed[1].time-observed[0].time>=55,'navigation key hold was not an actual down/up interval')
+   evidence.actualNavigationKeys??=[];evidence.actualNavigationKeys.push({session,key:k,events:observed})
+  }
+  async function actualNavigationPair(session){await actualNavigationKey(session,'Home',36);await actualNavigationKey(session,'End',35)}
+  async function exactNav(a1,a2,b1){await exact('A1',a1);await exact('A2',a2);await exact('B1',b1);assert.deepEqual(await connections(),navPeers);for(const s of navPeers)assert.equal((await status()).sessions[s].closed,false)}
+  async function cancelBroadcastOn(session){
+   const screen=inner(pane(session),'.xterm-screen')
+   const p=await wait('exact terminal pointer hit to cancel broadcast '+session,()=>cdp.eval(`(()=>{const e=${screen};if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`))
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  }
+  const afterZ_A2=Buffer.concat([a2base,zBytes]),afterZ_B1=Buffer.concat([b0,zBytes])
+  // All tabs mode is still enabled from the existing z gate. A1 remains
+  // physically open, but its read-only log browse must reject every byte.
+  await focusTextarea('A2');await actualNavigationPair('A2')
+  const broadcast_A2=Buffer.concat([afterZ_A2,navBytes]),broadcast_B1=Buffer.concat([afterZ_B1,navBytes])
+  await exactNav(a1base,broadcast_A2,broadcast_B1)
+  evidence.checks.navigationBroadcastAcrossTabsExactOnceLockedPaneZero=true
+  // Cancel broadcast via a real left click in the exact active terminal.
+  await cancelBroadcastOn('A2')
+  await wait('actual all-tabs broadcast warning dismissed',()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display==='none'})()`))
+  await focusTextarea('A2');await actualNavigationPair('A2')
+  const focusOnly_A2=Buffer.concat([broadcast_A2,navBytes])
+  await exactNav(a1base,focusOnly_A2,broadcast_B1)
+  evidence.checks.navigationFocusedOnlyExactOnceAfterCancel=true
   await select('A','A1');await click(inner(pane('A1'),'.log-browse-resume'));await wait('resume control disappears',()=>cdp.eval(`!(${inner(pane('A1'),'.log-browse-resume')})`));await exact('A1',a1base);await focusTextarea('A1');await keyLetter('r');await exact('A1',Buffer.concat([a1base,Buffer.from('r')]));evidence.checks.resumeOneExplicitTX=true
+  // A1 was explicitly resumed by the original r assertion; now both
+  // panes are unlocked. Start only current split's broadcast via actual
+  // Windows Ctrl+Shift+I; B1 must not receive a navigation byte.
+  const focusedVisual=s=>cdp.eval(`!!(${pane(s)})?.closest('.child')?.classList.contains('focused')`)
+  await wait('only A1 visual focus before split broadcast',async()=>await focusedVisual('A1')&&!await focusedVisual('A2'))
+  assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'.log-browse-resume')})||!!(${inner(pane('A2'),'.log-browse-resume')})`),false)
+  await focusTextarea('A1');await key('I','KeyI',73,10)
+  await wait('actual current split all-panes visual broadcast',async()=>await focusedVisual('A1')&&await focusedVisual('A2'))
+  await actualNavigationPair('A1')
+  const split_A1=Buffer.concat([a1base,Buffer.from('r'),navBytes]),split_A2=Buffer.concat([focusOnly_A2,navBytes])
+  await exactNav(split_A1,split_A2,broadcast_B1)
+  await cancelBroadcastOn('A1')
+  await wait('current split broadcast cancelled by actual terminal click',async()=>await focusedVisual('A1')&&!await focusedVisual('A2'))
+  await exactNav(split_A1,split_A2,broadcast_B1)
+  evidence.checks.navigationBroadcastWithinSplitExactOnceUnselectedZero=true
   await click(launch('A'),2);await ready('A3');await n(3,1);await focusS('A3');await click(launch('B'));await key('Enter','Enter',13);await ready('B2');await n(3,2);await focusS('B2');evidence.checks.oldLaunchGesturesStillOpenNew=true
 
   // Actual native menu through tree's open-session row. Capture exact active

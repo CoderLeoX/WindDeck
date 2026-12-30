@@ -99,21 +99,26 @@ async function runRSA(cdp,info){
   else assert.ok(result.action===action&&result.defaultNoIdentity&&result.matchingCommandText&&result.matchingEndpoint)
   return result
  }
- const hostModal=()=>cdp.eval(`(()=>{const m=[...document.querySelectorAll('ngb-modal-window')].find(x=>x.textContent.includes('Host key verification'));return m?{digest:[...m.querySelectorAll('code')].some(x=>x.textContent.trim()===${js(info.digest)})}:null})()`)
+ const hostModalRaw=()=>cdp.eval(`(()=>{const m=[...document.querySelectorAll('ngb-modal-window')].find(x=>x.textContent.includes('Host key verification'));if(!m)return null;const label=[...m.querySelectorAll('label')].find(e=>e.textContent.trim()==='Current host key fingerprint');const value=label?.closest('.mb-3')?.querySelector('code')?.textContent.trim()??'';return {value,visible:!!m.getClientRects().length}})()`)
+ // Angular may mount the modal title before binding its fingerprint. Do not
+ // accept a stale or wrong non-empty fingerprint; require the first stable
+ // visible current value and compare it to the exact independent peer.
+ const hostModal=async()=>{const a=await hostModalRaw();if(!a?.visible||!a.value)return null;assertHostFingerprint({actual:a.value});await delay(100);const b=await hostModalRaw();if(!b?.visible||!b.value)return null;assertHostFingerprint({actual:b.value});assert.equal(a.value,b.value,'Current fingerprint changed before user approval');return {digest:true,actual:b.value}}
+ const assertHostFingerprint=m=>assert.equal(m.actual,info.digest,'Current host key fingerprint differs from exact synthetic peer')
  logPhase('quick-connect');await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`);await click('.workspace-toolbar button.workspace-action','SSH');await fill('selector-modal input.form-control',user+'@127.0.0.1:'+info.port)
  const row=await poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('selector-modal a.list-group-item')].find(x=>x.getClientRects().length&&x.querySelector('.description')?.textContent.trim()==='(SSH)'&&x.querySelector('.title')?.textContent.includes('127.0.0.1'));if(!e)return false;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`),15000)
  await cdp.call('Input.dispatchMouseEvent',{...row,type:'mousePressed',button:'left',clickCount:1});await cdp.call('Input.dispatchMouseEvent',{...row,type:'mouseReleased',button:'left',clickCount:1})
  let beforeVerify
  if(a.scenario!=='verify-disabled'){
-  logPhase('host-key-verification');const m=await poll(hostModal,20000);assert.ok(m.digest,'Host key digest mismatch')
-  beforeVerify=await native('AssertAbsent')
+  logPhase('host-key-verification');const m=await poll(hostModal,20000);assert.ok(m.digest,'Host key digest mismatch');assertHostFingerprint(m)
+  logPhase('host-key-native-gate-absent');beforeVerify=await native('AssertAbsent')
   assert.equal((await status()).events.includes('auth-none'),false,'Auth reached peer before host key accepted')
   if(a.scenario==='reject'){
    logPhase('reject-host-key');await click('ngb-modal-window button','Disconnect')
    // Legacy retry is allowed only to repeat the host verification, never to read
    // a key or authenticate without trust. Reject each real modal that appears.
    const deadline=Date.now()+5000;let rejected=1
-   while(Date.now()<deadline){const m=await hostModal();if(m){assert.ok(m.digest);await click('ngb-modal-window button','Disconnect');rejected++;assert.ok(rejected<=2)}await delay(200)}
+   while(Date.now()<deadline){const m=await hostModal();if(m){assert.ok(m.digest);assertHostFingerprint(m);await click('ngb-modal-window button','Disconnect');rejected++;assert.ok(rejected<=2)}await delay(200)}
    const absence=await native('AssertAbsent');const events=(await status()).events
    assert.ok(!events.some(x=>x==='auth-none'||x.startsWith('publickey-algorithm:')||x==='password-auth'||x==='authenticated-shell'))
    return {pass:true,scenario:a.scenario,hostKeyRejected:true,beforeVerify,absence,events}
@@ -122,7 +127,7 @@ async function runRSA(cdp,info){
  }
  let picked,choice,absence
  if(a.scenario==='verify-disabled'){
-  logPhase('verify-disabled-no-identity');absence=await native('AssertAbsent');assert.equal(await hostModal(),null)
+  logPhase('verify-disabled-no-identity');absence=await native('AssertAbsent');assert.equal(await hostModalRaw(),null)
  }else{
   const action={key:'Select private key',fallback:'Continue without local identity',cancel:'Cancel connection','agent-unavailable':'Use SSH agent'}[a.scenario]
   logPhase('native-identity-choice');choice=await native(action)
