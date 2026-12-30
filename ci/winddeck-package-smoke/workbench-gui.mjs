@@ -71,8 +71,8 @@ try{
     // viewport if the hosted runner restricts desktop dimensions.
     await evaluate(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
     await sleep(500);evidence.beforeInitial=await snapshot();console.log('WORKBENCH_BEFORE_INITIAL '+JSON.stringify(evidence.beforeInitial))
-    evidence.initial=await wait('normal workbench',async()=>{const d=await snapshot();return d.menu.length===5&&d.sidebar&&d.tabs&&d.main&&d.status&&d.width>=840?d:null})
-    assert.deepEqual(evidence.initial.menu,['Session','View','Tools','Layout','Focus layout'])
+    evidence.initial=await wait('normal workbench',async()=>{const d=await snapshot();return d.menu.length===6&&d.sidebar&&d.tabs&&d.main&&d.status&&d.width>=840?d:null})
+    assert.deepEqual(evidence.initial.menu,['Session','View','Tools','SSH address','Layout','Focus layout'])
     for(const x of ['Quick connect','New session','SSH','Serial','Sessions','Sidebar','Split','Settings'])assert.ok(evidence.initial.toolbar.includes(x),'missing toolbar '+x)
     assert.ok(evidence.initial.search&&evidence.initial.status&&!evidence.initial.safeMode)
     assert.ok(evidence.initial.shortcuts.some(s=>/Commands/i.test(s))&&evidence.initial.shortcuts.some(s=>/QuickBar/i.test(s)),'missing shortcuts')
