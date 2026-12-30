@@ -306,6 +306,15 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc10-log-format-tests 4
       Tool rc10-session-management-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeManagement.test.mjs','tabby-core/test/profileTreeFolderVisibility.test.mjs')
       Assert-Tap rc10-session-management-tests 15
+      # The independent heartbeat fixture admits fixed Dec 29 RX. The
+      # writer now opens a zero-RX initial segment, so inject the same test
+      # clock for it rather than relying on the host calendar date.
+      $captureModel='scripts/test-capture-health.mjs'
+      $captureOverlay=Join-Path $ci 'ci/winddeck-full-source/capture-health-model-fixed-clock.mjs'
+      Pin (Join-Path $work $captureModel) 'f4cd877bea2019bdada1418cae14578b2b19cf0007e56f9af17675d1d63bfee1'
+      Pin $captureOverlay '2eef7e3e1db9f8d77baa947c21f9211c8219d7a829a64716da6e5aa0a1e596c8'
+      Copy-Item -LiteralPath $captureOverlay -Destination (Join-Path $work $captureModel) -Force
+      (git.exe diff -- $captureModel) | Set-Content -LiteralPath "$logs\build-only-capture-fixed-clock.diff" -Encoding UTF8
       Tool capture-health-model node.exe @('scripts/test-capture-health.mjs')
       Tool capture-health-lifecycle node.exe @('scripts/test-capture-health-lifecycle.mjs')
       # CI-only Windows ESM URL normalization for the already pinned identity test.
