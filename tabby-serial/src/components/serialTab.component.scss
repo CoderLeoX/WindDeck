@@ -53,6 +53,15 @@
         border-bottom: 1px solid var(--bs-border-color);
     }
 
+    // Settings can exceed a small pane; keep Start/Stop in an independent
+    // vertical scroll region rather than shifting/clipping the split terminal.
+    serial-recording-panel {
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
+    }
+
     .serial-workbench-panel {
         min-width: 0;
         min-height: 0;
