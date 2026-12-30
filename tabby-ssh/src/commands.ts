@@ -3,6 +3,8 @@ import { Injectable } from '@angular/core'
 
 import { CommandProvider, Command, CommandLocation, TranslateService, CommandContext, Platform, HostAppService } from 'tabby-core'
 
+import { recordingCommands } from 'tabby-terminal'
+
 import { SSHTabComponent } from './components/sshTab.component'
 import { SSHService } from './services/ssh.service'
 
@@ -38,16 +40,7 @@ export class SSHCommandProvider extends CommandProvider {
             hotkey: 'restart-ssh-session',
             run: async () => tab.reconnect(),
         }]
-        if(tab.recordingAvailable){
-            commands.push({
-                id:'ssh:show-logging',
-                label:this.translate.instant('Session logging…'),
-                locations:[CommandLocation.TabHeaderMenu,CommandLocation.TabBodyMenu],
-                group:'terminal:misc',
-                weight:1.006,
-                run:async()=>tab.showRecordingPanel(),
-            })
-        }
+        commands.push(...recordingCommands('ssh',tab,[CommandLocation.TabHeaderMenu,CommandLocation.TabBodyMenu],label=>this.translate.instant(label)))
         if (this.hostApp.platform === Platform.Windows && this.ssh.getWinSCPPath()) {
             commands.push({
                 id: 'ssh:open-winscp',

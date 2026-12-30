@@ -6,6 +6,7 @@ export interface ManualRecordingTarget {
     recording: SerialRecordingController
     session: object
     profile: string
+    profileId?: string
     endpoint: string
     settings?: Partial<SerialRecordingSettings>|null
 }
@@ -17,6 +18,7 @@ export class ManualRecordingStart {
     pending = false
     error: string|null = null
     private destroyed = false
+    private requestEpoch = 0
     constructor (
         private readonly platform: {pickDirectory():Promise<string|null>},
         private readonly getTarget: () => ManualRecordingTarget|null,
@@ -24,17 +26,20 @@ export class ManualRecordingStart {
     ) { }
 
     destroy (): void { this.destroyed = true }
+    /** Discard an outstanding native picker result without destroying the owner. */
+    cancelPending (): void { if(this.pending) ++this.requestEpoch }
     clearError (): void { if(!this.pending) this.error = null }
 
     async start (): Promise<boolean> {
         const target=this.getTarget()
         if(this.destroyed||this.pending||!target?.recording.canStart)return false
         const writerGeneration=target.recording.recordingGeneration
+        const requestEpoch=this.requestEpoch
         const original=normalizeSerialRecordingSettings(target.settings)
         const current=():boolean=>{
             const next=this.getTarget()
-            return !this.destroyed&&next?.session===target.session&&next.recording===target.recording&&
-                next.endpoint===target.endpoint&&next.profile===target.profile&&target.recording.canStart&&
+            return !this.destroyed&&requestEpoch===this.requestEpoch&&next?.session===target.session&&next.recording===target.recording&&
+                next.endpoint===target.endpoint&&next.profile===target.profile&&next.profileId===target.profileId&&target.recording.canStart&&
                 target.recording.recordingGeneration===writerGeneration&&
                 JSON.stringify(normalizeSerialRecordingSettings(next.settings))===JSON.stringify(original)
         }

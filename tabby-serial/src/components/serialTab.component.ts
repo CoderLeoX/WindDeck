@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import colors from 'ansi-colors'
-import { Component, Injector } from '@angular/core'
+import { Component, Injector, ViewChild } from '@angular/core'
 import { Platform, ProfilesService, SelectorService, type ClosePreparationOwner, type WorkspaceConnectionPhase } from 'tabby-core'
-import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, formatSerialQuickCommandEndpoint } from 'tabby-terminal'
+import { BaseTerminalTabComponent, ConnectableTerminalTabComponent, formatSerialQuickCommandEndpoint, CurrentLogOpener, ManualRecordingStart } from 'tabby-terminal'
 import { SerialService } from '../services/serial.service'
+import { SerialRecordingPanelComponent } from './serialRecordingPanel.component'
 import { recoverCH340 as recoverCH340Port } from '../services/ch340Recovery'
 import { waitForSerialOperation } from '../services/serialDeadline'
 import { SerialSession, BAUD_RATES, SerialProfile } from '../api'
@@ -53,6 +54,27 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
             this.lastRecordingError = null
         }
     }))
+    // The tab owns exactly one action pair. Both the menu and the panel use
+    // this pair, so a concurrent Start cannot open a second native chooser.
+    @ViewChild(SerialRecordingPanelComponent) private recordingPanel?: SerialRecordingPanelComponent
+    readonly logOpener = new CurrentLogOpener(this.platform,()=>this.recordingClosingTab?undefined:this.recording)
+    readonly logStarter = new ManualRecordingStart(this.platform,()=>{
+        const session=this.session
+        return this.recordingAvailable&&!this.recordingClosingTab&&session?.open&&!this.recordingPanel?.savingSettings?{
+            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,endpoint:this.profile.options.port,settings:this.recordingSettings,
+        }:null
+    },settings=>{this.recordingSettings=settings})
+    get canStartRecording ():boolean {return this.recordingAvailable&&!!this.session?.open&&!this.recordingClosingTab&&this.recording.canStart&&!this.logStarter.pending&&!this.recordingPanel?.savingSettings}
+    get openingCurrentLog ():boolean {return this.logOpener.opening}
+    async startRecording ():Promise<void> {
+        if(!this.canStartRecording)return
+        this.logOpener.clearError()
+        if(!await this.logStarter.start()&&this.logStarter.error&&this.logStarter.error!=='Log recording not started: no directory selected.'&&!this.recordingClosingTab)this.showRecordingPanel()
+    }
+    async stopRecording ():Promise<void> {await this.recording.stop()}
+    async openCurrentLog ():Promise<void> {await this.logOpener.open();if(this.logOpener.error)this.showRecordingPanel()}
+    async revealRawLog ():Promise<void> {await this.logOpener.revealRaw();if(this.logOpener.error)this.showRecordingPanel()}
+    async openLogDirectory ():Promise<void> {await this.logOpener.openDirectory();if(this.logOpener.error)this.showRecordingPanel()}
     private recordingClose = new SerialRecordingClosePreparation(this.recording, {
         closeNative: async () => {
             this.tabClosing = true
@@ -373,6 +395,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {
+        if(!this.recordingClose.pending){this.logStarter.cancelPending();this.logOpener.cancelPending()}
         this.cancelPacedSend('Tab closing')
         return this.recordingClose.prepare(owner)
     }
@@ -404,6 +427,8 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
             }
             const closing = this.closeCurrentSession()
             void this.awaitOperation(closing, 'Serial close').catch(error => this.notifications.error(error.message))
+            this.logStarter.destroy()
+            this.logOpener.destroy()
             const logClose = this.recording.dispose()
             if (!this.recordingClose.forceClose) {
                 await logClose

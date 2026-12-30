@@ -42,7 +42,7 @@ const methodSource=(file,name,methods)=>{
     return methods.map(m=>{const x=cls.members.find(x=>x.name?.getText(ast)===m);assert.ok(x,m);return x.getText(ast)}).join('\n')
 }
 const methodNames=['rawLogLabel','revealRawLog','currentLogLabel','openingCurrentLog','openLogError','openCurrentLog']
-const adapter=(route,file,name)=>ts.transpileModule('class '+route+'Actual {\n'+methodSource(file,name,[...methodNames,route==='Serial'?'openDirectory':'openLogDirectory'])+'\n}',
+const adapter=(route,file,name)=>ts.transpileModule('class '+route+'Actual {\n'+methodSource(file,name,[...methodNames,...(route==='Serial'?['openDirectory','openHere']:['openLogDirectory','showRecordingPanel'])])+'\n}',
     {compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const transpile=file=>ts.transpileModule(read(file),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText
 const entry=`

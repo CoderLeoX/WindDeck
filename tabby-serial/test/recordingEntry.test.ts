@@ -8,9 +8,11 @@ import { createHash } from 'node:crypto'
 import ts from 'typescript'
 import { CurrentLogOpener } from '../../tabby-terminal/src/recording/currentLogOpener'
 import { DailySessionLog, type DailyLogStatus } from '../../tabby-terminal/src/recording/dailySessionLog'
+import { recordingCommands } from '../../tabby-terminal/src/recording/recordingCommands'
 import { ManualRecordingStart, recordingStatusLabel } from '../../tabby-terminal/src/recording/manualRecordingStart'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation, type SerialRecordingSettings } from '../../tabby-terminal/src/recording/serialRecording'
 import { canSaveProfileRecordingSettings, saveProfileRecordingSettings } from '../../tabby-terminal/src/recording/profileRecordingSettings'
+import { SerialRxHexCapture } from '../src/serialPayload'
 import { receiveSSHShellData } from '../../tabby-ssh/src/session/shellReceive'
 
 const temp=async(fn:(dir:string)=>Promise<void>)=>{
@@ -33,6 +35,13 @@ class Signal<T>{
     value?:T
     emit(v:T){this.value=v}
     subscribe(){return {unsubscribe(){}}}
+}
+function wirePanel (pane:any,platform:any) {
+    pane.opener=new CurrentLogOpener(platform,()=>pane.recording)
+    pane.starter=new ManualRecordingStart(platform,()=>pane.connected&&!pane.closingTab&&pane.sessionIdentity?{
+        recording:pane.recording,session:pane.sessionIdentity,profile:pane.profileName,endpoint:pane.port,settings:pane.settings,
+    }:null,s=>pane.updateSettings(s))
+    return pane
 }
 const common={
     '@angular/core':{Component:()=> (c:any)=>c,Input:()=>()=>{},Output:()=>()=>{},ViewChild:()=>()=>{},HostListener:()=>()=>{},EventEmitter:Signal},
@@ -140,7 +149,7 @@ test('actual serial panel Start invokes native directory once, shows output path
         ...common,'../serialRecording':{SerialRecordingController},'../currentLogOpener':{CurrentLogOpener},
     },'SerialRecordingPanelComponent')
     const c=new SerialRecordingController(),opened:string[]=[];let picks=0
-    const pane=new Panel({pickDirectory:async()=>{picks++;return dir},openPath:async(path:string)=>{opened.push(path);return ''},showItemInFolder(){}})
+    const pane=wirePanel(new Panel(),{pickDirectory:async()=>{picks++;return dir},openPath:async(path:string)=>{opened.push(path);return ''},showItemInFolder(){}})
     pane.recording=c;pane.sessionIdentity={};pane.connected=true;pane.profileName='Board';pane.port='COM-FAKE'
     pane.settings=normalizeSerialRecordingSettings({timestampText:true})
     try{
@@ -231,6 +240,12 @@ test('real terminal command providers expose Session logging without starting tr
     class StubTab{
         recordingAvailable=true
         opened=0
+        recordingClosingTab=false
+        recording=new SerialRecordingController()
+        canStartRecording=false
+        openingCurrentLog=false
+        session=null
+        profile={id:'test',name:'test'}
         showRecordingPanel(){this.opened++}
         reconnect(){assert.fail('reconnect')}
     }
@@ -238,6 +253,7 @@ test('real terminal command providers expose Session logging without starting tr
     const dependencies={
         '@angular/core':{Injectable:()=> (c:any)=>c},
         'tabby-core':{CommandProvider:class{},CommandLocation,Platform:{Windows:'windows'}},
+        'tabby-terminal':{recordingCommands},
     }
     const SerialProvider=actualClass('../src/commands.ts',{
         ...dependencies,'./components/serialTab.component':{SerialTabComponent:StubTab},
@@ -269,7 +285,7 @@ test('real MiB sidecar rotation through actual serial panel: Unicode, timestamp 
     const config={store:{profiles:[profile]},save:async()=>writeFile(configPath,JSON.stringify(config.store))}
     const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{now:()=>before}))
     const opened:string[]=[]
-    const pane=new Panel({pickDirectory:async()=>dir,openPath:async(path:string)=>{opened.push(path);return ''},showItemInFolder(){}})
+    const pane=wirePanel(new Panel(),{pickDirectory:async()=>dir,openPath:async(path:string)=>{opened.push(path);return ''},showItemInFolder(){}})
     pane.recording=c;pane.sessionIdentity={};pane.profileIdentity=profile;pane.configStore=config;pane.connected=true;pane.profileName='Board';pane.port='COM-FAKE'
     const stamp='前'.repeat(64)+' [%Y-%m-%d %H:%M:%S.%e] '
     pane.settings=normalizeSerialRecordingSettings({autoStart:true,directory:dir,timestampText:true,timestampFormat:stamp+'%v',maxFileSizeMiB:1,maxTextFileSizeMiB:1})
@@ -359,7 +375,7 @@ test('panel reports bounded simulated ENOSPC while preserving all confirmed RAW 
         },
     }
     const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{now:()=>at,storage}))
-    const pane=new Panel({pickDirectory:async()=>dir,openPath:async()=>'',showItemInFolder(){}})
+    const pane=wirePanel(new Panel(),{pickDirectory:async()=>dir,openPath:async()=>'',showItemInFolder(){}})
     pane.recording=c;pane.sessionIdentity={};pane.connected=true;pane.profileName='Board';pane.port='COM-FAKE'
     pane.settings=normalizeSerialRecordingSettings({directory:dir,timestampText:true,timestampFormat:'前'.repeat(64)+' %v',maxTextFileSizeMiB:1})
     try{
@@ -400,4 +416,108 @@ test('real inaccessible log path produces explicit failed status before RX',()=>
         else assert.equal(await readFile(dir,'utf8'),'not a directory')
         console.info('LOG_PERMISSION_QA',JSON.stringify({state:state.state,error:state.error}))
     }finally{await c.dispose();if(posixPermission)await chmod(dir,0o700)}
+}))
+
+test('real serial and SSH Log context commands bind only the selected leaf, reject stale actions, and preserve exact bytes',()=>temp(async root=>{
+    const dirs={serial:join(root,'serial'),ssh:join(root,'ssh')}
+    const requests:string[]=[], opens:string[]=[], reveals:string[]=[]
+    let choice=gate<string|null>()
+    class Base {
+        hostApp={platform:'windows'}
+        zone={run:(fn:()=>void)=>fn()}
+        config={store:{profiles:[]},save:async()=>assert.fail('menu persisted profile')}
+        platform={pickDirectory:()=>{requests.push('pick');return choice.promise},openPath:async(path:string)=>{opens.push(path);return ''},showItemInFolder:(path:string)=>reveals.push(path)}
+        notifications={error:()=>undefined,notice:()=>undefined}
+        sessionChanged$=new Signal()
+        write(){assert.fail('terminal TX')}
+        sendInput(){assert.fail('terminal TX')}
+    }
+    const panelClass=actualClass('../src/components/serialRecordingPanel.component.ts',{...common,'../serialRecording':{SerialRecordingController},'../currentLogOpener':{CurrentLogOpener}},'SerialRecordingPanelComponent')
+    const serialClass=actualClass('../src/components/serialTab.component.ts',{
+        ...common,'tabby-terminal':{...common['tabby-terminal'],ConnectableTerminalTabComponent:Base},'../serialRecording':{normalizeSerialRecordingSettings,SerialRecordingController,SerialRecordingClosePreparation},'../serialPayload':{SerialRxHexCapture},'./serialRecordingPanel.component':{SerialRecordingPanelComponent:panelClass},
+    },'SerialTabComponent')
+    const sshClass=actualClass('../../tabby-ssh/src/components/sshTab.component.ts',{
+        ...common,'tabby-terminal':{...common['tabby-terminal'],ConnectableTerminalTabComponent:Base},
+    },'SSHTabComponent')
+    const a=new serialClass({},{}),b=new sshClass({}, {}, {}, {}, {})
+    a.profile={id:'serial-A',name:'Board A',type:'serial',options:{port:'COM-FAKE'}}
+    b.profile={id:'ssh-B',name:'Host B',type:'ssh',options:{}}
+    a.session={open:true};b.session={open:true,recordingEndpoint:'localhost:22'}
+    a.recordingSettings=normalizeSerialRecordingSettings({timestampText:true})
+    b.recordingSettings=normalizeSerialRecordingSettings({timestampText:true,directory:dirs.ssh})
+    const locations={TabBodyMenu:'body',TabHeaderMenu:'header'}
+    const deps={'@angular/core':{Injectable:()=> (v:any)=>v},'tabby-core':{CommandProvider:class{},CommandLocation:locations,Platform:{Windows:'windows'}},'tabby-terminal':{recordingCommands}}
+    const SP=actualClass('../src/commands.ts',{...deps,'./components/serialTab.component':{SerialTabComponent:serialClass}},'SerialCommandProvider')
+    const HP=actualClass('../../tabby-ssh/src/commands.ts',{...deps,'./components/sshTab.component':{SSHTabComponent:sshClass}},'SSHCommandProvider')
+    const providers=[new SP({instant:(x:string)=>x}),new HP({platform:'windows'},{getWinSCPPath:()=>null},{instant:(x:string)=>x})]
+    const command=async(tab:any,name:string)=>{
+        const cmds=(await Promise.all(providers.map(p=>p.provide({tab})))).flat()
+        const prefix=tab===a?'serial':'ssh'
+        const action=cmds.find((x:any)=>x.id===prefix+':'+name+'-logging')
+        assert.ok(action)
+        assert.equal(action.parent,prefix+':logging')
+        assert.deepEqual(action.locations,['header','body'])
+        assert.equal(cmds.filter((x:any)=>x.id===prefix+':logging').length,1)
+        return action
+    }
+    try {
+        assert.ok(!(await command(a,'pause')).run)
+        assert.ok(!(await command(a,'open')).run)
+        const staleA=await command(a,'start');a.session={open:true}
+        await staleA.run();assert.equal(requests.length,0);assert.equal(a.recording.needsClose,false)
+        // The same ManualRecordingStart owns direct menu and panel requests.
+        const panel=new panelClass()
+        panel.recording=a.recording;panel.starter=a.logStarter;panel.opener=a.logOpener
+        panel.connected=true;panel.sessionIdentity=a.session;panel.profileName=a.profile.name;panel.port=a.profile.options.port
+        const menuStart=await command(a,'start');const pending=menuStart.run()
+        await panel.start();assert.equal(requests.length,1)
+        panel.ngOnDestroy() // closing an unrelated panel cannot cancel the direct menu
+        choice.resolve(dirs.serial);await pending;await a.recording.flush()
+        assert.equal(a.recording.needsClose,true);assert.equal(b.recording.needsClose,false)
+        assert.equal(a.recordingPanelOpen,false);assert.equal(a.recordingSettings.directory,dirs.serial)
+        const staleStopA=await command(a,'stop')
+        a.recording.append(Buffer.from('A-first\n'))
+        await (await command(b,'start')).run();await b.recording.flush()
+        b.recording.append(Buffer.from('B-only\n'))
+        await (await command(a,'pause')).run()
+        assert.equal(a.recording.isPaused,true);assert.equal(b.recording.isPaused,false)
+        a.recording.append(Buffer.from('A-excluded\n'))
+        await (await command(a,'resume')).run();a.recording.append(Buffer.from('A-last\n'))
+        const aPath=a.recording.status.rawPath
+        await (await command(a,'stop')).run();await (await command(b,'stop')).run()
+        assert.deepEqual(await readFile(aPath),Buffer.from('A-first\nA-last\n'))
+        assert.deepEqual(await readFile(b.recording.status.rawPath),Buffer.from('B-only\n'))
+        assert.equal(a.recording.pausedExcludedBytes,11)
+        await (await command(a,'open')).run();await (await command(b,'directory')).run();await (await command(a,'reveal')).run()
+        assert.deepEqual(opens,[a.recording.status.textPath,dirs.ssh]);assert.deepEqual(reveals,[aPath])
+        await (await command(a,'start')).run();await a.recording.flush()
+        await staleStopA.run();assert.equal(a.recording.needsClose,true,'old generation stop must not close new writer')
+        await a.recording.stop()
+        // Stale profile or closed connection never initiates another chooser.
+        const staleProfile=await command(b,'start');b.profile={...b.profile,name:'Renamed'}
+        await staleProfile.run();assert.equal(b.recording.needsClose,false)
+        b.session=null;assert.ok(!(await command(b,'start')).run)
+        a.tabClosing=true;assert.ok(!(await command(a,'start')).run)
+        assert.equal(requests.length,1)
+    } finally {
+        await a.recording.dispose();await b.recording.dispose()
+    }
+}))
+
+test('serial panel collapse invalidates its own pending native picker, direct cancel or close makes no accidental log',()=>temp(async root=>{
+    const c=new SerialRecordingController()
+    let session:object|null={}, profileId="A", settings=normalizeSerialRecordingSettings(), choice=gate<string|null>(), picks=0
+    const platform={pickDirectory:()=>{picks++;return choice.promise},openPath:async()=>'',showItemInFolder:()=>{}}
+    const starter=new ManualRecordingStart(platform,()=>session?{recording:c,session,profile:'Board',profileId,endpoint:'COM-FAKE',settings}:null,s=>{settings=s})
+    const opener=new CurrentLogOpener(platform,()=>c)
+    const Panel=actualClass('../src/components/serialRecordingPanel.component.ts',{...common,'../serialRecording':{SerialRecordingController},'../currentLogOpener':{CurrentLogOpener}},'SerialRecordingPanelComponent')
+    const panel=new Panel();panel.recording=c;panel.starter=starter;panel.opener=opener
+    const first=panel.start();panel.ngOnDestroy();choice.resolve(root);await first
+    assert.equal(c.needsClose,false);assert.deepEqual(await readdir(root),[])
+    choice=gate();const direct=starter.start();choice.resolve(null);assert.equal(await direct,false)
+    choice=gate();const close=starter.start();session=null;choice.resolve(root);assert.equal(await close,false)
+    session={};choice=gate();const replaced=starter.start();profileId="B";choice.resolve(root);assert.equal(await replaced,false)
+    choice=gate();const cancelledClose=starter.start();starter.cancelPending();choice.resolve(root);assert.equal(await cancelledClose,false)
+    assert.equal(picks,5);assert.deepEqual(await readdir(root),[])
+    await c.dispose()
 }))

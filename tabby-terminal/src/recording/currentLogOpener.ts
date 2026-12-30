@@ -53,6 +53,8 @@ export class CurrentLogOpener {
         this.errorMessage = null
     }
     destroy (): void { this.destroyed = true }
+    /** Invalidate a pending lookup while preserving the leaf-owned opener. */
+    cancelPending (): void { this.active = undefined }
 
     async openDirectory (): Promise<void> {
         const recording=this.getRecording()
