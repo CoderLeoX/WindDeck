@@ -82,6 +82,8 @@ export class AppRootComponent {
     unsortedTabs: BaseTabComponent[] = []
     updatesAvailable = false
     activeTransfers: FileTransfer[] = []
+    // Transient presentation only; never overwrite saved panel preferences.
+    workspaceFocusLayout = false
     private viewportWidth = window.innerWidth
     private logger: Logger
 
@@ -297,7 +299,18 @@ export class AppRootComponent {
         void this.commands.showSelector()
     }
 
+    toggleWorkspaceFocusLayout (): void {
+        if (this.showWorkbench) { this.workspaceFocusLayout = !this.workspaceFocusLayout }
+    }
+
+    async toggleSessionStatusBar (): Promise<void> {
+        if (!this.showWorkbench || this.workspaceFocusLayout) { return }
+        this.config.store.showSessionStatusBar = !this.config.store.showSessionStatusBar
+        await this.config.save()
+    }
+
     async toggleQuickBarPanel (): Promise<void> {
+        if (this.workspaceFocusLayout) { return }
         this.config.store.terminal.showQuickBarPanel = !this.config.store.terminal.showQuickBarPanel
         await this.config.save()
     }
@@ -364,7 +377,7 @@ export class AppRootComponent {
 
 
     async toggleProfileTree (): Promise<void> {
-        if (!this.showWindowsProfileControls) {
+        if (!this.showWindowsProfileControls || this.workspaceFocusLayout) {
             return
         }
         this.config.store.showProfileTree = !this.config.store.showProfileTree
