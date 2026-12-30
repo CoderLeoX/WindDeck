@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: ab07b88dd378a320706ea6ca3b1ab30bed523700
+          ref: f78948466fc31c4895c40d7b275e357ec1e92416
           path: source
           fetch-depth: 1
           persist-credentials: false
