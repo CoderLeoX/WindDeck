@@ -661,6 +661,8 @@ export class SFTPPanelComponent {
         }
         if (key === 'F5') return 'refresh'
         if (key === 'Backspace') return 'up'
+        if (key === 'Home') return 'first'
+        if (key === 'End') return 'last'
         return null
     }
 
@@ -684,16 +686,23 @@ export class SFTPPanelComponent {
                 input?.focus()
                 input?.select()
             } else {
+                const active = host.ownerDocument.activeElement
                 this.editPath()
                 setTimeout(() => {
                     // Angular creates the address input after the key event. Do
                     // not steal focus if another pane/tab was selected meanwhile.
-                    if (this.destroyed || !host.isConnected || !host.contains(host.ownerDocument.activeElement)) return
+                    if (this.destroyed || !host.isConnected || host.ownerDocument.activeElement !== active) return
                     const input = host.querySelector<HTMLInputElement>('.header input[type="text"]')
                     input?.focus()
                     input?.select()
                 })
             }
+        } else if (action === 'first' || action === 'last') {
+            const rows = Array.from(host.querySelectorAll<HTMLElement>(local ? '.local-list button:not(:disabled)' : '.body .list-group-item[tabindex="0"]'))
+                .filter(row => row.getClientRects().length > 0)
+            const row = action === 'first' ? rows[0] : rows[rows.length - 1]
+            row?.focus({ preventScroll: true })
+            row?.scrollIntoView({ block: 'nearest' })
         } else if (local) {
             if (action === 'refresh' && this.localListing) {
                 focusList()

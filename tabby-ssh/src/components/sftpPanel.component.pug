@@ -8,6 +8,7 @@
     input.form-control.flex-grow-1.w-0(
         *ngIf='editingPath !== null',
         type='text',
+        aria-label='Remote directory',
         autofocus,
         (keydown.enter)='confirmPath($event)',
         (keydown.esc)='finishPathEditing($event)',
@@ -110,9 +111,10 @@
         div(*ngIf='!sftp', translate) Connecting
         div(*ngIf='sftp')
             div(*ngIf='fileList === null', translate) Loading
-            .list-group.list-group-light(*ngIf='fileList !== null')
+            .list-group.list-group-light(*ngIf='fileList !== null', role='list')
                 .list-group-item.list-group-item-action.d-flex.align-items-center(
                     *ngIf='path !== "/" && (!showFilter || filterText.trim() === "")',
+                    role='listitem',
                     (click)='goUp()'
                 )
                     i.fas.fa-fw.fa-level-up-alt
@@ -120,7 +122,8 @@
                 .list-group-item.list-group-item-action.d-flex.align-items-center(
                     *ngFor='let item of filteredFileList',
                     tabindex='0',
-                    role='button',
+                    role='listitem',
+                    [attr.aria-label]='item.isDirectory ? "Open folder " + item.name : item.name',
                     (keydown)='onRemoteRowKeyDown($event, item)',
                     (contextmenu)='showContextMenu(item, $event)',
                     (click)='selectRemote(item)',

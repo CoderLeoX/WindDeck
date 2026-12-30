@@ -37,7 +37,15 @@ export class HotkeysService {
      * Fired for each recognized hotkey
      */
     get hotkey$ (): Observable<string> {
-        return this._hotkey.pipe(filter(() => {
+        return this._hotkey.pipe(filter(hotkey => {
+            // A focused SFTP file browser is not the active tab's terminal.
+            // Match terminal action IDs, not physical keys: user remaps and
+            // split/broadcast TX paths must not bypass local file navigation.
+            if (document.activeElement?.closest('sftp-panel') && [
+                'home', 'end', 'ctrl-c', 'previous-word', 'next-word',
+                'delete-line', 'delete-previous-word', 'delete-next-word',
+                'insert-new-line', 'paste', 'copy', 'clear',
+            ].includes(hotkey)) return false
             // Form editing belongs to the focused control, including serial payload drafts.
             // Keep xterm's dedicated textarea eligible for terminal hotkeys.
             return document.querySelectorAll('input:focus, select:focus, textarea:focus:not(.xterm-helper-textarea)').length === 0
