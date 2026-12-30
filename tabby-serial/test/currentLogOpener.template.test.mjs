@@ -24,6 +24,10 @@ test('real Pug and Angular parse the current-log button and the actual Angular a
     assert.ok(button,'Missing current-log click binding')
     assert.ok(button.inputs.some(input=>input.name==='disabled'&&input.value.source==='!recording.currentLogPath || openingCurrentLog'))
     assert.match(html,/currentLogLabel/)
+    const reveal=elements.find(el=>el.outputs.some(event=>event.name==='click'&&event.handler.source==='revealRawLog()'))
+    assert.ok(reveal,'Missing distinct RAW locator button')
+    assert.ok(reveal.inputs.some(input=>input.name==='disabled'&&input.value.source==='!recording.currentRawLogPath || openingCurrentLog'))
+    assert.match(html,/rawLogLabel/)
     assert.match(html,/openLogError/)
 
     // Actual component source, with Angular decorators and OS service inert.
@@ -44,8 +48,8 @@ test('real Pug and Angular parse the current-log button and the actual Angular a
         assert.ok(modules[name],'Unexpected module '+name);return modules[name]
     },module,module.exports)
     const dir=await mkdtemp(join(tmpdir(),'current-log-template-'))
-    const c=new SerialRecordingController(),opened=[]
-    const panel=new module.exports.SerialRecordingPanelComponent({openPath:async path=>{opened.push(path);return ''},showItemInFolder:()=>assert.fail()})
+    const c=new SerialRecordingController(),opened=[],revealed=[]
+    const panel=new module.exports.SerialRecordingPanelComponent({openPath:async path=>{opened.push(path);return ''},showItemInFolder:path=>revealed.push(path)})
     panel.recording=c
     try {
         await c.prepareConnection({directory:dir,autoStart:true,timestampText:true},'fixture','COM6')
@@ -56,9 +60,18 @@ test('real Pug and Angular parse the current-log button and the actual Angular a
         assert.deepEqual(opened,[c.currentLogPath])
         assert.match(await readFile(opened[0],'utf8'),/hello\n$/)
         assert.equal(panel.openLogError,null)
+        assert.equal(panel.rawLogLabel,'Reveal current RAW file')
+        await panel.revealRawLog()
+        assert.deepEqual(revealed,[c.currentRawLogPath])
+        assert.deepEqual(await readFile(revealed[0]),Buffer.from('hello\n'))
+        assert.deepEqual(opened,[c.currentLogPath])
+        await c.stop()
+        assert.equal(panel.rawLogLabel,'Reveal last available RAW file')
         panel.ngOnDestroy()
         await panel.openCurrentLog()
+        await panel.revealRawLog()
         assert.equal(opened.length,1)
+        assert.equal(revealed.length,1)
     } finally {
         await c.dispose()
         await rm(dir,{recursive:true,force:true})

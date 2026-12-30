@@ -122,6 +122,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
 
     get recordingClosingTab (): boolean { return this.recordingClose.pending || !!this.finalDestroy }
     get currentLogLabel (): string { return this.logOpener.label }
+    get rawLogLabel (): string { return this.logOpener.rawLabel }
     get openingCurrentLog (): boolean { return this.logOpener.opening }
     get openLogError (): string|null { return this.logOpener.error }
 
@@ -168,6 +169,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     }
     async stopRecording (): Promise<void> { await this.recording.stop() }
     async openCurrentLog (): Promise<void> { await this.logOpener.open() }
+    async revealRawLog (): Promise<void> { await this.logOpener.revealRaw() }
     async openLogDirectory (): Promise<void> { await this.logOpener.openDirectory() }
 
     prepareForClose (owner: ClosePreparationOwner): Promise<boolean> {

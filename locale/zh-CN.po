@@ -2591,6 +2591,15 @@ msgstr "显示会话侧栏"
 msgid "Session tree"
 msgstr "会话树"
 
+msgid "Layout"
+msgstr "布局"
+
+msgid "Dock sidebar left"
+msgstr "将会话侧栏停靠左侧"
+
+msgid "Dock sidebar right"
+msgstr "将会话侧栏停靠右侧"
+
 msgid "Search sessions"
 msgstr "搜索会话"
 
@@ -2719,3 +2728,21 @@ msgstr "按名称、SSH 地址、COM 端口或文件夹搜索"
 
 msgid "The selected session folder no longer exists. Create the session again."
 msgstr "所选会话文件夹已不存在，请重新创建会话。"
+
+msgid "Open sessions"
+msgstr "已打开会话"
+
+msgid "Current session"
+msgstr "当前会话"
+
+msgid "Find open sessions"
+msgstr "查找已打开会话"
+
+msgid "Search open sessions"
+msgstr "搜索已打开会话"
+
+msgid "Search live session names or endpoints. Enter selects a unique match; click to choose among multiple matches."
+msgstr "按当前会话名称或地址搜索。唯一匹配时按 Enter 定位；多个结果请点击选择。"
+
+msgid "No matching open session."
+msgstr "没有匹配的已打开会话。"

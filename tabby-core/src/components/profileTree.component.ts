@@ -38,6 +38,7 @@ export class ProfileTreeComponent extends BaseComponent {
 
     filteredProfiles: PartialProfile<Profile>[] = []
     @Input() filter = ''
+    @Input() @HostBinding('class.workspace-dock-right') dockRight = false
     openSessionsCollapsed = false
 
     private readonly openSessionAdapter: OpenSessionAdapter<BaseTabComponent> = {
@@ -57,6 +58,7 @@ export class ProfileTreeComponent extends BaseComponent {
     panelStartWidth = this.panelInternalWidth
     panelIsResizing = false
     panelStartX = 0
+    private panelStartRight = false
     private treeGeneration = 0
     private filterGeneration = 0
     private searchLaunchPending = false
@@ -467,6 +469,16 @@ export class ProfileTreeComponent extends BaseComponent {
         })
     }
 
+    get canFindOpenSessions (): boolean {
+        return this.isWindowsProfileTree && !this.config.store.commandBlacklist.includes('core:find-open-sessions')
+    }
+
+    async findOpenSessions (): Promise<void> {
+        if (this.canFindOpenSessions && !this.profileTreeDestroyed) {
+            await this.commands.run('core:find-open-sessions', {})
+        }
+    }
+
     get openSessions (): OpenSessionEntry<BaseTabComponent>[] {
         // Read the existing app/split state on demand, including title and pane-focus changes.
         return this.isWindowsProfileTree && !this.profileTreeDestroyed
@@ -712,6 +724,7 @@ export class ProfileTreeComponent extends BaseComponent {
     startResize (event: MouseEvent): void {
         this.panelIsResizing = true
         this.panelStartX = event.clientX
+        this.panelStartRight = this.dockRight
         this.panelStartWidth = this.panelWidth
         event.preventDefault()
     }
@@ -719,7 +732,11 @@ export class ProfileTreeComponent extends BaseComponent {
     @HostListener('document:mousemove', ['$event'])
     onMouseMove (event: MouseEvent): void {
         if (!this.panelIsResizing) { return }
-        const delta = event.clientX - this.panelStartX
+        if (this.panelStartRight !== this.dockRight) {
+            this.stopResize()
+            return
+        }
+        const delta = (event.clientX - this.panelStartX) * (this.dockRight ? -1 : 1)
         const preferred = this.panelStartWidth + delta
         const width = this.isWindowsProfileTree
             ? windowsProfileTreeWidth(preferred, window.innerWidth)

@@ -99,3 +99,21 @@ export function nextOpenProfilePane<T> (presented: OpenProfileSummary<T>, curren
     const active = candidates.findIndex(entry => entry.active)
     return candidates[(active + 1) % candidates.length]
 }
+
+/** Search the already-open leaf snapshot; never query saved profiles or
+ * launch a connection. Labels are supplied by the visible session adapter. */
+export interface OpenSessionSearchEntry<T> extends OpenSessionEntry<T> {
+    profileName: string
+    protocol: string
+    endpoint: string
+}
+
+export function filterOpenSessionEntries<T> (entries: OpenSessionSearchEntry<T>[], query: string): OpenSessionSearchEntry<T>[] {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return entries.filter(entry => {
+        const fields = [entry.title, entry.profileName, entry.protocol, entry.endpoint,
+            entry.duplicateCount > 1 ? entry.ordinal + '/' + entry.duplicateCount : '']
+            .join(' ').toLowerCase()
+        return terms.every(term => fields.includes(term))
+    })
+}

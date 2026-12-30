@@ -1,0 +1,39 @@
+div.modal-header
+    h5.modal-title#open-session-finder-title(translate) Find open sessions
+    button.btn-close(
+        type='button',
+        [attr.aria-label]='"Close"|translate',
+        (click)='cancel()',
+        (keydown)='onButtonDown($event)',
+        (keyup)='onButtonUp($event)'
+    )
+div.modal-body
+    input.form-control(
+        #searchInput='',
+        type='text',
+        [(ngModel)]='query',
+        ngbAutofocus,
+        [placeholder]='"Search open sessions"|translate',
+        [attr.aria-label]='"Search open sessions"|translate',
+        (keydown.enter)='onSearchEnterDown($event)',
+        (keyup.enter)='onSearchEnterUp($event)'
+    )
+    p.small.text-muted.mt-2.mb-2(translate) Search live session names or endpoints. Enter selects a unique match; click to choose among multiple matches.
+    ng-container(*ngIf='matches as rows')
+        div.open-finder-results.list-group(*ngIf='rows.length')
+            button.list-group-item.list-group-item-action.open-finder-row(
+                *ngFor='let entry of rows; trackBy: trackOpenSession',
+                type='button',
+                (click)='choose(entry)',
+                (keydown)='onButtonDown($event, entry)',
+                (keyup)='onButtonUp($event, entry)',
+                [class.active]='entry.active',
+                [attr.aria-current]='entry.active ? "true" : null',
+                [attr.title]='entry.title'
+            )
+                span.open-finder-label
+                    span.open-finder-title {{entry.title}}
+                    span.open-finder-detail {{entry.protocol}} · {{entry.profileName}} {{entry.endpoint}}
+                span.badge.text-bg-secondary(*ngIf='entry.duplicateCount > 1') {{entry.ordinal}}/{{entry.duplicateCount}}
+                i.fas.fa-circle-check(*ngIf='entry.active', [attr.aria-label]='"Current session"|translate')
+        p.text-muted.mb-0(*ngIf='!rows.length', role='status', translate) No matching open session.

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DailySessionLog, type DailyLogStatus, type LogStorage } from '../../tabby-terminal/src/recording/dailySessionLog'
@@ -189,11 +189,13 @@ test('current path getter rejects external, relative and non-log paths; unrelate
     for(const rawPath of ['https://example.invalid/out.raw','../outside.raw','/tmp/file.exe',null]){
         state.currentStatus={...c.status,rawPath,textPath:'/tmp/something.log'}
         assert.equal(c.currentLogPath,null)
+        assert.equal(c.currentRawLogPath,null)
     }
     state.currentStatus={...c.status,rawPath:'/tmp/created.raw',textPath:'/tmp/unrelated.log'}
     assert.equal(c.currentLogPath,'/tmp/created.raw')
     state.currentStatus={...c.status,rawPath:'/tmp/created.raw',textPath:'/tmp/created.log'}
     assert.equal(c.currentLogPath,'/tmp/created.log')
+    assert.equal(c.currentRawLogPath,'/tmp/created.raw')
 })
 
 for(const recordProtocolRx of [true,false])test('midnight XMODEM bytes and ordinary prompt choose matching text and exact raw; protocol='+recordProtocolRx,()=>temp(async dir=>{
@@ -308,3 +310,163 @@ test('last-incomplete warning from failed writer is not displayed on new recordi
         assert.deepEqual(calls.reveal,[]);assert.equal(p.error,null)
     }finally{gate.resolve('');await c.dispose()}
 })
+
+test('explicit RAW locator is disabled before consent and clearly identifies an empty current/last slice',()=>temp(async dir=>{
+    const c=new SerialRecordingController(),{p,calls}=panel(c)
+    try{
+        await c.prepareConnection({directory:dir,autoStart:false},'fixture','COM-FAKE')
+        assert.equal(c.currentRawLogPath,null)
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        assert.deepEqual(await readdir(dir),[])
+        assert.equal(c.start({directory:dir,timestampText:true},'fixture','COM-FAKE'),true)
+        await c.flush()
+        const raw=c.currentRawLogPath
+        assert.equal(p.rawLabel,'Reveal current RAW file')
+        assert.equal(c.status.writtenRawBytes,0)
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[raw]})
+        assert.equal((await readFile(raw!)).length,0)
+        await c.stop()
+        assert.equal(p.rawLabel,'Reveal last available RAW file')
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[raw,raw]})
+    }finally{await c.dispose()}
+}))
+
+test('RAW locator tracks queued size and day rollover despite independent readable-text slices',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(options,notify)=>new DailySessionLog(
+        {...options,maxSegmentBytes:8,maxTextSegmentBytes:12},notify,{now:()=>at(27)}))
+    const {p,calls}=panel(c)
+    try{
+        await start(c,dir,{timestampText:true})
+        c.append(Buffer.from('old'),false,at(27));await c.flush()
+        const first=c.currentRawLogPath
+        c.append(Buffer.from('1234567890ABCDE'),false,at(27))
+        await p.revealRaw()
+        const sizeSlice=c.currentRawLogPath!
+        assert.notEqual(sizeSlice,first)
+        assert.equal(calls.reveal[0],sizeSlice)
+        assert.deepEqual(await readFile(sizeSlice),Buffer.from('DE'))
+        assert.equal(calls.open.length,0)
+        c.append(Buffer.from([0,255,10]),false,at(28))
+        await p.revealRaw()
+        const daySlice=c.currentRawLogPath!
+        assert.notEqual(daySlice,sizeSlice)
+        assert.match(daySlice,/2026-12-28.*\.raw$/)
+        assert.equal(calls.reveal[1],daySlice)
+        assert.deepEqual(await readFile(daySlice),Buffer.from([0,255,10]))
+        assert.notEqual(c.currentLogPath,daySlice)
+        assert.match(c.currentLogPath!,/\.log$/)
+        assert.equal(c.status.state,'recording')
+        await p.open()
+        assert.deepEqual(calls.open,[c.currentLogPath],'Ordinary Open still prefers the same text sidecar')
+        assert.equal(p.error,null)
+    }finally{await c.dispose()}
+}))
+
+test('RAW locator rejects missing or non-regular local files and never launches an association',()=>temp(async dir=>{
+    const c=new SerialRecordingController(),{p,calls}=panel(c)
+    try{
+        await start(c,dir,{timestampText:true})
+        c.append(Buffer.from('exact RAW'),false,at(27));await c.stop()
+        const path=c.currentRawLogPath!
+        await rm(path)
+        await p.revealRaw()
+        assert.match(p.error!,/Could not reveal the RAW file/)
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        await mkdir(path)
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        await rm(path,{recursive:true})
+        if(process.platform!=='win32'){
+            const target=join(dir,'other.raw')
+            await writeFile(target,'do not reveal')
+            await symlink(target,path)
+            await p.revealRaw()
+            assert.deepEqual(calls,{open:[],reveal:[]})
+        }
+    }finally{await c.dispose()}
+}))
+
+test('RAW locator uses one exact long Unicode writer path; OS failure is generic',()=>temp(async dir=>{
+    const longDir=join(dir,'日志-'+('a'.repeat(72)),'串口-'+('b'.repeat(32)))
+    const c=new SerialRecordingController(),{p,calls}=panel(c,{showItemInFolder:()=>{throw Error('private path secret-token')}})
+    try{
+        c.start({directory:longDir,timestampText:true,filenamePattern:'%n_%Y-%m-%d'},'设备-'+('中'.repeat(20)),'COM-FAKE')
+        c.append(Buffer.from([1,2,3]),false,at(27));await c.flush()
+        const exact=c.currentRawLogPath!
+        assert.ok(exact.startsWith(longDir))
+        assert.deepEqual(await readFile(exact),Buffer.from([1,2,3]))
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[exact]})
+        assert.match(p.error!,/Could not reveal the RAW file/)
+        assert.doesNotMatch(p.error!,/secret-token|private path/)
+        assert.equal(p.opening,false)
+        c.append(Buffer.from([4]),false,at(27));await c.flush()
+        assert.deepEqual(await readFile(exact),Buffer.from([1,2,3,4]))
+    }finally{await c.dispose()}
+}))
+
+test('failed current rollover never reveals yesterday automatically; explicit last RAW is allowed',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(options,notify)=>new DailySessionLog(options,notify,{
+        now:()=>at(27),storage:{mkdir:async path=>{await mkdir(path,{recursive:true})},openExclusive:async path=>{
+            if(path.includes('2026-12-28'))throw Error('ENOSPC private token')
+            return await open(path,'ax')
+        }},
+    }))
+    const {p,calls}=panel(c)
+    try{
+        await start(c,dir,{timestampText:true})
+        c.append(Buffer.from('first'),false,at(27));await c.flush()
+        const old=c.currentRawLogPath
+        c.append(Buffer.from('next'),false,at(28));await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        assert.equal(p.rawLabel,'Reveal last available RAW file')
+        assert.match(p.error!,/Recording failed before the current file could be verified/)
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[old]})
+        assert.match(p.error!,/may be incomplete/)
+    }finally{await c.dispose()}
+}))
+
+test('pending RAW locator times out or ignores different recorder/destroyed panel, without opening files',async()=>{
+    for(const action of ['timeout','switch','destroy']){
+        const {c,entered,gate,block}=blockedWriter(),{p,calls,switchTo}=panel(c,{},action==='timeout'?10:5000)
+        const other=new SerialRecordingController()
+        try{
+            await start(c,tmpdir())
+            c.append(Buffer.from('first'),false,at(27));await c.flush()
+            block();c.append(Buffer.from('tail'),false,at(28));await entered.promise
+            const pending=p.revealRaw()
+            if(action==='switch')switchTo(other)
+            if(action==='destroy')p.destroy()
+            if(action!=='timeout')gate.resolve()
+            await pending
+            assert.deepEqual(calls,{open:[],reveal:[]})
+            assert.equal(p.opening,false)
+            if(action==='timeout'){assert.match(p.error!,/still draining/);assert.equal(c.status.state,'recording')}
+        }finally{gate.resolve();await c.dispose();await other.dispose()}
+    }
+})
+
+test('stopped RAW pending lstat is invalidated by same-controller next generation',()=>temp(async dir=>{
+    const c=new SerialRecordingController(),{p,calls}=panel(c)
+    try{
+        await start(c,dir)
+        c.append(Buffer.from('first'),false,at(27));await c.stop()
+        const first=c.currentRawLogPath
+        const pending=p.revealRaw()
+        // Let flush resolve and the file existence request start; no await of lstat
+        // completion. A new admitted recording invalidates this selection.
+        await Promise.resolve();await Promise.resolve()
+        assert.equal(c.start({directory:dir},'next','COM-FAKE'),true)
+        c.append(Buffer.from('new'),false,at(28));await c.flush()
+        await pending
+        assert.deepEqual(calls,{open:[],reveal:[]})
+        assert.notEqual(c.currentRawLogPath,first)
+        await p.revealRaw()
+        assert.deepEqual(calls,{open:[],reveal:[c.currentRawLogPath]})
+        assert.equal(p.error,null)
+    }finally{await c.dispose()}
+}))

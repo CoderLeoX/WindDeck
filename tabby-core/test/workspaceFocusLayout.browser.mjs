@@ -30,21 +30,37 @@ const template=pug.render(top+'\n'+sidebar+main+'\n'+bottom,{doctype:'html'})
 const src=read('tabby-core/src/components/appRoot.component.ts')
 const ast=ts.createSourceFile('appRoot.component.ts',src,ts.ScriptTarget.Latest,true)
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='AppRootComponent')
-const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar']
+const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar','workspaceSidebarOnRight','readWorkspaceSidebarDock','canDockWorkspaceSidebar','toggleWorkspaceSidebarDock']
 const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(methods.length,names.length)
 const body=ts.transpileModule('class ActualRoot{'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const style=sass.compileString(read('tabby-core/src/components/appRoot.component.scss')).css
+const treeStyle=sass.compileString(read('tabby-core/src/components/profileTree.component.scss')).css
+const treeSource=read('tabby-core/src/components/profileTree.component.ts')
+const treeAst=ts.createSourceFile('profileTree.component.ts',treeSource,ts.ScriptTarget.Latest,true)
+const treeClass=treeAst.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(treeAst)==='ProfileTreeComponent')
+const resizeNames=['startResize','onMouseMove','stopResize','panelWidth']
+const resizeMethods=treeClass.members.filter(x=>resizeNames.includes(x.name?.getText(treeAst))).map(x=>x.getText(treeAst).replace(/^@Host[^\n]+\n/gm,''))
+assert.equal(resizeMethods.length,5)
+const treeBody=ts.transpileModule('class ActualTree{'+resizeMethods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+const treePug=read('tabby-core/src/components/profileTree.component.pug')
+const grabber=pug.render(treePug.slice(treePug.lastIndexOf('\n.grabber')),{doctype:'html'})
 const entry=`
 import 'zone.js';import '@angular/compiler';import '@angular/localize/init';
-import {Component,Pipe} from '@angular/core';import {CommonModule} from '@angular/common';
+import {Component,Pipe,Input,HostBinding,HostListener} from '@angular/core';import {CommonModule} from '@angular/common';
 import {bootstrapApplication} from '@angular/platform-browser';import {NgbDropdownModule} from '@ng-bootstrap/ng-bootstrap';
-import {canShowWindowsProfileTree} from './tabby-core/src/components/profileTreeLayout.ts';
+import {canShowWindowsProfileTree,windowsProfileTreeWidth} from './tabby-core/src/components/profileTreeLayout.ts';
 const Platform={Windows:'windows',macOS:'macOS'}
 ${body}
+${treeBody}
 let nextId=0,destroyed=0
-class FakeTree { constructor(){this.id=++nextId} ngOnDestroy(){destroyed++} }
-Component({selector:'profile-tree',standalone:true,template:'<div class="tree-instance">Sidebar instance {{id}}</div>'})(FakeTree)
+class FakeTree extends ActualTree {
+ constructor(){super();this.id=++nextId;this.dockRight=false;this.isWindowsProfileTree=true;this.panelMinWidth=200;this.panelMaxWidth=600;this.panelInternalWidth=Number(localStorage.profileTreeWidth??300);this.panelIsResizing=false;window.treeInstance=this}
+ ngOnDestroy(){destroyed++}
+}
+Input()(FakeTree.prototype,'dockRight');HostBinding('class.workspace-dock-right')(FakeTree.prototype,'dockRight');HostBinding('style.width.px')(FakeTree.prototype,'panelWidth');
+HostListener('document:mousemove',['$event'])(FakeTree.prototype,'onMouseMove');HostListener('document:mouseup')(FakeTree.prototype,'stopResize');
+Component({selector:'profile-tree',standalone:true,styles:[${JSON.stringify(treeStyle)}],template:'<div class="tree-instance">Sidebar instance {{id}} <input aria-label="Tree filter"></div><div class="fake-scroll" style="height:100px;overflow:auto"><div style="height:1000px">Scrollable groups</div></div>'+${JSON.stringify(grabber)}})(FakeTree)
 class TranslatePipe{transform(x){return x}};Pipe({name:'translate',standalone:true})(TranslatePipe)
 class Fixture extends ActualRoot{
  constructor(){super();this.ready=true;this.Platform=Platform;this.viewportWidth=window.innerWidth;this.workspaceFocusLayout=false;
@@ -55,7 +71,7 @@ class Fixture extends ActualRoot{
  this.canSplitWorkspace=true;this.canCreateSavedSession=false;
  setInterval(()=>this.tick++,25);window.addEventListener('resize',()=>this.viewportWidth=window.innerWidth);
  window.fixture=this;window.snapshot=()=>({saves:this.saves,config:structuredClone(this.config.store),focus:this.workspaceFocusLayout,
-    sidebarCreated:nextId,sidebarDestroyed:destroyed,tx:this.tx,actions:this.actions,tick:this.tick,session:this.session.id,recording:this.session.recording,
+    sidebarCreated:nextId,sidebarDestroyed:destroyed,tx:this.tx,actions:this.actions,tick:this.tick,session:this.session.id,recording:this.session.recording,dock:this.workspaceSidebarOnRight,storedSide:localStorage.profileTreeDockSide,storedWidth:localStorage.profileTreeWidth,treeId:window.treeInstance?.id,
     toolbarWidth:document.querySelector('.workspace-toolbar').clientWidth,toolbarScroll:document.querySelector('.workspace-toolbar').scrollWidth});
  }
  hasProtocol(){return true}canCreateWorkspaceProtocol(){return false}newWorkspaceSession(){}openProfileManager(){}openProtocol(){this.actions++}runWorkspaceAction(){this.actions++}showCommands(){this.actions++}runCurrentConnectionAction(){this.actions++}trackQuickBarIndex(i){return i}activateQuickBarItem(){this.actions++}
@@ -83,6 +99,24 @@ try{
  const initial=await snap();assert.equal(initial.sidebarCreated,1)
  assert.equal(await sidebar.isVisible(),true);assert.equal(await status.isVisible(),true);assert.equal(await saved.isVisible(),true)
  const original=initial.config
+ const layoutDock=page.getByRole('button',{name:'Layout',exact:true})
+ const terminal=page.locator('.fixture-terminal')
+ const side=async()=>({tree:await sidebar.boundingBox(),term:await terminal.boundingBox(),grab:await sidebar.locator('.grabber').boundingBox()})
+ const left=await side();assert.ok(left.tree.x < left.term.x);assert.ok(left.grab.x>left.tree.x+left.tree.width-10)
+ await sidebar.getByRole('textbox',{name:'Tree filter'}).fill('keep this filter')
+ await sidebar.locator('.fake-scroll').evaluate(x=>x.scrollTop=260)
+ const initialScroll=await sidebar.locator('.fake-scroll').evaluate(x=>x.scrollTop)
+ assert.equal(initialScroll,260)
+ if(process.env.DOCK_BEFORE_SCREENSHOT)await page.screenshot({path:process.env.DOCK_BEFORE_SCREENSHOT})
+ await layoutDock.click();await page.getByRole('button',{name:'Dock sidebar right',exact:true}).click()
+ let right=await side();assert.ok(right.term.x < right.tree.x);assert.ok(right.grab.x<right.tree.x+2)
+ assert.equal((await snap()).dock,true);assert.equal((await snap()).storedSide,'right');assert.equal((await snap()).treeId,initial.treeId)
+ assert.equal(await sidebar.getByRole('textbox',{name:'Tree filter'}).inputValue(),'keep this filter')
+ assert.equal(await sidebar.locator('.fake-scroll').evaluate(x=>x.scrollTop),initialScroll)
+ assert.equal((await snap()).saves,0);assert.equal((await snap()).actions,0);assert.equal((await snap()).tx,'')
+ await page.mouse.move(right.grab.x+3,right.grab.y+10);await page.mouse.down();await page.mouse.move(right.grab.x-27,right.grab.y+10,{steps:4});await page.mouse.up()
+ const grown=await side();assert.equal(Math.round(grown.tree.width-right.tree.width),30);assert.equal(Number((await snap()).storedWidth),Math.round(grown.tree.width));assert.equal((await snap()).treeId,initial.treeId)
+ if(process.env.DOCK_AFTER_SCREENSHOT)await page.screenshot({path:process.env.DOCK_AFTER_SCREENSHOT})
  const focus=page.getByRole('button',{name:'Focus layout',exact:true})
  await focus.focus();await focus.press('Space')
  assert.equal((await snap()).focus,true)
@@ -94,7 +128,7 @@ try{
  await page.waitForFunction(n=>window.snapshot().tick>n,during.tick)
  assert.equal((await snap()).recording,true);assert.equal((await snap()).session,'unchanged')
  await page.getByRole('button',{name:'Layout',exact:true}).click()
- for(const name of ['Session tree','Saved commands','Session status bar']) {
+ for(const name of ['Session tree','Dock sidebar left','Saved commands','Session status bar']) {
     assert.equal(await page.locator('.workspace-layout-menu').getByRole('button',{name,exact:true}).isDisabled(),true)
  }
  await page.getByRole('button',{name:'Layout',exact:true}).click()
@@ -103,6 +137,9 @@ try{
  assert.equal(await sidebar.isVisible(),true);assert.equal(await status.isVisible(),true);assert.equal(await saved.isVisible(),true)
  const after=await snap();assert.equal(after.saves,0);assert.equal(after.sidebarCreated,1);assert.equal(after.sidebarDestroyed,0)
  assert.deepEqual(after.config,original);assert.equal(after.actions,0)
+ right=await side();assert.ok(right.term.x < right.tree.x);assert.equal((await snap()).storedSide,'right')
+ assert.equal(await sidebar.getByRole('textbox',{name:'Tree filter'}).inputValue(),'keep this filter')
+ assert.equal(await sidebar.locator('.fake-scroll').evaluate(x=>x.scrollTop),initialScroll)
  // Explicit layout preference toggles persisted independently; focus never overwrites.
  const layout=page.getByRole('button',{name:'Layout',exact:true})
  await layout.click();await page.locator('.workspace-layout-menu').getByRole('button',{name:'Saved commands'}).click()
@@ -115,7 +152,31 @@ try{
  await page.setViewportSize({width:800,height:620})
  await layout.click();assert.equal(await page.locator('.workspace-layout-menu').getByRole('button',{name:'Session tree'}).isDisabled(),true)
  assert.equal((await snap()).config.showProfileTree,true)
+ assert.equal(await page.getByRole('button',{name:'Dock sidebar left',exact:true}).isDisabled(),true)
  await layout.click();assert.equal(await focus.isVisible(),true)
+ assert.equal((await snap()).storedSide,'right');assert.equal((await snap()).sidebarDestroyed,1)
+ await page.setViewportSize({width:1024,height:660});await sidebar.waitFor()
+ const restored=await side();assert.ok(restored.term.x < restored.tree.x);assert.equal(Math.round(restored.tree.width),Math.round(grown.tree.width))
+ // Keep the original 640px content reservation at the exact sidebar threshold,
+ // even with the right dock resized to its maximum in a short window.
+ await page.setViewportSize({width:1280,height:360});await sidebar.waitFor()
+ const maximumStart=await side()
+ await page.mouse.move(maximumStart.grab.x+3,maximumStart.grab.y+10);await page.mouse.down();await page.mouse.move(10,maximumStart.grab.y+10,{steps:5});await page.mouse.up()
+ const maximum=await side();assert.equal(Math.round(maximum.tree.width),600);assert.equal(Math.round(maximum.term.width),680)
+ assert.equal(Number((await snap()).storedWidth),600)
+ await page.setViewportSize({width:840,height:360});await sidebar.waitFor()
+ const minimum=await side();assert.equal(Math.round(minimum.tree.width),200);assert.equal(Math.round(minimum.term.width),640);assert.equal(Number((await snap()).storedWidth),600)
+ await page.setViewportSize({width:839,height:360});await sidebar.waitFor({state:'detached'})
+ assert.equal((await snap()).storedSide,'right');assert.equal(Number((await snap()).storedWidth),600)
+ await page.setViewportSize({width:1280,height:360});await sidebar.waitFor()
+ assert.equal(Math.round((await side()).tree.width),600)
+ await page.reload();await page.waitForFunction(()=>window.snapshot);await sidebar.waitFor()
+ assert.equal((await snap()).storedSide,'right');assert.equal((await snap()).dock,true);const restart=await side();assert.ok(restart.term.x<restart.tree.x)
+ await layout.click();await page.getByRole('button',{name:'Dock sidebar left',exact:true}).click()
+ const back=await side();assert.ok(back.tree.x < back.term.x);assert.ok(back.grab.x>back.tree.x+back.tree.width-10)
+ await page.mouse.move(back.grab.x+3,back.grab.y+10);await page.mouse.down();await page.mouse.move(back.grab.x-17,back.grab.y+10,{steps:4});await page.mouse.up()
+ assert.equal(Math.round(back.tree.width-(await side()).tree.width),20)
+ assert.equal((await snap()).storedSide,'left');assert.equal((await snap()).actions,0);assert.equal((await snap()).tx,'')
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualNgbDropdown:true,nativeBrowserEvents:true,focusNoDestroy:true,preferenceSaves2:true,mountedPanelsPreserved:true,simulatedSessionAndRecordingContinued:true,terminalInputNotIntercepted:true,explicitActions:0,physicalPorts:false,realRecording:false,window1024And800:true},null,2))
+ console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualNgbDropdown:true,nativeBrowserEvents:true,focusNoDestroy:true,preferenceSaves2:true,mountedPanelsPreserved:true,simulatedSessionAndRecordingContinued:true,terminalInputNotIntercepted:true,dockFlipMounted:true,mirroredResize:true,dockSearchScrollPreserved:true,dockRestartRestores:true,dockNarrowPreserved:true,dockMax600AndExact840: true,shortWindow360:true,explicitActions:0,physicalPorts:false,realRecording:false,window1024And800:true},null,2))
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})}

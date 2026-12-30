@@ -20,6 +20,9 @@ test('SSH profile logging and toolbar parse as real Pug/Angular and expose opt-i
     assert.match(html, /startRecording\(\)/)
     assert.match(html, /stopRecording\(\)/)
     assert.match(html, /openCurrentLog\(\)/)
+    assert.match(html, /revealRawLog\(\)/)
+    assert.match(html, /!recording.currentRawLogPath \|\| openingCurrentLog/)
+    assert.match(html, /rawLogLabel/)
     assert.match(html, /recording.status.error/)
 })
 

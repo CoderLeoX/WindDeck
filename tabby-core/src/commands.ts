@@ -14,11 +14,16 @@ import { PromptModalComponent } from './components/promptModal.component'
 import { TabsService } from './services/tabs.service'
 import { SplitLayoutProfilesService } from './profiles'
 import { TAB_COLORS } from './utils'
-import { Subscription } from 'rxjs'
+import { firstValueFrom, Subscription } from 'rxjs'
+import { OpenSessionFinderModalComponent, openSessionFinderAdapter } from './components/openSessionFinderModal.component'
+import { selectOpenSession } from './components/profileTreeOpenSessions'
+import { HotkeysService } from './services/hotkeys.service'
 
 /** @hidden */
 @Injectable({ providedIn: 'root' })
 export class CoreCommandProvider extends CommandProvider {
+    private findingOpenSessions = false
+
     constructor (
         private hostApp: HostAppService,
         private profilesService: ProfilesService,
@@ -28,6 +33,7 @@ export class CoreCommandProvider extends CommandProvider {
         private ngbModal: NgbModal,
         private tabsService: TabsService,
         private hostWindow: HostWindowService,
+        private hotkeys: HotkeysService,
     ) {
         super()
     }
@@ -53,6 +59,39 @@ export class CoreCommandProvider extends CommandProvider {
         }
     }
 
+    async findOpenSessions (): Promise<void> {
+        if (this.hostApp.platform !== Platform.Windows || this.findingOpenSessions) { return }
+        this.findingOpenSessions = true
+        // The focused modal buttons must not trigger global terminal
+        // shortcuts. Keep this local to the modal's actual lifetime.
+        this.hotkeys.clearCurrentKeystrokes()
+        this.hotkeys.disable()
+        try {
+            const modal = this.ngbModal.open(OpenSessionFinderModalComponent, {
+                keyboard: false, ariaLabelledBy: 'open-session-finder-title',
+            })
+            // Subscribe before result: a fast, unanimated modal may hide
+            // synchronously. Focus the terminal only after dismissal animation.
+            const hidden = firstValueFrom(modal.hidden).catch(() => undefined)
+            const selected = await modal.result.catch(() => null) as BaseTabComponent|null
+            await hidden
+            // NgbModal's no-animation path restores the old focus with
+            // setTimeout after emitting hidden; let that complete first.
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            if (selected) {
+                selectOpenSession(() => this.app.tabs, selected, openSessionFinderAdapter(this.translate),
+                    root => this.app.selectTab(root),
+                    (root, leaf) => {
+                        if (root instanceof SplitTabComponent) { root.focus(leaf) }
+                    })
+            }
+        } finally {
+            this.hotkeys.clearCurrentKeystrokes()
+            this.hotkeys.enable()
+            this.findingOpenSessions = false
+        }
+    }
+
     async provide (context: CommandContext): Promise<Command[]> {
         const commands: Command[] = [
             {
@@ -66,6 +105,12 @@ export class CoreCommandProvider extends CommandProvider {
                 run: async () => this.showProfileSelector(),
                 hotkey: 'profile-selector',
             },
+            ...(this.hostApp.platform === Platform.Windows ? [{
+                id: 'core:find-open-sessions',
+                label: this.translate.instant('Find open sessions'),
+                locations: [],
+                run: async () => this.findOpenSessions(),
+            }] : []),
             {
                 id: 'core:reopen-tab',
                 label: this.translate.instant('Reopen last tab'),

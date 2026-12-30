@@ -16,6 +16,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("ssh")', (click)='newWorkspaceSession("ssh")', translate) New SSH session
             button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("serial")', (click)='newWorkspaceSession("serial")', translate) New serial session
             button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
+            button(ngbDropdownItem, [disabled]='config.store.commandBlacklist.includes("core:find-open-sessions")', (click)='runWorkspaceAction("core:find-open-sessions")', translate) Find open sessions
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
     .workspace-menu(ngbDropdown, placement='bottom-start')
         button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View
@@ -53,6 +54,9 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, [disabled]='!showWindowsProfileControls || workspaceFocusLayout', (click)='toggleProfileTree()')
                 i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar || workspaceFocusLayout')
                 span(translate) Session tree
+            button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarDock()')
+                i.fas.me-2([class.fa-arrow-left]='workspaceSidebarOnRight', [class.fa-arrow-right]='!workspaceSidebarOnRight', aria-hidden='true')
+                span {{(workspaceSidebarOnRight ? "Dock sidebar left" : "Dock sidebar right")|translate}}
             button(ngbDropdownItem, *ngIf='quickBarProvider', [disabled]='workspaceFocusLayout', (click)='toggleQuickBarPanel()')
                 i.fas.fa-check.me-2([class.invisible]='!config.store.terminal.showQuickBarPanel || workspaceFocusLayout')
                 span(translate) Saved commands
@@ -128,6 +132,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
         #workspaceProfileTree,
         *ngIf='ready && showProfileSidebar',
         [class.workspace-focus-hidden]='workspaceFocusLayout',
+        [dockRight]='showWorkbench && workspaceSidebarOnRight',
         [class.mac-inset]='hostApp.platform == Platform.macOS \
         && !hostWindow.isFullscreen \
         && config.store.appearance.frame == "thin"'

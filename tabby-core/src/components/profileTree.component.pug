@@ -50,14 +50,23 @@
 
             ng-container(*ngIf='openSessions as sessions')
                 .open-session-list.mb-2(*ngIf='sessions.length')
-                    button.open-session-heading.btn.btn-sm.w-100(
-                        type='button',
-                        (click)='openSessionsCollapsed = !openSessionsCollapsed',
-                        [attr.aria-expanded]='!openSessionsCollapsed'
-                    )
-                        i.fas.fa-fw.text-muted([class.fa-chevron-right]='openSessionsCollapsed', [class.fa-chevron-down]='!openSessionsCollapsed')
-                        span.ms-1.me-auto(translate) Open sessions
-                        span.text-muted {{ sessions.length }}
+                    .d-flex.align-items-center
+                        button.open-session-heading.btn.btn-sm.flex-grow-1(
+                            type='button',
+                            (click)='openSessionsCollapsed = !openSessionsCollapsed',
+                            [attr.aria-expanded]='!openSessionsCollapsed'
+                        )
+                            i.fas.fa-fw.text-muted([class.fa-chevron-right]='openSessionsCollapsed', [class.fa-chevron-down]='!openSessionsCollapsed')
+                            span.ms-1.me-auto(translate) Open sessions
+                            span.text-muted {{ sessions.length }}
+                        button.btn.btn-sm.btn-link.open-session-finder(
+                            type='button',
+                            *ngIf='canFindOpenSessions',
+                            [attr.aria-label]='"Find open sessions"|translate',
+                            [attr.title]='"Find open sessions"|translate',
+                            (click)='findOpenSessions()'
+                        )
+                            i.fas.fa-magnifying-glass(aria-hidden='true')
                     ng-container(*ngIf='!openSessionsCollapsed')
                         button.open-session-row.btn.btn-sm.w-100(
                             *ngFor='let entry of sessions; trackBy: trackOpenSession',
