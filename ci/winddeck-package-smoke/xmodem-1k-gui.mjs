@@ -786,11 +786,15 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
             // terminal before Pause is a distinct fixture/rendering problem.
             const terminalObservation=()=>cdp.eval(`(()=>{const root=document.querySelector('serial-tab'),list=[...document.querySelectorAll('serial-tab')],term=root?.querySelector('.xterm'),rows=root?.querySelector('.xterm-rows'),helper=root?.querySelector('.xterm-helper-textarea'),rect=e=>e?{width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,scrollTop:e.scrollTop}:null;return {leaves:list.length,visibleLeaves:list.filter(e=>e.getClientRects().length).length,focused:document.activeElement?.className??null,root:rect(root),term:rect(term),rows:rect(rows),rowCount:rows?.childElementCount??0,text:rows?.textContent?.slice(-1000)??null,helper:rect(helper),traffic:root?.querySelector('.serial-traffic-status')?.textContent??null,ngType:typeof window.ng,ngContext:typeof root?.__ngContext__}})()`)
             const observed=(label,marker)=>wait(label,()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes('+js(marker)+')')).then(()=>true,()=>false)
+            const stableTerminalViewport=async label=>{
+                let previous=null,stable=0
+                return wait(label,async()=>{const d=await terminalObservation();const geometry=d.leaves===1&&d.visibleLeaves===1&&typeof d.focused==='string'&&d.focused.includes('xterm-helper-textarea')&&d.rowCount>=3&&d.rows?.height>=66&&d.term?.height>=66?JSON.stringify([d.term.width,d.term.height,d.rows.width,d.rows.height,d.rowCount]):null;if(!geometry){previous=null;stable=0;return false}stable=previous===geometry?stable+1:0;previous=geometry;if(stable<3){await delay(150);return false}return d},20000)
+            }
             const trustedLogToggle=async label=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(cdp,toolbar,label);assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
             await trustedLogToggle('Logs (recording)');await wait('recording log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
             // Select the actual terminal surface (ordinary trusted pointer).
             await click(cdp,'serial-tab .xterm-screen')
-            evidence.serialPauseRenderObservation={before:await terminalObservation()}
+            evidence.serialPauseRenderObservation={before:await stableTerminalViewport('ordinary serial terminal stable before RX')}
             await inject(startBytes);const p1=join(serialLogDir,firstPause)
             await wait('serial pre-pause raw exact',async()=>(await readFile(p1)).equals(startBytes))
             const prePauseVisible=await observed('pre-pause real serial RX visible','WD_SERIAL_PREPAUSE')
@@ -801,6 +805,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
             await trustedLogToggle('Logs (paused)')
             await wait('paused serial log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
             await click(cdp,'serial-tab .xterm-screen')
+            evidence.serialPauseRenderObservation.beforePausedRX=await stableTerminalViewport('paused serial terminal stable before RX')
             await inject(hiddenBytes)
             const pausedVisible=await observed('paused serial RX still rendered','WD_SERIAL_PAUSED')
             evidence.serialPauseRenderObservation.paused={visible:pausedVisible,dom:await terminalObservation()}
