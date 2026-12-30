@@ -29,6 +29,7 @@ export class SerialRecordingPanelComponent {
     get openingCurrentLog (): boolean { return this.opener.opening }
     get openLogError (): string|null { return this.opener.error }
     get currentLogLabel (): string { return this.opener.label }
+    get rawLogLabel (): string { return this.opener.rawLabel }
     get startingRecording (): boolean { return this.starter.pending }
     get startLogError (): string|null { return this.starter.error }
     get statusLabel (): string { return recordingStatusLabel(this.recording.status) }
@@ -43,6 +44,7 @@ export class SerialRecordingPanelComponent {
 
     ngOnDestroy (): void { this.opener.destroy();this.starter.destroy() }
     async openCurrentLog (): Promise<void> { await this.opener.open() }
+    async revealRawLog (): Promise<void> { await this.opener.revealRaw() }
 
     updateSettings (settings:SerialRecordingSettings):void {
         this.settings=settings

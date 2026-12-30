@@ -8,6 +8,7 @@ button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveSettings()', [d
     button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stop()', [disabled]='recording.status.state === "closing" || closingTab') Stop recording and flush
     button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog')
         | {{openingCurrentLog ? "Opening log..." : currentLogLabel}}
+    button.btn.btn-sm.btn-link(type='button', (click)='revealRawLog()', [disabled]='!recording.currentRawLogPath || openingCurrentLog', title='Locate the exact RAW slice without opening it') {{rawLogLabel}}
     button.btn.btn-sm.btn-link(type='button', (click)='openDirectory()', [disabled]='!recording.actualDirectory || openingCurrentLog') Open log directory
     span(role='status', [class.text-danger]='recording.status.state === "failed"') {{statusLabel}}
 .log-path.small(*ngIf='recording.status.rawPath') Raw: {{recording.status.rawPath}}

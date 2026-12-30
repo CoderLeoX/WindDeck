@@ -49,11 +49,19 @@ export class SerialRecordingController {
     /** A stopped log remains the same generation; a new admitted recording attempt gets a new token. */
     get recordingGeneration (): object { return this.writerGeneration }
     get actualDirectory():string|null {const path=this.status.rawPath;return path?dirname(path):null}
+    /** The exact writer-created binary slice, independent of its readable sidecar. */
+    get currentRawLogPath (): string|null {
+        return this.validRawPath(this.status.rawPath)
+    }
+    private validRawPath (path: string|null): string|null {
+        return path && isAbsolute(path) && path.endsWith('.raw') ? path : null
+    }
     /** Only expose a writer-created file, not the configured directory or an
      * arbitrary profile path. Prefer the matching readable sidecar. */
     get currentLogPath (): string|null {
-        const { rawPath, textPath } = this.status
-        if (!rawPath || !isAbsolute(rawPath) || !rawPath.endsWith('.raw')) {
+        const status = this.status
+        const rawPath = this.validRawPath(status.rawPath), textPath = status.textPath
+        if (!rawPath) {
             return null
         }
         const stem=rawPath.slice(0,-4)

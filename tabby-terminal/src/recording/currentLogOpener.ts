@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises'
 import type { SerialRecordingController } from './serialRecording'
 import { waitForSerialOperation } from './serialDeadline'
 
@@ -30,6 +31,11 @@ export class CurrentLogOpener {
         const type = recording?.currentLogPath?.endsWith('.log') ? 'text' : 'raw'
         const scope = recording?.status.state === 'recording' ? 'current' : 'last available'
         return 'Open ' + scope + ' ' + type + ' log'
+    }
+
+    get rawLabel (): string {
+        const scope = this.getRecording()?.status.state === 'recording' ? 'current' : 'last available'
+        return 'Reveal ' + scope + ' RAW file'
     }
 
     private isCurrent (context: OpenContext): boolean {
@@ -65,9 +71,12 @@ export class CurrentLogOpener {
         }finally{if(this.active===context)this.active=undefined}
     }
 
-    async open (): Promise<void> {
+    async revealRaw (): Promise<void> { await this.open(true) }
+
+    async open (revealRaw = false): Promise<void> {
         const recording = this.getRecording()
-        if (this.destroyed || this.opening || !recording?.currentLogPath) {
+        if (this.destroyed || this.opening || !recording ||
+            !(revealRaw ? recording.currentRawLogPath : recording.currentLogPath)) {
             return
         }
         const initiallyFailed = recording.status.state === 'failed'
@@ -94,14 +103,40 @@ export class CurrentLogOpener {
                 // Do not silently open yesterday's path when a current-file
                 // click races with a failed rollover.
                 if (!initiallyFailed) {
-                    setError('Recording failed before the current file could be verified. Open the last available log to inspect it.')
+                    setError(revealRaw
+                        ? 'Recording failed before the current file could be verified. Reveal the last available RAW file to inspect it.'
+                        : 'Recording failed before the current file could be verified. Open the last available log to inspect it.')
                     return
                 }
                 setError('The last available log may be incomplete.')
             }
-            const path = recording.currentLogPath
+            const path = revealRaw ? recording.currentRawLogPath : recording.currentLogPath
             if (!path) {
                 setError('No log file is available yet.')
+                return
+            }
+            if (revealRaw) {
+                try {
+                    // Do not resolve symlinks or reveal missing/replaced directory paths.
+                    const file = await waitForSerialOperation(lstat(path), this.timeoutMs,
+                        'The RAW file could not be checked.')
+                    if (!isCurrent()) return
+                    if (recording.currentRawLogPath !== path) {
+                        setError('The RAW log changed while locating it. Try again.')
+                        return
+                    }
+                    if (!initiallyFailed && recording.status.state === 'failed') {
+                        setError('Recording failed before the current file could be verified. Reveal the last available RAW file to inspect it.')
+                        return
+                    }
+                    if (!file.isFile()) throw Error('Not a regular RAW file')
+                    // Reveal only; unlike Open, do not launch the associated viewer.
+                    this.platform.showItemInFolder(path)
+                } catch {
+                    if (isCurrent() && recording.currentRawLogPath === path) {
+                        setError('Could not reveal the RAW file. Use Open log directory to locate it.')
+                    }
+                }
                 return
             }
             try {

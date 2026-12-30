@@ -92,6 +92,7 @@ terminal-toolbar([tab]='this')
         button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='startRecording()', [disabled]='!session?.open || !recording.canStart || recordingClosingTab || startingRecording || savingRecordingSettings || choosingRecordingDirectory') {{startingRecording ? "Selecting directory…" : "Start recording"}}
         button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stopRecording()', [disabled]='recording.status.state === "closing" || recordingClosingTab') Stop recording and flush
         button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog') {{currentLogLabel}}
+        button.btn.btn-sm.btn-link(type='button', (click)='revealRawLog()', [disabled]='!recording.currentRawLogPath || openingCurrentLog', title='Locate the exact RAW slice without opening it') {{rawLogLabel}}
         button.btn.btn-sm.btn-link(type='button', (click)='openLogDirectory()', [disabled]='!recording.actualDirectory || openingCurrentLog') Open log directory
         span(role='status', [class.text-danger]='recording.status.state === "failed"') {{recordingStatusLabel}}
     .small(*ngIf='recording.status.rawPath', style='overflow-wrap:anywhere') Raw: {{recording.status.rawPath}}
