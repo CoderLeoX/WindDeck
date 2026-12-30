@@ -23,6 +23,16 @@ test('SSH profile logging and toolbar parse as real Pug/Angular and expose opt-i
     assert.match(html, /recording.status.error/)
 })
 
+test('SSH recording panel owns vertical scrolling within a short split pane', () => {
+    const html = pug.render(source('sshTab.component.pug').split('\nsftp-panel.')[0])
+    assert.match(html, /class="ssh-recording-panel p-2"/)
+    const scrollRule = source('sshTab.component.scss').match(/\.ssh-recording-panel\s*\{([^}]+)\}/)?.[1] ?? ''
+    assert.match(scrollRule, /min-width:\s*0;/)
+    assert.match(scrollRule, /min-height:\s*0;/)
+    assert.match(scrollRule, /overflow-y:\s*auto;/)
+    assert.match(scrollRule, /overflow-wrap:\s*anywhere;/)
+})
+
 test('actual SSH tab close preflight drains accepted RX before final destruction', async () => {
     const { outputText } = ts.transpileModule(source('sshTab.component.ts'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true, esModuleInterop: true },
