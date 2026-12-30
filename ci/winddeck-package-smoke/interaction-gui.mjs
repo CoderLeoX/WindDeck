@@ -49,25 +49,53 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
   await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
   evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
-  // Real Windows xterm scrollback selection: browser Range is used only for
-  // geometry. Trusted mouse and the actual Windows search hotkey perform it.
+  // Real Windows xterm scrollback selection: browser Range is geometry only.
+  // Stabilize the synthetic A1 marker stream just for this trusted drag and
+  // search. This does not pause sibling peers, RX processing, or input.
   await wait('xterm scrollback marker for search',async()=>await rx('A1')>=30)
-  const selected=await wait('visible real RX row geometry',()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`))
-  await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
-  await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
-  await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
-  await key('F','KeyF',70,10)
-  const searchInput=inner(pane('A1'),'search-panel input.search-input')
-  await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
-  await wait('actual selected query found one matching scrollback marker',()=>cdp.eval(`(${inner(pane('A1'),'search-panel .result-counter')})?.textContent.trim()==='1 / 1'`))
-  await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
-  await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
-  assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
-  await key('Escape','Escape',27)
-  await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
+  await writeFile(control,'PAUSE_SEARCH_A1')
+  let pauseAt
+  try{
+   await wait('synthetic A1 search pause acknowledged',async()=> (await status())?.sessions?.A1?.searchPaused===true)
+   pauseAt=await rx('A1')
+   const siblingBefore={A2:await rx('A2'),B1:await rx('B1')}
+   await wait('siblings still receiving during A1 search pause',async()=>await rx('A2')>=siblingBefore.A2+2&&await rx('B1')>=siblingBefore.B1+2)
+   assert.equal(await rx('A1'),pauseAt,'A1 marker stream moved after pause ACK')
+   const geometry=()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`)
+   const selected=await wait('stable visible real RX row geometry',async()=>{
+    const a=await geometry();if(!a)return false
+    await delay(300)
+    const b=await geometry()
+    return b&&a.token===b.token&&Math.abs(a.x1-b.x1)<.5&&Math.abs(a.x2-b.x2)<.5&&Math.abs(a.y-b.y)<.5?b:false
+   })
+   assert.equal(await rx('A1'),pauseAt,'A1 markers must remain paused through geometry')
+   await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+   await key('F','KeyF',70,10)
+   const searchInput=inner(pane('A1'),'search-panel input.search-input')
+   await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
+   await wait('actual selected query found one matching scrollback marker',()=>cdp.eval(`(${inner(pane('A1'),'search-panel .result-counter')})?.textContent.trim()==='1 / 1'`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
+   assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
+   await key('Escape','Escape',27)
+   await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
+   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   assert.deepEqual(await connections(),['A1','A2','B1'])
+   evidence.checks.searchSelectedHistoryLocalNoTX=true
+   assert.equal(await rx('A1'),pauseAt,'A1 synthetic stream advanced while search selected')
+   evidence.checks.searchStablePeerGeometry=true
+  }finally{
+   // On success or failure, release the fixture-only pause before the
+   // continuous RX/log browse regressions or the outer STOP cleanup.
+   await writeFile(control,'RESUME_SEARCH_A1')
+  }
+  await wait('synthetic A1 search resume acknowledged',async()=> (await status())?.sessions?.A1?.searchPaused===false)
+  await wait('A1 stream resumes before live log browsing',async()=>await rx('A1')>=pauseAt+2)
   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
   assert.deepEqual(await connections(),['A1','A2','B1'])
-  evidence.checks.searchSelectedHistoryLocalNoTX=true
+  evidence.checks.searchA1ResumedBeforeLiveBrowse=true
 
   await wait('initial scrollback available',async()=>await rx('A1')>=100);await focusTextarea('A1');await command('Browse logs with manual input locked')
   await wait('real browse resume control',()=>cdp.eval(`!!(${inner(pane('A1'),'.log-browse-resume')})`));assert.equal(await cdp.eval(`!!(${inner(pane('A2'),'.log-browse-resume')})`),false)
