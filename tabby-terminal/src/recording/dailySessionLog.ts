@@ -60,6 +60,20 @@ export function localLogDate(d:Date):string {
     return pad(d.getFullYear(),4)+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())
 }
 export const defaultTimestampFormat = '[%Y-%m-%d %H:%M:%S.%e %z] %v'
+/** Shared, explicit UI choices. They select only the existing format fields;
+ * the writer, saved defaults, raw capture and split policy remain unchanged. */
+export const logFilenamePresets=[
+    {label:'Session + date',pattern:'%n_%Y-%m-%d'},
+    {label:'Session + date/time',pattern:'%n_%Y-%m-%d_%H-%M-%S'},
+    {label:'Standard',pattern:'{profile}-{port}-{date}-{session}'},
+] as const
+export const logTimestampPresets=[
+    {label:'Date + time (ms)',pattern:'[%Y-%m-%d %H:%M:%S.%e] %v'},
+    {label:'Time only (ms)',pattern:'[%H:%M:%S.%e] %v'},
+    {label:'Plain text',pattern:'%v'},
+    {label:'With time zone (default)',pattern:defaultTimestampFormat},
+] as const
+
 const sanitize=(s:string)=>s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'').slice(0,48)||'session'
 function formatValues(d:Date,profile:string,filename:boolean):Record<string,string> {
     const offset=d.getTimezoneOffset()

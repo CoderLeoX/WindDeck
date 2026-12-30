@@ -339,24 +339,34 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .d-flex.gap-2
                     input.form-control([ngModel]='recordingSettings.directory', (ngModelChange)='updateRecording("directory", $event)', aria-label='SSH log directory')
                     button.btn.btn-secondary(type='button', (click)='chooseRecordingDirectory()') Browse
-            .form-line
+            .form-line.flex-column.align-items-stretch
                 .header
                     .title Log file name pattern
                     .description {{ 'Use {profile}, {port}, {date}, and {session}. Port identifies the SSH host and port here.' }}
-                input.form-control([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecording("filenamePattern", $event)', aria-label='Log file name pattern')
-                .small.text-muted Or use percent-style local time tokens (without the legacy date placeholder): %n (session), %Y %m %d %H %M %S %e (milliseconds), %z, %% (literal percent).
+                .d-flex.flex-wrap.gap-2.align-items-center(style='min-width:0')
+                    input.form-control([ngModel]='recordingSettings.filenamePattern', (ngModelChange)='updateRecording("filenamePattern", $event)', style='min-width:0; flex:1 1 14rem', aria-label='Log file name pattern')
+                    select.form-select.form-select-sm.mt-1(#filenamePreset='', aria-label='Log file name preset', style='min-width:0; max-width:18rem; flex:1 1 10rem', [disabled]='false', (change)='updateRecording("filenamePattern", filenamePreset.value); filenamePreset.value = ""')
+                        option(value='', disabled, selected) Choose filename preset…
+                        option(*ngFor='let preset of filenamePresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
+                .small.text-muted File name only; absolute folder above. Unique session/part suffix added automatically.
+                .small.text-muted Percent mode (without the legacy date placeholder): %n session, %Y-%m-%d, %H-%M-%S, %e milliseconds, %z zone, %% literal.
                 .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
             .form-line
                 .header
                     .title Maximum raw log size (MiB)
-                    .description 0 disables size splitting. Local midnight splitting always applies. Timestamped text may be larger. Changes apply next recording.
+                    .description 0 disables size splitting. Local midnight splitting always applies. Timestamped text may be larger. Changes apply next recording. Date rotation happens on the first received bytes of the next local day.
                 input.form-control(type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxFileSizeMiB', (ngModelChange)='updateRecording("maxFileSizeMiB", $event)')
-            .form-line
+            .form-line.flex-column.align-items-stretch
                 .header
                     .title Timestamped text alongside raw
                 input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecording("timestampText", $event)')
                 .small.text-muted Timestamp format (local time; %v is RX text, must be last).
-                input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecording("timestampFormat", $event)', [disabled]='false', aria-label='Log timestamp format')
+                .d-flex.flex-wrap.gap-2.align-items-center(*ngIf='recordingSettings.timestampText', style='min-width:0')
+                    input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecording("timestampFormat", $event)', [disabled]='false', style='min-width:0; flex:1 1 14rem', aria-label='Log timestamp format')
+                    select.form-select.form-select-sm.mt-1(#timestampPreset='', *ngIf='recordingSettings.timestampText', aria-label='Log timestamp preset', style='min-width:0; max-width:18rem; flex:1 1 10rem', [disabled]='false', (change)='updateRecording("timestampFormat", timestampPreset.value); timestampPreset.value = ""')
+                        option(value='', disabled, selected) Choose timestamp preset…
+                        option(*ngFor='let preset of timestampPresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
+                .small.text-muted(*ngIf='recordingSettings.timestampText') Plain text omits the time prefix; RAW remains exact.
                 .small(*ngIf='recordingSettings.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
                 .small.text-muted(*ngIf='recordingSettings.timestampText') Readable text file size (MiB), 0 disables the independent text size limit.
                 input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', type='number', min='0', max='4096', step='1', [ngModel]='recordingSettings.maxTextFileSizeMiB || 0', (ngModelChange)='updateRecording("maxTextFileSizeMiB", $event)', [disabled]='false', aria-label='Maximum text log size in MiB')

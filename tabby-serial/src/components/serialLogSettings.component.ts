@@ -1,4 +1,4 @@
-import { logFilenamePreview, logTimestampPreview, defaultTimestampFormat } from 'tabby-terminal'
+import { logFilenamePreview, logTimestampPreview, defaultTimestampFormat, logFilenamePresets, logTimestampPresets } from 'tabby-terminal'
 import { Component, EventEmitter, Input, Output } from '@angular/core'
 import { PlatformService } from 'tabby-core'
 import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '../serialRecording'
@@ -8,6 +8,8 @@ import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '
     templateUrl: './serialLogSettings.component.pug',
 })
 export class SerialLogSettingsComponent {
+    readonly filenamePresets=logFilenamePresets
+    readonly timestampPresets=logTimestampPresets
     get logFilenameExample ():string { return logFilenamePreview(this.config.filenamePattern) }
     get timestampFormatValue ():string { return this.config.timestampFormat??defaultTimestampFormat }
     get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }

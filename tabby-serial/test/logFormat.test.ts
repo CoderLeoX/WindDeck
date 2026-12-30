@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DailySessionLog, logFilenamePreview, logTimestampPreview } from '../../tabby-terminal/src/recording/dailySessionLog'
+import { DailySessionLog, logFilenamePreview, logTimestampPreview, logFilenamePresets, logTimestampPresets, defaultTimestampFormat } from '../../tabby-terminal/src/recording/dailySessionLog'
 import { SerialRecordingController } from '../../tabby-terminal/src/recording/serialRecording'
 import { saveProfileRecordingSettings } from '../../tabby-terminal/src/recording/profileRecordingSettings'
 const temp=async(fn:(dir:string)=>Promise<void>)=>{const dir=await mkdtemp(join(tmpdir(),'winddeck-log-format-'));try{await fn(dir)}finally{await rm(dir,{recursive:true,force:true})}}
@@ -130,4 +130,17 @@ test('text rotation handles actual partial writes, subsequent text failure does 
     assert.equal(s.state,'failed');assert.match(s.error!,/ENOSPC text/)
     assert.equal(s.writtenRawBytes,9);assert.equal(s.rawPendingBytes,0);assert.equal(s.uncertainRawBytes,0)
     assert.equal((await readFile(raw)).toString(),'abcdenext')
+}))
+
+test('every new format preset validates; legacy default and raw bytes unchanged; plain text omits timestamps',()=>temp(async dir=>{
+    assert.equal(logFilenamePresets.find(p=>p.label==='Standard')?.pattern,'{profile}-{port}-{date}-{session}')
+    assert.equal(logTimestampPresets.find(p=>p.label==='With time zone (default)')?.pattern,defaultTimestampFormat)
+    for(const preset of logFilenamePresets)assert.doesNotMatch(logFilenamePreview(preset.pattern),/^Invalid:/)
+    for(const preset of logTimestampPresets)assert.doesNotMatch(logTimestampPreview(preset.pattern),/^Invalid:/)
+    const log=new DailySessionLog({directory:dir,profile:'Preset',port:'COM3',filenamePattern:logFilenamePresets[0].pattern,timestampText:true,timestampFormat:logTimestampPresets.find(p=>p.label==='Plain text')!.pattern},undefined,{sessionId:'presets'})
+    const rx=Buffer.from('串口🙂\r\n')
+    log.append(rx,true,before);const state=await log.close()
+    assert.equal(state.state,'closed')
+    assert.deepEqual(await readFile(state.rawPath!),rx)
+    assert.deepEqual(await readFile(state.textPath!),rx)
 }))
