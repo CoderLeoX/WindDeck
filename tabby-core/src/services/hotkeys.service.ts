@@ -38,7 +38,9 @@ export class HotkeysService {
      */
     get hotkey$ (): Observable<string> {
         return this._hotkey.pipe(filter(() => {
-            return document.querySelectorAll('input:focus').length === 0
+            // Select navigation belongs to the focused form, not the terminal.
+            // Keep xterm's focused textarea eligible for its normal hotkeys.
+            return document.querySelectorAll('input:focus, select:focus').length === 0
         }))
     }
 
