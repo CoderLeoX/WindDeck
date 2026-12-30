@@ -521,3 +521,28 @@ test('serial panel collapse invalidates its own pending native picker, direct ca
     assert.equal(picks,5);assert.deepEqual(await readdir(root),[])
     await c.dispose()
 }))
+
+test('collapsing an old serial panel cannot cancel a newer direct-menu opener of the same retained writer generation',()=>temp(async root=>{
+    const c=new SerialRecordingController(),calls:string[]=[]
+    c.start({directory:root},'Board','COM-FAKE')
+    c.append(Buffer.from('data'));await c.flush()
+    const realFlush=c.flush.bind(c),stable=await realFlush(),flush=gate<DailyLogStatus>()
+    const p=new CurrentLogOpener({openPath:async path=>{calls.push(path);return ''},showItemInFolder:path=>calls.push(path)},()=>c)
+    const Panel=actualClass('../src/components/serialRecordingPanel.component.ts',{...common,'../serialRecording':{SerialRecordingController},'../currentLogOpener':{CurrentLogOpener}},'SerialRecordingPanelComponent')
+    const pane=new Panel();pane.recording=c;pane.opener=p
+    pane.starter=new ManualRecordingStart({pickDirectory:async()=>null},()=>null,()=>{})
+    c.flush=()=>flush.promise
+    const generation=c.recordingGeneration
+    try{
+        const oldPanel=pane.openCurrentLog(),oldToken=p.pendingToken
+        p.cancelPending() // close preparation invalidates that previous request
+        assert.equal(pane.openingCurrentLog,true,'same panel stays busy until its earlier request settles')
+        await pane.openCurrentLog()
+        assert.equal(p.pendingToken,undefined,'same panel cannot overwrite its in-flight token')
+        const newerMenu=p.open(),newToken=p.pendingToken
+        assert.ok(oldToken&&newToken);assert.notEqual(oldToken,newToken);assert.equal(c.recordingGeneration,generation)
+        pane.ngOnDestroy();assert.equal(p.pendingToken,newToken,'old component must not cancel new native lookup')
+        flush.resolve(stable);await Promise.all([oldPanel,newerMenu])
+        assert.deepEqual(calls,[c.currentLogPath])
+    }finally{flush.resolve(stable);c.flush=realFlush;await c.dispose()}
+}))

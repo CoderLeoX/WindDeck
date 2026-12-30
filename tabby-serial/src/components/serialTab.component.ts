@@ -57,11 +57,11 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     // The tab owns exactly one action pair. Both the menu and the panel use
     // this pair, so a concurrent Start cannot open a second native chooser.
     @ViewChild(SerialRecordingPanelComponent) private recordingPanel?: SerialRecordingPanelComponent
-    readonly logOpener = new CurrentLogOpener(this.platform,()=>this.recordingClosingTab?undefined:this.recording)
+    readonly logOpener = new CurrentLogOpener(this.platform,()=>this.recordingClosingTab?undefined:this.recording,5000,()=>[this.session,this.profile,this.profile?.id,this.profile?.name])
     readonly logStarter = new ManualRecordingStart(this.platform,()=>{
         const session=this.session
         return this.recordingAvailable&&!this.recordingClosingTab&&session?.open&&!this.recordingPanel?.savingSettings?{
-            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,endpoint:this.profile.options.port,settings:this.recordingSettings,
+            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,profileIdentity:this.profile,endpoint:this.profile.options.port,settings:this.recordingSettings,
         }:null
     },settings=>{this.recordingSettings=settings})
     get canStartRecording ():boolean {return this.recordingAvailable&&!!this.session?.open&&!this.recordingClosingTab&&this.recording.canStart&&!this.logStarter.pending&&!this.recordingPanel?.savingSettings}

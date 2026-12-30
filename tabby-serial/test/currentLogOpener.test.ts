@@ -519,3 +519,25 @@ test('stopped RAW pending lstat is invalidated by same-controller next generatio
         assert.equal(p.error,null)
     }finally{await c.dispose()}
 }))
+
+test('same writer generation rejects a pending old-session or old-profile open, while explicit last-log browsing still works',()=>temp(async dir=>{
+    const c=new SerialRecordingController(),calls:string[]=[]
+    let session:object|null={},profile={id:'A',name:'Board'}
+    const p=new CurrentLogOpener({openPath:async path=>{calls.push(path);return ''},showItemInFolder:path=>calls.push(path)},()=>c,5000,()=>[session,profile,profile.id,profile.name])
+    const realFlush=c.flush.bind(c)
+    let gate=deferred()
+    try {
+        await start(c,dir);c.append(Buffer.from('board text'));await realFlush()
+        const epoch=c.recordingGeneration,path=c.currentLogPath!
+        c.flush=async()=>{await gate.promise;return realFlush()}
+        const oldSession=p.open();session={}
+        assert.equal(c.recordingGeneration,epoch)
+        gate.resolve();await oldSession;assert.deepEqual(calls,[])
+        gate=deferred();const oldProfile=p.revealRaw();profile={id:'A',name:'Board'}
+        assert.equal(c.recordingGeneration,epoch)
+        gate.resolve();await oldProfile;assert.deepEqual(calls,[])
+        // Explicitly reopening the same retained log in the new/disconnected
+        // leaf is allowed. Only an old pending request is rejected.
+        session=null;await p.open();assert.deepEqual(calls,[path]);assert.equal(p.error,null)
+    }finally{gate.resolve();c.flush=realFlush;await c.dispose()}
+}))

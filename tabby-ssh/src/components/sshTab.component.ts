@@ -59,11 +59,11 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
             this.lastRecordingError = null
         }
     }))
-    private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recordingClosingTab?undefined:this.recording)
+    private readonly logOpener = new CurrentLogOpener(this.platform, () => this.recordingClosingTab?undefined:this.recording,5000,()=>[this.session,this.profile,this.profile?.id,this.profile?.name])
     private readonly logStarter=new ManualRecordingStart(this.platform,()=>{
         const session=this.session
         return this.recordingAvailable&&!this.recordingClosingTab&&!this.savingRecordingSettings&&!this.choosingRecordingDirectory&&session?.open?{
-            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,endpoint:session.recordingEndpoint,settings:this.recordingSettings,
+            recording:this.recording,session,profile:this.profile.name,profileId:this.profile.id,profileIdentity:this.profile,endpoint:session.recordingEndpoint,settings:this.recordingSettings,
         }:null
     },settings=>{this.recordingSettings=settings})
     private finalDestroy?: Promise<void>

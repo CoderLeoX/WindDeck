@@ -7,6 +7,7 @@ export interface ManualRecordingTarget {
     session: object
     profile: string
     profileId?: string
+    profileIdentity?: object
     endpoint: string
     settings?: Partial<SerialRecordingSettings>|null
 }
@@ -39,7 +40,7 @@ export class ManualRecordingStart {
         const current=():boolean=>{
             const next=this.getTarget()
             return !this.destroyed&&requestEpoch===this.requestEpoch&&next?.session===target.session&&next.recording===target.recording&&
-                next.endpoint===target.endpoint&&next.profile===target.profile&&next.profileId===target.profileId&&target.recording.canStart&&
+                next.endpoint===target.endpoint&&next.profile===target.profile&&next.profileId===target.profileId&&next.profileIdentity===target.profileIdentity&&target.recording.canStart&&
                 target.recording.recordingGeneration===writerGeneration&&
                 JSON.stringify(normalizeSerialRecordingSettings(next.settings))===JSON.stringify(original)
         }

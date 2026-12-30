@@ -22,12 +22,12 @@ export class SerialRecordingPanelComponent {
     private destroyed = false
     private startingHere = false
     private openingHere = false
-    private openingGeneration?: object
+    private openingToken?: object
     savingSettings=false
     settingsMessage:string|null=null
     settingsSaveFailed=false
 
-    get openingCurrentLog (): boolean { return this.opener.opening }
+    get openingCurrentLog (): boolean { return this.openingHere||this.opener.opening }
     get openLogError (): string|null { return this.opener.error }
     get currentLogLabel (): string { return this.opener.label }
     get rawLogLabel (): string { return this.opener.rawLabel }
@@ -41,13 +41,14 @@ export class SerialRecordingPanelComponent {
         // never destroys (or cancels) the same tab's direct-menu action owner.
         this.destroyed=true
         if(this.startingHere)this.starter.cancelPending()
-        if(this.openingHere&&this.openingGeneration===this.recording.recordingGeneration)this.opener.cancelPending()
+        if(this.openingHere&&this.openingToken)this.opener.cancelPending(this.openingToken)
     }
     private async openHere (action: () => Promise<void>): Promise<void> {
-        if(this.destroyed||this.opener.opening)return
+        if(this.destroyed||this.openingHere||this.opener.opening)return
         this.openingHere=true
-        this.openingGeneration=this.recording.recordingGeneration
-        try{await action()}finally{this.openingHere=false;this.openingGeneration=undefined}
+        const task=action()
+        this.openingToken=this.opener.pendingToken
+        try{await task}finally{this.openingHere=false;this.openingToken=undefined}
     }
     async openCurrentLog (): Promise<void> { await this.openHere(()=>this.opener.open()) }
     async revealRawLog (): Promise<void> { await this.openHere(()=>this.opener.revealRaw()) }

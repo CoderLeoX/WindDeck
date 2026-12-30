@@ -10,6 +10,7 @@ interface LogPathActions {
 interface OpenContext {
     recording: SerialRecordingController
     generation: object
+    leaf: readonly unknown[]
 }
 
 /** Explicit user action only. Never opens configured paths or protocol data
@@ -24,6 +25,7 @@ export class CurrentLogOpener {
         private readonly platform: LogPathActions,
         private readonly getRecording: () => SerialRecordingController|undefined,
         private readonly timeoutMs = 5000,
+        private readonly getLeafIdentity: () => readonly unknown[] = () => [],
     ) { }
 
     get label (): string {
@@ -39,7 +41,8 @@ export class CurrentLogOpener {
     }
 
     private isCurrent (context: OpenContext): boolean {
-        return !this.destroyed &&
+        const leaf=this.getLeafIdentity()
+        return !this.destroyed && leaf.length===context.leaf.length && leaf.every((value,i)=>Object.is(value,context.leaf[i])) &&
             this.getRecording() === context.recording &&
             context.recording.recordingGeneration === context.generation
     }
@@ -53,14 +56,15 @@ export class CurrentLogOpener {
         this.errorMessage = null
     }
     destroy (): void { this.destroyed = true }
-    /** Invalidate a pending lookup while preserving the leaf-owned opener. */
-    cancelPending (): void { this.active = undefined }
+    /** A panel may cancel only its own opaque lookup; tab close cancels any. */
+    get pendingToken ():object|undefined { return this.active }
+    cancelPending (token?:object): void { if(token===undefined||token===this.active)this.active = undefined }
 
     async openDirectory (): Promise<void> {
         const recording=this.getRecording()
         const path=recording?.actualDirectory
         if(this.destroyed||this.opening||!recording||!path||!recording.currentLogPath)return
-        const context:OpenContext={recording,generation:recording.recordingGeneration}
+        const context:OpenContext={recording,generation:recording.recordingGeneration,leaf:this.getLeafIdentity().slice()}
         this.active=context;this.clearError()
         try{
             const error=await this.platform.openPath(path)
@@ -82,7 +86,7 @@ export class CurrentLogOpener {
             return
         }
         const initiallyFailed = recording.status.state === 'failed'
-        const context: OpenContext = { recording, generation: recording.recordingGeneration }
+        const context: OpenContext = { recording, generation: recording.recordingGeneration, leaf:this.getLeafIdentity().slice() }
         this.active = context
         this.clearError()
         const isCurrent = () => this.active === context && this.isCurrent(context)
