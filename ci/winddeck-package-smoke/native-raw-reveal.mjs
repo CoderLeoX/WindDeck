@@ -7,6 +7,16 @@ import {fileURLToPath} from 'node:url'
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const same=(a,b)=>a.toLowerCase()===b.toLowerCase()
 
+// No code-page-dependent path decoding: require the precise canonical wire
+// encoding, strict UTF-8, and the same JSON shape checked below.
+export function decodeNativeRawWitness(stdout){
+ const match=stdout.trim().match(/^WD_RAW_NATIVE_V1:([A-Za-z0-9+/]+={0,2})$/)
+ assert.ok(match,'Missing exact native RAW witness transport')
+ const wire=Buffer.from(match[1],'base64')
+ assert.equal(wire.toString('base64'),match[1],'Noncanonical native RAW witness transport')
+ return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(wire))
+}
+
 /** This is only the native OS witness; caller must perform a genuine trusted
  * click on the package's actual button. No alternate path reveals the file. */
 export function createNativeRawReveal({run,getOwnerPid,exe,recordingDir,evidenceDir,scope}){
@@ -18,7 +28,7 @@ export function createNativeRawReveal({run,getOwnerPid,exe,recordingDir,evidence
      '-OwnerPid',String(getOwnerPid()),'-Exe',exe,'-Directory',recordingDir,'-BaselineFile',baselineFile,'-Action',Action]
    if(expected)args.push('-ExpectedPath',expected)
    const {stdout}=await run('powershell.exe',args,{windowsHide:true,timeout:35000})
-   const answer=JSON.parse(stdout.trim())
+   const answer=decodeNativeRawWitness(stdout)
    assert.ok(answer.pass&&answer.action===Action,'Native Explorer witness failed')
    return answer
  }
