@@ -22,6 +22,10 @@ interface SFTPTarget {
     selector: 'sftp-panel',
     templateUrl: './sftpPanel.component.pug',
     styleUrls: ['./sftpPanel.component.scss'],
+    host: {
+        '(keydown)': 'onPaneKeyDown($event)',
+        '(keyup)': 'onPaneKeyUp($event)',
+    },
 })
 export class SFTPPanelComponent {
     @Input() session: SSHSession
@@ -639,16 +643,130 @@ export class SFTPPanelComponent {
         window.localStorage.sshCWDTipDismissed = 'true'
     }
 
+    // Only the focused SFTP surface owns these shortcuts. Never register a
+    // global hotkey: the same keys must remain normal input in the terminal.
+    private paneShortcut (event: KeyboardEvent): string|null {
+        const target = event.target
+        if (!(target instanceof Element) || target.closest('input, textarea, select, [contenteditable]') ||
+            event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey) return null
+        const key = event.key
+        if (event.altKey) {
+            if (key.toLowerCase() === 'd') return 'address'
+            if (key === 'ArrowLeft') return 'back'
+            if (key === 'ArrowRight') return 'forward'
+            // Alt+Enter belongs to the file pane, never to the terminal's
+            // workspace layout. No property/mutation action is introduced here.
+            if (key === 'Enter') return 'reserved'
+            return null
+        }
+        if (key === 'F5') return 'refresh'
+        if (key === 'Backspace') return 'up'
+        return null
+    }
+
+    private stopPaneKey (event: KeyboardEvent): void {
+        event.preventDefault()
+        event.stopPropagation()
+    }
+
+    onPaneKeyDown (event: KeyboardEvent): void {
+        const action = this.paneShortcut(event)
+        const host = event.currentTarget
+        const target = event.target
+        if (!action || !(host instanceof HTMLElement) || !(target instanceof Element) || !host.contains(target)) return
+        this.stopPaneKey(event)
+        if (event.repeat || action === 'reserved' || !this.captureTarget()) return
+        const local = !!target.closest('.local-pane')
+        const focusList = () => host.querySelector<HTMLElement>(local ? '.local-pane' : '.body')?.focus({ preventScroll: true })
+        if (action === 'address') {
+            if (local) {
+                const input = host.querySelector<HTMLInputElement>('.local-pane input[aria-label="Local directory"]')
+                input?.focus()
+                input?.select()
+            } else {
+                this.editPath()
+                setTimeout(() => {
+                    // Angular creates the address input after the key event. Do
+                    // not steal focus if another pane/tab was selected meanwhile.
+                    if (this.destroyed || !host.isConnected || !host.contains(host.ownerDocument.activeElement)) return
+                    const input = host.querySelector<HTMLInputElement>('.header input[type="text"]')
+                    input?.focus()
+                    input?.select()
+                })
+            }
+        } else if (local) {
+            if (action === 'refresh' && this.localListing) {
+                focusList()
+                void this.refreshLocal()
+            } else if (action === 'up' && this.localListing?.parent) {
+                const parent = this.localListing.parent
+                focusList()
+                void this.navigateLocal(parent)
+            }
+            // Local listing has no history. Alt+Left/Right cannot fall through
+            // into global terminal/window navigation.
+        } else if (this.fileList !== null) {
+            if (action === 'refresh') {
+                focusList()
+                void this.refreshRemote()
+            } else if (action === 'back' && this.canGoBack) {
+                focusList()
+                void this.goBack()
+            } else if (action === 'forward' && this.canGoForward) {
+                focusList()
+                void this.goForward()
+            } else if (action === 'up' && this.path !== '/') {
+                focusList()
+                this.goUp()
+            }
+        }
+    }
+
+    onPaneKeyUp (event: KeyboardEvent): void {
+        if (this.paneShortcut(event)) this.stopPaneKey(event)
+    }
+
+    onRemoteRowKeyDown (event: KeyboardEvent, item: SFTPFile): void {
+        if (event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+        this.stopPaneKey(event)
+        if (event.repeat || !this.captureTarget() || !this.filteredFileList.includes(item)) return
+        if (item.isDirectory) {
+            (event.currentTarget as HTMLElement)?.closest<HTMLElement>('.body')?.focus({ preventScroll: true })
+            void this.navigate(item.fullPath)
+        } else if (this.showLocalPane && this.canShowLocalPane) {
+            // Selecting a regular file must not silently start a download.
+            void this.selectRemote(item)
+        }
+    }
+
+    onLocalRowKeyDown (event: KeyboardEvent, item: LocalFileEntry): void {
+        if (!item.isDirectory || event.key !== 'Enter' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+        // Native buttons would synthesize a click on Enter. Handle this once
+        // and keep focus on the stable pane while the directory rows change.
+        this.stopPaneKey(event)
+        if (event.repeat || !this.captureTarget() || !this.localListing?.entries.includes(item)) return
+        (event.currentTarget as HTMLElement)?.closest<HTMLElement>('.local-pane')?.focus({ preventScroll: true })
+        void this.selectLocal(item)
+    }
+
     editPath (): void {
         this.editingPath = this.path
     }
 
-    confirmPath (): void {
-        if (this.editingPath === null) {
-            return
-        }
-        this.navigate(this.editingPath)
+    confirmPath (event?: KeyboardEvent): void {
+        if (this.editingPath === null) return
+        const directory = this.editingPath
+        this.finishPathEditing(event)
+        void this.navigate(directory)
+    }
+
+    finishPathEditing (event?: KeyboardEvent): void {
         this.editingPath = null
+        if (event) {
+            this.stopPaneKey(event)
+            const target = event.target as HTMLElement
+            target?.closest('sftp-panel')?.querySelector<HTMLElement>('.body')?.focus({ preventScroll: true })
+        }
     }
 
     close (): void {

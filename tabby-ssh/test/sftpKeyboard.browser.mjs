@@ -1,0 +1,139 @@
+// Real Angular JIT template, production SFTP methods, and real Chromium trusted
+// keyboard events. Transport/FS are deterministic synthetic adapters; never
+// connects to an SSH endpoint or serial device.
+// Run alongside normal source dependencies with test-only esbuild@0.25.0 and
+// playwright-core@1.58.1. CHROMIUM_EXECUTABLE points at a local Chromium.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import pug from 'pug'
+import { chromium } from 'playwright-core'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const read = p => readFileSync(new URL('../'+p, import.meta.url), 'utf8')
+const source = read('src/components/sftpPanel.component.ts')
+const template = pug.render(read('src/components/sftpPanel.component.pug').replace(/!\{require\([^\n]+\)\}/g, ''))
+const deco = source.match(/@Component\((\{[\s\S]*?\})\)\s*export class/)[1]
+    .replace("templateUrl: './sftpPanel.component.pug'", 'template: '+JSON.stringify(template))
+    .replace("styleUrls: ['./sftpPanel.component.scss'],", '')
+const body = source.slice(source.indexOf('export class SFTPPanelComponent'))
+    .replace('export class','class').replace(/@(?:Input|Output)\(\)\s*/g,'')
+const fixture = `
+import 'zone.js';
+import '@angular/compiler';
+import { Component, NgModule, EventEmitter, Pipe } from '@angular/core';
+import { BrowserModule } from '@angular/platform-browser';
+import { FormsModule } from '@angular/forms';
+import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';
+import { Terminal } from '@xterm/xterm';
+const C={S_IFDIR:16384,S_IRUSR:256,S_IWUSR:128,S_IXUSR:64,S_IRGRP:32,S_IWGRP:16,S_IXGRP:8,S_IROTH:4,S_IWOTH:2,S_IXOTH:1}
+const path={dirname:p=>p==='/'?'/':p.slice(0,p.lastIndexOf('/'))||'/',basename:p=>p.split('/').at(-1),join:(...p)=>p.join('/').replace(/\\/+/g,'/'),resolve:(...p)=>p.join('/')}
+const reads=[],localReads=[],errors=[],tx=[],globalKeys=[];
+const file=(p,name,isDirectory=false)=>({name,isDirectory,isSymlink:false,fullPath:p==='/'?p+name:p+'/'+name,mode:420,size:12,modified:new Date(0)})
+const names=p=>p==='/'?[file('/','a',true),file('/','b',true),file('/','top.txt')]:p==='/a'?[file('/a','child',true),file('/a','a.txt')]:p==='/b'?[file('/b','b.txt')]:p==='/slow'?[file('/slow','slow.txt')]:[file(p,'child.txt')]
+let releaseSlow;
+const sftp={readdir:async p=>{
+ reads.push(p);
+ if(p==='/denied')throw Error('denied');
+ if(p==='/slow')await new Promise(r=>{releaseSlow=r});
+ return names(p);
+}};
+const fixtureSession={open:true,openSFTP:async()=>sftp};
+const platform={supportsLocalFileBrowser:true,listLocalFiles:async (p,id)=>{
+ localReads.push([p,id??null]);const dir=p==='L:/root'?{name:'child',isDirectory:true,fullPath:'L:/root/child',identity:'child-id'}:null;
+ return {path:p,parent:p==='L:/root/child'?'L:/root':null,identity:p==='L:/root'?'root-id':'child-id',entries:[...(dir?[dir]:[]),{name:'local.txt',isDirectory:false,fullPath:p+'/local.txt',identity:'file-id',size:7}]}
+},pickDirectory:async()=>null,openExternal:()=>{}};
+const modal={open(){throw Error('unrequested modal')}}, notifications={error:e=>errors.push(e),notice:()=>{}};
+${body}
+class TestPanel extends SFTPPanelComponent {
+ constructor(){super(modal,notifications,platform,{});this.session=fixtureSession;this.cwdDetectionAvailable=true;window.panel=this}
+}
+Component(${deco})(TestPanel);
+class FormatPipe { transform(v){return String(v)} }
+Pipe({name:'filesize'})(FormatPipe);
+class DatePipe { transform(v){return String(v)} }
+Pipe({name:'tabbyDate'})(DatePipe);
+class AppModule {}
+NgModule({imports:[BrowserModule,FormsModule],declarations:[TestPanel,FormatPipe,DatePipe],bootstrap:[TestPanel]})(AppModule);
+const term=new Terminal({cols:80,rows:8});term.open(document.querySelector('#term'));term.onData(s=>tx.push(...new TextEncoder().encode(s)));
+document.addEventListener('keydown',e=>{if(e.key==='F5'||e.key==='Backspace'||e.altKey&&['Enter','ArrowLeft','ArrowRight','d','D'].includes(e.key))globalKeys.push({key:e.key,alt:e.altKey,target:e.target?.tagName,trusted:e.isTrusted})});
+window.state=()=>({reads:[...reads],localReads:[...localReads],errors:[...errors],tx:[...tx],globalKeys:[...globalKeys],path:window.panel?.path,back:window.panel?.canGoBack,forward:window.panel?.canGoForward,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.textContent?.trim()?.slice(0,40),editing:window.panel?.editingPath,local:window.panel?.localListing?.path});
+window.release=()=>releaseSlow?.();window.termFocus=()=>term.focus();
+window.clearWitness=()=>{globalKeys.splice(0);tx.splice(0)};
+window.trusted=[];for(const name of ['keydown','keyup'])document.querySelector('sftp-panel').addEventListener(name,e=>window.trusted.push({type:name,key:e.key,trusted:e.isTrusted}),true);
+platformBrowserDynamic().bootstrapModule(AppModule).then(()=>window.ready=true);
+`
+const bundle = await build({stdin:{contents:fixture,resolveDir:root,loader:'ts'},bundle:true,write:false,platform:'browser',target:'es2016',format:'iife',logLevel:'silent',define:{'process.env.NODE_ENV':'"development"'}})
+const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE??'/usr/bin/chromium',headless:true,args:['--no-sandbox']})
+try {
+ const page=await browser.newPage({viewport:{width:1280,height:800}})
+ page.setDefaultTimeout(8000); const failures=[];page.on('console',m=>{if(m.type()==='error')console.error(m.text())});page.on('pageerror',e=>{failures.push(e.message);console.error(e.stack)})
+ await page.route('http://127.0.0.1:18765/**', route=>route.fulfill({contentType:'text/html',body:'<style>sftp-panel{display:block}.body,.local-pane{min-height:50px;display:block}.list-group-item{display:block}#term{height:200px}</style><sftp-panel></sftp-panel><div id="term"></div>'}))
+ await page.goto('http://127.0.0.1:18765/')
+ await page.addScriptTag({content:bundle.outputFiles[0].text})
+ await page.waitForFunction(()=>window.ready&&window.panel?.fileList?.length)
+ const state=()=>page.evaluate(()=>window.state())
+ const expect=async (p,reads)=>{await page.waitForFunction(([path,n])=>window.panel.path===path&&window.panel.fileList!==null&&window.state().reads.length===n,[p,reads]);const s=await state();assert.equal(s.path,p);assert.equal(s.reads.length,reads);assert.deepEqual(s.tx,[]);assert.deepEqual(s.globalKeys,[]);return s}
+ const press=async key=>{await page.keyboard.press(key);await page.waitForTimeout(50)}
+ const remoteRow=name=>page.locator('sftp-panel .body .list-group-item').filter({has:page.getByText(name,{exact:true})}).first()
+ const body=page.locator('sftp-panel .body')
+ const results=[]
+ await body.focus();await press('Alt+ArrowLeft');await press('Alt+ArrowRight');await expect('/',1)
+ await remoteRow('a').focus(); await press('Enter');results.push(['enter directory',await expect('/a',2)])
+ await press('Alt+ArrowLeft');results.push(['back',await expect('/',3)])
+ await press('Alt+ArrowRight');results.push(['forward',await expect('/a',4)])
+ await press('Backspace');results.push(['up',await expect('/',5)])
+ await press('Backspace');results.push(['disabled up at root',await expect('/',5)])
+ await page.keyboard.down('F5');await page.keyboard.down('F5');await page.keyboard.up('F5')
+ results.push(['refresh (held key once)',await expect('/',6)])
+ await remoteRow('top.txt').focus(); await press('Alt+Enter');results.push(['reserved alt-enter',await expect('/',6)])
+ // Real editable path focus and normal text editing are local, not navigation.
+ await press('Alt+d')
+ const input=page.locator('sftp-panel .header input[type=text]')
+ await input.waitFor();await page.waitForFunction(()=>document.activeElement===document.querySelector('sftp-panel .header input'))
+ assert.equal(await input.inputValue(),'/');assert.equal(await input.evaluate(e=>e.selectionStart===0&&e.selectionEnd===e.value.length),true)
+ await page.keyboard.type('/b');await press('Backspace');assert.equal(await input.inputValue(),'/')
+ assert.equal((await state()).reads.length,6)
+ await press('Escape');assert.equal(await body.evaluate(e=>document.activeElement===e),true)
+ await press('Alt+d');await input.fill('/b')
+ await page.keyboard.press('End');await press('Enter')
+ await page.evaluate(()=>window.clearWitness());results.push(['address path',await expect('/b',7)])
+ await press('Alt+ArrowLeft');results.push(['history after address',await expect('/',8)])
+ // Failed path keeps prior destination and forward; stale late result is ignored.
+ await press('Alt+d');await input.fill('/denied');await press('Enter')
+ await page.evaluate(()=>window.clearWitness());results.push(['denied fallback',await expect('/',10)]);assert.equal((await state()).forward,true)
+ await press('Alt+d');await input.fill('/slow');await press('Enter')
+ await page.waitForFunction(()=>window.state().reads.at(-1)==='/slow')
+ await press('F5');assert.equal((await state()).reads.length,11)
+ await press('Alt+d');await input.fill('/a');await press('Enter')
+ await page.evaluate(()=>window.release());await page.evaluate(()=>window.clearWitness())
+ results.push(['late response ignored',await expect('/a',12)])
+ await page.waitForTimeout(100);assert.equal(await remoteRow('child').count(),1);assert.equal(await remoteRow('slow.txt').count(),0)
+ await press('Alt+ArrowLeft');results.push(['back skips stale',await expect('/',13)])
+ // Local pane focus operates only local filesystem; no remote navigation.
+ await page.locator('sftp-panel button').filter({hasText:'Local files'}).click()
+ const localInput=page.locator('input[aria-label="Local directory"]')
+ await localInput.fill('L:/root');await press('Enter')
+ await page.waitForFunction(()=>window.panel.localListing?.path==='L:/root')
+ await page.locator('sftp-panel .local-list button').filter({hasText:'child'}).focus()
+ await press('Enter');await page.waitForFunction(()=>window.panel.localListing?.path==='L:/root/child')
+ assert.equal((await state()).localReads.length,2)
+ await press('F5');await page.waitForFunction(()=>window.state().localReads.length===3&&window.panel.localListing?.path==='L:/root/child')
+ await press('Backspace');await page.waitForFunction(()=>window.panel.localListing?.path==='L:/root')
+ await press('Alt+ArrowLeft');await press('Alt+ArrowRight');assert.equal((await state()).localReads.length,4)
+ await page.locator('sftp-panel .local-list button').filter({hasText:'local.txt'}).focus();await press('Alt+Enter')
+ assert.deepEqual((await state()).globalKeys,[]);assert.deepEqual((await state()).tx,[])
+ await press('Alt+d');assert.equal(await localInput.evaluate(e=>document.activeElement===e),true)
+ await page.keyboard.type('X');assert.equal(await localInput.inputValue(),'X')
+ assert.deepEqual((await state()).reads,['/','/a','/','/a','/','/','/b','/','/denied','/','/slow','/a','/'])
+ await page.evaluate(()=>window.clearWitness())
+ // Terminal remains a real separate xterm receiving ordinary keys.
+ await page.evaluate(()=>window.termFocus());await press('Enter');await press('F5')
+ const terminalTx=[13,27,91,49,53,126]
+ const end=await state();assert.deepEqual(end.tx,terminalTx)
+ const trusted=await page.evaluate(()=>window.trusted)
+ assert.ok(trusted.length>20&&trusted.every(e=>e.trusted),'all pane events must be browser-trusted')
+ assert.deepEqual(failures,[])
+ console.log(JSON.stringify({pass:true,results:results.map(([name,s])=>({name,path:s.path,reads:s.reads.length})),localReads:end.localReads,terminalTx,trusted:trusted.length,errors:failures}))
+} finally { await browser.close() }
