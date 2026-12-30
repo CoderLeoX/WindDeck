@@ -104,7 +104,10 @@ class Server(paramiko.ServerInterface):
      buf+=data
      if a.nonce.encode() in buf:
       add('nonce-received');channel.sendall(('ECHO:'+a.nonce+'\r\n').encode());add('echo-sent');echoed=True
+      tail=buf.split(a.nonce.encode(),1)[1]
+      if tail:add('shell-rx:'+tail.hex())
      elif len(buf)>4096:raise RuntimeError('unexpected fixture input')
+    else:add('shell-rx:'+data.hex())
   finally:
    channel.close();add('shell-closed')
 def worker(conn):

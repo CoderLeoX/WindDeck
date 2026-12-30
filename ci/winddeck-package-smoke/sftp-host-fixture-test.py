@@ -35,6 +35,20 @@ with tempfile.TemporaryDirectory(prefix='sftp-host-fixture-') as d:
     except OSError:pass
     else:raise AssertionError('fixture failed to refuse existing/escape path')
    assert (remote/'remote-collision.bin').read_bytes()==b'preserve'
+  with t.open_session() as channel:
+   channel.get_pty();channel.invoke_shell();channel.settimeout(5)
+   received=b''
+   while b'SYNTHETIC-SSH-READY' not in received:received+=channel.recv(1024)
+   channel.sendall(b'synthetic')
+   received=b''
+   while b'ECHO:synthetic' not in received:received+=channel.recv(1024)
+   channel.sendall(b'\r\x1b[15~')
+   for _ in range(100):
+    record=json.loads(state.read_text())
+    shell_rx=''.join(e.split(':',1)[1] for e in record['events'] if e.startswith('shell-rx:'))
+    if len(shell_rx)>=12:break
+    time.sleep(.05)
+   assert shell_rx=='0d1b5b31357e'
   print('SFTP_FIXTURE_PASS read, exclusive write, no clobber, no traversal')
  finally:
   if t:t.close()

@@ -106,6 +106,43 @@ async function runSftpAndConnection(cdp,info){
  // independently records list requests; the renderer must display the
  // matching sentinel and enabled/disabled history states.
  const navigation=[]
+ const keyboard={steps:[],paneTxHex:null,terminalTxHex:null,layoutUnchanged:false,protectedActions:[]}
+ const shellRx=async()=>((await status()).events.filter(e=>e.startsWith('shell-rx:')).map(e=>e.slice('shell-rx:'.length)).join(''))
+ const focusLayout=()=>cdp.eval(`document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed')`)
+ const originalLayout=await focusLayout();assert.equal(originalLayout,'false')
+ await cdp.eval(`(()=>{window.__wdSftpKeys=[];window.__wdSftpBubble=[];const record=e=>({type:e.type,key:e.key,code:e.code,repeat:e.repeat,trusted:e.isTrusted,alt:e.altKey,form:!!e.target.closest?.('input,textarea,select,[contenteditable]'),pane:!!e.target.closest?.('sftp-panel'),terminal:!!e.target.closest?.('.xterm-helper-textarea')});for(const t of ['keydown','keyup']){document.addEventListener(t,e=>window.__wdSftpKeys.push(record(e)),true);document.addEventListener(t,e=>window.__wdSftpBubble.push(record(e)))}return true})()`)
+ const keys={
+  back:['ArrowLeft','ArrowLeft',37,true],forward:['ArrowRight','ArrowRight',39,true],
+  up:['Backspace','Backspace',8,false],refresh:['F5','F5',116,false],
+  enter:['Enter','Enter',13,false],address:['d','KeyD',68,true],reserved:['Enter','Enter',13,true],
+  escape:['Escape','Escape',27,0],home:['Home','Home',36,0],end:['End','End',35,0],
+  remapHome:['F6','F6',117,0],copyControl:['c','KeyC',67,2],previousWord:['ArrowLeft','ArrowLeft',37,2],
+  nextWord:['ArrowRight','ArrowRight',39,2],deleteLine:['Backspace','Backspace',8,10],
+  deletePrevious:['Backspace','Backspace',8,2],deleteNext:['Delete','Delete',46,2],
+  insertLine:['Enter','Enter',13,9],remapPaste:['F7','F7',118,0],remapClear:['F8','F8',119,0],remapCopy:['F9','F9',120,0],
+ }
+ const focus=async(selector,name=null)=>poll(()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll(${js(selector)})].find(x=>x.getClientRects().length&&!x.disabled&&(${js(name)}===null||[...x.children].some(c=>c.textContent.trim()===${js(name)})));if(!e||e.tabIndex<0)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});e.focus();return document.activeElement===e})()`),10000)
+ const pressKey=async(name,{held=false,form=false,terminal=false,forwarded=false}={})=>{
+  const [key,code,vk,mask]=keys[name],modifiers=Number(mask);const prior=await cdp.eval(`({capture:window.__wdSftpKeys.length,bubble:window.__wdSftpBubble.length})`)
+  const scope=await cdp.eval(`(()=>{const e=document.activeElement;return {pane:!!e?.closest('sftp-panel'),form:!!e?.closest('input,textarea,select,[contenteditable]'),terminal:e?.classList.contains('xterm-helper-textarea')===true}})()`)
+  assert.equal(scope.pane,!terminal);assert.equal(scope.terminal,terminal);if(!terminal)assert.equal(scope.form,form)
+  const modifierKeys=[{key:'Alt',code:'AltLeft',windowsVirtualKeyCode:18,bit:1},{key:'Control',code:'ControlLeft',windowsVirtualKeyCode:17,bit:2},{key:'Shift',code:'ShiftLeft',windowsVirtualKeyCode:16,bit:8}].filter(x=>modifiers&x.bit)
+  let current=0
+  for(const {bit,...modifier} of modifierKeys){current|=bit;await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',...modifier,modifiers:current})}
+  const params={key,code,windowsVirtualKeyCode:vk,modifiers}
+  await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',...params})
+  if(held)await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',...params,autoRepeat:true})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...params})
+  for(const {bit,...modifier} of modifierKeys.reverse()){current&=~bit;await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',...modifier,modifiers:current})}
+  const evidence=await cdp.eval(`({capture:window.__wdSftpKeys.slice(${prior.capture}),bubble:window.__wdSftpBubble.slice(${prior.bubble})})`)
+  const strokes=evidence.capture.filter(e=>e.key===key||e.key.toLowerCase()===key.toLowerCase())
+  assert.deepEqual(strokes.map(e=>e.type),held?['keydown','keydown','keyup']:['keydown','keyup'])
+  assert.ok(strokes.every(e=>e.trusted&&e.pane===!terminal&&e.terminal===terminal))
+  if(held)assert.equal(strokes[1].repeat,true)
+  const bubble=evidence.bubble.filter(e=>e.key.toLowerCase()===key.toLowerCase())
+  if(!form&&!terminal)assert.equal(bubble.filter(e=>e.type==='keydown').length,forwarded?1:0,forwarded?'Protected action did not exercise the global hotkey route':'Pane shortcut reached global hotkeys')
+  return {name,held,form,terminal,forwarded,strokes,bubble}
+ }
  const labelControl=(label)=>'sftp-panel button[aria-label="'+label+'"]'
  const hit=async(selector)=>{
   const point=await poll(()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});if(!e?.getClientRects().length||e.disabled)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!e.contains(document.elementFromPoint(x,y)))return false;window.__wdNavWitness=[];for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdNavWitness.push({type,trusted:event.isTrusted,button:event.button,within:e.contains(event.target)}),{capture:true,once:true});return {x,y}})()`),15000)
@@ -140,7 +177,32 @@ async function runSftpAndConnection(cdp,info){
   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
   return witness
  }
+ const keyVisit=async(action,expected,sentinel,back,forward,control)=>{
+  const before=(await peerListings()).length;const witness=await control();const display=await listed(sentinel,back,forward);await delay(120)
+  if(expected.length)await expectedListing(before,expected)
+  else assert.equal((await peerListings()).length,before,'Disabled keyboard action produced listing')
+  keyboard.steps.push({action,peer:expected,display,witness})
+ }
+ const keyboardPath=async(newPath,{edit=false}={})=>{
+  const witness=[await pressKey('address')]
+  const selector='sftp-panel .header input[type="text"]'
+  await poll(()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});return e&&document.activeElement===e&&e.selectionStart===0&&e.selectionEnd===e.value.length})()`),5000)
+  const before=(await peerListings()).length
+  await cdp.call('Input.insertText',{text:newPath+(edit?'x':'')})
+  if(edit){
+   witness.push(await pressKey('home',{form:true}));assert.equal(await cdp.eval(`document.querySelector(${js(selector)})?.selectionStart`),0)
+   witness.push(await pressKey('end',{form:true}));assert.equal(await cdp.eval(`document.querySelector(${js(selector)})?.selectionStart`),newPath.length+1)
+   witness.push(await pressKey('up',{form:true}));assert.equal(await cdp.eval(`document.querySelector(${js(selector)})?.value`),newPath)
+  }
+  assert.equal((await peerListings()).length,before,'Typing in the address field initiated remote I/O')
+  witness.push(await pressKey('enter',{form:true}))
+  return witness
+ }
  await listed('remote-source.bin',false,false)
+ phaseLog('keyboard-disabled-initial-history')
+ await focus('sftp-panel .body')
+ await keyVisit('disabled back',[],'remote-source.bin',false,false,()=>pressKey('back'))
+ await keyVisit('disabled forward',[],'remote-source.bin',false,false,()=>pressKey('forward'))
  await visit('open directory',['nav-list:/nav-a'],'nav-a-marker.txt',true,false,()=>remoteRow('nav-a'))
  await visit('path entry',['nav-list:/nav-b'],'nav-b-marker.txt',true,false,()=>enterPath('/nav-b'))
  await visit('back',['nav-list:/nav-a'],'nav-a-marker.txt',true,true,()=>hit(labelControl('Remote directory back')))
@@ -166,6 +228,52 @@ async function runSftpAndConnection(cdp,info){
  navigation.push({action:'late listing discarded',display:raceDisplay,peer:await expectedListing(beforeRace,['nav-pending:/nav-slow','nav-list:/nav-slow','nav-list:/nav-a']),witness:currentWitness,staleWitness})
  await visit('back skips stale path',['nav-list:/'],'remote-source.bin',true,true,()=>hit(labelControl('Remote directory back')))
  assert.equal(navigation.length,11)
+ phaseLog('keyboard-remote-navigation')
+ await focus('sftp-panel .body .list-group-item','nav-a')
+ await keyVisit('keyboard enter directory',['nav-list:/nav-a'],'nav-a-marker.txt',true,false,()=>pressKey('enter'))
+ await keyVisit('keyboard back',['nav-list:/'],'remote-source.bin',true,true,()=>pressKey('back'))
+ await keyVisit('keyboard forward',['nav-list:/nav-a'],'nav-a-marker.txt',true,false,()=>pressKey('forward'))
+ await keyVisit('keyboard up',['nav-list:/'],'remote-source.bin',true,false,()=>pressKey('up'))
+ await keyVisit('disabled parent at root',[],'remote-source.bin',true,false,()=>pressKey('up'))
+ await keyVisit('held refresh once',['nav-list:/'],'remote-source.bin',true,false,()=>pressKey('refresh',{held:true}))
+ await focus('sftp-panel .body .list-group-item','remote-source.bin')
+ const protectedBindings=['remapHome','copyControl','previousWord','nextWord','deleteLine','deletePrevious','deleteNext','insertLine','remapPaste','remapClear','remapCopy']
+ const assertFirstLast=async(local)=>{
+  const selector=local?'sftp-panel .local-list button:not(:disabled)':'sftp-panel .body .list-group-item[tabindex="0"]'
+  const isFocused=last=>cdp.eval(`(()=>{const rows=[...document.querySelectorAll(${js(selector)})].filter(e=>e.getClientRects().length>0);return rows.length>0&&document.activeElement===(${js(last)}?rows.at(-1):rows[0])})()`)
+  const first=await pressKey('home');assert.equal(await isFocused(false),true)
+  const last=await pressKey('end');assert.equal(await isFocused(true),true)
+  return [first,last]
+ }
+ const clipboardMarker='WINDDECK_SFTP_FIXTURE_CLIPBOARD'
+ await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"Set-Clipboard -Value 'WINDDECK_SFTP_FIXTURE_CLIPBOARD'"],{windowsHide:true,timeout:10000})
+ const beforeProtected=(await peerListings()).length
+ const remoteEnds=await assertFirstLast(false)
+ const remoteProtected=[]
+ for(const name of protectedBindings)remoteProtected.push(await pressKey(name,{forwarded:true}))
+ await delay(200);assert.equal(await shellRx(),'')
+ assert.equal((await peerListings()).length,beforeProtected)
+ keyboard.protectedActions.push({surface:'remote',witness:[...remoteEnds,...remoteProtected],txHex:''})
+ await keyVisit('remote Alt+Enter stays local',[],'remote-source.bin',true,false,()=>pressKey('reserved'))
+ assert.equal(await focusLayout(),originalLayout)
+ await keyVisit('address edit Backspace then Enter',['nav-list:/nav-b'],'nav-b-marker.txt',true,false,()=>keyboardPath('/nav-b',{edit:true}))
+ await keyVisit('back after edit',['nav-list:/'],'remote-source.bin',true,true,()=>pressKey('back'))
+ await keyVisit('keyboard denied fallback keeps forward',['nav-denied:/nav-denied','nav-list:/'],'remote-source.bin',true,true,()=>keyboardPath('/nav-denied'))
+ // The old mouse race has completed. Re-arm the same isolated peer held-list
+ // fixture, then F5 must be disabled until another path explicitly starts.
+ await rm(join(root,'nav-release'))
+ const beforeKeyRace=(await peerListings()).length
+ const staleKey=await keyboardPath('/nav-slow')
+ await expectedListing(beforeKeyRace,['nav-pending:/nav-slow'])
+ assert.equal(await cdp.eval(`!document.querySelector('sftp-panel .body .list-group')`),true)
+ const disabledRefresh=await pressKey('refresh',{held:true})
+ await delay(200);assert.equal((await peerListings()).length,beforeKeyRace+1)
+ const currentKey=await keyboardPath('/nav-a')
+ await writeFile(join(root,'nav-release'),'release second isolated listing')
+ const keyRaceDisplay=await listed('nav-a-marker.txt',true,false)
+ await delay(150);assert.equal(await cdp.eval(`document.querySelector('sftp-panel .body').innerText.includes('nav-slow-marker.txt')`),false)
+ keyboard.steps.push({action:'stale keyboard listing discarded; held F5 disabled',display:keyRaceDisplay,peer:await expectedListing(beforeKeyRace,['nav-pending:/nav-slow','nav-list:/nav-slow','nav-list:/nav-a']),witness:[...staleKey,disabledRefresh,...currentKey]})
+ await keyVisit('keyboard back skips stale',['nav-list:/'],'remote-source.bin',true,true,()=>pressKey('back'))
  phaseLog('open-local-pane')
  // The local pane is a toggle. Admit exactly one trusted click on the
  // same rendered enabled button, not a blind repeat after a slow layout.
@@ -189,6 +297,32 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('navigate-local-directory');await click('sftp-panel .local-pane button','Go')
  phaseLog('wait-local-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)
  phaseLog('refresh-local-stale-selection');await localRow('source-local.bin');assert.equal(await button('Upload →'),true);const localRefreshWitness=await hit(labelControl('Refresh local directory'));await poll(async()=>!await button('Upload →')&&await cdp.eval(`document.querySelector('sftp-panel .local-list')?.innerText.includes('source-local.bin')`),15000);navigation.push({action:'local refresh clears selection',witness:localRefreshWitness});
+ phaseLog('keyboard-local-navigation')
+ const remoteBeforeLocalKeys=(await peerListings()).length
+ const localAt=async(path,marker)=>poll(()=>cdp.eval(`(()=>{const p=document.querySelector('sftp-panel .local-pane');const i=p?.querySelector('input[aria-label="Local directory"]');return i?.value===${js(path)}&&p?.querySelector('.local-list')?.innerText.includes(${js(marker)})?{pathMatches:true,marker:${js(marker)}}:false})()`),10000)
+ await focus('sftp-panel .local-list button','local-child')
+ const enterLocal=await pressKey('enter');await localAt(join(sftpLocal,'local-child'),'child-local.txt')
+ await localRow('child-local.txt');assert.equal(await button('Upload →'),true)
+ const refreshLocal=await pressKey('refresh',{held:true});await localAt(join(sftpLocal,'local-child'),'child-local.txt')
+ await poll(async()=>!await button('Upload →'),10000)
+ const upLocal=await pressKey('up');await localAt(sftpLocal,'source-local.bin')
+ const localNoHistory=[await pressKey('back'),await pressKey('forward')]
+ await focus('sftp-panel .local-list button','source-local.bin')
+ const localEnds=await assertFirstLast(true),localProtected=[]
+ for(const name of protectedBindings)localProtected.push(await pressKey(name,{forwarded:true}))
+ await delay(200);assert.equal(await shellRx(),'')
+ keyboard.protectedActions.push({surface:'local',witness:[...localEnds,...localProtected],txHex:''})
+ const localReserved=await pressKey('reserved');assert.equal(await focusLayout(),originalLayout)
+ const localAddress=await pressKey('address');assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('sftp-panel input[aria-label="Local directory"]');return document.activeElement===e&&e.selectionStart===0&&e.selectionEnd===e.value.length})()`),true)
+ assert.equal((await peerListings()).length,remoteBeforeLocalKeys)
+ keyboard.steps.push({action:'local keyboard enter/refresh/up/address; no remote I/O',peer:[],display:{localRoot:true},witness:[enterLocal,refreshLocal,upLocal,...localNoHistory,localReserved,localAddress]})
+ await delay(200);keyboard.paneTxHex=await shellRx();assert.equal(keyboard.paneTxHex,'','SFTP keys leaked to authenticated shell')
+ keyboard.layoutUnchanged=await focusLayout()===originalLayout;assert.ok(keyboard.layoutUnchanged)
+ const clipboardResult=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-Clipboard -Raw'],{windowsHide:true,timeout:10000})
+ assert.equal(clipboardResult.stdout.trim(),clipboardMarker,'Terminal copy hotkey changed isolated clipboard')
+ keyboard.clipboardUnchanged=true
+ await waitRenderedText(cdp,'ECHO:'+nonce) // terminal clear must not run while filer holds focus
+ keyboard.rendererEchoPreserved=true
  phaseLog('select-local-remote-source');await localRow('source-local.bin');await remoteRow('remote-source.bin')
  if(a.evidence){
   await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-two-pane.png'),Buffer.from(shot.data,'base64'))
@@ -242,6 +376,13 @@ async function runSftpAndConnection(cdp,info){
  // The panel is now idle. Close its real UI first; no internal calls.
  await poll(()=>cdp.eval(`(()=>{const e=document.querySelector('sftp-panel .header button.text-decoration-none');if(!e?.getClientRects().length)return false;e.click();return true})()`),10000)
  await poll(()=>cdp.eval(`!document.querySelector('sftp-panel')`),10000)
+ phaseLog('ordinary-terminal-keyboard')
+ await poll(()=>cdp.eval(`(()=>{const e=document.querySelector('ssh-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`),15000)
+ const normalEnter=await pressKey('enter',{terminal:true}),normalF5=await pressKey('refresh',{terminal:true}),normalHome=await pressKey('home',{terminal:true}),normalEnd=await pressKey('end',{terminal:true})
+ await poll(async()=> (await shellRx()).length>=24,10000);await delay(200)
+ keyboard.terminalTxHex=await shellRx();assert.equal(keyboard.terminalTxHex,'0d1b5b31357e1b4f481b4f46','Ordinary terminal keys changed')
+ keyboard.steps.push({action:'terminal Enter/F5/Home/End native TX',witness:[normalEnter,normalF5,normalHome,normalEnd],peer:[]})
+ keyboard.pass=true
  await click('.workspace-toolbar button','Disconnect')
  const disconnected=await connection('Disconnected');assert.equal(disconnected.disconnectEnabled,false);assert.equal(disconnected.reconnectEnabled,true)
  await poll(async()=>(await status()).events.includes('shell-closed'),15000)
@@ -274,7 +415,7 @@ async function runSftpAndConnection(cdp,info){
  assert.ok(hostAccepted,'Reconnect did not prove a matching current host key prompt')
  const reconnected=await connection('Connected');assert.equal(reconnected.disconnectEnabled,true)
  await waitRenderedText(cdp,'SYNTHETIC-SSH-READY')
- return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls,localOpenWitness,navigation:{pass:true,steps:navigation,filterPreserved:true,failedPathNotAdded:true}}
+ return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls,localOpenWitness,navigation:{pass:true,steps:navigation,filterPreserved:true,failedPathNotAdded:true},keyboard}
 }
 
 try{
@@ -288,12 +429,12 @@ try{
  await writeFile(join(newOverride,'config.yaml'),'synthetic-new-env-override-sentinel\n')
  const beforeOld=await snapshot(old),beforeTerminus=await snapshot(legacy),beforeNewOverride=await snapshot(newOverride)
  phase='start-loopback-fixture'
- assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await mkdir(join(sftpRemote,'nav-a'));await mkdir(join(sftpRemote,'nav-b'));await mkdir(join(sftpRemote,'nav-slow'));await writeFile(join(sftpRemote,'nav-slow','nav-slow-marker.txt'),'fixture slow');await writeFile(join(sftpRemote,'nav-a','nav-a-marker.txt'),'fixture A');await writeFile(join(sftpRemote,'nav-b','nav-b-marker.txt'),'fixture B');await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
+ assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await mkdir(join(sftpLocal,'local-child'));await writeFile(join(sftpLocal,'local-child','child-local.txt'),'local fixture child');await mkdir(join(sftpRemote,'nav-a'));await mkdir(join(sftpRemote,'nav-b'));await mkdir(join(sftpRemote,'nav-slow'));await writeFile(join(sftpRemote,'nav-slow','nav-slow-marker.txt'),'fixture slow');await writeFile(join(sftpRemote,'nav-a','nav-a-marker.txt'),'fixture A');await writeFile(join(sftpRemote,'nav-b','nav-b-marker.txt'),'fixture B');await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
  fixture=spawn(a.python,[fileURLToPath(new URL('./sftp_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce,'--sftp-root',sftpRemote],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
  fixture.stderr?.on('data',b=>remember('peer',b))
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
- await writeFile(fixturePaths.configFile,JSON.stringify(a.gui?{profiles:[],ssh:{verifyHostKeys:true,knownHosts:[],warnOnClose:false},profileDefaults:{ssh:{options:{recording:{autoStart:false,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:0,recordProtocolRx:true}}}},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'WD-SMOKE-DIRECT',commands:[{title:'Send fixture',text:quickbarNonce,appendCR:false}]}]}}:fixtureConfig({...info,user,password})))
+ await writeFile(fixturePaths.configFile,JSON.stringify(a.gui?{profiles:[],hotkeys:{home:['Home','F6'],end:['End'],'ctrl-c':['Ctrl-C'],'previous-word':['Ctrl-Left'],'next-word':['Ctrl-Right'],'delete-line':['Ctrl-Shift-Backspace'],'delete-previous-word':['Ctrl-Backspace'],'delete-next-word':['Ctrl-Delete'],'insert-new-line':['Alt-Shift-Enter'],paste:['F7'],clear:['F8'],copy:['F9']},ssh:{verifyHostKeys:true,knownHosts:[],warnOnClose:false},profileDefaults:{ssh:{options:{recording:{autoStart:false,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:0,recordProtocolRx:true}}}},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'WD-SMOKE-DIRECT',commands:[{title:'Send fixture',text:quickbarNonce,appendCR:false}]}]}}:fixtureConfig({...info,user,password})))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='verify-scoped-firewall'
