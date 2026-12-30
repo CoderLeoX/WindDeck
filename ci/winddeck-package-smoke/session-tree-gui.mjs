@@ -224,11 +224,30 @@ async function viewport(){
     return cdp.eval(`(()=>{const v=${visible};const tree=document.querySelector('profile-tree');return {width:innerWidth,tree:v(tree),treeWidth:tree?.getBoundingClientRect().width??0,main:v(document.querySelector('.window .content.main')),connect:[...document.querySelectorAll('.workspace-toolbar button.workspace-action')].some(e=>v(e)&&e.textContent.trim()==='Quick connect')}})()`)
 }
 async function closeFixtureTab(){
+    const before=await tabNames(),attempts=connections
+    assert.equal(before.filter(name=>name===fixture.ssh).length,1,'exact probe tab must be unique')
     const title=selectorText('tab-header.active .name',fixture.ssh)
-    const p=await wait('active exact probe tab',()=>point(title))
-    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'})
-    await clickExpr(`[...((${title})?.closest('tab-header')?.querySelectorAll('.buttons button')??[])].find(e=>e.textContent.trim()==='×')`)
+    const close=`[...((${title})?.closest('tab-header')?.querySelectorAll('.buttons button')??[])].find(e=>e.textContent.trim()==='×')`
+    const hover=await wait('active exact probe tab',()=>point(title))
+    await cdp.call('Input.dispatchMouseEvent',{...hover,type:'mouseMoved',button:'none'})
+    // The tab controls are opacity-animated on hover (250ms). Only accept a
+    // fully revealed X whose center actually hit-tests to that same button.
+    // Wait/recompute before clicking; never replay a click that reached X.
+    const hit=()=>cdp.eval(`(()=>{const e=${close};if(!(${visible})(e)||e.disabled||Number(getComputedStyle(e.parentElement).opacity)<.99)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&e.contains(h)?{x,y}:null})()`)
+    let target=await wait('fully visible exact probe X hit',hit)
+    await cdp.call('Input.dispatchMouseEvent',{...target,type:'mouseMoved',button:'none'})
+    target=await wait('stable exact probe X center',async()=>{
+        const a=await hit();if(!a)return false
+        await delay(50);const b=await hit()
+        return b&&Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1?b:false
+    })
+    await cdp.eval(`(()=>{window.__wdCloseHit=false;document.addEventListener('click',event=>{const e=${close};window.__wdCloseHit=!!e&&event.isTrusted&&e.contains(event.target)},{once:true,capture:true});return true})()`)
+    await cdp.call('Input.dispatchMouseEvent',{...target,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...target,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    await wait('trusted exact probe X click hit',()=>cdp.eval('window.__wdCloseHit===true'),2000)
     await wait('probe tab closed',async()=>!(await tabNames()).includes(fixture.ssh),15000)
+    assert.deepEqual(await tabNames(),before.filter(name=>name!==fixture.ssh),'only exact probe tab must close')
+    assert.equal(connections,attempts,'closing probe must not open a connection')
 }
 try{
     await cdp.call('Runtime.enable');await cdp.call('Page.enable')
