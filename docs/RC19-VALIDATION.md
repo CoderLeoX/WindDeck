@@ -75,7 +75,7 @@ All final cloud rows passed on the original package; no software rebuild was use
   global host-key verification and the captured address before opening.
   This uses the ordinary profile/default/history flow; it is not a
   private, no-history, or per-connection isolated SSH mode. Actual package
-  acceptance includes native default Cancel/explicit Connect, multiline
+  acceptance includes 20 trusted clicks, native default Cancel/explicit Connect, multiline
   paste rejection, real Enter, isolated SSH host key/password, exact 22 B
   intentional nonce, zero unintended TX, expected recent entries and
   unchanged persistent configuration boundaries. RC19 also verified Cancel focus immediately, at +100 and +300 ms, Escape 0 unintended TX while editing and deliberate terminal Escape 1 byte, and restores only
@@ -83,7 +83,7 @@ All final cloud rows passed on the original package; no software rebuild was use
   error, guarding deferred xterm and window-focus callbacks.
   / 地址栏仅支持 DNS/IPv4 及可选端口，默认取消，启动前复核全局 HostKey
   验证开关及地址；遵循正常默认配置与历史，不是隐私或临时隔离模式，不支持
-  IPv6、URL 内嵌凭据等。最终包级实测包括 15 次可信点击、原生默认取消/明确连接、
+  IPv6、URL 内嵌凭据等。最终包级实测包括 20 次可信点击、原生默认取消/明确连接、
   multiline paste 拒绝、真实 Enter、隔离 SSH HostKey/密码、22B 明确发送回显及
   0B 非预期发送、普通近期访问与配置边界校验。RC19 验证取消后立即、约100及300ms时的编辑器焦点，编辑时 Escape 误发0B、明确终端 Escape 1B，并修复原生确认取消/异常后的
   原编辑器焦点恢复，并保护延迟终端及窗口聚焦回调，避免按键误发。
