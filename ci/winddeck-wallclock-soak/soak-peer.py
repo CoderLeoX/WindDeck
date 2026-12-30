@@ -5,14 +5,26 @@ p=argparse.ArgumentParser();p.add_argument('--state',required=True);p.add_argume
 state=pathlib.Path(args.state);control=pathlib.Path(args.control)
 user=os.environ['SMOKE_USER'];password=os.environ['SMOKE_PASSWORD'];key=paramiko.ECDSAKey.generate();lock=threading.RLock();sessions={};ports={};counts={};threads=[]
 def now():return time.time()
-def report():
- with lock:
-  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'txBytes':v['txBytes'],'closed':v['closed'],'rx':v['rx'],'sentBytes':v['sentBytes'],'sentSHA256':v['digest'].hexdigest(),'paused':v['paused'],'postStopSent':v['postStopSent'],'firstSent':v['firstSent'],'lastSent':v['lastSent'],'maxSendGapSeconds':v['maxSendGapSeconds']} for k,v in sessions.items()}}))
+# Coalesce witness I/O onto its own thread. No Windows filesystem calls or
+# retry sleeps are allowed under the peer send lock.
+wake=threading.Event();shutdown=threading.Event()
+diagnostics={'maxPublishSeconds':0,'maxPublishRetries':0,'published':0}
+def report():wake.set()
+def publish():
+ while True:
+  if not wake.wait(.05):continue
+  wake.clear()
+  with lock:
+   snapshot={'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':dict(ports),'diagnostics':dict(diagnostics),'sessions':{k:{'events':list(v['events']),'txBytes':v['txBytes'],'closed':v['closed'],'rx':v['rx'],'sentBytes':v['sentBytes'],'sentSHA256':v['digest'].hexdigest(),'paused':v['paused'],'postStopSent':v['postStopSent'],'firstSent':v['firstSent'],'lastSent':v['lastSent'],'maxSendGapSeconds':v['maxSendGapSeconds'],'maxSendallSeconds':v['maxSendallSeconds'],'maxLockWaitSeconds':v['maxLockWaitSeconds']} for k,v in sessions.items()}}
+  begin=time.monotonic();tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps(snapshot))
   for attempt in range(50):
    try:os.replace(tmp,state);break
    except PermissionError:
     if attempt==49:raise
     time.sleep(.02)
+  diagnostics['maxPublishSeconds']=max(diagnostics['maxPublishSeconds'],time.monotonic()-begin)
+  diagnostics['maxPublishRetries']=max(diagnostics['maxPublishRetries'],attempt);diagnostics['published']+=1
+  if shutdown.is_set() and not wake.is_set():break
 def read_control():
  try:return control.read_text().strip()
  except (FileNotFoundError,PermissionError):return ''
@@ -38,9 +50,9 @@ def send(ch,s,post=False):
  # Fixed 512-byte ASCII frames divide the 1MiB RAW cap exactly.
  data=header+b'.'*(512-len(header)-2)+b'\r\n'
  assert len(data)==512
- ch.sendall(data)
+ t0=time.monotonic();ch.sendall(data);sendall=time.monotonic()-t0;t0=time.monotonic()
  with lock:
-  v=sessions[s];v['rx']=seq;v['sentBytes']+=len(data);v['digest'].update(data);t=now();v['maxSendGapSeconds']=max(v['maxSendGapSeconds'],t-v['lastSent']) if v['lastSent'] and not post else v['maxSendGapSeconds'];v['lastSent']=t;v['firstSent']=v['firstSent'] or v['lastSent'];v['postStopSent']=v['postStopSent'] or post;report()
+  waited=time.monotonic()-t0;v=sessions[s];v['maxSendallSeconds']=max(v['maxSendallSeconds'],sendall);v['maxLockWaitSeconds']=max(v['maxLockWaitSeconds'],waited);v['rx']=seq;v['sentBytes']+=len(data);v['digest'].update(data);t=now();v['maxSendGapSeconds']=max(v['maxSendGapSeconds'],t-v['lastSent']) if v['lastSent'] and not post else v['maxSendGapSeconds'];v['lastSent']=t;v['firstSent']=v['firstSent'] or v['lastSent'];v['postStopSent']=v['postStopSent'] or post;report()
 def serve(conn,s):
  t=None
  try:
@@ -75,14 +87,17 @@ def listen(sock,label):
   try:conn,_=sock.accept()
   except socket.timeout:continue
   with lock:
-   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'txBytes':0,'closed':False,'rx':0,'sentBytes':0,'digest':hashlib.sha256(),'paused':False,'postStopSent':False,'firstSent':None,'lastSent':None,'maxSendGapSeconds':0};report()
+   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'txBytes':0,'closed':False,'rx':0,'sentBytes':0,'digest':hashlib.sha256(),'paused':False,'postStopSent':False,'firstSent':None,'lastSent':None,'maxSendGapSeconds':0,'maxSendallSeconds':0,'maxLockWaitSeconds':0};report()
   th=threading.Thread(target=serve,args=(conn,s),daemon=True);threads.append(th);th.start()
  sock.close()
 listeners=[]
 for label in ('A','B','C'):
  sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(8);sock.settimeout(.2);ports[label]=sock.getsockname()[1];counts[label]=0;listeners.append((sock,label))
-report()
+publisher=threading.Thread(target=publish,daemon=True);publisher.start();report()
 for x in listeners:
  th=threading.Thread(target=listen,args=x,daemon=True);th.start()
 while read_control()!='STOP':time.sleep(.1)
 for th in threads:th.join(timeout=2)
+
+shutdown.set();report();publisher.join(timeout=3)
+assert not publisher.is_alive(), 'witness publisher did not close'

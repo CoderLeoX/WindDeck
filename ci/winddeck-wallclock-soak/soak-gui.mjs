@@ -102,8 +102,7 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
     const maxCheckpointGapMs=Math.max(...evidence.checkpoints.slice(1).map((x,i)=>x.elapsedMs-evidence.checkpoints[i].elapsedMs))
     evidence.throughput={pass:durationMs===90000||aggregateBytesPerSecond>=4096&&Object.values(perGeneration).every(x=>x.bytesPerSecond>=1024&&Number.isFinite(x.maxSendGapSeconds)&&x.maxSendGapSeconds<=5)&&maxCheckpointGapMs<=90000,aggregateBytesPerSecond,rawTotal,preStartBytes,measuredBytes,perGeneration,maxCheckpointGapMs}
     evidence.rotations={pass:durationMs===90000||Object.values(perRoute).every(x=>x.fullRawFiles>=2&&x.independentTextSplits>=2),perRoute}
-    assert.ok(evidence.throughput.pass,'aggregate payload delivery below 4KiB/s');assert.ok(evidence.rotations.pass,'multiple RAW and independent text rotations per route absent')
-    if(durationMs>90000){assert.ok(Object.values(perGeneration).every(x=>x.bytesPerSecond>=1024),'generation payload rate below 1KiB/s');assert.ok(evidence.checkpoints.length>=40,'insufficient actual periodic checkpoints')}
+    evidence.peerTimingAtEnd=(await status())
 
     for(const id of exactIds){const r=id[0];await focus(r,id);await ensureToolbar();await click(toolbarButton('Logs (recording)'));await click(exactText('tab-body.active ssh-tab .ssh-recording-panel button','Stop recording and flush'));await wait('actual Stop flush closed '+id,()=>cdp.eval(`(()=>{const p=(${activePane})?.querySelector('.ssh-recording-panel');return !!p&&p.querySelector('[role=status]')?.textContent.includes('Stopped')})()`));await stoppedPresetSafety(id);await click(toolbarButton('Logs (closed)'));freeze[id]={count:final[id].count,sha:final[id].rawSHA256,textSHA:final[id].textSHA}}
     const stopped=await checkpoint('all-stopped-and-frozen',performance.now()-start,[],freeze)
@@ -116,7 +115,10 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
     assert.equal(evidence.formSafety.length,3);const st=await status();assert.deepEqual(Object.keys(st.sessions).sort(),['A1','B1','B2','C1']);assert.ok(Object.values(st.sessions).every(x=>x.closed&&x.txBytes===0));evidence.routes=await scan(st,{freeze});evidence.actualFiles=evidence.routes.fileProof;assert.deepEqual(evidence.actualFiles,stoppedFiles,'actual file set/length/SHA changed after close');evidence.oldB1Frozen=freeze.B1;evidence.postStopFreeze=true;evidence.allPeerClosed=true;evidence.zeroTX=true
     // Preserve only explicit synthetic log files, never configuration or credentials.
     if(evidenceDir)await preserve('synthetic-logs')
-    evidence.actualRealLocalDateCrossed=evidence.startedLocalDate!==new Date().toLocaleDateString('en-CA');evidence.finishedAt=new Date().toISOString();evidence.pass=true;return evidence
+    evidence.actualRealLocalDateCrossed=evidence.startedLocalDate!==new Date().toLocaleDateString('en-CA');evidence.finishedAt=new Date().toISOString();
+    assert.ok(evidence.throughput.pass,'throughput/generation/gap/checkpoint strict gate failed: '+JSON.stringify(evidence.throughput));assert.ok(evidence.rotations.pass,'multiple RAW and independent text rotations per route absent')
+    if(durationMs>90000){assert.ok(Object.values(perGeneration).every(x=>x.bytesPerSecond>=1024),'generation payload rate below 1KiB/s');assert.ok(evidence.checkpoints.length>=40,'insufficient actual periodic checkpoints')}
+    evidence.pass=true;return evidence
   }catch(error){evidence.failure=String(error?.message??error);await writeFile(control,'PAUSE_ALL').catch(()=>undefined);await delay(500);if(evidenceDir)await preserve('synthetic-failure-snapshot').catch(()=>undefined);await shot('wallclock-failure.png').catch(()=>undefined);throw error}
   finally{if(evidenceDir)await writeFile(join(evidenceDir,'wallclock-soak.json'),JSON.stringify(evidence,null,2));await writeFile(control,'STOP')}
 }
