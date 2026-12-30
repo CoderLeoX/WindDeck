@@ -1,7 +1,7 @@
-name: WindDeck RC15 actual Windows immutable package legacy and active-empty RAW acceptance
+name: WindDeck RC16 actual Windows immutable package legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc15-empty-raw-acceptance]
+    branches: [rc16-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -36,15 +36,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Control same runner normal DOM launch (not SSH acceptance)
         shell: powershell
         run: |
@@ -408,15 +408,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Install -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Install -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Verify actual NSIS independent install and uninstall co-existence
         shell: powershell
         run: |
@@ -428,8 +428,8 @@ jobs:
           $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
           $installerTest=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\windows-winddeck-install-smoke.ps1'
-          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne '9c2a36c6afc2ff9a481279e3b46415927c69149e168699f52d2e783df8de32af'){throw 'Wrong exact installer smoke version fixture'}
-          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.15' -Evidence $evidence
+          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne '3013b8a4097dd3a43abf185af42c2519cf28370f596537a79ffdbb4920d0d49e'){throw 'Wrong exact installer smoke version fixture'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.16' -Evidence $evidence
       - name: Preserve independent acceptance evidence
         id: acceptance_evidence
         if: always()
@@ -466,15 +466,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Test real dual-pane SFTP and current connection controls
         shell: powershell
         run: |
@@ -551,15 +551,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Actual session tree creation, native context menu, keyboard and persistence
         shell: powershell
         run: |
@@ -881,15 +881,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Actual GUI explicit synthetic RSA identity and authorization
         shell: powershell
         env:
@@ -967,15 +967,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Test actual SFTP completion, pending CLOSE, cancel and partial error
         shell: powershell
         run: |
@@ -1061,15 +1061,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Actual GUI Windows clipboard and packaged CLI paste target safety
         shell: powershell
         run: |
@@ -1144,15 +1144,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Verify actual package XMODEM-1K GUI over isolated synthetic native boundary
         shell: powershell
         run: |
@@ -1211,7 +1211,7 @@ jobs:
           $x=$r.gui.xmodem1k
           if(!$x.draftTextareaSafety.pass -or $x.draftTextareaSafety.drafts.Count -ne 2 -or !$x.draftTextareaSafety.zeroTX){throw 'Missing actual native edit/clipboard/zero-TX draft gate'}
           if(!(Test-Path (Join-Path $evidence 'rc14-draft-edit-gui.json'))){throw 'Missing actual draft edit evidence'}
-          if($x.nativeRawReveal.Count -ne 3 -or $x.nativeRawReveal[0].bytes -ne 40 -or $x.nativeRawReveal[1].bytes -ne 40 -or $x.nativeRawReveal[2].bytes -ne 0 -or $x.nativeRawReveal[2].state -ne 'Stopped · no RX recorded'){throw 'Missing actual serial RAW selection evidence'}
+          if($x.nativeRawReveal.Count -ne 3 -or $x.nativeRawReveal[0].bytes -ne 40 -or $x.nativeRawReveal[1].bytes -ne 40 -or $x.nativeRawReveal[2].bytes -ne 0 -or $x.nativeRawReveal[2].state -cne ('Stopped '+[char]0x00b7+' no RX recorded')){throw 'Missing actual serial RAW selection evidence'}
           $w=$x.nativeRawWaiting
           if(!$w.waitingForRX -or $w.bytes -ne 0 -or !$w.noFixtureWindow -or $w.nativeExplorer -ne $false -or !$w.zeroUnintendedTX -or !$w.trustedClick -or $w.checks -lt 2 -or $w.message -notmatch 'Wait for RX.*Open log directory' -or $w.sha256 -ne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'){throw 'Invalid actual serial empty RAW waiting witness'}
           foreach($item in $x.nativeRawReveal){
@@ -1265,15 +1265,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Actual saved-profile pane targeting and read-only log browsing
         shell: powershell
         run: |
@@ -1348,15 +1348,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18220378193'
-          CANDIDATE_DIGEST: 'sha256:54cf5c7cde72e01ebc864584382ee7d0799916e7a0736513acf2aec05e3b4a51'
-          SOURCE_EVIDENCE_ID: '18220572817'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:3e59b6731c47ed06e916ca58f6f4be589fdf69f9499d834ee0c507da932d8845'
+          CANDIDATE_ID: '18261091315'
+          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
+          SOURCE_EVIDENCE_ID: '18260823330'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1b2cfd66a34190fac222bbca36b2f2224234c9f2fc77086a4cd8fc048ca2150e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'b04ff6942609d55b375c249bd6e62585da914515' -SourceTree 'faf4813654c7f9c2440109e9d012d83167f3c7e3' -SourceProjection '1dc078acc550f1dd6fe66823685af283618a27254ada8234d725f7a7160a3dfe' -SshCount 85
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
       - name: Real RC9 SSH native folder picker and ordinary logging end-to-end
         shell: powershell
         run: |
