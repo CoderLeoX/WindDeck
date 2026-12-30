@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'a3035333f5511d9da7a0509799e5307a8018e997'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'f03583cc558ff3f2b3e4ae85730f096b3f044d03'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne '00cd16f99c513d28bd027b794a7b1ec876785873'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'fcf59f49cc9f3e671c9bb7896bdca2f674d2bf49'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '359806796605fc11e2dffe2679e69e49de9b424bcb2f6d55a9c9859e8534faad'
+    Pin $manifest 'b5312486a02502e8e3108867d26b4e6a7a491585ae5401748872b54d4fe83e17'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -75,7 +75,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') 'a5fcc74cf2a1166b951262f5398939a4696bb838ab4d94206328ac6859c27491'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=359806796605fc11e2dffe2679e69e49de9b424bcb2f6d55a9c9859e8534faad" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=b5312486a02502e8e3108867d26b4e6a7a491585ae5401748872b54d4fe83e17" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -312,6 +312,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc12-focus-layout-tests 5
       Tool rc13-session-address-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionAddress.test.mjs')
       Assert-Tap rc13-session-address-tests 4
+      Tool rc13-form-focus-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/hotkeysFormFocus.test.mjs')
+      Assert-Tap rc13-form-focus-tests 1
       # The independent heartbeat fixture admits fixed Dec 29 RX. The
       # writer now opens a zero-RX initial segment, so inject the same test
       # clock for it rather than relying on the host calendar date.
