@@ -1,0 +1,62 @@
+#requires -Version 5.1
+param(
+ [Parameter(Mandatory=$true)][int]$OwnerPid,
+ [Parameter(Mandatory=$true)][string]$Exe,
+ [Parameter(Mandatory=$true)][int]$X,
+ [Parameter(Mandatory=$true)][int]$Y
+)
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -ne 'true' -and $env:ALLOW_DISPOSABLE_SMOKE -ne 'yes'){throw 'Require disposable runner'}
+$expected=(Resolve-Path -LiteralPath $Exe).Path
+$rows=@(Get-CimInstance Win32_Process)
+$owner=$rows|Where-Object {$_.ProcessId -eq $OwnerPid}|Select-Object -First 1
+if(!$owner -or $owner.Name -ine 'WindDeck.exe' -or $owner.ExecutablePath -ine $expected){throw 'Wrong disposable WindDeck owner'}
+$owned=[System.Collections.Generic.HashSet[int]]::new()
+$null=$owned.Add($OwnerPid)
+do{
+ $changed=$false
+ foreach($p in $rows){if($owned.Contains([int]$p.ParentProcessId) -and $p.Name -ieq 'WindDeck.exe' -and $p.ExecutablePath -ieq $expected -and $owned.Add([int]$p.ProcessId)){$changed=$true}}
+}while($changed)
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class WindDeckMouse {
+ [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+ [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx,dy; public uint mouseData,dwFlags,time; public UIntPtr dwExtraInfo; }
+ [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public MOUSEINPUT mi; }
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+ [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+ [DllImport("user32.dll",SetLastError=true)] public static extern uint SendInput(uint n, INPUT[] p,int cb);
+ public static uint Owner(IntPtr h){uint pid;GetWindowThreadProcessId(h,out pid);return pid;}
+ public static int RightClick(){
+  INPUT a=new INPUT();a.type=0;a.mi.dwFlags=0x0008;
+  INPUT b=new INPUT();b.type=0;b.mi.dwFlags=0x0010;
+  return (int)SendInput(2,new INPUT[]{a,b},Marshal.SizeOf(typeof(INPUT)));
+ }
+}
+'@
+$pt=New-Object WindDeckMouse+POINT
+$pt.X=$X;$pt.Y=$Y
+function RootAtPoint {
+ $h=[WindDeckMouse]::WindowFromPoint($pt)
+ if($h -eq [IntPtr]::Zero){throw 'No native window at verified point'}
+ $root=[WindDeckMouse]::GetAncestor($h,2)
+ if($root -eq [IntPtr]::Zero){throw 'No native root at verified point'}
+ $pidValue=[WindDeckMouse]::Owner($root)
+ if(!$owned.Contains([int]$pidValue)){throw 'Native point not owned by exact WindDeck process'}
+ return $root
+}
+$target=RootAtPoint
+if([WindDeckMouse]::GetAncestor([WindDeckMouse]::GetForegroundWindow(),2) -ne $target){throw 'Exact WindDeck target not foreground; no click'}
+if(![WindDeckMouse]::SetCursorPos($X,$Y)){throw 'SetCursorPos failed'}
+Start-Sleep -Milliseconds 180
+$actual=New-Object WindDeckMouse+POINT
+if(![WindDeckMouse]::GetCursorPos([ref]$actual) -or $actual.X -ne $X -or $actual.Y -ne $Y){throw 'Native cursor differs; no click'}
+if((RootAtPoint) -ne $target -or [WindDeckMouse]::GetAncestor([WindDeckMouse]::GetForegroundWindow(),2) -ne $target){throw 'Native pointer target changed; no click'}
+$foregroundBefore=[WindDeckMouse]::GetForegroundWindow()
+if([WindDeckMouse]::RightClick() -ne 2){throw 'Native SendInput incomplete'}
+[ordered]@{pass=$true;nativeRightClick=$true;x=$X;y=$Y;ownerPid=[WindDeckMouse]::Owner($target);exactForeground=$true;exactWindowFromPoint=$true;targetHwnd=$target.ToInt64();foregroundHwndBefore=$foregroundBefore.ToInt64();foregroundHwndAfter=([WindDeckMouse]::GetForegroundWindow()).ToInt64()}|ConvertTo-Json -Compress

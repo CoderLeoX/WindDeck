@@ -301,13 +301,31 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   // A2 identity by rendered title and ordinal before focusing another pane.
   async function cycleTo(group,target){for(let i=0;i<5;i++){await click(badge(group));await delay(150);if(await focused()===target)return}throw Error('Could not cycle exact saved-profile target '+target)}
   await cycleTo('A','A2');await focusS('A2')
-  const activeOpen=await wait('active exact explorer row',()=>cdp.eval(`(()=>{const e=document.querySelector('.open-session-row[aria-current="true"]');return e?{title:e.querySelector('.open-session-title')?.textContent.trim(),order:e.querySelector('.open-session-order')?.textContent.trim()}:null})()`))
+  const activeOpen=await wait('active exact explorer row',()=>cdp.eval(`(()=>{const rows=[...document.querySelectorAll('.open-session-row[aria-current="true"]')];if(rows.length!==1)return null;const e=rows[0];window.__wdExplorerTargetRow=e;return {title:e.querySelector('.open-session-title')?.textContent.trim(),order:e.querySelector('.open-session-order')?.textContent.trim()}})()`))
   assert.equal(activeOpen.title,'WD-RC8-SAME');assert.match(activeOpen.order,/^\d+\/\d+$/)
-  const targetRow=`[...document.querySelectorAll('.open-session-row')].find(e=>e.querySelector('.open-session-title')?.textContent.trim()===${js(activeOpen.title)}&&e.querySelector('.open-session-order')?.textContent.trim()===${js(activeOpen.order)})`
+  // TrackBy(tab) keeps the exact A2 row DOM object through the B1 focus change.
+  // Never silently reselect an unrelated same-name row by a changed ordinal.
+  const targetRow=`(()=>{const e=window.__wdExplorerTargetRow;return e?.isConnected&&e.querySelector('.open-session-title')?.textContent.trim()===${js(activeOpen.title)}&&e.querySelector('.open-session-order')?.textContent.trim()===${js(activeOpen.order)}?e:null})()`
   const menuAction=async item=>{
-    const p=await wait('native explorer row point',()=>point(targetRow))
-    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'right',buttons:2,clickCount:1})
-    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'right',buttons:0,clickCount:1})
+    const hit=()=>cdp.eval(`(()=>{const e=${targetRow};if(!e||!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+    const p=await wait('native explorer exact anchored row hit-test',hit)
+    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+    const q=await wait('native explorer row still hit after mouse hover',hit)
+    assert.ok(Math.abs(p.x-q.x)<1&&Math.abs(p.y-q.y)<1,'native explorer row moved during pointer hover')
+    assert.equal(await cdp.eval(`(()=>{const e=${targetRow};if(!e)return false;window.__wdExplorerContextWitness=null;e.addEventListener('contextmenu',event=>{const record={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),order:e.querySelector('.open-session-order')?.textContent.trim()};window.__wdExplorerContextWitness=record;setTimeout(()=>{record.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
+    // Electron's native Menu.popup({}) uses the actual desktop cursor. A
+    // CDP trusted renderer click does not position that OS cursor. Convert
+    // the already hit-tested CSS point to the actual owned physical window.
+    const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001)return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${q.x}),y:b.y+Math.round(${q.y})}),browserWindowFocused:w.isFocused(),browserWindowVisible:w.isVisible(),documentFocused:document.hasFocus(),contentBounds:b,innerWidth,innerHeight}})()`)
+    evidence.explorerNativePreflight??=[];evidence.explorerNativePreflight.push({item,nativeWindow,point:q})
+    const screenPoint=nativeWindow?.point
+    assert.ok(screenPoint&&Number.isInteger(screenPoint.x)&&Number.isInteger(screenPoint.y)&&nativeWindow.browserWindowFocused&&nativeWindow.browserWindowVisible&&nativeWindow.documentFocused,'actual native point or foreground renderer mapping unavailable')
+    const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(screenPoint.x),'-Y',String(screenPoint.y)],{windowsHide:true,timeout:15000})
+    const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
+    const witness=await wait('trusted actual A2 explorer contextmenu reached exact row',()=>cdp.eval('window.__wdExplorerContextWitness?.defaultPrevented!==undefined?window.__wdExplorerContextWitness:null'))
+    assert.deepEqual(witness,{trusted:true,button:2,within:true,order:activeOpen.order,defaultPrevented:true})
+    evidence.explorerNativeMenuWitnesses??=[];evidence.explorerNativeMenuWitnesses.push({item,witness,point:q,nativeWindow,nativeMouse:mouse})
+    // Real Windows UIA still must find the exact visible owned native item and invoke it.
     const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item],{windowsHide:true,timeout:25000})
     const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item)
   }

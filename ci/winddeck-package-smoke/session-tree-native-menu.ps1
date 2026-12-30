@@ -54,4 +54,48 @@ do{
  }
  Start-Sleep -Milliseconds 200
 }while((Get-Date) -lt $deadline)
-throw 'Exact visible owned native context menu item was not found'
+# Failure-only diagnostic: enumerate menus owned by the verified executable
+# and process tree only. Never inspect unrelated desktop applications.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class WDMenuDiagnostics {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ public delegate bool Callback(IntPtr h,IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb,IntPtr l);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder b,int max);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint flag);
+ public static string[] OwnedNativeMenus(int[] owned) {
+  var result=new List<string>();var pids=new HashSet<int>(owned);
+  EnumWindows((h,l)=>{
+   uint pid;GetWindowThreadProcessId(h,out pid);
+   IntPtr owner=GetWindow(h,4);uint opid=0;if(owner!=IntPtr.Zero)GetWindowThreadProcessId(owner,out opid);
+   if(!pids.Contains((int)pid)&&!pids.Contains((int)opid))return true;
+   var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);
+   if(b.ToString()=="#32768"){RECT r;GetWindowRect(h,out r);result.Add("hwnd="+h.ToInt64()+" ownerHwnd="+owner.ToInt64()+" pid="+pid+" ownerPid="+opid+" visible="+IsWindowVisible(h)+" bounds="+r.Left+","+r.Top+","+r.Right+","+r.Bottom);}
+   return true;
+  },IntPtr.Zero);
+  return result.ToArray();
+ }
+}
+'@
+$uiaMenus=@()
+foreach($pidValue in $owned){
+ foreach($ct in @([System.Windows.Automation.ControlType]::Menu,[System.Windows.Automation.ControlType]::MenuItem)){
+  $conditions=[System.Windows.Automation.Condition[]]@(
+   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$pidValue),
+   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$ct)
+  )
+  $condition=[System.Windows.Automation.AndCondition]::new($conditions)
+  foreach($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+   try{if($owned.Contains([int]$el.Current.ProcessId) -and $uiaMenus.Count -lt 30){$uiaMenus+=@([ordered]@{pid=$el.Current.ProcessId;name=$el.Current.Name;type=$ct.ProgrammaticName;enabled=$el.Current.IsEnabled;offscreen=$el.Current.IsOffscreen;bounds=$el.Current.BoundingRectangle.ToString()})}}catch{}
+  }
+ }
+}
+$diag=[ordered]@{ownedNativeMenuWindows=@([WDMenuDiagnostics]::OwnedNativeMenus([int[]]@($owned)));ownedUiaMenus=$uiaMenus}|ConvertTo-Json -Depth 5 -Compress
+throw ('Exact visible owned native context menu item was not found; verified-owner diagnostics '+$diag)
