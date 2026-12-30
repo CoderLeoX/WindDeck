@@ -60,3 +60,17 @@ test('all three logging settings views compile and expose configurable timestamp
         assert.match(html,/logTimestampExample/)
     }
 })
+
+test('format presets are real narrow-layout selectors, use the existing field setters, and reset to a neutral selection',()=>{
+    for(const p of ['../src/components/serialLogSettings.component.pug','../../tabby-ssh/src/components/sshTab.component.pug','../../tabby-ssh/src/components/sshProfileSettings.component.pug']){
+        const source=readFileSync(new URL(p,import.meta.url),'utf8')
+        const html=pug.render(source.split('\nsftp-panel.')[0],{pretty:true})
+        const result=parseTemplate(html,p)
+        assert.deepEqual(result.errors ?? [],[],result.errors?.map(e=>e.msg).join('\n'))
+        assert.match(html,/<select[^>]*#filenamePreset=""[^>]*aria-label="Log file name preset"/)
+        assert.match(html,/<select[^>]*#timestampPreset=""[^>]*aria-label="Log timestamp preset"/)
+        assert.match(html,/filenamePreset.value = &quot;&quot;/)
+        assert.match(html,/timestampPreset.value = &quot;&quot;/)
+        assert.match(html,/flex-wrap/)
+    }
+})

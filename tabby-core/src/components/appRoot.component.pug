@@ -31,6 +31,16 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
         .dropdown-menu(ngbDropdownMenu)
             button(ngbDropdownItem, (click)='showCommands()', translate) Commands
             button(ngbDropdownItem, (click)='runWorkspaceAction("settings:open")', translate) Settings
+    .workspace-session-address(*ngIf='workspaceSessionAddress as address')
+        span.workspace-address-text([attr.title]='address', [attr.aria-label]='"Current session address"|translate') {{address}}
+        button.btn.workspace-menu-button.workspace-address-locate(
+            type='button',
+            [disabled]='!canLocateWorkspaceSession',
+            [attr.aria-label]='"Locate saved session"|translate',
+            [attr.title]='"Locate saved session in the visible session tree"|translate',
+            (click)='locateWorkspaceSession()'
+        )
+            i.fas.fa-location-crosshairs(aria-hidden='true')
     .workspace-layout-menu.ms-auto(ngbDropdown, placement='bottom-end')
         button.btn.workspace-menu-button(
             type='button',
@@ -115,6 +125,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
 
 .window.d-flex
     profile-tree(
+        #workspaceProfileTree,
         *ngIf='ready && showProfileSidebar',
         [class.workspace-focus-hidden]='workspaceFocusLayout',
         [class.mac-inset]='hostApp.platform == Platform.macOS \
