@@ -1,15 +1,43 @@
-name: WindDeck RC17 actual Windows immutable package legacy and active-empty RAW acceptance
+name: WindDeck immutable Windows immutable package legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc17-windterm-parity-acceptance]
+    branches: [rc18-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
+env:
+  WD_BINDING_SHA256: '0f940c5a1a6e00f9287a10857c2e1697483298c3b7c84bdc5d728b921c530f59'
 jobs:
+  binding-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact independent QA branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          persist-credentials: false
+      - name: Validate one immutable binding before Windows fan-out
+        shell: bash
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          cd checkpoint
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path('ci/winddeck-package-smoke/release-binding.json')
+          raw=p.read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=os.environ['WD_BINDING_SHA256']: raise SystemExit('Wrong immutable release binding')
+          lock=json.loads(raw)
+          script=pathlib.Path('ci/winddeck-package-smoke/release-binding-preflight.py')
+          if hashlib.sha256(script.read_bytes()).hexdigest()!=lock['scripts']['preflight_sha256']: raise SystemExit('Wrong binding preflight script')
+          PY
+          python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
   gui:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -36,15 +64,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Control same runner normal DOM launch (not SSH acceptance)
         shell: powershell
         run: |
@@ -382,6 +409,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   installation:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -408,15 +436,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Install -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Install -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Verify actual NSIS independent install and uninstall co-existence
         shell: powershell
         run: |
@@ -428,8 +455,11 @@ jobs:
           $hash=(Get-FileHash -LiteralPath $setup[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if((Get-Content -LiteralPath "$out\SHA256SUMS") -notcontains "$hash  $($setup[0].Name)"){throw 'Installer manifest mismatch'}
           $installerTest=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\windows-winddeck-install-smoke.ps1'
-          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash -ne 'eb124ed9137e605bef8f2881dd25c27d8e5521ab4ddf93f1648d2f02691465d5'){throw 'Wrong exact installer smoke version fixture'}
-          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version '0.1.0-rc.17' -Evidence $evidence
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $installerTest -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.installer_sha256){throw 'Wrong exact installer smoke version fixture'}
+          .\checkpoint\ci\windows-winddeck-install-smoke.ps1 -Setup $setup[0].FullName -ExpectedSHA256 $hash -DisplayName 'WindDeck' -ExeName 'WindDeck.exe' -Version $binding.version -Evidence $evidence
       - name: Preserve independent acceptance evidence
         id: acceptance_evidence
         if: always()
@@ -440,6 +470,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   sftp:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -466,15 +497,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Test real dual-pane SFTP and current connection controls
         shell: powershell
         run: |
@@ -525,6 +555,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   session-tree:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -551,15 +582,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Actual session tree creation, native context menu, keyboard and persistence
         shell: powershell
         run: |
@@ -854,6 +884,7 @@ jobs:
           retention-days: 7
 
   rsa:
+    needs: binding-preflight
     strategy:
       fail-fast: false
       matrix:
@@ -881,15 +912,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Actual GUI explicit synthetic RSA identity and authorization
         shell: powershell
         env:
@@ -941,6 +971,7 @@ jobs:
 
 
   sftp-completion:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -967,15 +998,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Test actual SFTP completion, pending CLOSE, cancel and partial error
         shell: powershell
         run: |
@@ -1035,6 +1065,7 @@ jobs:
           retention-days: 7
 
   paste:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1061,15 +1092,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Actual GUI Windows clipboard and packaged CLI paste target safety
         shell: powershell
         run: |
@@ -1118,6 +1148,7 @@ jobs:
           retention-days: 7
 
   xmodem-gui:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1144,15 +1175,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Verify actual package XMODEM-1K GUI over isolated synthetic native boundary
         shell: powershell
         run: |
@@ -1239,6 +1269,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   interaction:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1265,15 +1296,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Actual saved-profile pane targeting and read-only log browsing
         shell: powershell
         run: |
@@ -1322,6 +1352,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   recording:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1348,15 +1379,14 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Real RC9 SSH native folder picker and ordinary logging end-to-end
         shell: powershell
         run: |
