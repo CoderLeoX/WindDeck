@@ -64,7 +64,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'sftp-smoke.mjs'='6fd105d3e2314538e91e218a056d3b016ed2f4962085d94183ed8dbd635ccb95'
+              'sftp-smoke.mjs'='1110c10306229161f96c04275bd03f4908597c0665277a1326eadf81f9002309'
               'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
               'sftp_fixture.py'='300ff367ea604a7b89d8643cf17ae443d3cfe7c4399f6b1e4d5c9341a73c632b'
               'sftp-host-fixture-test.py'='6ea077aefa31f430689e876804b1a165e8edf73f819c159ddf0797e89487aa0a'

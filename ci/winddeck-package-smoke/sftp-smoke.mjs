@@ -299,15 +299,26 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('refresh-local-stale-selection');await localRow('source-local.bin');assert.equal(await button('Upload →'),true);const localRefreshWitness=await hit(labelControl('Refresh local directory'));await poll(async()=>!await button('Upload →')&&await cdp.eval(`document.querySelector('sftp-panel .local-list')?.innerText.includes('source-local.bin')`),15000);navigation.push({action:'local refresh clears selection',witness:localRefreshWitness});
  phaseLog('keyboard-local-navigation')
  const remoteBeforeLocalKeys=(await peerListings()).length
- const localAt=async(path,marker)=>poll(()=>cdp.eval(`(()=>{const p=document.querySelector('sftp-panel .local-pane');const i=p?.querySelector('input[aria-label="Local directory"]');return i?.value===${js(path)}&&p?.querySelector('.local-list')?.innerText.includes(${js(marker)})?{pathMatches:true,marker:${js(marker)}}:false})()`),10000)
+ const localAt=async(path,marker)=>{
+  const canonical=await realpath(path)
+  let observed
+  try{return await poll(async()=>{
+   observed=await cdp.eval(`(()=>{const p=document.querySelector('sftp-panel .local-pane');const i=p?.querySelector('input[aria-label="Local directory"]');return {path:i?.value??'',marker:!!p?.querySelector('.local-list')?.innerText.includes(${js(marker)})}})()`)
+   return observed.marker&&observed.path&&samePath(observed.path,canonical)?{pathMatches:true,marker}:false
+  },10000)}catch(e){console.error('SFTP_LOCAL_PATH_DIAGNOSTIC '+JSON.stringify({marker,markerVisible:observed?.marker??false,pathMatches:!!observed?.path&&samePath(observed.path,canonical),pathLeaf:observed?.path?.split(/[\\\\/]/).at(-1)??null}));throw e}
+ }
+ phaseLog('keyboard-local-enter-child')
  await focus('sftp-panel .local-list button','local-child')
  const enterLocal=await pressKey('enter');await localAt(join(sftpLocal,'local-child'),'child-local.txt')
+ phaseLog('keyboard-local-refresh-child')
  await localRow('child-local.txt');assert.equal(await button('Upload →'),true)
  const refreshLocal=await pressKey('refresh',{held:true});await localAt(join(sftpLocal,'local-child'),'child-local.txt')
  await poll(async()=>!await button('Upload →'),10000)
+ phaseLog('keyboard-local-up-root')
  const upLocal=await pressKey('up');await localAt(sftpLocal,'source-local.bin')
  const localNoHistory=[await pressKey('back'),await pressKey('forward')]
  await focus('sftp-panel .local-list button','source-local.bin')
+ phaseLog('keyboard-local-protected-actions')
  const localEnds=await assertFirstLast(true),localProtected=[]
  for(const name of protectedBindings)localProtected.push(await pressKey(name,{forwarded:true}))
  await delay(200);assert.equal(await shellRx(),'')
