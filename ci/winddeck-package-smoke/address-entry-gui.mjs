@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict'
+import {poll,delay} from './smoke-lib.mjs'
+import {writeFile,readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+const js=JSON.stringify
+const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
+export async function verifyAddressEntry(cdp,{status,control,app,run,info,evidenceDir,password,nonce,configFile}){
+ const ev={pass:false,syntheticLoopbackOnly:true,physicalDevice:false,witnesses:[],native:[],steps:[]}
+ const wait=(label,f,timeout=20000)=>poll(f,timeout,100).catch(err=>{throw Error(label+': '+err.message)})
+ const q=s=>`document.querySelector(${js(s)})`
+ const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
+ const snapshot=async()=>(await status())?.sessions??{}
+ const ids=async()=>Object.keys(await snapshot()).sort()
+ const tx=s=>Buffer.from((s?.tx??''),'base64')
+ const noTX=async()=>{await delay(250);const r=await snapshot();assert.equal(tx(r.A1).length,0);if(r.B1)assert.equal(tx(r.B1).length,0)}
+ const point=expr=>cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+ async function click(expr,count=1,label){
+  const p=await wait('actual hit target '+(label??expr),()=>point(expr));await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(100)
+  const h=await point(expr);assert.ok(h&&Math.abs(h.x-p.x)<1&&Math.abs(h.y-p.y)<1)
+  if(label)await cdp.eval(`(()=>{const e=${expr};window.__wdAddrWitness=null;e.addEventListener('click',x=>window.__wdAddrWitness={trusted:x.isTrusted,within:e.contains(x.target),button:x.button},{capture:true,once:true});return true})()`)
+  for(let i=1;i<=count;i++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:i});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:i})}
+  if(label){const w=await wait('trusted click '+label,()=>cdp.eval('window.__wdAddrWitness'));assert.deepEqual(w,{trusted:true,within:true,button:0});ev.witnesses.push({label,...w})}
+ }
+ async function key(k,code,n,modifiers=0){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:n,modifiers});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:n,modifiers})}
+ const address=q('button[aria-label="Enter SSH address"]'),input=q('input[aria-label="SSH host address"]'),go=q('button[aria-label="Connect address"]'),cancel=q('button[aria-label="Cancel address editing"]')
+ const endpoint='ssh://127.0.0.1:'+info.ports.B
+ async function open(){await click(address,1,'Address');await wait('actual focused address input',()=>cdp.eval(`document.activeElement===(${input})`))}
+ async function fill(value){await click(input);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value})}
+ async function native(action){
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./address-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',endpoint,'-Action',action],{windowsHide:true,timeout:25000})
+  const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.action===action&&r.defaultCancel&&r.matchingDisclosure&&r.matchingEndpoint);ev.native.push(r);return r
+ }
+ async function noNew(){await noTX();assert.deepEqual(await ids(),['A1']);assert.equal((await snapshot()).A1.closed,false)}
+ async function recent(){return cdp.eval("localStorage.getItem('recentProfiles')??''")}
+ async function save(name){if(!evidenceDir)return;await cdp.call('Page.enable');const b=Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true})).data,'base64');assert.ok(b.length>1000);await writeFile(join(evidenceDir,name),b)}
+ async function clipboard(value){
+  const b=Buffer.from(value).toString('base64')
+  const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+b+"'));[Windows.Forms.Clipboard]::SetText($s);[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText()))"],{windowsHide:true,timeout:10000})
+  assert.equal(stdout.trim(),b)
+ }
+ async function waitBHost(){
+  const r=await wait('exact B1 host key prompt',()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('ngb-modal-window')].find(x=>x.textContent.includes('Host key verification'));return !!e&&[...e.querySelectorAll('code')].some(c=>c.textContent.trim()===${js(info.digest)})})()`))
+  assert.equal(r,true);const p=(await snapshot()).B1;assert.ok(p&&!p.events.includes('password-auth')&&!p.events.includes('shell'));assert.equal(tx(p).length,0)
+ }
+ try{
+  await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setContentSize(1280,800);return true})()`)
+  const row=`(()=>{const g=${text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-A')};return g?.nextElementSibling?.querySelector('a.tree-item')})()`
+  await click(row,2,'Saved A');await wait('old peer A1 ready',async()=>{const a=(await snapshot()).A1;return a?.events.includes('ready-sent')&&a.rx>=3})
+  const before=await readFile(configFile),beforeRecent=await recent(),beforeRX=(await snapshot()).A1.rx
+  await noNew();await open();await fill(endpoint)
+  for(const k of [['Home','Home',36],['End','End',35],['ArrowLeft','ArrowLeft',37],['ArrowRight','ArrowRight',39],['Enter','Enter',13,1],['Enter','Enter',13,2]])await key(...k)
+  await noNew();assert.equal(await recent(),beforeRecent);await fill('ssh://synthetic:address-secret@127.0.0.1');await click(go,1,'Reject credentials');await wait('invalid credential cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
+  await fill('127.0.0.1:65536');await key('Enter','Enter',13);await wait('invalid port cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
+  await fill('0x7f000001');await click(go,1,'Reject numeric shorthand');await wait('ambiguous address rejected',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
+  await fill('ssh://[::1]:22');await key('Enter','Enter',13);await wait('IPv6 visibly unsupported',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&document.querySelector('.workspace-address-form [role=alert]')?.textContent.includes('IPv6')`));await noNew()
+  // Real native clipboard paste: single-line HTML can normalize CR/LF before
+  // the parser. Either it is rejected, or canonical endpoint is reviewed;
+  // under no circumstances may paste or the first submit open a peer.
+  await clipboard('ssh://127.0.0.1:\r\n'+info.ports.B);await click(input);await key('v','KeyV',86,2)
+  const pasted=await wait('actual multiline clipboard paste',()=>cdp.eval(`(${input})?.value||null`))
+  await noNew();assert.equal(await recent(),beforeRecent)
+  if(pasted===endpoint){await click(go,1,'Review normalized paste');await native('Inspect');await noNew();await native('Cancel');await noNew();ev.steps.push({paste:'canonical-confirmed-then-cancelled',noConnect:true})}
+  else{assert.ok(/\s/.test(pasted),'unexpected noncanonical clipboard transformation');await click(go,1,'Reject multiline paste');await wait('invalid paste rejected',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'`));await noNew();ev.steps.push({paste:'rejected',noConnect:true})}
+  await key('Escape','Escape',27);await wait('Esc closes address',()=>cdp.eval(`!(${input})`));await noNew()
+  await open();await fill(endpoint);await click(go,2,'Double submit');await native('Inspect');await noNew();await native('Cancel');await noNew();assert.equal(await recent(),beforeRecent);assert.ok((await readFile(configFile)).equals(before))
+  await click(cancel,1,'Editor Cancel');await open();await fill(endpoint);await key('Enter','Enter',13);await native('Inspect');await noNew();await native('Connect')
+  await wait('one exact B peer',async()=>JSON.stringify(await ids())==='["A1","B1"]');await waitBHost()
+  await click(text('ngb-modal-window button','Accept just this once'),1,'Accept exact B host key once')
+  await wait('actual password prompt',()=>cdp.eval(`!!document.querySelector('ngb-modal-window input[type=password]')`));const pending=(await snapshot()).B1;assert.ok(!pending.events.includes('password-auth')&&!pending.events.includes('shell'))
+  await click(q('ngb-modal-window input[type=password]'));await cdp.call('Input.insertText',{text:password});await click(text('ngb-modal-window button','OK'),1,'Explicit password')
+  await wait('real B shell and RX',async()=>{const b=(await snapshot()).B1;return b?.events.includes('ready-sent')&&b.rx>=3})
+  await noTX();assert.deepEqual(await ids(),['A1','B1'])
+  const bPane=`[...document.querySelectorAll('tab-body.active ssh-tab')].find(e=>e.querySelector('.xterm-rows')?.textContent.includes('WD_RX_B1_'))`
+  await wait('real rendered B marker',()=>cdp.eval(`!!(${bPane})`));await wait('B focus',()=>cdp.eval(`(()=>{const e=(${bPane})?.querySelector('.xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`))
+  await cdp.call('Input.insertText',{text:nonce});await wait('exact deliberate B nonce echoed',async()=>{const b=(await snapshot()).B1;return b?.events.includes('explicit-nonce-echo')&&tx(b).equals(Buffer.from(nonce))})
+  await wait('visible B echo',()=>cdp.eval(`(${bPane})?.querySelector('.xterm-rows')?.textContent.includes(${js('WD_ECHO:'+nonce)})`))
+  await delay(350);const after=await snapshot();assert.equal(tx(after.A1).length,0);assert.ok(tx(after.B1).equals(Buffer.from(nonce)));assert.ok(after.A1.rx>beforeRX&&!after.A1.closed)
+  // Approved ordinary Quick connect may write recent session history; the
+  // address entry must never persist raw credential text or a fake profile.
+  const recentData=JSON.parse(await recent()||'[]'),entry=recentData.find(x=>x.name===endpoint)
+  assert.deepEqual(entry,{type:'ssh',name:endpoint,options:{host:'127.0.0.1',port:info.ports.B}})
+  assert.ok((await readFile(configFile)).equals(before),'ordinary address connection unexpectedly modified config')
+  ev.steps.push({approvedExactOne:true,hostKeyPrompt:true,passwordPrompt:true,oldPeerLive:true,oldPeerTX:0,explicitNonceBytes:Buffer.byteLength(nonce),exactEcho:true,recentSanitized:true,configUnchanged:true})
+  await save('address-approved-echo.png')
+  await click(text('tab-body.active ssh-tab terminal-toolbar button','Disconnect'),1,'Close B');await wait('B native closed',async()=> (await snapshot()).B1.closed)
+  const badge=`(()=>{const g=${text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-A')};return g?.nextElementSibling?.querySelector('button.profile-open-switch')})()`
+  await click(badge,1,'Select old A');await click(text('tab-body.active ssh-tab terminal-toolbar button','Disconnect'),1,'Close A')
+  await wait('all two isolated peers closed',async()=>{const a=await snapshot();return Object.keys(a).length===2&&Object.values(a).every(v=>v.closed)})
+  const final=await snapshot();assert.equal(tx(final.A1).length,0);assert.ok(tx(final.B1).equals(Buffer.from(nonce)));ev.pass=true;ev.zeroUnexpectedTX=true
+  if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2))
+  return ev
+ }catch(err){ev.failure=String(err?.message??err).replaceAll(password,'[redacted]').replaceAll(nonce,'[nonce]');if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2));throw err}
+ finally{await writeFile(control,'STOP')}
+}

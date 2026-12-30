@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "version": "0.1.0-rc.18",
+  "source": {
+    "commit": "61d9fbcc3f411ae7f6bd6688203d35d41cde3414",
+    "tree": "c0ac14c08ae868c2d6963bde3f4a3f38719c2543",
+    "projection": "230f4db48714be15f977e8236bec383cdd3377a7bc60b43d90e24a6dd9faa77a"
+  },
+  "build": {
+    "run_id": 52815674678,
+    "ci_commit": "a6ed24b5265b2df0126d618799fd033c19daf7bc"
+  },
+  "artifacts": {
+    "candidate": {
+      "id": 18269835358,
+      "sha256": "454f1e1cd42ce065928669d1c8541d0d471eeff699edcf9070388fe5a0d042cd",
+      "bytes": 355517567,
+      "name": "winddeck-windows-v0.1-rc18-windterm-parity-candidate-unverified"
+    },
+    "source_evidence": {
+      "id": 18267854087,
+      "sha256": "153502062af5895fae70bdae4f79d277d936af4bef11cdcbe4e7782d75dbfe23",
+      "bytes": 74024,
+      "name": "winddeck-rc18-windterm-parity-source-build-evidence"
+    }
+  },
+  "tap": {
+    "payload-test.log": 11,
+    "ssh-unit.log": 88,
+    "candidate-tests.log": 171,
+    "next-enhancements.log": 89,
+    "split-layout-lifecycle.log": 4,
+    "template-compiler.log": 13,
+    "workspace-connection.log": 9,
+    "rc7-new-feature-tests.log": 41,
+    "rc8-interaction-tests.log": 13,
+    "rc9-recording-entry-tests.log": 16,
+    "rc10-log-format-tests.log": 13,
+    "rc10-session-management-tests.log": 15,
+    "rc11-explorer-and-search-tests.log": 9,
+    "rc12-focus-layout-tests.log": 6,
+    "rc13-session-address-tests.log": 11,
+    "rc13-form-focus-tests.log": 1,
+    "rc13-navigation-tests.log": 3,
+    "rc14-workflow-tests.log": 10,
+    "independent-identity.log": 12
+  },
+  "scripts": {
+    "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",
+    "installer_sha256": "94828b8f2c0ef37dea9ecdce903176e13b118f4e44a5c4ea4da8b6c7574dc68c",
+    "preflight_sha256": "bcebe34d79d8dba174f521d980dea6fbbc6a9df1e970ebd8c628d403b73f0588"
+  }
+}
