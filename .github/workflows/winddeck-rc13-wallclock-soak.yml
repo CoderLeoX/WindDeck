@@ -1,8 +1,8 @@
-name: WindDeck RC12 immutable actual Windows wall-clock three-route soak
+name: WindDeck RC13 immutable actual Windows wall-clock three-route soak
 on:
   push:
-    branches: [rc12-wallclock-loopback-soak]
-    paths: ['.github/workflows/winddeck-rc12-wallclock-soak.yml']
+    branches: [rc13-wallclock-loopback-soak]
+    paths: ['.github/workflows/winddeck-rc13-wallclock-soak.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   soak:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
@@ -26,27 +26,28 @@ jobs:
           node-version: '22.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: Verify original 485 source tests and immutable RC12 artifact bytes
+      - name: Verify original 494 source tests and immutable RC13 artifact bytes
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18205902708'
-          CANDIDATE_DIGEST: 'sha256:6234236046e82920341a7942a3422b1f5024c0764ecfbf9ddd83093e3341255d'
-          SOURCE_EVIDENCE_ID: '18205169758'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:d4a43649855fed115483dc7fc00f237a19d2f8ffceeae0aad79434eb3c276d5a'
+          CANDIDATE_ID: '18211950366'
+          CANDIDATE_DIGEST: 'sha256:8acefc29ae4b18fdf38770ca51a5596beea72d534749145c6816e56141f04a88'
+          SOURCE_EVIDENCE_ID: '18211501568'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:ea95b7cc1b6023891ea5bd6e4d4119fd8a924057bf7b896ef318c7748faaba0d'
         run: |
           $ErrorActionPreference='Stop'
           $p=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne 'be76f0ec549448a64a31c4caf74330bec16341b2600bb51b0a0d1fe175777b2a'){throw 'Exact fixture mismatch'}
-          & $p -Mode Gui -SourceCommit '697db7139a7fed83b56eb89ed15dace147f4b8a0' -SourceTree '13304c39e67938bf3bedb90d13f8518b52216d1e' -SourceProjection '537016b8b2222764c438bd98ef372eaae7f6b11c695cf03df433f1efe1cd198c' -SshCount 85
+          if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne 'd5931ae93cc70d76716ac1cbe33e00c0202d247d7c7a644dec252b3f94ebbd29'){throw 'Exact fixture mismatch'}
+          & $p -Mode Gui -SourceCommit 'eb4c9c06382d237e12475dc5714ae3b5bd391cb7' -SourceTree '0d8d39e6b3957d96ebd333782a1e31979e11be06' -SourceProjection '281d2d05932d66c6e62f2883cb8feaa0f9a217d69e1252158457affbaf4bb358' -SshCount 85
       - name: Pin loopback-only fixture and install Paramiko in disposable venv
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
           $hashes=[ordered]@{
+            'run-soak.ps1'='95a009a97132a1c9c8f4b53b0f54033c37fc3f1e25a325fde5907835a0f9ade9'
             'soak-peer.py'='1daebd719b3b95bdc461cd8cc608ea35524a556a4f267879dc9453ce01e99b8b'
-            'soak-gui.mjs'='1ee8e8dad361b3be46d4520ed0e337a61a0fb116b84391d57c742925683bca25'
+            'soak-gui.mjs'='cec1d05a436d44b5f8cfeb0d5d6429a0069486c77e74b5791652fac17ddc5444'
             'soak-smoke.mjs'='5ba6098da6ac4c773910b90e3b227753ed9ea7628dc553cb08073eec16eca4df'
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
             'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
@@ -64,17 +65,17 @@ jobs:
           $ErrorActionPreference='Stop'
           $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
           & $script -DurationMs 90000 -Label preflight
-      - name: 60 minute actual package wall-clock soak
+      - name: 120 minute actual RC13 package wall-clock soak
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
-          & $script -DurationMs 3600000 -Label wallclock-60min
+          & $script -DurationMs 7200000 -Label wallclock-120min
       - name: Preserve source-bound actual evidence, including failures
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc12-actual-windows-wallclock-soak
+          name: winddeck-rc13-actual-windows-wallclock-soak
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
