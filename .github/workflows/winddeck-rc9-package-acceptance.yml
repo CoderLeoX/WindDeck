@@ -1,7 +1,7 @@
-name: WindDeck RC18 actual Windows Workbench parity acceptance
+name: WindDeck RC19 actual Windows Workbench parity acceptance
 on:
   push:
-    branches: [rc18-workbench-parity-acceptance]
+    branches: [rc19-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '0f940c5a1a6e00f9287a10857c2e1697483298c3b7c84bdc5d728b921c530f59'
+  WD_BINDING_SHA256: '5cb788e2dffe78d6bdeec451f03cc49be0a330e6eec1cb61259ccdf8148ebda0'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -124,7 +124,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc18-workbench-parity-evidence
+          name: winddeck-rc19-workbench-parity-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
