@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import {poll,delay} from './smoke-lib.mjs'
 import {writeFile,readFile,readdir} from 'node:fs/promises'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
-export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenceDir,recordingDir,password}){
+export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password}){
  const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
@@ -48,6 +49,26 @@ export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenc
   evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
   await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
   evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
+  // Real Windows xterm scrollback selection: browser Range is used only for
+  // geometry. Trusted mouse and the actual Windows search hotkey perform it.
+  await wait('xterm scrollback marker for search',async()=>await rx('A1')>=30)
+  const selected=await wait('visible real RX row geometry',()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`))
+  await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
+  await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
+  await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+  await key('F','KeyF',70,10)
+  const searchInput=inner(pane('A1'),'search-panel input.search-input')
+  await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
+  await wait('actual selected query found one matching scrollback marker',()=>cdp.eval(`(${inner(pane('A1'),'search-panel .result-counter')})?.textContent.trim()==='1 / 1'`))
+  await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+  await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
+  assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
+  await key('Escape','Escape',27)
+  await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
+  await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+  assert.deepEqual(await connections(),['A1','A2','B1'])
+  evidence.checks.searchSelectedHistoryLocalNoTX=true
+
   await wait('initial scrollback available',async()=>await rx('A1')>=100);await focusTextarea('A1');await command('Browse logs with manual input locked')
   await wait('real browse resume control',()=>cdp.eval(`!!(${inner(pane('A1'),'.log-browse-resume')})`));assert.equal(await cdp.eval(`!!(${inner(pane('A2'),'.log-browse-resume')})`),false)
   await focusTextarea('A1');await key('Home','Home',36);await wait('Home reaches actual beginning of received scrollback',async()=>{const v=await viewport('A1');return v?.first&&Number(v.first.split('_').at(-1))<=2});evidence.checks.homeBrowsesLocally=true;await key('PageDown','PageDown',34);await wait('PageDown visibly advances one historical page',async()=>{const v=await viewport('A1');return v?.first&&Number(v.first.split('_').at(-1))>=10});await key('PageUp','PageUp',33);await wait('PageUp visibly returns to beginning',async()=>{const v=await viewport('A1');return v?.first&&Number(v.first.split('_').at(-1))<=2});await key('ArrowUp','ArrowUp',38);await wait('ArrowUp visibly reaches first RX line',async()=>{const v=await viewport('A1');return v?.first&&Number(v.first.split('_').at(-1))===1});await key('ArrowDown','ArrowDown',40);await wait('ArrowDown visibly advances one RX line',async()=>{const v=await viewport('A1');return v?.first&&Number(v.first.split('_').at(-1))===2});await delay(200);evidence.checks.pageAndArrowNavigateLocally=true;const anchored=await wait('history viewport above live tail',async()=>{const v=await viewport('A1');return v?.first&&v.lastSequence!==null&&await rx('A1')-v.lastSequence>30?v:false})
@@ -57,6 +78,37 @@ export async function verifyInteractionGui(cdp,{status,control,run,nonce,evidenc
   await select('A','A2');await focusTextarea('A2');await key('I','KeyI',73,11);await wait('actual all-tabs broadcast mode',()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`));await keyLetter('z');await exact('A2',Buffer.concat([a2base,Buffer.from('z')]));await exact('B1',Buffer.concat([b0,Buffer.from('z')]));await exact('A1',a1base);evidence.checks.broadcastDoesNotReachLockedPane=true
   await select('A','A1');await click(inner(pane('A1'),'.log-browse-resume'));await wait('resume control disappears',()=>cdp.eval(`!(${inner(pane('A1'),'.log-browse-resume')})`));await exact('A1',a1base);await focusTextarea('A1');await keyLetter('r');await exact('A1',Buffer.concat([a1base,Buffer.from('r')]));evidence.checks.resumeOneExplicitTX=true
   await click(launch('A'),2);await ready('A3');await n(3,1);await focusS('A3');await click(launch('B'));await key('Enter','Enter',13);await ready('B2');await n(3,2);await focusS('B2');evidence.checks.oldLaunchGesturesStillOpenNew=true
+
+  // Actual native menu through tree's open-session row. Capture exact active
+  // A2 identity by rendered title and ordinal before focusing another pane.
+  async function cycleTo(group,target){for(let i=0;i<5;i++){await click(badge(group));await delay(150);if(await focused()===target)return}throw Error('Could not cycle exact saved-profile target '+target)}
+  await cycleTo('A','A2');await focusS('A2')
+  const activeOpen=await wait('active exact explorer row',()=>cdp.eval(`(()=>{const e=document.querySelector('.open-session-row[aria-current="true"]');return e?{title:e.querySelector('.open-session-title')?.textContent.trim(),order:e.querySelector('.open-session-order')?.textContent.trim()}:null})()`))
+  assert.equal(activeOpen.title,'WD-RC8-SAME');assert.match(activeOpen.order,/^\d+\/\d+$/)
+  const targetRow=`[...document.querySelectorAll('.open-session-row')].find(e=>e.querySelector('.open-session-title')?.textContent.trim()===${js(activeOpen.title)}&&e.querySelector('.open-session-order')?.textContent.trim()===${js(activeOpen.order)})`
+  const menuAction=async item=>{
+    const p=await wait('native explorer row point',()=>point(targetRow))
+    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'right',buttons:2,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'right',buttons:0,clickCount:1})
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item],{windowsHide:true,timeout:25000})
+    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item)
+  }
+  const confirmClose=async action=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-close-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Title',activeOpen.title+' ('+activeOpen.order+')','-Action',action],{windowsHide:true,timeout:25000})
+    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.action,action);assert.equal(native.defaultCancel,true)
+  }
+  await cycleTo('B','B1');await menuAction('Focus session');await focusS('A2')
+  const connBefore=await connections(),allTX=Object.fromEntries(await Promise.all(connBefore.map(async s=>[s,await tx(s)])))
+  await menuAction('Close session...');await confirmClose('Cancel');await n(3,2)
+  assert.deepEqual(await connections(),connBefore);assert.equal((await status()).sessions.A2.closed,false)
+  await menuAction('Close session...');await confirmClose('Close')
+  await n(2,2);await wait('exact A2 peer closed by explorer',async()=> (await status())?.sessions?.A2?.closed===true)
+  for(const s of connBefore.filter(s=>s!=='A2')){assert.equal((await status()).sessions[s].closed,false);await exact(s,allTX[s])}
+  assert.deepEqual(await connections(),connBefore);await exact('A2',allTX.A2)
+  evidence.checks.explorerFocusAndExactCloseNativeDefaultCancel=true
+  await shot('rc11-explorer-exact-close.png')
+  // Restore three A panes to retain every previous command-palette close test.
+  await cycleTo('A','A1');await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A4');await n(3,2)
   // Close exact A panes through the real command palette. Badge counts must shrink, then vanish; B remains.
   for(let i=3;i>0;i--){await click(badge('A'));await wait('A pane active',async()=>String(await focused()).startsWith('A'));await command('Close focused pane');await n(i-1,2)}
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true

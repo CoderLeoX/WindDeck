@@ -31,12 +31,26 @@ export function installXmodemPeer (key, path, expected) {
     }
     const assert = (condition, message) => { if (!condition) throw Error(message) }
     const state = {
-        listCalls: 0, opens: [], active: null, transfers: [], faults: [],
+        listCalls: 0, opens: [], active: null, transfers: [], faults: [], manualPhases: [], manual: null,
         snapshot () {
-            return { listCalls: this.listCalls, opens: this.opens, active: !!this.active, transfers: this.transfers, faults: this.faults }
+            return { listCalls: this.listCalls, opens: this.opens, active: !!this.active, transfers: this.transfers, faults: this.faults, manualPhases: this.manualPhases, manualActive: !!this.manual }
+        },
+        // Deny every ordinary byte unless a finite exact frame list was explicitly armed.
+        beginManual (name, frames) {
+            assert(this.active && !this.active.transfer && !this.manual, 'Synthetic manual phase not ready')
+            assert(['complete', 'cancel', 'browse', 'disconnect', 'xmodem'].includes(name), 'Unknown manual phase')
+            assert(!this.manualPhases.some(x => x.name===name), 'Manual phase cannot be replayed')
+            assert(Array.isArray(frames) && frames.length>=1 && frames.length<=3 && frames.every(f=>Array.isArray(f)&&f.length>=1&&f.length<=256&&f.every(b=>Number.isInteger(b)&&b>=0&&b<=255)), 'Invalid manual test frames')
+            const m={ name, expected:frames.map(f=>[...f]), actual:[], times:[], complete:false }
+            this.manual=m;this.manualPhases.push(m)
+        },
+        endManual () {
+            const m=this.manual
+            assert(m && m.actual.length===m.expected.length && m.actual.every((f,i)=>f.length===m.expected[i].length&&f.every((b,j)=>b===m.expected[i][j])), 'Missing/wrong manual frames')
+            m.complete=true;this.manual=null
         },
         begin (mode) {
-            assert(this.active && !this.active.transfer, 'Synthetic port not ready')
+            assert(this.active && !this.active.transfer && !this.manual, 'Synthetic port not ready')
             assert(['crc', 'checksum', 'disconnect'].includes(mode), 'Unknown protocol mode')
             const t = { mode, frames: [], data: [], eot: 0, held: false, complete: false, released: false, unexpected: [] }
             this.active.transfer = t
@@ -50,7 +64,7 @@ export function installXmodemPeer (key, path, expected) {
             p.inject([6])
         },
         dispose () {
-            assert(!this.active, 'Synthetic port remains open')
+            assert(!this.active && !this.manual, 'Synthetic port or manual phase remains active')
             restore()
             delete window[key]
         },
@@ -93,6 +107,11 @@ export function installXmodemPeer (key, path, expected) {
                 if (!buffer.length) return
                 const t = this.transfer
                 try {
+                    if (!t && state.manual) {
+                        const m=state.manual,want=m.expected[m.actual.length],bytes=Array.from(buffer)
+                        assert(want && bytes.length===want.length && bytes.every((b,i)=>b===want[i]), 'Unexpected/duplicate manual bytes: '+m.name)
+                        m.actual.push(bytes);m.times.push(performance.now());return
+                    }
                     assert(t, 'Unexpected bytes before explicit receiver handshake')
                     if (buffer.length === 1 && buffer[0] === 4) {
                         assert(t.data.length >= expected.length && t.data.length < expected.length + 128 && t.data.slice(0,expected.length).every((v,i)=>v===expected[i]) && t.data.slice(expected.length).every(v=>v===26), 'Corrupt payload or padding at EOT')
@@ -169,6 +188,82 @@ async function shot(cdp, dir, name) {
 }
 const toolbar='serial-tab terminal-toolbar button'
 const panel='serial-tab .serial-payload-panel button'
+const senderPanel='serial-tab .serial-payload-panel:has(input[aria-label="Send text line by line"])'
+const pacedCheck='input[aria-label="Send text line by line"]'
+const pacedInterval='input[aria-label="Line send interval in milliseconds"]'
+const pacedCancel='button[aria-label="Cancel paced serial send"]'
+const xmodemPanelButtons='serial-tab .serial-payload-panel:has(select[aria-label="XMODEM block size"]) button'
+async function verifyPacedGui(cdp,file,evidenceDir) {
+    const senderStatus=()=>cdp.eval(`document.querySelector(${js(senderPanel+' [role="status"]')})?.textContent??''`)
+    const senderButton=senderPanel+' button'
+    const enabled=()=>cdp.eval(`!!document.querySelector(${js(pacedCheck)})?.checked`)
+    const manual=async (name, frames)=>fixture(cdp,`(f.beginManual(${js(name)},${js(frames.map(x=>[...Buffer.from(x)]))}),true)`)
+    const phase=async name=>(await stats(cdp)).manualPhases.find(x=>x.name===name)
+    const count=async (name,n)=>wait('manual peer exact frame count '+name+'/'+n,async()=> (await phase(name))?.actual.length===n)
+    const exact=async name=>{
+        await fixture(cdp,'(f.endManual(),true)');const m=await phase(name)
+        assert.equal(m.complete,true);assert.deepEqual(m.actual,m.expected);assert.deepEqual((await stats(cdp)).faults,[])
+        return {frames:m.actual.map(f=>Buffer.from(f).toString('hex')),timesMs:m.times,complete:m.complete}
+    }
+    const inputValue=async (selector,text)=>{
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});if(!e||e.disabled)return false;e.focus();e.select();return true})()`))
+        await cdp.call('Input.insertText',{text})
+    }
+    const numberValue=async value=>{
+        // Real number input and ordinary Angular input/change events; never call component internals.
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(pacedInterval)});if(!e||e.disabled)return false;e.value=${js(String(value))};e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===${js(String(value))}})()`))
+    }
+    const planText='WD_LINE_1_测试\nWD_LINE_2\nWD_LINE_3'
+    const expected=['WD_LINE_1_测试\r\n','WD_LINE_2\r\n','WD_LINE_3\r\n']
+    const selectCRLF=async()=>{
+        const c=senderPanel+' select[aria-label="Line ending"]'
+        assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(c)});if(!e||e.disabled)return false;e.value='crlf';e.dispatchEvent(new Event('change',{bubbles:true}));return e.value==='crlf'})()`))
+    }
+    const start=async (name,frames,interval)=>{
+        await numberValue(interval);await manual(name,frames);await click(cdp,senderButton,'Send lines');await count(name,1)
+    }
+    const waitStopped=async()=>wait('paced controls idle',()=>cdp.eval(`document.querySelector(${js(pacedCancel)})?.disabled===true`))
+    const checkPause=async (name,ms)=>{await delay(ms);assert.equal((await phase(name)).actual.length,1);return exact(name)}
+    const out={physicalCOM:false,syntheticNativeBoundary:true}
+    await click(cdp,toolbar,'Send bytes')
+    await wait('paced checkbox present',()=>cdp.eval(`!!document.querySelector(${js(pacedCheck)})`))
+    assert.equal(await enabled(),false,'Paced mode was not default off');out.defaultOff=true
+    await click(cdp,pacedCheck);await wait('paced option explicitly enabled',enabled)
+    await inputValue(senderPanel+' textarea',planText);await selectCRLF()
+    await start('complete',expected,100);await count('complete',3);await waitStopped();await delay(250)
+    const completed=await exact('complete');const intervals=completed.timesMs.slice(1).map((v,i)=>v-completed.timesMs[i]);assert.ok(intervals.every(v=>v>=90&&v<=2500),`Synthetic native pacing intervals invalid ${intervals}`)
+    assert.match(await senderStatus(),/Queued 3 lines/);const queuedBytes=expected.reduce((n,x)=>n+Buffer.byteLength(x),0);await wait('paced status exact queued TX total',()=>cdp.eval(`document.querySelector('.serial-traffic-status')?.textContent.includes(${js('TX queued '+queuedBytes+' B')})`));out.complete={...completed,intervalsMs:intervals,queuedBytes};await shot(cdp,evidenceDir,'rc11-paced-complete.png')
+    await start('cancel',[expected[0]],2000);await click(cdp,pacedCancel);await waitStopped();assert.match(await senderStatus(),/Cancelled: 1\/3/)
+    out.cancel=await checkPause('cancel',2150);await shot(cdp,evidenceDir,'rc11-paced-cancel.png')
+    // Lock via actual command palette. Long interval separates the UI action from next native write.
+    await start('browse',[expected[0]],10000)
+    await click(cdp,'.workspace-menubar button.workspace-menu-button','Tools');await click(cdp,'.workspace-menubar .dropdown-menu.show button','Commands')
+    await wait('actual serial command palette',()=>cdp.eval(`!!document.querySelector('selector-modal input.form-control')`))
+    await cdp.eval(`(()=>{const e=document.querySelector('selector-modal input.form-control');e.focus();return document.activeElement===e})()`);await cdp.call('Input.insertText',{text:'Browse logs with manual input locked'})
+    await click(cdp,'selector-modal a.list-group-item .title','Browse logs with manual input locked')
+    await wait('actual serial browse lock',()=>cdp.eval(`!!document.querySelector('serial-tab .log-browse-resume')`));await waitStopped()
+    assert.ok(await cdp.eval(`(()=>{const p=document.querySelector(${js(senderPanel)});return [...p.querySelectorAll('button')].find(b=>b.textContent.trim()==='Send lines')?.disabled})()`))
+    await click(cdp,'serial-tab .log-browse-resume');await wait('actual browse unlocked',()=>cdp.eval(`!document.querySelector('serial-tab .log-browse-resume')`))
+    out.browse=await checkPause('browse',10200)
+    await start('disconnect',[expected[0]],3000);await click(cdp,toolbar,'Disconnect');await wait('paced disconnect closes synthetic native boundary',async()=>!(await stats(cdp)).active);await waitStopped()
+    await click(cdp,toolbar,'Connect');await wait('paced disconnect/reconnect opened same synthetic peer',async()=> (await stats(cdp)).opens.length===2&& (await stats(cdp)).active)
+    out.disconnect=await checkPause('disconnect',3200)
+    // Opening XMODEM file picker must not transmit; actual Start takes ownership and stops pacing.
+    await click(cdp,toolbar,'XMODEM');await selectFile(cdp,file)
+    await start('xmodem',[expected[0]],4000);await click(cdp,xmodemPanelButtons,'Start')
+    await wait('XMODEM owns session and waits for receiver',async()=>/Waiting for receiver/.test((await controls(cdp))?.status??''));await waitStopped()
+    await click(cdp,xmodemPanelButtons,'Cancel');await wait('XMODEM cancellation clears busy controls',async()=> (await controls(cdp))?.cancelDisabled===true)
+    out.xmodem=await checkPause('xmodem',4200)
+    // Restore the exact pre-existing old XMODEM default-file gate, not a weaker assertion.
+    const {root}=await cdp.call('DOM.getDocument',{depth:0})
+    const {nodeId}=await cdp.call('DOM.querySelector',{nodeId:root.nodeId,selector:fileSelector})
+    assert.ok(nodeId);await cdp.call('DOM.setFileInputFiles',{nodeId,files:[]})
+    await wait('XMODEM selected-file state cleared',async()=> (await controls(cdp))?.startDisabled===true)
+    await click(cdp,toolbar,'XMODEM');await click(cdp,toolbar,'Send bytes')
+    assert.deepEqual((await stats(cdp)).faults,[]);assert.equal((await stats(cdp)).transfers.length,0)
+    out.pass=true;return out
+}
+
 export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
     assert.equal(process.platform,'win32')
     assert.equal(process.env.GITHUB_ACTIONS,'true','Disposable CI only')
@@ -243,6 +338,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         evidence.serialTrafficStatus={pass:true,configuration:'115200 · 8N1 · No flow control',beforeReset:expectedRx,afterReset:0,newRX:4,txQueued:0,hexClearDoesNotResetTraffic:true,syntheticNativeBoundary:true}
         await shot(cdp,evidenceDir,'rc10-serial-traffic-counters.png')
         await click(cdp,toolbar,'RX hex')
+        evidence.pacedSerial=await verifyPacedGui(cdp,file,evidenceDir)
         await click(cdp,toolbar,'XMODEM')
         let c=await wait('default XMODEM controls',()=>controls(cdp))
         assert.equal(c.index,0); assert.deepEqual(c.options,['128 bytes (compatible default)','1K (CRC receiver only)'])
@@ -263,7 +359,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
                 await wait('port closed and size reset',async()=> {const s=await stats(cdp),c=await controls(cdp);return !s.active&&s.transfers.at(-1)?.closed&&c?.index===0&&!c.disabled&&c.startDisabled})
                 evidence.disconnectReset128=true
                 await click(cdp,toolbar,'Connect')
-                await wait('reconnected synthetic port',async()=> (await stats(cdp)).opens.length===2)
+                await wait('reconnected synthetic port',async()=> (await stats(cdp)).opens.length===3)
                 await wait('reconnected default128',async()=> (await controls(cdp))?.index===0)
                 break
             }
@@ -280,7 +376,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir}) {
         await click(cdp,'tab-header.active .buttons button','×')
         await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
         const final=await stats(cdp)
-        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,2)
+        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,3);assert.equal(final.manualPhases.length,5);assert.ok(final.manualPhases.every(m=>m.complete))
         evidence.opens=final.opens;evidence.pass=true
         await fixture(cdp,'(f.dispose(),true)')
         if(evidenceDir)await writeFile(join(evidenceDir,'xmodem-1k-gui.json'),JSON.stringify(evidence,null,2))

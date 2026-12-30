@@ -67,12 +67,16 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await openLogPanel();
    const filenameInput=q(panelSel+' input[aria-label="Log file name pattern"]')
    const timestampInput=q(panelSel+' input[aria-label="Log timestamp format"]')
-   const sizeInput=q(panelSel+' input[type=number][min="0"][max="4096"]')
+   const sizeInput=q(panelSel+' input[aria-label="Maximum raw log size in MiB"]')
+   const textSizeInput=q(panelSel+' input[aria-label="Maximum text log size in MiB"]')
    const pattern='WDCUSTOM_%n_%Y-%m-%d_%H-%M-%S'
    const stamp='[%Y-%m-%d %H:%M:%S.%e] %v'
    await fill(filenameInput,pattern);await fill(timestampInput,stamp)
    await wait('focus numerical size input',()=>cdp.eval(`(()=>{const e=${sizeInput};if(!e||e.disabled||!e.getClientRects().length)return false;e.focus();return document.activeElement===e})()`))
    await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:'1'})
+   await wait('focus text size input',()=>cdp.eval(`(()=>{const e=${textSizeInput};if(!e||e.disabled||!e.getClientRects().length)return false;e.focus();return document.activeElement===e})()`))
+   await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:'1'})
+   assert.equal(await cdp.eval(`(${textSizeInput})?.value`),'1')
    assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern)
    assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp)
    assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1')
@@ -83,7 +87,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
      await writeFile(control,'BURST:'+label+':'+n)
      const peer=await wait('peer burst completed '+label,async()=>((await status())?.sessions?.A2?.burst??[]).find(x=>x.label===label),60000)
      assert.equal(peer.bytes,n*4096)
-     const expected=Buffer.concat(Array.from({length:n},(_,i)=>{const prefix='WD_BURST_A2_'+label+'_'+String(i).padStart(5,'0')+':';return Buffer.from(prefix+'x'.repeat(4096-prefix.length-2)+'\r\n')}))
+     const expected=Buffer.concat(Array.from({length:n},(_,i)=>{const prefix='WD_BURST_A2_'+label+'_'+String(i).padStart(5,'0')+':';const length=4096-Buffer.byteLength(prefix)-2;return Buffer.concat([Buffer.from(prefix),Buffer.from('中'.repeat(Math.floor(length/3))),Buffer.from('x'.repeat(length%3)+'\r\n')])}))
      assert.equal(sha(expected),peer.sha256);expectedBursts.push(expected)
      await wait('raw exact bytes reached '+label,async()=>{const files=await custom();return files.reduce((a,x)=>a+x.b.length,0)===previousSize+peer.bytes},60000)
      await writeFile(control,'HOLD_RX')
@@ -105,11 +109,29 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    assert.match(texts[0],/\[2030-01-01 23:59:50\.000\] WD_BURST_A2_day1_00000:/)
    assert.match(texts[3],/\[2030-01-02 00:00:10\.000\] WD_BURST_A2_day2_00000:/)
    assert.match(texts[5],/\[2030-01-01 23:59:50\.000\] WD_BURST_A2_rollback_00000:/)
+
+   const textFiles=await readdir(recordingDir)
+   const textParts=[]
+   for(const [i,raw] of raw3.entries()){
+     const stem=raw.name.slice(0,-4)
+     const names=textFiles.filter(n=>n===stem+'.log'||new RegExp('^'+stem.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'-text-\\d+\\.log$').test(n)).sort((a,b)=>a===stem+'.log'?-1:b===stem+'.log'?1:a.localeCompare(b))
+     assert.ok(names.length>=1)
+     const actual=await Promise.all(names.map(async name=>({name,b:await readFile(join(recordingDir,name))})))
+     assert.ok(actual.every(x=>x.b.length<=1048576),'actual readable text cap exceeded')
+     assert.ok(actual.every(x=>!x.b.toString('utf8').includes('\ufffd')),'text segment severed a Unicode scalar')
+     const header=i===3||i===4?'[2030-01-02 00:00:10.000] ':'[2030-01-01 23:59:50.000] '
+     const expectedText=Buffer.from(raw.b.toString('utf8').split(/(?<=\n)/).filter(Boolean).map(line=>header+line).join(''))
+     assert.ok(Buffer.concat(actual.map(x=>x.b)).equals(expectedText),'text segments differ from exact timestamped Unicode RX')
+     if(raw.b.length===1048576)assert.ok(actual.length>=2,'full RAW file with timestamp expansion must also split text independently')
+     textParts.push(...actual.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)})))
+   }
+   ev.checks.actualIndependentTextSizeUnicode=true
+   ev.textFormat={textParts,maxBytes:Math.max(...textParts.map(x=>x.bytes)),count:textParts.length}
    ev.checks.actualCustomFormatSizeDateRollback=true
    ev.customFormat={files:raw3.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)})),totalBytes:4235264,combinedSHA256:sha(Buffer.concat(raw3.map(x=>x.b))),rawSizeThreshold:1048576,clock:'simulated renderer date; not a physical midnight'}
    await shot('rc10-custom-format-size-date.png')
    await restoreClock();await openLogPanel();const auto=`[...document.querySelectorAll(${js(panelSel+' .form-line')})].find(e=>e.querySelector('.title')?.textContent.trim()==='Auto-start recording')?.querySelector('input[type=checkbox]')`;assert.equal(await cdp.eval(`(${auto})?.checked`),false,'manual picker must not silently enable auto recording');await click(auto);await action('Save logging settings to profile');await wait('save success message',()=>cdp.eval(`(${panel()})?.textContent.includes('Logging settings saved for future sessions of this profile.')`));ev.checks.explicitAutoSave=true;await closePane()
-   const originalApp=app.pid;if(restart){const next=await restart();cdp=next.cdp;app=next.app;assert.notEqual(app.pid,originalApp);await wait('saved profile restored after real restart',()=>cdp.eval(`!!(${row('WD-LOG-A')})`));await launch('WD-LOG-A','A3');await stateIs('Recording · waiting for RX');await openLogPanel();assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern);assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp);assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1');ev.checks.customSettingsRestartActual=true;await writeFile(control,'RX_RUN');await markerFile('A3',6);await pauseRX('A3');await action('Stop recording and flush');await stateIs('Stopped · flushed');ev.checks.persistenceRestartActual=true;await shot('rc9-logging-autostart-after-restart.png');await closePane()}
+   const originalApp=app.pid;if(restart){const next=await restart();cdp=next.cdp;app=next.app;assert.notEqual(app.pid,originalApp);await wait('saved profile restored after real restart',()=>cdp.eval(`!!(${row('WD-LOG-A')})`));await launch('WD-LOG-A','A3');await stateIs('Recording · waiting for RX');await openLogPanel();assert.equal(await cdp.eval(`(${filenameInput})?.value`),pattern);assert.equal(await cdp.eval(`(${timestampInput})?.value`),stamp);assert.equal(await cdp.eval(`(${sizeInput})?.value`),'1');assert.equal(await cdp.eval(`(${textSizeInput})?.value`),'1');ev.checks.customSettingsRestartActual=true;await writeFile(control,'RX_RUN');await markerFile('A3',6);await pauseRX('A3');await action('Stop recording and flush');await stateIs('Stopped · flushed');ev.checks.persistenceRestartActual=true;await shot('rc9-logging-autostart-after-restart.png');await closePane()}
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev
  }catch(e){ev.failed=String(e?.message??e);try{await shot('rc9-logging-test-failure.png')}catch{};await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));throw e}finally{await restoreClock()}

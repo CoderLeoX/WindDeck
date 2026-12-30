@@ -2,7 +2,7 @@
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Exe,
- [Parameter(Mandatory=$true)][ValidateSet('New SSH session','New serial session','New session folder','Duplicate endpoint (review settings)...')][string]$Item
+ [Parameter(Mandatory=$true)][ValidateSet('New SSH session','New serial session','New session folder','Duplicate endpoint (review settings)...','Focus session','Close session...')][string]$Item
 )
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -and $env:ALLOW_DISPOSABLE_SMOKE -ne 'yes'){throw 'Require disposable runner'}

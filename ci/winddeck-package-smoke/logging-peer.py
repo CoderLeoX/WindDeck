@@ -50,7 +50,8 @@ def serve(conn,s):
     seen_bursts.add(mode);digest=hashlib.sha256();total=0
     for i in range(n):
      prefix=('WD_BURST_%s_%s_%05d:'%(s,label,i)).encode()
-     data=prefix+b'x'*(4096-len(prefix)-2)+b'\r\n'
+     length=4096-len(prefix)-2
+     data=prefix+('中'.encode('utf8')*(length//3))+b'x'*(length%3)+b'\r\n'
      ch.sendall(data);digest.update(data);total+=len(data)
      time.sleep(.015) # keep below recording worst-case UTF-8/timestamp queue budget
     with lock:
