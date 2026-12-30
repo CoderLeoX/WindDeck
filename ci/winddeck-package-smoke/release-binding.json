@@ -1,27 +1,27 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.18",
+  "version": "0.1.0-rc.19",
   "source": {
-    "commit": "61d9fbcc3f411ae7f6bd6688203d35d41cde3414",
-    "tree": "c0ac14c08ae868c2d6963bde3f4a3f38719c2543",
-    "projection": "230f4db48714be15f977e8236bec383cdd3377a7bc60b43d90e24a6dd9faa77a"
+    "commit": "ae305022be6b93c57afe81ad4dc6079d74914661",
+    "tree": "0ce346bb9c407202bd545616e6e3fdc32b0c8b50",
+    "projection": "880b85fb19a81d36081e8a56f80d35ba8880ed3ff4a086aa6dd38da03398aa9b"
   },
   "build": {
-    "run_id": 52815674678,
-    "ci_commit": "a6ed24b5265b2df0126d618799fd033c19daf7bc"
+    "run_id": 52823634258,
+    "ci_commit": "a57fe307ddaa7715c024d63d492a16b6286cdd5d"
   },
   "artifacts": {
     "candidate": {
-      "id": 18269835358,
-      "sha256": "454f1e1cd42ce065928669d1c8541d0d471eeff699edcf9070388fe5a0d042cd",
-      "bytes": 355517567,
-      "name": "winddeck-windows-v0.1-rc18-windterm-parity-candidate-unverified"
+      "id": 18272061074,
+      "sha256": "b5ec48784c09ff12156c1bc5f639b97ee569801ca3959b912ab5befeb8ae5dd1",
+      "bytes": 355526672,
+      "name": "winddeck-windows-v0.1-rc19-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18267854087,
-      "sha256": "153502062af5895fae70bdae4f79d277d936af4bef11cdcbe4e7782d75dbfe23",
-      "bytes": 74024,
-      "name": "winddeck-rc18-windterm-parity-source-build-evidence"
+      "id": 18271409135,
+      "sha256": "80d5e36286a904a4cb1ca509e645b517267bf0fc672ca9f579e8975d975537f3",
+      "bytes": 74339,
+      "name": "winddeck-rc19-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
@@ -39,7 +39,7 @@
     "rc10-session-management-tests.log": 15,
     "rc11-explorer-and-search-tests.log": 9,
     "rc12-focus-layout-tests.log": 6,
-    "rc13-session-address-tests.log": 11,
+    "rc13-session-address-tests.log": 15,
     "rc13-form-focus-tests.log": 1,
     "rc13-navigation-tests.log": 3,
     "rc14-workflow-tests.log": 10,
