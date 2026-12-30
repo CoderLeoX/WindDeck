@@ -258,6 +258,10 @@ async function verifyPacedGui(cdp,file,evidenceDir) {
     const {root}=await cdp.call('DOM.getDocument',{depth:0})
     const {nodeId}=await cdp.call('DOM.querySelector',{nodeId:root.nodeId,selector:fileSelector})
     assert.ok(nodeId);await cdp.call('DOM.setFileInputFiles',{nodeId,files:[]})
+    // Empty CDP file lists may retain the native chooser value and fail to emit change.
+    // The HTML file input permits explicit empty assignment; fire the ordinary
+    // DOM input/change events so Angular receives the same cleared FileList.
+    assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(fileSelector)});if(!e||e.disabled)return false;e.value='';e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===''&&e.files.length===0})()`))
     await wait('XMODEM selected-file state cleared',async()=> (await controls(cdp))?.startDisabled===true)
     await click(cdp,toolbar,'XMODEM');await click(cdp,toolbar,'Send bytes')
     assert.deepEqual((await stats(cdp)).faults,[]);assert.equal((await stats(cdp)).transfers.length,0)
