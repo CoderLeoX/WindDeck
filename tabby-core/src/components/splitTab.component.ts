@@ -1,6 +1,6 @@
 import { runPreparedClose, type ClosePreparationOwner } from '../closePreparation'
 import { Observable, Subject, takeWhile } from 'rxjs'
-import { Component, Injectable, ViewChild, ViewContainerRef, EmbeddedViewRef, AfterViewInit, OnDestroy, Injector } from '@angular/core'
+import { Component, Injectable, ViewChild, ViewContainerRef, EmbeddedViewRef, AfterViewInit, OnDestroy, Injector, HostBinding } from '@angular/core'
 import { BaseTabComponent, BaseTabProcess, GetRecoveryTokenOptions } from './baseTab.component'
 import { TabRecoveryProvider, RecoveryToken } from '../api/tabRecovery'
 import { TabsService, NewTabParameters } from '../services/tabs.service'
@@ -228,7 +228,7 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     _spannerResizing = false
 
     /** @hidden */
-    _tabDragActive = false
+    @HostBinding('class.tab-drag-active') _tabDragActive = false
 
     /**
      * Disables display of dynamic window/tab title provided by the shell
