@@ -119,3 +119,82 @@ test('actual provider schema/ConfigProxy restores saved timestamp format and pre
         assert.equal(normalizeSerialRecordingSettings(editor.profile.options.recording).maxTextFileSizeMiB,9)
     }
 })
+
+test('actual SSH/Serial capture health opt-in survives persisted settings/proxy rebuild and explicit false overrides inherited true', async()=>{
+    const { ConfigProxy } = load('../../tabby-core/src/services/config.service.ts', {
+        '@angular/core': { Injectable:()=> (v:unknown)=>v, Inject:()=>()=>{}, Optional:()=>()=>{} },
+        'deep-equal': (a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b),
+        'clone-deep': (v:unknown)=>structuredClone(v),
+    })
+    const { saveProfileRecordingSettings }=await import('../../tabby-terminal/src/recording/profileRecordingSettings')
+    const { SerialRecordingController }=await import('../../tabby-terminal/src/recording/serialRecording')
+    const { DailySessionLog }=await import('../../tabby-terminal/src/recording/dailySessionLog')
+    const {mkdtemp,readFile,readdir,rm}=await import('node:fs/promises')
+    const {tmpdir}=await import('node:os')
+    const {join}=await import('node:path')
+    const core={Platform:{},QuickConnectProfileProvider:class{}}
+    const deps={
+        '@angular/core':{Injectable:()=> (v:unknown)=>v, Component:()=> (v:unknown)=>v, ViewChild:()=>()=>{}},
+        'tabby-core':core,'tabby-terminal':{normalizeSerialRecordingSettings},
+        '../serialRecording':{normalizeSerialRecordingSettings},'./serialRecording':{normalizeSerialRecordingSettings},
+        './api':{SSHAlgorithmType:{HMAC:'hmac'},BAUD_RATES:[]},'./algorithms':{defaultAlgorithms:{hmac:[]}},
+        '@biesbjerg/ngx-translate-extract-marker':{marker:(v:string)=>v},
+    }
+    const {SSHProfilesService}=load('../src/profiles.ts',deps)
+    const {SerialProfilesService}=load('../../tabby-serial/src/profiles.ts',deps)
+    const dir=await mkdtemp(join(tmpdir(),'wd-health-schema-'))
+    try{
+        for(const [type,Provider] of [['serial',SerialProfilesService],['ssh',SSHProfilesService]] as const){
+            const defaults=new Provider().configDefaults
+            const legacy={options:{recording:{}}}
+            const legacyProxy=new ConfigProxy(legacy,defaults)
+            assert.notEqual(normalizeSerialRecordingSettings(legacyProxy.options.recording).captureHealth,true)
+            assert.deepEqual(legacy.options.recording,{},'unmodified default remains off and is not persisted')
+            const raw:any={type,id:'saved',options:{recording:{captureHealth:true}}}
+            let saved=''
+            const config={store:{profiles:[raw]},save:async()=>{saved=JSON.stringify(config.store)}}
+            const outputDir=join(dir,type)
+            // Deliberate explicit opt-in stored in existing config must survive
+            // a regular logging settings save, even though that UI does not
+            // edit the independent health option.
+            assert.equal(await saveProfileRecordingSettings(config,raw,{autoStart:true,directory:outputDir}),null)
+            const restored=JSON.parse(saved).profiles[0]
+            assert.equal(restored.options.recording.captureHealth,true)
+            const proxy=new ConfigProxy(restored,new Provider().configDefaults)
+            const effective=normalizeSerialRecordingSettings(proxy.options.recording)
+            assert.equal(effective.captureHealth,true,'persisted explicit opt-in disappears from effective profile if provider schema omits this field')
+            const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{healthIntervalMs:20}))
+            try{
+                await c.prepareConnection(effective,'fixture','COM-FAKE')
+                assert.ok(c.append(Buffer.from('health payload\n')))
+                await c.stop()
+                let heartbeat=''
+                for(let i=0;i<100;i++){
+                    const name=(await readdir(outputDir)).find(n=>n.startsWith('capture-health-'))
+                    if(name){
+                        heartbeat=await readFile(join(outputDir,name),'utf8')
+                        if(heartbeat.includes('"state":"closed"'))break
+                    }
+                    await new Promise(r=>setTimeout(r,10))
+                }
+                assert.match(heartbeat,/"state":"closed"/)
+                assert.doesNotMatch(heartbeat,/health payload/)
+            }finally{await c.dispose()}
+            // Structural provider defaults declare the field, enabling group
+            // inheritance and the explicit false/override reset semantics.
+            const enabledDefaults=structuredClone(defaults)
+            enabledDefaults.options.recording.captureHealth=true
+            const inherited:any={options:{recording:{}}}
+            const editor=new ConfigProxy(inherited,enabledDefaults)
+            assert.equal(normalizeSerialRecordingSettings(editor.options.recording).captureHealth,true)
+            assert.deepEqual(inherited.options.recording,{})
+            editor.options.recording.captureHealth=false
+            assert.deepEqual(inherited.options.recording,{captureHealth:false})
+            assert.equal(normalizeSerialRecordingSettings(editor.options.recording).captureHealth,false)
+            editor.options.recording.captureHealth=true
+            assert.deepEqual(inherited.options.recording,{})
+            editor.__setDefaults(defaults)
+            assert.equal(normalizeSerialRecordingSettings(editor.options.recording).captureHealth,false)
+        }
+    }finally{await rm(dir,{recursive:true,force:true})}
+})

@@ -24,7 +24,7 @@ export function normalizeSerialRecordingSettings(value?:unknown):SerialRecording
         maxTextFileSizeMiB:typeof config.maxTextFileSizeMiB === 'number' && Number.isInteger(config.maxTextFileSizeMiB) && config.maxTextFileSizeMiB >= 0 && config.maxTextFileSizeMiB <= 4096 ? config.maxTextFileSizeMiB : 0,
         timestampText: config.timestampText === true,
         timestampFormat:typeof config.timestampFormat === "string" ? config.timestampFormat : defaultTimestampFormat,
-        ...(config.captureHealth === true ? { captureHealth: true } : {}),
+        captureHealth:config.captureHealth === true,
         // Preserve the documented default for omitted settings, but do not
         // interpret malformed values as consent to retain protocol RX.
         recordProtocolRx: config.recordProtocolRx === undefined || config.recordProtocolRx === true,
