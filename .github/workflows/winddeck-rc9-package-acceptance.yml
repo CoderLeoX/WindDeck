@@ -64,7 +64,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='e5620ab82170d477109ad863e3f69c08f96c1effa1a468e7218a151c518123d2'
-              'interaction-gui.mjs'='3bafdc6730ebd5e4e1be30a436d4aa36cbf7e877e94a77bec09276516aa15375'
+              'interaction-gui.mjs'='c92e3ff313e07980cf3a55cb1cd47d791808a3e7cc4a49fdbc24333060c2aa21'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
