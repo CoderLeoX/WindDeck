@@ -5,18 +5,18 @@ terminal-toolbar([tab]='this')
 
     .me-auto
 
-    button.btn.btn-sm.btn-link.me-3((click)='changeBaudRate()', *ngIf='session && session.open && hostApp.platform !== Platform.Web', [disabled]='xmodemBusy')
+    button.btn.btn-sm.btn-link.me-3((click)='changeBaudRate()', *ngIf='session && session.open && hostApp.platform !== Platform.Web', [disabled]='!workspaceConnection.canDisconnect')
         span(translate) Change baud rate
 
-    button.btn.btn-sm.btn-link.me-2((click)='disconnect()', *ngIf='session && session.open')
+    button.btn.btn-sm.btn-link.me-2(type='button', (click)='runWorkspaceConnectionAction("disconnect")', *ngIf='session && session.open', [disabled]='!workspaceConnection.canDisconnect', [title]='workspaceConnection.phase')
         i.fas.fa-times
         span(translate) Disconnect
 
-    button.btn.btn-sm.btn-link((click)='reconnect()', *ngIf='session && session.open')
+    button.btn.btn-sm.btn-link(type='button', (click)='runWorkspaceConnectionAction("reconnect")', *ngIf='session && session.open', [disabled]='!workspaceConnection.canReconnect', [title]='workspaceConnection.reconnectBlockedReason || workspaceConnection.phase')
         i.fas.fa-redo
         span(translate) Reconnect
 
-    button.btn.btn-sm.btn-link((click)='reconnect()', *ngIf='!session || !session.open')
+    button.btn.btn-sm.btn-link(type='button', (click)='runWorkspaceConnectionAction("reconnect")', *ngIf='!session || !session.open', [disabled]='!workspaceConnection.canReconnect', [title]='workspaceConnection.reconnectBlockedReason || workspaceConnection.phase')
         i.fas.fa-plug
         span(translate) Connect
 

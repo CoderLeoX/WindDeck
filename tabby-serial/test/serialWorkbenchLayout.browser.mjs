@@ -32,12 +32,12 @@ class Toolbar {tab}
 Input()(Toolbar.prototype,'tab');Component({selector:'terminal-toolbar',standalone:true,template:'<div class="content"><ng-content></ng-content><button class="btn btn-sm btn-link" (click)="tab.togglePinToolbar()" (mouseenter)="tab.showToolbar()" (mouseleave)="tab.hideToolbar()">{{tab.pinToolbar ? "Unpin" : "Pin"}}</button></div>',host:{'(mouseenter)':'tab.showToolbar()','(mouseleave)':'tab.hideToolbar()'},styles:[${JSON.stringify(toolbarStyle)}]})(Toolbar)
 ${actualToolbarState}
 class Fixture extends ActualToolbarState {
- constructor(){super();this.pinToolbar=true;this.revealToolbar=false;this.toolbarRevealTimeout={clear:()=>clearTimeout(this.hideTimer),set:()=>{clearTimeout(this.hideTimer);this.hideTimer=setTimeout(()=>this.revealToolbar=false,1000)}};this.session={open:true,rxBytes:4,txQueuedBytes:0};this.profile={name:'Synthetic COM',options:{port:'COM293',baudrate:115200}};this.hostApp={platform:'Windows'};this.Platform={Web:'Web'};
+ constructor(){super();this.pinToolbar=true;this.revealToolbar=false;this.toolbarRevealTimeout={clear:()=>clearTimeout(this.hideTimer),set:()=>{clearTimeout(this.hideTimer);this.hideTimer=setTimeout(()=>this.revealToolbar=false,1000)}};this.session={open:true,rxBytes:4,txQueuedBytes:0};this.workspaceConnection={phase:'Connected',canReconnect:true,canDisconnect:true};this.profile={name:'Synthetic COM',options:{port:'COM293',baudrate:115200}};this.hostApp={platform:'Windows'};this.Platform={Web:'Web'};
  this.recording={status:{state:'idle'}};this.recordingPanelOpen=false;this.serialLineSettings='115200 · 8N1 · No flow control';
  this.payloadPanelOpen=true;this.receiveHexDump=false;this.xmodemPanelOpen=true;this.xmodemBusy=false;this.pacedSending=false;this.pacedSendEnabled=true;this.pacedIntervalMs=100;
  this.payloadMode='text';this.textPayload='WD_LINE_1_测试\\nWD_LINE_2\\nWD_LINE_3';this.hexPayload='';this.lineEnding='crlf';this.payloadStatus='Queued 3 lines';this.payloadError=null;this.xmodemBlockSize=128;
  this.xmodemFile={name:'WD-SYNTHETIC-XMODEM-1025.bin',size:1025};this.xmodemSent=0;this.xmodemTotal=1025;this.xmodemStatus='Cancelled';this.logBrowseMode=false;this.rxHexCapture={text:''};this.calls=[];window.fixture=this;}
- changeBaudRate(){this.calls.push('baud')}disconnect(){this.calls.push('disconnect')}reconnect(){this.calls.push('connect')}setReceiveHexDump(v){this.receiveHexDump=v}resetTrafficCounters(){}recoverCH340(){}clearRxHex(){}
+ changeBaudRate(){this.calls.push('baud')}runWorkspaceConnectionAction(action){this.calls.push(action==='disconnect'?'disconnect':'connect');this.session.open=action!=='disconnect';this.workspaceConnection={phase:this.session.open?'Connected':'Disconnected',canReconnect:true,canDisconnect:this.session.open}}setReceiveHexDump(v){this.receiveHexDump=v}resetTrafficCounters(){}recoverCH340(){}clearRxHex(){}
  sendSerialPayload(){this.calls.push('send');this.pacedSending=true}cancelPacedSend(){this.calls.push('cancel-paced');this.pacedSending=false}chooseXmodemFile(){this.calls.push('file')}startXmodem(){this.calls.push('start');this.xmodemBusy=true}cancelXmodem(){this.calls.push('cancel-xmodem');this.xmodemBusy=false}
 }
 Component({selector:'serial-tab',standalone:true,imports:[CommonModule,FormsModule,Toolbar],schemas:[CUSTOM_ELEMENTS_SCHEMA],host:{'[class.toolbar-pinned]':'pinToolbar','[class.toolbar-revealed]':'revealToolbar'},template:'<div class="terminal-toolbar-spacer"></div><div class="content" style="opacity:1;min-height:60px">Synthetic terminal rendering fixture</div><button class="toolbar-pin-button" *ngIf="!pinToolbar" (mouseenter)="showToolbar()" (mouseleave)="hideToolbar()" (click)="togglePinToolbar()">Reveal toolbar</button>'+${JSON.stringify(serialHtml)},styles:[${JSON.stringify(style)},${JSON.stringify(baseStyle)}]})(Fixture);bootstrapApplication(Fixture).catch(console.error);
@@ -101,6 +101,13 @@ try{
    await workbench.getByRole('button',{name:'Send lines',exact:true}).click();await workbench.locator('[aria-label="Cancel paced serial send"]').click()
    await workbench.getByRole('button',{name:'Start',exact:true}).click();await workbench.locator('.serial-payload-panel:has(select[aria-label="XMODEM block size"])').getByRole('button',{name:'Cancel',exact:true}).click()
    assert.deepEqual(await page.evaluate(()=>window.fixture.calls),['send','cancel-paced','start','cancel-xmodem']);assert.equal((await measure()).body.left,0)
+   // Trusted pane-local clicks exercise the new connection path and labels.
+   await toolbar.getByRole('button',{name:'Disconnect',exact:true}).click()
+   assert.equal(await toolbar.getByRole('button',{name:'Disconnect',exact:true}).count(),0)
+   await toolbar.getByRole('button',{name:'Connect',exact:true}).click()
+   await toolbar.getByRole('button',{name:'Reconnect',exact:true}).click()
+   assert.deepEqual(await page.evaluate(()=>window.fixture.calls),['send','cancel-paced','start','cancel-xmodem','disconnect','connect','connect'])
+
   }
   if(process.env.SCREENSHOT_DIR)await page.screenshot({path:join(process.env.SCREENSHOT_DIR,(process.env.EXPECT_OVERFLOW?'before-':'after-')+width+'x'+height+'.png')});assert.deepEqual(errors,[])
   results.push({width,height,before,after});await page.close()

@@ -21,9 +21,15 @@ terminal-toolbar([tab]='this')
                     div(translate) Upstream Tabby documentation for working directory reporting.
                 i.fas.fa-arrow-right.ms-4
 
-    button.btn.btn-sm.btn-link.me-2((click)='reconnect()', [disabled]='recordingClosingTab')
-        i.fas.fa-redo
-        span(translate) Reconnect
+    //- Pane-local actions use the same serialized lifecycle guard as Workbench.
+    button.btn.btn-sm.btn-link.me-2(type='button', *ngIf='session?.open', (click)='runWorkspaceConnectionAction("disconnect")', [disabled]='!workspaceConnection.canDisconnect', [title]='workspaceConnection.phase')
+        i.fas.fa-times
+        span(translate) Disconnect
+
+    button.btn.btn-sm.btn-link.me-2(type='button', (click)='runWorkspaceConnectionAction("reconnect")', [disabled]='!workspaceConnection.canReconnect', [title]='workspaceConnection.reconnectBlockedReason || workspaceConnection.phase')
+        i.fas([class.fa-redo]='session?.open', [class.fa-plug]='!session?.open')
+        span(*ngIf='session?.open', translate) Reconnect
+        span(*ngIf='!session?.open', translate) Connect
 
     button.btn.btn-sm.btn-link.me-2(*ngIf='recordingAvailable', type='button', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording"', [attr.aria-expanded]='recordingPanelOpen')
         i.fas.fa-file-alt.me-1

@@ -228,3 +228,20 @@ test('legacy open-shell reconnect reproduces session-end callbacks; new shortcut
         else assert.equal(tab.initCalls,2)
     }
 })
+
+test('SSH and serial pane-local toolbar connections use guarded same-pane action, never raw reconnect/disconnect',()=>{
+    for(const name of ['ssh','serial']){
+        const file=new URL(`../../tabby-${name}/src/components/${name}Tab.component.pug`,import.meta.url)
+        const html=pug.render(readFileSync(file,'utf8'),{doctype:'html'})
+        assert.deepEqual(parseTemplate(html,name+'-tab').errors??[],[])
+        const toolbar=html.match(/<terminal-toolbar[\s\S]*?<\/terminal-toolbar>/)?.[0]
+        assert.ok(toolbar)
+        assert.doesNotMatch(toolbar,/\(click\)=["'](?:reconnect|disconnect)\(\)/)
+        assert.match(toolbar,/runWorkspaceConnectionAction\(&quot;disconnect&quot;\)/)
+        assert.match(toolbar,/runWorkspaceConnectionAction\(&quot;reconnect&quot;\)/)
+        assert.match(toolbar,/!workspaceConnection.canDisconnect/)
+        assert.match(toolbar,/!workspaceConnection.canReconnect/)
+        assert.match(toolbar,/workspaceConnection.reconnectBlockedReason/)
+        for(const label of ['Connect','Disconnect','Reconnect']) assert.match(toolbar,new RegExp('>'+label+'<'))
+    }
+})
