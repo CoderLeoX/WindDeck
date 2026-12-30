@@ -59,12 +59,19 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const focusState=want=>wait('actual focus layout state '+want,()=>cdp.eval(`(()=>{const e=${focusButton};return e?.getAttribute('aria-pressed')===${js(String(want))}&&e?.textContent.trim()===${js(want?'Exit focus layout':'Focus layout')};})()`))
   const activateFocus=async want=>{await click(focusButton);await focusState(want)}
   const layoutMenuItem=t=>text('.workspace-layout-menu .dropdown-menu.show button',t)
-  const logButton=s=>`[...(${pane(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Log')`
-  const logStop=()=>text('body .dropdown-menu.show button','Stop recording and flush')
-  const logStatus=()=>cdp.eval(`document.querySelector('body .dropdown-menu.show [role=status]')?.textContent.trim()??null`)
+  // RC12 uses the actual pane-local inline recording panel, not RC11's dropdown.
+  const logButton=s=>`[...(${pane(s)})?.querySelectorAll('button[aria-expanded]')??[]].find(e=>e.textContent.trim().startsWith('Logs (')&&e.textContent.trim().endsWith(')'))`
+  const logPanel=s=>inner(pane(s),'.ssh-recording-panel')
+  const logStop=s=>`[...(${logPanel(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Stop recording and flush')`
+  const logState=async(s,state)=>cdp.eval(`(${logButton(s)})?.textContent.trim()===${js('Logs ('+state+')')}`)
   async function logMenu(s){
+   assert.equal(await logState(s,'recording'),true,'selected exact pane recording label')
    await click(logButton(s))
-   await wait('active pane recording state and Stop accessible',async()=>String(await logStatus()).startsWith('recording')&&await cdp.eval(`(()=>{const e=${logStop()};return !!e&&!e.disabled})()`))
+   await wait('active pane recording panel and Stop accessible',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};return !!p&&!!e&&!e.disabled&&(${visible})(e)})()`))
+  }
+  async function closeLogMenu(s){
+   await click(logButton(s))
+   await wait('exact inline recording panel closed',()=>cdp.eval(`!(${logPanel(s)})&&(${logButton(s)})?.getAttribute('aria-expanded')==='false'`))
   }
   const digest=b=>createHash('sha256').update(b).digest('hex')
   async function focusRaw(s,minimum){
@@ -96,7 +103,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await click(layoutButton)
   for(const name of ['Session tree','Saved commands','Session status bar'])assert.equal(await cdp.eval(`(${layoutMenuItem(name)})?.disabled`),true,'focus must not change saved panel setting')
   await key('Escape','Escape',27)
-  await logMenu('A1');await shot('rc12-focus-log-stop-accessible.png');await key('Escape','Escape',27)
+  await logMenu('A1');await shot('rc12-focus-log-stop-accessible.png');await closeLogMenu('A1')
   await wait('live RX advances in focus',async()=>await rx('A1')>=baseLayout+8)
   const focusedRaw=await focusRaw('A1',baseLayout+6)
   assert.equal(focusedRaw.name,startRaw.name);assert.equal(digest(focusedRaw.b.subarray(0,startRaw.b.length)),digest(startRaw.b),'focus changed existing raw bytes')
@@ -216,9 +223,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
   await cycleTo('B','B1');const stopPeers=await connections();const stopTx=Object.fromEntries(await Promise.all(stopPeers.map(async s=>[s,await tx(s)])))
-  await activateFocus(true);await logMenu('B1');await click(logStop())
-  await wait('actual B1 Stop flush completed',async()=>{if(!await logStatus())await click(logButton('B1'));return String(await logStatus()).startsWith('closed')})
-  await key('Escape','Escape',27)
+  await activateFocus(true);await logMenu('B1');await click(logStop('B1'))
+  await wait('actual B1 Stop flush completed',async()=>await logState('B1','closed')&&await cdp.eval(`!!(${logPanel('B1')})&&!(${logStop('B1')})`))
+  await closeLogMenu('B1')
   const stoppedRaw=await focusRaw('B1',5),stopRx=await rx('B1')
   await wait('B1 SSH RX remains live after Stop',async()=>await rx('B1')>=stopRx+8)
   const stoppedAfter=await readFile(join(recordingDir,stoppedRaw.name));assert.equal(digest(stoppedAfter),digest(stoppedRaw.b),'Stop in focus failed to drain/freeze raw')
