@@ -386,9 +386,14 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    assert.equal(firstP.start,0)
    await wait('all pre-pause markers on disk',async()=>{const f=await pauseFiles();return f.length===1&&f[0].b.equals(oldPayload)})
    await trustedPause('Pause recording');await stateIs('Paused · RX not recorded')
+   // A full-height Logs panel can leave xterm with only its cursor row.
+   // Close it with a real toolbar click, then admit peer RX while paused.
+   const pausedToolbarClick=async()=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(menuButton());assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
+   await pausedToolbarClick();await wait('paused SSH log panel closed',()=>cdp.eval('!('+panel()+')'))
    const hidden1=await loopBatch(6),hiddenBytes1=markers(hidden1.start,hidden1.end)
-   await wait('first paused RX loss explicitly counted',()=>cdp.eval('('+panel()+')?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes1.length+' bytes')+')'))
    await wait('paused peer RX still displayed',()=>cdp.eval('('+pane()+')?.querySelector(".xterm-rows")?.textContent.includes('+js('WD_RX_A10_'+String(hidden1.end).padStart(5,'0'))+')'))
+   await pausedToolbarClick();await stateIs('Paused · RX not recorded')
+   await wait('first paused RX loss explicitly counted',()=>cdp.eval('('+panel()+')?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes1.length+' bytes')+')'))
    assert.ok((await pauseFiles())[0].b.equals(oldPayload));assert.equal((await pauseFiles()).length,1)
    await trustedPause('Resume recording');await stateIs('Recording RX')
    const sameDay=await loopBatch(5),sameDayBytes=markers(sameDay.start,sameDay.end)

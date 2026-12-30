@@ -770,9 +770,15 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
             await inject(startBytes);const p1=join(serialLogDir,firstPause)
             await wait('serial pre-pause raw exact',async()=>(await readFile(p1)).equals(startBytes))
             await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
+            // While Logs fills the frame only the xterm cursor row is visible.
+            // Real toolbar click restores terminal viewport without resuming recording.
+            const pausedToolbarClick=async()=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(cdp,toolbar,'Logs (paused)');assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
+            await pausedToolbarClick()
+            await wait('paused serial log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
             await inject(hiddenBytes)
-            await wait('serial skipped byte count explicit',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes.length+' bytes')+')'))
             await wait('paused serial RX still rendered',()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes("WD_SERIAL_PAUSED")'))
+            await pausedToolbarClick();await pauseState('Paused · RX not recorded')
+            await wait('serial skipped byte count explicit',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes.length+' bytes')+')'))
             assert.ok((await readFile(p1)).equals(startBytes));assert.deepEqual(await serialPauseFiles(),[firstPause])
             await pauseClick('Resume recording');await pauseState('Recording RX')
             await inject(resumeBytes);const sameDay=Buffer.concat([startBytes,resumeBytes])

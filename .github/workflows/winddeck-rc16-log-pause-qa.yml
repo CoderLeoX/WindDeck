@@ -74,7 +74,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='ae88a921f5dd4761b40de0bc5bdcfd256e90c5252e7e14d9c8103ff6659e37ab'
+              'xmodem-1k-gui.mjs'='c4650c4600e05308fbf1d18056d6a8b6f9bf34f7abe539fe4a2ce693f426d03f'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
@@ -96,7 +96,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
           & node.exe (Join-Path $m3 'xmodem-package-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
+          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
@@ -104,7 +104,7 @@ jobs:
           if(!$x.serialPauseResume.pass -or $x.serialPauseResume.physicalCOM -ne $false -or !$x.serialPauseResume.syntheticNativeBoundary -or $x.serialPauseResume.trustedClicks -ne 4 -or !$x.serialPauseResume.zeroTX -or !$x.serialPauseResume.continuedTerminalRX -or !$x.serialPauseResume.sameGeneration -or !$x.serialPauseResume.fileRelease -or !$x.serialPauseResume.stopFrozen -or $x.serialPauseResume.explicitSkippedBytes -le 0 -or $x.serialPauseResume.rawFiles.Count -ne 2){throw 'Missing actual serial Pause Resume gate'}
           if(!$x.draftTextareaSafety.pass -or $x.draftTextareaSafety.drafts.Count -ne 2 -or !$x.draftTextareaSafety.zeroTX){throw 'Missing actual native edit/clipboard/zero-TX draft gate'}
           if(!(Test-Path (Join-Path $evidence 'rc14-draft-edit-gui.json'))){throw 'Missing actual draft edit evidence'}
-          if($x.nativeRawReveal.Count -ne 3 -or $x.nativeRawReveal[0].bytes -ne 40 -or $x.nativeRawReveal[1].bytes -ne 40 -or $x.nativeRawReveal[2].bytes -ne 0 -or $x.nativeRawReveal[2].state -ne 'Stopped · no RX recorded'){throw 'Missing actual serial RAW selection evidence'}
+          if($x.nativeRawReveal.Count -ne 3 -or $x.nativeRawReveal[0].bytes -ne 40 -or $x.nativeRawReveal[1].bytes -ne 40 -or $x.nativeRawReveal[2].bytes -ne 0 -or $x.nativeRawReveal[2].state -cne ('Stopped '+[char]0x00b7+' no RX recorded')){throw 'Missing actual serial RAW selection evidence'}
           $w=$x.nativeRawWaiting
           if(!$w.waitingForRX -or $w.bytes -ne 0 -or !$w.noFixtureWindow -or $w.nativeExplorer -ne $false -or !$w.zeroUnintendedTX -or !$w.trustedClick -or $w.checks -lt 2 -or $w.message -notmatch 'Wait for RX.*Open log directory' -or $w.sha256 -ne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'){throw 'Invalid actual serial empty RAW waiting witness'}
           foreach($item in $x.nativeRawReveal){
@@ -127,7 +127,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc16-pause-real-serial-evidence
+          name: winddeck-rc16-pause-real-serial-retest-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -186,7 +186,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'logging-v2-smoke.mjs'='7a0bfbebe06771f647466abb430d4fcbba06ff5bdf440ceb85bb04cd04ecef7c'
-              'logging-v2-gui.mjs'='ada19591f7e7a6b5624d6208b56467576b6287fb4b4b4ed320c541c1cbad3d72'
+              'logging-v2-gui.mjs'='f0e2f6fc41e876c863b78281bc7332f9ac9c4cece897e75ca3e5b74310c5f0b6'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
               'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
@@ -203,7 +203,7 @@ jobs:
           if($parseErrors.Count -ne 0){throw 'Native RAW witness PowerShell syntax check failed'}
           & node.exe (Join-Path $m3 'logging-v2-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\logging-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual package SSH logging GUI gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\logging-v2-package-evidence.json" -Raw | ConvertFrom-Json
+          $r=Get-Content -LiteralPath "$evidence\logging-v2-package-evidence.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           if(!$r.gui.checks.actualPauseResumeSameGeneration -or !$r.gui.pauseResume.pass -or $r.gui.pauseResume.trustedClicks -ne 4 -or !$r.gui.pauseResume.zeroTX -or !$r.gui.pauseResume.continuedTerminalRX -or !$r.gui.pauseResume.fileRelease -or !$r.gui.pauseResume.stopFrozen -or $r.gui.pauseResume.explicitSkippedBytes -le 0 -or $r.gui.pauseResume.rawFiles.Count -ne 2){throw 'Missing actual SSH Pause Resume gate'}
           foreach($name in 'actualEmptyRawWaitForRX','actualNativeRawRevealFirstRX','actualNativeRawRevealDateRotation','actualNativeRawRevealLastAfterReconnect','actualNativeRawRevealSizeRotation'){
             if($r.gui.checks.$name -ne $true){throw "Missing native RAW locator check $name"}
@@ -227,7 +227,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc16-pause-real-ssh-evidence
+          name: winddeck-rc16-pause-real-ssh-retest-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
