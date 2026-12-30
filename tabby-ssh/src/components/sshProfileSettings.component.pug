@@ -349,7 +349,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         option(value='', disabled, selected) Choose filename preset…
                         option(*ngFor='let preset of filenamePresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
                 .small.text-muted File name only; absolute folder above. Unique session/part suffix added automatically.
-                .small.text-muted Percent mode (without the legacy date placeholder): %n session, %Y-%m-%d, %H-%M-%S, %e milliseconds, %z zone, %% literal.
+                .small.text-muted Percent patterns (without the legacy date placeholder): %n session; %Y or %C year, %m/%b/%B month, %d day; %a/%A weekday; %H or %I hour, %M minutes, %S seconds, %p AM/PM, %e milliseconds, %z zone, %% literal.
                 .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
             .form-line
                 .header
@@ -360,7 +360,7 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                 .header
                     .title Timestamped text alongside raw
                 input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecording("timestampText", $event)')
-                .small.text-muted Timestamp format (local time; %v is RX text, must be last).
+                .small.text-muted Timestamp format (local time; same date/time flags as above, %v is RX text and must be last).
                 .d-flex.flex-wrap.gap-2.align-items-center(*ngIf='recordingSettings.timestampText', style='min-width:0')
                     input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecording("timestampFormat", $event)', [disabled]='false', style='min-width:0; flex:1 1 14rem', aria-label='Log timestamp format')
                     select.form-select.form-select-sm.mt-1(#timestampPreset='', *ngIf='recordingSettings.timestampText', aria-label='Log timestamp preset', style='min-width:0; max-width:18rem; flex:1 1 10rem', [disabled]='false', (change)='updateRecording("timestampFormat", timestampPreset.value); timestampPreset.value = ""')
