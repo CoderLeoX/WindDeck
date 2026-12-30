@@ -79,7 +79,7 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   // Approved ordinary Quick connect may write recent session history; the
   // address entry must never persist raw credential text or a fake profile.
   const recentData=JSON.parse(await recent()||'[]'),entry=recentData.find(x=>x.name===endpoint)
-  assert.deepEqual(entry,{type:'ssh',name:endpoint,options:{host:'127.0.0.1',port:info.ports.B}})
+  assert.deepEqual(entry,{type:'ssh',name:endpoint,options:{host:'127.0.0.1',port:info.ports.B,algorithms:{},input:{},recording:{}}})
   assert.ok((await readFile(configFile)).equals(before),'ordinary address connection unexpectedly modified config')
   ev.steps.push({approvedExactOne:true,hostKeyPrompt:true,passwordPrompt:true,oldPeerLive:true,oldPeerTX:0,explicitNonceBytes:Buffer.byteLength(nonce),exactEcho:true,recentSanitized:true,configUnchanged:true})
   await save('address-approved-echo.png')

@@ -302,7 +302,7 @@ jobs:
           $fixtureHashes=[ordered]@{
               'address-native-confirm.ps1'='6a12aa15a7a9b26d540311975012ea2d97a123aeaa5a39310e3c474d2547c511'
               'address-entry-peer.py'='602383670bfdcf3591d650a6a7f4b529c029ff19b82f1a188c6848e637c1d3e1'
-              'address-entry-gui.mjs'='e5407ca6cf09aabc3fcc08ac05972e7d457167c77c07e79f1895616145f5c9fc'
+              'address-entry-gui.mjs'='fd7e7f06d4cf3b4aaa82426f2aa06f72073d0a7d3d98d0eb3a5a6a457e497439'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
