@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'a62c9fe33cdcc06bc7f36d19a8d13e605fd381e1'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '61d9fbcc3f411ae7f6bd6688203d35d41cde3414'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne '28eb69aa66419ab246367ad3936bf11e5d5d3a04'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'c0ac14c08ae868c2d6963bde3f4a3f38719c2543'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '2cd086963d5880db552d1a530ca0a6c660b5d351cc724cedc22bc387486ff7ea'
+    Pin $manifest '230f4db48714be15f977e8236bec383cdd3377a7bc60b43d90e24a6dd9faa77a'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -69,8 +69,8 @@ try {
     if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC18 build version tag'}
     $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
     $checkpoint=$sourceCommit
-    Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '129dcaf0ecfc090cdfecf78fb3517b40df7fba54a01c6e9a683fa892211d3925'
-    Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '1c35726346258540bfb76f1ceddb95f7ab1ce1c73ff0c573e4343c1737d5093e'
+    Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') 'c18d682b413351dc93b9d8b07dab197ce95923389b95ef9488564906b396ee9f'
+    Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '37e030a29c3baefa433225c8bc0917beed2930ce958a4aa24d17a8cdffedf437'
     Pin (Join-Path $work 'tabby-core/test/experimentalPrivacy.test.mjs') 'e107c19a609e99032dc3ea32e616552541ad730dd2fc4a17adeb31faf37be548'
     Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') 'a5fcc74cf2a1166b951262f5398939a4696bb838ab4d94206328ac6859c27491'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
@@ -81,7 +81,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/test/currentLogOpener.template.test.mjs') '780f2f7d52c1c951a3d56cc182cc891565453b48814350c4dc2d6f92f82f43bc'
     Pin (Join-Path $work 'tabby-ssh/test/shellLogging.template.test.ts') '5ef499c9e60e88affe7bba73c8bf40344cca65f073892d7fdbb6afdcab39660f'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=2cd086963d5880db552d1a530ca0a6c660b5d351cc724cedc22bc387486ff7ea" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=230f4db48714be15f977e8236bec383cdd3377a7bc60b43d90e24a6dd9faa77a" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -243,7 +243,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       Pin (Join-Path $work $pythonPeerSource) 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3'
       (git.exe diff -- $pythonPeerSource) | Set-Content -LiteralPath "$logs\build-only-xmodem-win-pipe.diff" -Encoding UTF8
       $peerTest='tabby-serial/tests/xmodemSerialIntegration.test.cjs'
-      Pin (Join-Path $work $peerTest) '04cbead151c8fd7ae0ca029f5323cf8ceda5871d389ba55cb45a11f4117259c3'
+      Pin (Join-Path $work $peerTest) 'd52bcda8a9f542c6f1c797e35d911b8d4c3fa13fe222269cdff7b23e8190c493'
       $peerBefore=[IO.File]::ReadAllText((Join-Path $work $peerTest),[Text.UTF8Encoding]::new($false))
       $peerOld="spawn('python3',"
       $peerNew="spawn('python.exe',"
