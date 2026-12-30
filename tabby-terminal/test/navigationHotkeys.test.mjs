@@ -53,6 +53,39 @@ test('already handled home/end suppress only duplicate xterm input, including us
     assert.equal(cb('keydown', event('F8')), false)
 })
 
+test('matched workspace focus/fullscreen consume local keydown, even without partial match or with a user rebound key', () => {
+    let matched = null, partial = null
+    const frontend = { profileType: 'ssh', isAlternateScreenActive: () => false, hotkeysService: {
+        pushKeyEvent: () => matched, matchActiveHotkey: () => partial,
+    } }
+    const cb = create.call(frontend)
+    const event = (key, type = 'keydown') => ({ type, key, stopPropagation () { this.stopped = true }, preventDefault () { this.prevented = true } })
+    for (const profileType of ['ssh', 'serial', 'local', 'telnet', 'third-party', undefined]) {
+        frontend.profileType = profileType
+        for (const [key, id] of [['Enter', 'workspace-focus-layout'], ['F11', 'toggle-fullscreen'], ['F6', 'workspace-focus-layout']]) {
+            matched = id
+            for (const p of [null, id]) {
+                partial = p
+                const e = event(key)
+                assert.equal(cb('keydown', e), false)
+                assert.ok(e.stopped && e.prevented)
+            }
+            partial = null
+            const release = event(key, 'keyup')
+            assert.equal(cb('keyup', release), true)
+            assert.ok(!release.stopped && !release.prevented)
+        }
+        matched = null; partial = null
+        for (const key of ['Enter', 'F11', 'F6']) {
+            const e = event(key)
+            assert.equal(cb('keydown', e), true)
+            assert.ok(!e.stopped && !e.prevented)
+        }
+        matched = 'other-hotkey'; partial = null
+        assert.equal(cb('keydown', event('F8')), true)
+    }
+})
+
 test('navigation input shares the ordinary multifocus stream exactly once across split and root targets', async () => {
     const { Subject, filter } = await import('rxjs')
     const methods = (path, name, names) => {
