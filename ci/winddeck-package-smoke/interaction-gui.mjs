@@ -71,7 +71,15 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('anchor unique exact live RX pane before opening log panel '+s,()=>cdp.eval(`(()=>{const candidates=[...document.querySelectorAll('ssh-tab')].filter(e=>(${visible})(e)&&e.querySelector('.xterm-rows')?.textContent.includes(${js(marker(s))}));if(candidates.length!==1)return false;window.__wdFocusLogAnchors??={};window.__wdFocusLogAnchors[${js(s)}]=candidates[0];return true})()`))
    assert.equal(await logState(s,'recording'),true,'selected exact pane recording label')
    await click(logButton(s))
-   await wait('active pane recording panel and Stop accessible',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};return !!p&&!!e&&!e.disabled&&(${visible})(e)})()`))
+   await wait('active pane recording panel and Stop available',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};return !!p&&!!e&&!e.disabled})()`))
+   // The real pane-local logging panel may scroll vertically. Scroll only
+   // that target into view and require an actual pointer hit, not a DOM rect
+   // hidden behind the clipped split/tab body.
+   const hit=await wait('exact inline Stop scrolled into pane and pointer-hit accessible',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};if(!p||!e||e.disabled)return null
+    e.scrollIntoView({block:'nearest',inline:'nearest'});const pr=p.getBoundingClientRect(),r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y)
+    return x>=pr.left&&x<=pr.right&&y>=pr.top&&y<=pr.bottom&&e.contains(h)?{x,y,panelScrollTop:p.scrollTop,panelClientHeight:p.clientHeight,panelScrollHeight:p.scrollHeight}:null
+   })()`))
+   evidence.focusLogStopHit??={};evidence.focusLogStopHit[s]=hit
   }
   async function closeLogMenu(s){
    await click(logButton(s))
@@ -220,7 +228,24 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const siblingBefore={A2:await rx('A2'),B1:await rx('B1')}
    await wait('siblings still receiving during A1 search pause',async()=>await rx('A2')>=siblingBefore.A2+2&&await rx('B1')>=siblingBefore.B1+2)
    assert.equal(await rx('A1'),pauseAt,'A1 marker stream moved after pause ACK')
-   const geometry=()=>cdp.eval(`(()=>{const p=${pane('A1')};const rows=[...p?.querySelectorAll('.xterm-rows>div')??[]];for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue;const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);const nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length};const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue;const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from);const r=range.getBoundingClientRect();if(r.width>5&&r.height>2)return{token:match[0],x1:r.left+1,x2:r.right+1,y:r.top+r.height/2};}return null})()`)
+   // DOM Range is only a measuring ruler: xterm may render a partly clipped
+   // first row after a CDK split restore. Choose a fully visible middle row,
+   // then verify the two real pointer endpoints hit the same xterm screen.
+   const geometry=()=>cdp.eval(`(()=>{const p=${pane('A1')},screen=p?.querySelector('.xterm-screen'),vp=p?.querySelector('.xterm-viewport');if(!p||!screen||!vp)return null
+    const sr=screen.getBoundingClientRect(),vr=vp.getBoundingClientRect(),pr=p.getBoundingClientRect()
+    const top=Math.max(sr.top,vr.top,pr.top),bottom=Math.min(sr.bottom,vr.bottom,pr.bottom),left=Math.max(sr.left,vr.left,pr.left),right=Math.min(sr.right,vr.right,pr.right)
+    const rows=[...screen.querySelectorAll('.xterm-rows>div')],good=[]
+    for(const row of rows){const match=row.textContent.match(/WD_RX_A1_\\d{5}/);if(!match)continue
+     const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let total=0,n;while(n=walker.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length}
+     const a=nodes.find(x=>x.from<=match.index&&x.to>match.index),b=nodes.find(x=>x.from<match.index+match[0].length&&x.to>=match.index+match[0].length);if(!a||!b)continue
+     const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,match.index+match[0].length-b.from)
+     const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x1=r.left+1,x2=r.right+1,y=r.top+r.height/2
+     if(r.width<=5||r.height<=2||rr.top<top+rr.height||rr.bottom>bottom-rr.height||x1<left||x2>right-2)continue
+     if(!screen.contains(document.elementFromPoint(x1,y))||!screen.contains(document.elementFromPoint(x2,y)))continue
+     good.push({token:match[0],x1,x2,y,rowLeft:r.left,rowRight:r.right,rowTop:rr.top,rowBottom:rr.bottom,cell:r.width/match[0].length,viewport:{top,bottom,left,right}})
+    }
+    good.sort((a,b)=>Math.abs(a.y-(top+bottom)/2)-Math.abs(b.y-(top+bottom)/2));return good[0]??null
+   })()`)
    const selected=await wait('stable visible real RX row geometry',async()=>{
     const a=await geometry();if(!a)return false
     await delay(300)
@@ -228,9 +253,15 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
     return b&&a.token===b.token&&Math.abs(a.x1-b.x1)<.5&&Math.abs(a.x2-b.x2)<.5&&Math.abs(a.y-b.y)<.5?b:false
    })
    assert.equal(await rx('A1'),pauseAt,'A1 markers must remain paused through geometry')
+   evidence.searchSelection={geometry:selected}
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',buttons:0,x:selected.x1,y:selected.y})
    await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
-   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x2,y:selected.y})
+   for(let i=1;i<=10;i++){await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x1+(selected.x2-selected.x1)*i/10,y:selected.y});await delay(20)}
    await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+   // xterm DOM renderer draws its actual selected cells as overlay divs. Do
+   // not open search until a real selection covers the measured token row.
+   const witness=()=>cdp.eval(`(()=>{const p=${pane('A1')},s=${js(selected)};return [...p?.querySelectorAll('.xterm-selection div')??[]].map(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom}}).find(r=>r.top<=s.y&&r.bottom>=s.y&&Math.abs(r.left-s.rowLeft)<=s.cell&&Math.abs(r.right-s.rowRight)<=s.cell)??null})()`)
+   evidence.searchSelection.actualOverlay=await wait('actual xterm selected cells cover exact visible RX token',witness)
    await key('F','KeyF',70,10)
    const searchInput=inner(pane('A1'),'search-panel input.search-input')
    await wait('search opened with selected real RX',()=>cdp.eval(`(${searchInput})?.value===${js(selected.token)}`))
@@ -301,7 +332,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
   await cycleTo('B','B1');const stopPeers=await connections();const stopTx=Object.fromEntries(await Promise.all(stopPeers.map(async s=>[s,await tx(s)])))
-  await activateFocus(true);await logMenu('B1');await click(logStop('B1'))
+  await activateFocus(true);await logMenu('B1')
+  const stopHit=await wait('actual enabled B1 Stop pointer hit immediately before click',()=>cdp.eval(`(()=>{const e=${logStop('B1')};if(!e||e.disabled)return false;const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
+  assert.equal(stopHit,true);await click(logStop('B1'))
   await wait('actual B1 Stop flush completed',async()=>await logState('B1','closed')&&await cdp.eval(`!!(${logPanel('B1')})&&!(${logStop('B1')})`))
   await closeLogMenu('B1')
   const stoppedRaw=await focusRaw('B1',5),stopRx=await rx('B1')
