@@ -1,3 +1,4 @@
+import { createNativeLogMenu, verifyNativeLogCycle, verifyNativeLogCancel } from './native-log-menu.mjs'
 import assert from 'node:assert/strict'
 import {readFile,readdir,writeFile,stat,realpath} from 'node:fs/promises'
 import {join,basename} from 'node:path'
@@ -366,6 +367,94 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    ev.checks.actualNormalSshNavigationTXPreserved=true
    ev.presets.formTXBytes=0;ev.presets.ordinaryTerminalTXHex=homeEndBytes.toString('hex')
    await closePane();await restoreClock()
+   // RC16: an independent A10 recording proves manual pause and resumed generation.
+   await writeFile(control,'HOLD_RX');await launch('WD-PRESET-TEST','A10')
+   await stateIs('Recording · waiting for RX')
+   await action('Stop recording and flush');await stateIs('Stopped · no RX recorded')
+   const pauseName='WDPAUSE_%n_%a_%C-%B-%d_%I-%M-%S_%p'
+   const pauseStamp='[%a %A %b %B %C %I:%M:%S.%e %p] %v'
+   await fill(nameField,pauseName);await fill(stampField,pauseStamp)
+   assert.equal((await presetValues(panelSel)).name,pauseName);assert.equal((await presetValues(panelSel)).stamp,pauseStamp)
+   assert.ok(await cdp.eval('!('+panel()+')?.textContent.includes("Invalid:")'))
+   await clock(1);await action('Start recording');await stateIs('Recording · waiting for RX')
+   const pauseFiles=async()=>(await actualRaw()).filter(x=>x.name.startsWith('WDPAUSE_')).sort((a,b)=>a.name.localeCompare(b.name))
+   const pf=await wait('new-format empty RAW',async()=>{const fs=await pauseFiles();return fs.length===1&&fs[0].b.length===0?fs[0]:false})
+   assert.match(pf.name,/^WDPAUSE_.+_Tue_30-January-01_11-59-50_PM-[a-f0-9]+-0001\.raw$/)
+   const loopBatch=async(n)=>{const start=await rx('A10');await writeFile(control,'RX_RUN');await wait('peer new batch',async()=>await rx('A10')>=start+n);await pauseRX('A10');return {start,end:await rx('A10')}}
+   const markers=(a,b)=>Buffer.from(Array.from({length:b-a},(_,i)=>'WD_RX_A10_'+String(a+i+1).padStart(5,'0')+'\r\n').join(''))
+   const trustedPause=async(label)=>{await cdp.eval('(()=>{window.__wdPauseTrusted=null;document.addEventListener("click",e=>{window.__wdPauseTrusted={trusted:e.isTrusted,label:e.target.closest("button")?.textContent.trim()}},{capture:true,once:true});return true})()');await action(label);assert.deepEqual(await cdp.eval('window.__wdPauseTrusted'),{trusted:true,label})}
+   const firstP=await loopBatch(8),oldPayload=markers(firstP.start,firstP.end)
+   assert.equal(firstP.start,0)
+   await wait('all pre-pause markers on disk',async()=>{const f=await pauseFiles();return f.length===1&&f[0].b.equals(oldPayload)})
+   await trustedPause('Pause recording');await stateIs('Paused · RX not recorded')
+   // A full-height Logs panel can leave xterm with only its cursor row.
+   // Close it with a real toolbar click, then admit peer RX while paused.
+   const pausedToolbarClick=async()=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(menuButton());assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
+   await pausedToolbarClick();await wait('paused SSH log panel closed',()=>cdp.eval('!('+panel()+')'))
+   const hidden1=await loopBatch(6),hiddenBytes1=markers(hidden1.start,hidden1.end)
+   await wait('paused peer RX still displayed',()=>cdp.eval('('+pane()+')?.querySelector(".xterm-rows")?.textContent.includes('+js('WD_RX_A10_'+String(hidden1.end).padStart(5,'0'))+')'))
+   await pausedToolbarClick();await stateIs('Paused · RX not recorded')
+   await wait('first paused RX loss explicitly counted',()=>cdp.eval('('+panel()+')?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes1.length+' bytes')+')'))
+   assert.ok((await pauseFiles())[0].b.equals(oldPayload));assert.equal((await pauseFiles()).length,1)
+   await trustedPause('Resume recording');await stateIs('Recording RX')
+   const sameDay=await loopBatch(5),sameDayBytes=markers(sameDay.start,sameDay.end)
+   const firstDay=Buffer.concat([oldPayload,sameDayBytes])
+   await wait('same writer resumed on existing raw',async()=>{const fs=await pauseFiles();return fs.length===1&&fs[0].name===pf.name&&fs[0].b.equals(firstDay)})
+   await trustedPause('Pause recording');await stateIs('Paused · RX not recorded')
+   await clock(2);const hidden2=await loopBatch(5),hiddenBytes2=markers(hidden2.start,hidden2.end),skipped=hiddenBytes1.length+hiddenBytes2.length
+   await wait('cumulative explicit pause skip visible',()=>cdp.eval('('+panel()+')?.textContent.includes('+js('Paused RX excluded: '+skipped+' bytes')+')'))
+   assert.equal((await pauseFiles()).length,1);assert.ok((await pauseFiles())[0].b.equals(firstDay))
+   await trustedPause('Resume recording')
+   const otherDay=await loopBatch(6),day2Payload=markers(otherDay.start,otherDay.end)
+   const pfs=await wait('real receive after midnight slices same generation',async()=>{const fs=await pauseFiles();return fs.length===2?fs:false})
+   const firstFile=pfs.find(x=>x.name===pf.name),secondFile=pfs.find(x=>x.name!==pf.name)
+   assert.ok(firstFile&&secondFile)
+   assert.match(secondFile.name,/^WDPAUSE_.+_Wed_30-January-02_12-00-10_AM-[a-f0-9]+-0002\.raw$/)
+   assert.equal(pf.name.match(/-([a-f0-9]+)-0001\.raw$/)[1],secondFile.name.match(/-([a-f0-9]+)-0002\.raw$/)[1])
+   await wait('resumed second-day RX exact',async()=>(await readFile(join(recordingDir,secondFile.name))).equals(day2Payload))
+   assert.ok((await readFile(join(recordingDir,firstFile.name))).equals(firstDay))
+   await action('Stop recording and flush');await stateIs('Stopped · flushed')
+   const oldFiles=[firstFile.name,secondFile.name]
+   const exactText=(b,header)=>Buffer.from(b.toString('utf8').split(/(?<=\n)/).filter(Boolean).map(line=>header+line).join(''))
+   const expectedTexts=[exactText(firstDay,'[Tue Tuesday Jan January 30 11:59:50.000 PM] '),exactText(day2Payload,'[Wed Wednesday Jan January 30 12:00:10.000 AM] ')]
+   for(let i=0;i<oldFiles.length;i++)assert.ok((await readFile(join(recordingDir,oldFiles[i].replace(/\.raw$/,'.log')))).equals(expectedTexts[i]))
+   const paths=oldFiles.flatMap(n=>[n,n.replace(/\.raw$/,'.log')]).map(n=>join(recordingDir,n))
+   const hashes=await Promise.all(paths.map(async p=>sha(await readFile(p))))
+   await loopBatch(5);assert.deepEqual(await Promise.all(paths.map(async p=>sha(await readFile(p)))),hashes)
+   await assertNoPresetTX('A10','pause, resume and Stop')
+   const releaseScript='$ErrorActionPreference="Stop"; $paths=ConvertFrom-Json $env:WD_PAUSE_VERIFY_PATHS; foreach($path in $paths){$f=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$f.Dispose()}; Write-Output "PAUSE_FILE_RELEASE_OK"'
+   const released=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',releaseScript],{env:{...process.env,WD_PAUSE_VERIFY_PATHS:JSON.stringify(paths)},windowsHide:true,timeout:15000})
+   assert.match(released.stdout,/PAUSE_FILE_RELEASE_OK/)
+   ev.checks.actualPauseResumeSameGeneration=true
+   ev.pauseResume={pass:true,explicitSkippedBytes:skipped,trustedClicks:4,zeroTX:true,continuedTerminalRX:true,rawFiles:oldFiles,rawBytes:[firstDay.length,day2Payload.length],pathHashes:hashes,fileRelease:true,stopFrozen:true,calendarBoundary:'simulated renderer day rollover'}
+   await shot('rc16-ssh-pause-resume-stopped.png')
+   // Direct Log submenu: same exact candidate and known A10 peer. Retain all
+   // preceding RC17 native picker/pause/size/reveal tests unchanged.
+   const nativeMenu=createNativeLogMenu(cdp,{run,appPid:app.pid,exe})
+   const nativeTarget=()=>q('tab-header.active .name')
+   const menuFiles=async()=>Promise.all((await actualRaw()).map(async f=>({name:f.name,bytes:f.b,text:await readFile(join(recordingDir,f.name.replace(/\.raw$/,'.log'))).catch(()=>null)})))
+   const closeNativePanel=async()=>{if(await panelStatus()){await click(menuButton());await wait('native Log test panel closed',()=>cdp.eval('!('+panel()+')'))}}
+   const nativeDirectory=q(panelSel+' input[aria-label="SSH log directory"]')
+   await openLogPanel()
+   assert.ok(await cdp.eval('(()=>{const e='+nativeDirectory+';if(!e||e.disabled)return false;e.focus();e.select();return document.activeElement===e})()'))
+   await key('Backspace','Backspace',8)
+   await wait('clear directory for direct native picker cancellation',()=>cdp.eval('('+nativeDirectory+')?.value===""'))
+   await closeNativePanel()
+   ev.nativeLogCancel=await verifyNativeLogCancel({menu:nativeMenu,target:nativeTarget,header:true,files:menuFiles,nativePickerCancel:()=>nativePicker('Cancel'),assertNotRecording:async()=>{await stateIs('Stopped · flushed');await closeNativePanel()},assertNoTX:()=>assertNoPresetTX('A10','native Log picker cancel')})
+   await openLogPanel();await fill(nativeDirectory,recordingDir);await closeNativePanel()
+   const menuReceive=async()=>{await click('('+pane()+')?.querySelector(".xterm-screen")')
+      await wait('native Log actual terminal viewport ready',()=>cdp.eval('('+pane()+')?.querySelector(".xterm-rows")?.childElementCount>=3'))
+      await delay(300)
+      const batch=await loopBatch(4)
+      await wait('native Log actual displayed peer marker',()=>cdp.eval('('+pane()+')?.querySelector(".xterm-rows")?.textContent.includes('+js('WD_RX_A10_'+String(batch.end).padStart(5,'0'))+')'))
+      return markers(batch.start,batch.end)
+   }
+   ev.nativeLogMenu=await verifyNativeLogCycle({menu:nativeMenu,target:nativeTarget,header:true,files:menuFiles,receive:menuReceive,assertNoTX:()=>assertNoPresetTX('A10','native Log menu cycle'),
+      observePaused:async()=>{await stateIs('Paused · RX not recorded');const n=await cdp.eval('Number(('+panel()+')?.textContent.match(/Paused RX excluded: (\\d+) bytes/)?.[1])');await closeNativePanel();return n},
+      observeStopped:async()=>{await stateIs('Stopped · flushed');await closeNativePanel()},
+      verifyReveal:(name,clickNative)=>rawReveal.verify(join(recordingDir,name),'Native Log > Reveal RAW file',clickNative)})
+   ev.checks.actualNativeLogMenu=true
+   await shot('rc18-ssh-native-log-menu.png');await closePane();await restoreClock()
    await launch('WD-LOG-BAD','B1');await action('Start recording');await stateIs('Recording failed');const err=await wait('non-directory error visible',panelAlert);assert.match(err,/EEXIST|ENOTDIR|mkdir|directory/i);ev.checks.badDirectoryFailureVisible=true;ev.badDirectoryMessage=err;await shot('rc9-logging-bad-directory-failure.png')
    ev.pass=true;await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));return ev
  }catch(e){ev.failed=String(e?.message??e);try{await shot('rc9-logging-test-failure.png')}catch{};await writeFile(join(evidenceDir,'logging-v2-gui.json'),JSON.stringify(ev,null,2));throw e}finally{await restoreClock()}
