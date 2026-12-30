@@ -109,6 +109,7 @@ export class XTermFrontend extends Frontend {
     private ligaturesAddon?: LigaturesAddon
     private webGLAddon?: WebglAddon
     private opened = false
+    private profileType?: string
     private resizeObserver?: any
     private hostEventHandlers?: {
         wheel: (event: WheelEvent) => void
@@ -236,10 +237,19 @@ export class XTermFrontend extends Frontend {
                 return false
             }
 
-            this.hotkeysService.pushKeyEvent(name, event)
+            const matchedHotkey = this.hotkeysService.pushKeyEvent(name, event)
 
+            // Home/End handlers already send the protocol-specific bytes. A
+            // matched single stroke is not a partial sequence, so suppress
+            // xterm's own duplicate while preserving unbound native keys.
             let ret = true
-            if (this.hotkeysService.matchActiveHotkey(true) !== null) {
+            const matchedNavigation = matchedHotkey === 'home' || matchedHotkey === 'end'
+            const protocolNavigationHotkey = name === 'keydown' && matchedNavigation &&
+                (this.profileType === 'ssh' || this.profileType === 'serial' || this.profileType === 'local')
+            // A partial navigation match is not proof that a handler sent a
+            // byte (e.g. an incomplete rebound chord or a Telnet profile).
+            const partialHotkey = matchedNavigation ? null : this.hotkeysService.matchActiveHotkey(true)
+            if (protocolNavigationHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
                 event.stopPropagation()
                 event.preventDefault()
                 ret = false
@@ -423,6 +433,7 @@ export class XTermFrontend extends Frontend {
             return
         }
         this.element = host
+        this.profileType = profile.type
 
         this.xterm.open(host)
         this.opened = true
@@ -758,6 +769,7 @@ export class XTermFrontend extends Frontend {
     }
 
     configure (profile: BaseTerminalProfile): void {
+        this.profileType = profile.type
         const config = this.configService.store
 
         setImmediate(() => {

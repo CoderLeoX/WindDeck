@@ -205,10 +205,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
             }
             switch (hotkey) {
                 case 'home':
-                    this.sendInput('\x1b[H' )
+                    this.sendNavigationHotkey('\x1b[H' )
                     break
                 case 'end':
-                    this.sendInput('\x1b[F' )
+                    this.sendNavigationHotkey('\x1b[F' )
                     break
             }
         })

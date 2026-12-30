@@ -129,14 +129,14 @@ export class HotkeysService {
      * @param eventName DOM event name
      * @param nativeEvent event object
      */
-    pushKeyEvent (eventName: string, nativeEvent: KeyboardEvent|WheelEvent|MouseEvent): void {
+    pushKeyEvent (eventName: string, nativeEvent: KeyboardEvent|WheelEvent|MouseEvent): string|null {
         // Anything else (keypress, most notably) describes a keystroke this already
         // saw as a keydown, and would match - and so fire - the same hotkey again.
         if (!HANDLED_EVENT_NAMES.includes(eventName)) {
-            return
+            return null
         }
         if (nativeEvent.timeStamp === this.lastEventTimestamp) {
-            return
+            return null
         }
 
         nativeEvent['event'] = eventName
@@ -167,7 +167,7 @@ export class HotkeysService {
         // During hotkey recording, ignore additional wheel events for a short interval
         if (eventName === 'wheel' && !this.isEnabled()) {
             if (this.lastWheelTimestamp !== null && nativeEvent.timeStamp - this.lastWheelTimestamp < WHEEL_EVENT_INTERVAL_MS) {
-                return
+                return null
             }
             this.lastWheelTimestamp = nativeEvent.timeStamp
         }
@@ -247,6 +247,7 @@ export class HotkeysService {
         }
 
         this.lastEventTimestamp = nativeEvent.timeStamp
+        return matched
     }
 
     getCurrentKeystrokes (): Keystroke[] {

@@ -40,6 +40,11 @@ export abstract class Frontend {
     protected logBrowseMode = false
     get input$ (): Observable<Buffer> { return this.input.pipe(filter(() => !this.logBrowseMode)) }
 
+    /** Protocol Home/End hotkeys use the same input stream as ordinary keys. */
+    emitNavigationHotkey (data: string): void {
+        this.input.next(Buffer.from(data, 'utf-8'))
+    }
+
     setLogBrowseMode (enabled: boolean): void { this.logBrowseMode = enabled }
     get resize$ (): Observable<ResizeEvent> { return this.resize }
     get dragOver$ (): Observable<DragEvent> { return this.dragOver }

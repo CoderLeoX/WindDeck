@@ -477,6 +477,17 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         }
     }
 
+    protected sendNavigationHotkey (data: string): void {
+        if (this.logBrowseMode) return
+        // The normal frontend input route also feeds explicitly enabled
+        // multifocus. Before frontend attachment, preserve the old fallback.
+        if (this.frontend && this.frontendIsReady) {
+            this.frontend.emitNavigationHotkey(data)
+        } else {
+            this.sendInput(data)
+        }
+    }
+
     /**
      * Feeds input into the terminal frontend
      */

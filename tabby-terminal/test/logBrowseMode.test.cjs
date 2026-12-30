@@ -184,14 +184,15 @@ test('Windows default Home/End hotkeys cannot swallow local browse navigation; n
     }
     visit(ast);assert.ok(action);assert.ok(keyboardHandler)
     const calls=[],hotkeys=[],remote=[];let current
-    const instance={logBrowseMode:true,hostApp:{platform:'Windows'},isAlternateScreenActive:()=>false,
+    const instance={profileType:'serial',logBrowseMode:true,hostApp:{platform:'Windows'},isAlternateScreenActive:()=>false,
         scrollLines:n=>calls.push(['line',n]),scrollPages:n=>calls.push(['page',n]),scrollToTop:()=>calls.push(['top']),scrollToBottom:()=>calls.push(['bottom']),
-        hotkeysService:{pushKeyEvent:(name,e)=>{current=e;hotkeys.push([name,e.key])},matchActiveHotkey:()=>{
-            if(current.ctrlKey||current.altKey||current.shiftKey||current.metaKey)return null
+        hotkeysService:{pushKeyEvent:(name,e)=>{
+            current=e;hotkeys.push([name,e.key])
+            if(current.ctrlKey||current.altKey||current.shiftKey||current.metaKey||current.type!=='keydown')return null
             const hit=['home','end'].find(name=>bindings[name].includes(current.key))
-            if(hit&&current.type==='keydown')remote.push(hit==='home'?'\x1b[H':'\x1b[F') // Serial's actual default handler.
+            if(hit)remote.push(hit==='home'?'\x1b[H':'\x1b[F') // Serial's actual default handler.
             return hit??null
-        }}}
+        },matchActiveHotkey:()=>null}}
     const create=classFrom('return function(){const keyboardEventHandler='+keyboardHandler+';return '+action+'}',{Platform:platform})
     const cb=create.call(instance)
     const event=(key,type='keydown',mods={})=>({key,type,getModifierState:()=>false,stopPropagation(){this.stopped=true},preventDefault(){this.prevented=true},...mods})
