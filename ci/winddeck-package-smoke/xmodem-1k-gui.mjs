@@ -479,7 +479,64 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         }
         // At narrow 800px, exercise real empty-send error and XMODEM pre-handshake
         // cancellation. No manual phase/handshake is armed, so any wire TX fails.
-        await click(cdp,senderPanel+' button','Send');await wait('empty Send remains safely rejected',()=>cdp.eval(`document.querySelector(${js(senderPanel+' [role="status"]')})?.textContent.includes('Enter text to send')`))
+        // The old generic click resolved a valid rectangle but recorded no
+        // trusted click witness. Require the SAME exact enabled Send control,
+        // stable hit point and a single native click before enforcing the
+        // original empty-send error and deny-by-default peer gate.
+        const emptySendLocate=()=>cdp.eval(`(()=>{
+            const p=document.querySelector(${js(senderPanel)}),field=p?.querySelector('textarea'),mode=p?.querySelector('select[aria-label="Payload format"]'),paced=p?.querySelector('input[aria-label="Send text line by line"]')
+            const e=[...(p?.querySelectorAll('button')||[])].find(x=>x.textContent.trim()==='Send')
+            if(!field||field.value!==''||mode?.value!=='text'||!paced||paced.checked||!e||e.disabled||!e.getClientRects().length)return false
+            const prior=window.__wdEmptySendTarget
+            if(prior&&prior!==e)return false
+            window.__wdEmptySendTarget=e
+            e.scrollIntoView({block:'center',inline:'nearest'})
+            const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y)
+            return hit&&(hit===e||e.contains(hit))?{x,y,w:r.width,h:r.height}:false
+        })()`)
+        const closePoint=(a,b)=>!!a&&!!b&&['x','y','w','h'].every(k=>Math.abs(a[k]-b[k])<0.5)
+        const firstEmpty=await wait('exact empty Send initial hit',emptySendLocate)
+        const target=await wait('same empty Send stable after hover',async()=>{
+            const a=await emptySendLocate();if(!a)return false
+            await cdp.call('Input.dispatchMouseEvent',{x:a.x,y:a.y,type:'mouseMoved',button:'none',buttons:0})
+            await delay(120);const b=await emptySendLocate()
+            return closePoint(a,b)?b:false
+        })
+        const emptyState=()=>cdp.eval(`(()=>{
+            const p=document.querySelector(${js(senderPanel)}),e=window.__wdEmptySendTarget,field=p?.querySelector('textarea')
+            return {value:field?.value,status:p?.querySelector('[role="status"]')?.textContent??null,enabled:e?.disabled===false,
+                activeTag:document.activeElement?.tagName??null,activeText:document.activeElement?.textContent?.trim().slice(0,60)??null,
+                targetFocused:document.activeElement===e,documentFocused:document.hasFocus()}
+        })()`)
+        evidence.emptySendClick={initial:firstEmpty,target,before:await emptyState(),witness:[]}
+        assert.ok(await cdp.eval(`(()=>{
+            const e=window.__wdEmptySendTarget;if(!e||!e.isConnected||e.disabled)return false
+            window.__wdEmptySendWitness=[]
+            for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdEmptySendWitness.push({
+                type:event.type,trusted:event.isTrusted,within:event.target===e||e.contains(event.target),button:event.button,buttons:event.buttons,at:performance.now()
+            }),{capture:true,once:true})
+            return true
+        })()`))
+        await cdp.call('Input.dispatchMouseEvent',{x:target.x,y:target.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+        await cdp.call('Input.dispatchMouseEvent',{x:target.x,y:target.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+        const witnessed=await wait('trusted exact empty Send click',async()=>{
+            const rows=await cdp.eval('window.__wdEmptySendWitness??[]')
+            evidence.emptySendClick.witness=rows
+            return rows.length===3?rows:false
+        })
+        assert.deepEqual(witnessed.map(x=>x.type),['mousedown','mouseup','click'])
+        assert.ok(witnessed.every(x=>x.trusted&&x.within&&x.button===0))
+        await wait('empty Send remains safely rejected',async()=>{
+            evidence.emptySendClick.after=await emptyState()
+            return evidence.emptySendClick.after.status?.includes('Enter text to send')
+        })
+        const emptyPeer=await stats(cdp)
+        assert.ok(emptyPeer.active&&!emptyPeer.manualActive)
+        assert.deepEqual(emptyPeer.unexpectedTx,prior.unexpectedTx)
+        assert.deepEqual(emptyPeer.faults,prior.faults)
+        assert.deepEqual(emptyPeer.manualPhases,prior.manualPhases)
+        assert.deepEqual(emptyPeer.transfers,prior.transfers)
+        evidence.emptySendClick.errorVisible=true;evidence.emptySendClick.zeroTX=true
         await click(cdp,xmodemPanelButtons,'Start');await wait('narrow XMODEM waits for receiver',async()=>/Waiting for receiver/.test((await controls(cdp))?.status??''));await click(cdp,xmodemPanelButtons,'Cancel');await wait('narrow XMODEM Cancel restored',async()=> (await controls(cdp))?.cancelDisabled===true);await delay(250)
         await clearFile();await size(800,600);evidence.shortDual=await geometry();assertHorizontal(evidence.shortDual,'800x600 pinned dual panel');evidence.shortDualFieldHits=await assertFieldsReachable()
         // At short height keep both sender/XMODEM open while exercising actual

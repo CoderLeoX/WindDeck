@@ -1,7 +1,7 @@
-name: WindDeck RC14 actual Windows immutable package native RAW and serial strict recheck
+name: WindDeck RC14 actual Windows immutable package serial empty Send trusted witness recheck
 on:
   push:
-    branches: [rc14-raw-recheck]
+    branches: [rc14-xmodem-recheck]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -74,7 +74,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='84ee573fca48bbd62764e17c7dd678554d73b47d2a83d87d6e6bd3e8cf76dc35'
+              'xmodem-1k-gui.mjs'='89c665aaca6a7e35aac07763f680575e7109d6a9a7a75933e42b0bb97d20654c'
               'native-raw-reveal.mjs'='1e1c05ca7b3748717fabbee0b7bd3abcd5bacfee2c6dc65cc769710e7799d08a'
               'logging-native-raw-reveal.ps1'='70a03d528eacfac98322fa3a05e6f9906b5b6db56fe5909c0113926a463e8634'
           }
@@ -108,6 +108,7 @@ jobs:
             if(!$item.nativeExplorer -or !$item.singleSelection -or !$item.closedOwned -or $item.priorWindow -ne $false -or !$item.zeroUnintendedTX -or !$item.trustedClick -or $item.sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Invalid native serial RAW witness'}
           }
           if(!$x.narrowSerial.pass -or !$x.narrowSerial.syntheticNativeBoundary -or $x.narrowSerial.physicalCOM -ne $false -or !$x.narrowSerial.zeroTX -or ($x.narrowSerial.sizes.width -join ',') -ne '1280,1024,840,800'){throw 'Missing actual narrow serial layout evidence'}
+          if(!$x.narrowSerial.emptySendClick.errorVisible -or !$x.narrowSerial.emptySendClick.zeroTX -or $x.narrowSerial.emptySendClick.witness.Count -ne 3){throw 'Missing actual trusted empty Send rejection evidence'}
           if($x.narrowSerial.preflight.Count -ne 5 -or ($x.narrowSerial.preflight.width -join ',') -ne '1280,1024,840,800,800' -or ($x.narrowSerial.preflight.height -join ',') -ne '762,762,762,762,600' -or !$x.narrowSerial.narrowRecording.noFurtherWritesAfterStop -or $x.narrowSerial.narrowRecording.bytes -le 0 -or !$x.narrowSerial.narrowLogStart -or !$x.narrowSerial.narrowLogStop){throw 'Missing full stable four-size and two-panel narrow log evidence'}
           if(!(Test-Path (Join-Path $evidence 'rc12-narrow-serial-gui.json'))){throw 'Missing individual narrow serial geometry evidence'}
           if(!$x.serialLogPresetGui.pass -or $x.serialLogPresetGui.formTXBytes -ne 0 -or $x.serialLogPresetGui.ordinaryTerminalTXHex -ne '1b5b481b5b46'){throw 'Actual serial log preset GUI evidence missing'}
@@ -124,104 +125,6 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: winddeck-rc9-real-xmodem-gui-evidence
-          path: ${{ runner.temp }}/windterm-build-evidence
-          if-no-files-found: error
-          retention-days: 7
-
-  recording:
-    outputs:
-      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
-      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
-    runs-on: windows-2022
-    env:
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 35
-    steps:
-      - name: Checkout exact independent CI branch
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          path: checkpoint
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Node x64
-        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
-        with:
-          node-version: '22.24.0'
-          architecture: x64
-          package-manager-cache: false
-      - name: Bind immutable package and source evidence
-        shell: powershell
-        env:
-          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18216094229'
-          CANDIDATE_DIGEST: 'sha256:87cff7f12f826066651e436bfcb7ddaa8ac45d5d2fe962fd7c83e0c5b03cde0e'
-          SOURCE_EVIDENCE_ID: '18217471222'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:20faa1f236faa416758e3d01fd600938894b5470ff672c9c46095a188e53664b'
-        run: |
-          $ErrorActionPreference='Stop'
-          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '9df198772b339d64f5ff96c6c86350fb8c6d4c5dfaac96443bf1b255bc8d32c7'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'fe2242e304e6bdc04ce7e71fa53f50a47da093f5' -SourceTree '3d57f3e484a131e34fdc48134cf65476dab2410a' -SourceProjection '1982d59a2d1de9b9f4b30d09f51af06412df54292c31b18c750b9c39d31917be' -SshCount 85
-      - name: Real RC9 SSH native folder picker and ordinary logging end-to-end
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
-          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
-          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
-          $extract=Join-Path $env:RUNNER_TEMP ('recording-exact-'+[guid]::NewGuid().ToString('N'))
-          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
-          $venv=Join-Path $env:RUNNER_TEMP 'recording-venv'
-          & python.exe -m venv $venv
-          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
-          $python=Join-Path $venv 'Scripts\python.exe'
-          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
-          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
-          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
-          $fixtureHashes=[ordered]@{
-              'logging-v2-smoke.mjs'='7a0bfbebe06771f647466abb430d4fcbba06ff5bdf440ceb85bb04cd04ecef7c'
-              'logging-v2-gui.mjs'='60d6dbd849094eb5998d6c0bf90a55bed11b9090d6df2974465e454a4241e837'
-              'native-raw-reveal.mjs'='1e1c05ca7b3748717fabbee0b7bd3abcd5bacfee2c6dc65cc769710e7799d08a'
-              'logging-native-raw-reveal.ps1'='70a03d528eacfac98322fa3a05e6f9906b5b6db56fe5909c0113926a463e8634'
-              'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
-              'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
-              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
-              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-          }
-          foreach($name in $fixtureHashes.Keys){
-            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact logging fixture: $name"}
-          }
-          $tokens=$null;$parseErrors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'logging-native-raw-reveal.ps1'),[ref]$tokens,[ref]$parseErrors)
-          if($parseErrors.Count -ne 0){throw 'Native RAW witness PowerShell syntax check failed'}
-          & node.exe (Join-Path $m3 'logging-v2-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\logging-connectivity.json"
-          if($LASTEXITCODE -ne 0){throw 'Actual package SSH logging GUI gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\logging-v2-package-evidence.json" -Raw | ConvertFrom-Json
-          foreach($name in 'actualNativeRawRevealZeroRX','actualNativeRawRevealDateRotation','actualNativeRawRevealLastAfterReconnect','actualNativeRawRevealSizeRotation'){
-            if($r.gui.checks.$name -ne $true){throw "Missing native RAW locator check $name"}
-          }
-          if($r.gui.rawRevealNative.Count -ne 4 -or $r.gui.rawRevealNative[0].bytes -ne 0 -or $r.gui.rawRevealNative[3].bytes -ne 524288){throw 'Wrong native RAW witness counts'}
-          foreach($item in $r.gui.rawRevealNative){
-            if(!$item.nativeExplorer -or !$item.singleSelection -or !$item.closedOwned -or $item.priorWindow -ne $false -or !$item.txUnchanged -or !$item.trustedClick -or $item.sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Invalid actual native RAW witness'}
-          }
-          if($r.gui.presets.formTXBytes -ne 0 -or $r.gui.presets.ordinaryTerminalTXHex -ne '1b4f481b4f46'){throw 'Missing exact SSH form-zero and ordinary-terminal navigation proof'}
-          foreach($name in 'actualSshProfilePresetSelection','actualSshOnlineExplicitPresetSelection','actualPresetRecordingLockedAndExactBytes','actualPresetSaveRestartAndNoOverwrite','actualPresetNoUnintendedSshTX','actualNormalSshNavigationTXPreserved'){
-            if($r.gui.checks.$name -ne $true){throw "Missing RC13 actual log preset GUI check $name"}
-          }
-          if($r.gui.textFormat.maxBytes -gt 1048576 -or $r.gui.textFormat.count -le 6 -or $r.gui.customFormat.totalBytes -ne 4235264 -or $r.gui.customFormat.files.Count -ne 6 -or !$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalCOM -ne $false -or !$r.gui.simulatedCalendarBoundary){throw 'Actual package logging GUI evidence missing'}
-          foreach($name in 'nativePickerCancelNoFile','nativePickerSelectUnicodeZeroRXFile','crossMidnightSimulatedActualRX','rawAndTextReceived','actualOpenActionsNoError','reconnectStopDrainsRX','explicitAutoSave','persistenceRestartActual','badDirectoryFailureVisible','actualCustomFormatSizeDateRollback','customSettingsRestartActual','actualIndependentTextSizeUnicode','defaultHealthOffNoSidecar','healthExplicitTrueSaveRestart','healthExplicitFalseOverridesGroup','healthAbsentOverrideInheritsGroup'){
-            if($r.gui.checks.$name -ne $true){throw "Missing actual package logging check $name"}
-          }
-      - name: Preserve real native picker, log GUI and exact file evidence
-        id: acceptance_evidence
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: winddeck-rc9-real-logging-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
