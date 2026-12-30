@@ -1,0 +1,80 @@
+name: WindDeck RC12 immutable actual Windows wall-clock three-route soak
+on:
+  push:
+    branches: [rc12-wallclock-loopback-soak]
+    paths: ['.github/workflows/winddeck-rc12-wallclock-soak.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  soak:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify original 485 source tests and immutable RC12 artifact bytes
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: '18205902708'
+          CANDIDATE_DIGEST: 'sha256:6234236046e82920341a7942a3422b1f5024c0764ecfbf9ddd83093e3341255d'
+          SOURCE_EVIDENCE_ID: '18205169758'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:d4a43649855fed115483dc7fc00f237a19d2f8ffceeae0aad79434eb3c276d5a'
+        run: |
+          $ErrorActionPreference='Stop'
+          $p=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\rc9-exact.ps1'
+          if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne 'be76f0ec549448a64a31c4caf74330bec16341b2600bb51b0a0d1fe175777b2a'){throw 'Exact fixture mismatch'}
+          & $p -Mode Gui -SourceCommit '697db7139a7fed83b56eb89ed15dace147f4b8a0' -SourceTree '13304c39e67938bf3bedb90d13f8518b52216d1e' -SourceProjection '537016b8b2222764c438bd98ef372eaae7f6b11c695cf03df433f1efe1cd198c' -SshCount 85
+      - name: Pin loopback-only fixture and install Paramiko in disposable venv
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
+          $hashes=[ordered]@{
+            'soak-peer.py'='1daebd719b3b95bdc461cd8cc608ea35524a556a4f267879dc9453ce01e99b8b'
+            'soak-gui.mjs'='c065478bb7280b325e5a0b680984f3604f48441b7a5ccc3d4c1cd0685a4b45ef'
+            'soak-smoke.mjs'='5ba6098da6ac4c773910b90e3b227753ed9ea7628dc553cb08073eec16eca4df'
+            'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+            'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+            'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($n in $hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $m $n) -Algorithm SHA256).Hash -ne $hashes[$n]){throw "Fixture hash mismatch $n"}}
+          $venv=Join-Path $env:RUNNER_TEMP 'wallclock-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          & (Join-Path $venv 'Scripts\python.exe') -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+      - name: 90s actual package preflight, includes planned reconnect and post-Stop freeze
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
+          & $script -DurationMs 90000 -Label preflight
+      - name: 60 minute actual package wall-clock soak
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
+          & $script -DurationMs 3600000 -Label wallclock-60min
+      - name: Preserve source-bound actual evidence, including failures
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc12-actual-windows-wallclock-soak
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
