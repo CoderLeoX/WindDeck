@@ -192,3 +192,13 @@ input {
     right: -4px;
     cursor: col-resize;
 }
+
+:host(.workspace-dock-right) {
+    border-right: 0;
+    border-left: 1px solid var(--theme-secondary);
+
+    .grabber {
+        right: auto;
+        left: -4px;
+    }
+}

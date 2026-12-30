@@ -30,6 +30,11 @@ $tab-border-radius: 4px;
 :host > .window {
     flex: 1 1 0;
     min-height: 0;
+
+    // Change the visual order without moving or rebuilding either mounted component.
+    > profile-tree.workspace-dock-right {
+        order: 1;
+    }
 }
 
 // Outside .window so the status strip remains at the bottom for every tab orientation.

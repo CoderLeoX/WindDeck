@@ -88,6 +88,8 @@ export class AppRootComponent {
     activeTransfers: FileTransfer[] = []
     // Transient presentation only; never overwrite saved panel preferences.
     workspaceFocusLayout = false
+    // Match the existing per-device session tree width and folder preferences.
+    workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
     private viewportWidth = window.innerWidth
     private logger: Logger
 
@@ -305,6 +307,21 @@ export class AppRootComponent {
 
     toggleWorkspaceFocusLayout (): void {
         if (this.showWorkbench) { this.workspaceFocusLayout = !this.workspaceFocusLayout }
+    }
+
+    private readWorkspaceSidebarDock (): boolean {
+        try { return window.localStorage.profileTreeDockSide === 'right' } catch { return false }
+    }
+
+    get canDockWorkspaceSidebar (): boolean {
+        return this.showWorkbench && this.showProfileSidebar && !this.workspaceFocusLayout
+    }
+
+    toggleWorkspaceSidebarDock (): void {
+        if (!this.canDockWorkspaceSidebar) { return }
+        this.workspaceSidebarOnRight = !this.workspaceSidebarOnRight
+        // Do not broadcast a config change: it would reload the session tree and clear its search.
+        try { window.localStorage.profileTreeDockSide = this.workspaceSidebarOnRight ? 'right' : 'left' } catch { /* Layout works for this window even with storage unavailable. */ }
     }
 
     async toggleSessionStatusBar (): Promise<void> {

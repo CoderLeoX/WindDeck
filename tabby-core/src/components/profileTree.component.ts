@@ -38,6 +38,7 @@ export class ProfileTreeComponent extends BaseComponent {
 
     filteredProfiles: PartialProfile<Profile>[] = []
     @Input() filter = ''
+    @Input() @HostBinding('class.workspace-dock-right') dockRight = false
     openSessionsCollapsed = false
 
     private readonly openSessionAdapter: OpenSessionAdapter<BaseTabComponent> = {
@@ -57,6 +58,7 @@ export class ProfileTreeComponent extends BaseComponent {
     panelStartWidth = this.panelInternalWidth
     panelIsResizing = false
     panelStartX = 0
+    private panelStartRight = false
     private treeGeneration = 0
     private filterGeneration = 0
     private searchLaunchPending = false
@@ -712,6 +714,7 @@ export class ProfileTreeComponent extends BaseComponent {
     startResize (event: MouseEvent): void {
         this.panelIsResizing = true
         this.panelStartX = event.clientX
+        this.panelStartRight = this.dockRight
         this.panelStartWidth = this.panelWidth
         event.preventDefault()
     }
@@ -719,7 +722,11 @@ export class ProfileTreeComponent extends BaseComponent {
     @HostListener('document:mousemove', ['$event'])
     onMouseMove (event: MouseEvent): void {
         if (!this.panelIsResizing) { return }
-        const delta = event.clientX - this.panelStartX
+        if (this.panelStartRight !== this.dockRight) {
+            this.stopResize()
+            return
+        }
+        const delta = (event.clientX - this.panelStartX) * (this.dockRight ? -1 : 1)
         const preferred = this.panelStartWidth + delta
         const width = this.isWindowsProfileTree
             ? windowsProfileTreeWidth(preferred, window.innerWidth)
