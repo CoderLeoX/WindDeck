@@ -479,7 +479,64 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         }
         // At narrow 800px, exercise real empty-send error and XMODEM pre-handshake
         // cancellation. No manual phase/handshake is armed, so any wire TX fails.
-        await click(cdp,senderPanel+' button','Send');await wait('empty Send remains safely rejected',()=>cdp.eval(`document.querySelector(${js(senderPanel+' [role="status"]')})?.textContent.includes('Enter text to send')`))
+        // The old generic click resolved a valid rectangle but recorded no
+        // trusted click witness. Require the SAME exact enabled Send control,
+        // stable hit point and a single native click before enforcing the
+        // original empty-send error and deny-by-default peer gate.
+        const emptySendLocate=()=>cdp.eval(`(()=>{
+            const p=document.querySelector(${js(senderPanel)}),field=p?.querySelector('textarea'),mode=p?.querySelector('select[aria-label="Payload format"]'),paced=p?.querySelector('input[aria-label="Send text line by line"]')
+            const e=[...(p?.querySelectorAll('button')||[])].find(x=>x.textContent.trim()==='Send')
+            if(!field||field.value!==''||mode?.value!=='text'||!paced||paced.checked||!e||e.disabled||!e.getClientRects().length)return false
+            const prior=window.__wdEmptySendTarget
+            if(prior&&prior!==e)return false
+            window.__wdEmptySendTarget=e
+            e.scrollIntoView({block:'center',inline:'nearest'})
+            const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y)
+            return hit&&(hit===e||e.contains(hit))?{x,y,w:r.width,h:r.height}:false
+        })()`)
+        const closePoint=(a,b)=>!!a&&!!b&&['x','y','w','h'].every(k=>Math.abs(a[k]-b[k])<0.5)
+        const firstEmpty=await wait('exact empty Send initial hit',emptySendLocate)
+        const target=await wait('same empty Send stable after hover',async()=>{
+            const a=await emptySendLocate();if(!a)return false
+            await cdp.call('Input.dispatchMouseEvent',{x:a.x,y:a.y,type:'mouseMoved',button:'none',buttons:0})
+            await delay(120);const b=await emptySendLocate()
+            return closePoint(a,b)?b:false
+        })
+        const emptyState=()=>cdp.eval(`(()=>{
+            const p=document.querySelector(${js(senderPanel)}),e=window.__wdEmptySendTarget,field=p?.querySelector('textarea')
+            return {value:field?.value,status:p?.querySelector('[role="status"]')?.textContent??null,enabled:e?.disabled===false,
+                activeTag:document.activeElement?.tagName??null,activeText:document.activeElement?.textContent?.trim().slice(0,60)??null,
+                targetFocused:document.activeElement===e,documentFocused:document.hasFocus()}
+        })()`)
+        evidence.emptySendClick={initial:firstEmpty,target,before:await emptyState(),witness:[]}
+        assert.ok(await cdp.eval(`(()=>{
+            const e=window.__wdEmptySendTarget;if(!e||!e.isConnected||e.disabled)return false
+            window.__wdEmptySendWitness=[]
+            for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdEmptySendWitness.push({
+                type:event.type,trusted:event.isTrusted,within:event.target===e||e.contains(event.target),button:event.button,buttons:event.buttons,at:performance.now()
+            }),{capture:true,once:true})
+            return true
+        })()`))
+        await cdp.call('Input.dispatchMouseEvent',{x:target.x,y:target.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+        await cdp.call('Input.dispatchMouseEvent',{x:target.x,y:target.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+        const witnessed=await wait('trusted exact empty Send click',async()=>{
+            const rows=await cdp.eval('window.__wdEmptySendWitness??[]')
+            evidence.emptySendClick.witness=rows
+            return rows.length===3?rows:false
+        })
+        assert.deepEqual(witnessed.map(x=>x.type),['mousedown','mouseup','click'])
+        assert.ok(witnessed.every(x=>x.trusted&&x.within&&x.button===0))
+        await wait('empty Send remains safely rejected',async()=>{
+            evidence.emptySendClick.after=await emptyState()
+            return evidence.emptySendClick.after.status?.includes('Enter text to send')
+        })
+        const emptyPeer=await stats(cdp)
+        assert.ok(emptyPeer.active&&!emptyPeer.manualActive)
+        assert.deepEqual(emptyPeer.unexpectedTx,prior.unexpectedTx)
+        assert.deepEqual(emptyPeer.faults,prior.faults)
+        assert.deepEqual(emptyPeer.manualPhases,prior.manualPhases)
+        assert.deepEqual(emptyPeer.transfers,prior.transfers)
+        evidence.emptySendClick.errorVisible=true;evidence.emptySendClick.zeroTX=true
         await click(cdp,xmodemPanelButtons,'Start');await wait('narrow XMODEM waits for receiver',async()=>/Waiting for receiver/.test((await controls(cdp))?.status??''));await click(cdp,xmodemPanelButtons,'Cancel');await wait('narrow XMODEM Cancel restored',async()=> (await controls(cdp))?.cancelDisabled===true);await delay(250)
         await clearFile();await size(800,600);evidence.shortDual=await geometry();assertHorizontal(evidence.shortDual,'800x600 pinned dual panel');evidence.shortDualFieldHits=await assertFieldsReachable()
         // At short height keep both sender/XMODEM open while exercising actual
@@ -560,9 +617,9 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         const assertPresetNoTX=async phase=>{await delay(150);const s=await stats(cdp);assert.equal(s.active,true,`serial disconnected during ${phase}: ${JSON.stringify(s.unexpectedTx)}`);assert.deepEqual(s.faults,[]);assert.deepEqual(s.unexpectedTx,[])}
         const nativeReveal=createNativeRawReveal({run,getOwnerPid:()=>appPid,exe,recordingDir:serialLogDir,evidenceDir,scope:'serial'})
         evidence.nativeRawReveal=[]
-        async function verifyNativeRawReveal(label,rawPath,state){
+        async function verifyNativeRawReveal(label,rawPath,state,waiting=false){
             await wait('RAW path and status displayed',()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');return !!p&&p.textContent.includes(${js(rawPath)})&&[...p.querySelectorAll('[role=status]')].some(x=>x.textContent.trim()===${js(state)})})()`))
-            const result=await nativeReveal.verify(rawPath,label,async()=>{
+            const actualClick=async()=>{
                 const locate=()=>cdp.eval(`(()=>{const e=${visible(serialPane+' button',label)};if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(h===e||e.contains(h))?{x,y}:false})()`)
                 const xy=await wait('actual RAW button stable and hit',async()=>{const a=await locate();if(!a)return false;await delay(150);const b=await locate();return b&&Math.abs(a.x-b.x)<.5&&Math.abs(a.y-b.y)<.5?b:false})
                 await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mouseMoved',button:'none'});await delay(150)
@@ -571,7 +628,19 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
                 await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mousePressed',button:'left',buttons:1,clickCount:1})
                 await cdp.call('Input.dispatchMouseEvent',{...xy,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
                 assert.deepEqual(await cdp.eval('window.__wdSerialRawReveal'),{trusted:true,label})
-            })
+            }
+            if(waiting){
+                assert.ok(await cdp.eval("!document.querySelector('serial-recording-panel [role=alert]')"))
+                const result=await nativeReveal.verifyWaiting(rawPath,label,actualClick,()=>wait('serial empty RAW waiting for RX feedback',async()=>{
+                    const message=await cdp.eval("document.querySelector('serial-recording-panel [role=alert]')?.textContent.trim()")
+                    return /Wait for RX.*Open log directory/.test(message??'')?message:false
+                }))
+                assert.ok(await cdp.eval(`[...document.querySelectorAll('serial-recording-panel [role=status]')].some(x=>x.textContent.trim()===${js(state)})`))
+                await assertPresetNoTX(label)
+                evidence.nativeRawWaiting={...result,state,trustedClick:true,zeroUnintendedTX:true}
+                return
+            }
+            const result=await nativeReveal.verify(rawPath,label,actualClick)
             await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()")
             await wait('serial RAW action without alert',()=>cdp.eval("!document.querySelector('serial-recording-panel [role=alert]')"))
             await assertPresetNoTX(label)
@@ -613,10 +682,11 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         const rawPath=await wait('zero-RX actual serial raw file',async()=>{try{const nn=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(serialLogDir,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
         await wait('recording disables serial presets',()=>presetDisabled(true))
         assert.match(rawPath.replaceAll('\\','/').split('/').at(-1),/^.+_\d{4}-\d{2}-\d{2}-[a-f0-9]+-0001\.raw$/)
-        await verifyNativeRawReveal('Reveal current RAW file',rawPath,'Recording · waiting for RX')
+        await verifyNativeRawReveal('Reveal current RAW file',rawPath,'Recording · waiting for RX',true)
         const serialRX=Buffer.from('WD_SERIAL_LOG_RX_A\r\nWD_SERIAL_LOG_RX_B\r\n')
         assert.ok(await fixture(cdp,`f.active.inject(${js([...serialRX])}),true`))
         await wait('ordinary exact serial RX disk bytes',async()=> (await readFile(rawPath)).equals(serialRX))
+        await verifyNativeRawReveal('Reveal current RAW file',rawPath,'Recording RX')
         const logPath=rawPath.replace(/\.raw$/,'.log')
         const ordinaryText=await wait('actual timestamped text contains both serial markers exactly once',async()=>{try{const b=await readFile(logPath);const t=b.toString('utf8');return (t.match(/WD_SERIAL_LOG_RX_A\r?\n/g)||[]).length===1&&(t.match(/WD_SERIAL_LOG_RX_B\r?\n/g)||[]).length===1&&t.indexOf('WD_SERIAL_LOG_RX_A')<t.indexOf('WD_SERIAL_LOG_RX_B')?b:false}catch(e){if(e.code==='ENOENT')return false;throw e}})
         await wait('actual recording UI displays both exact raw and text paths',()=>cdp.eval(`(()=>{const p=document.querySelector('serial-recording-panel');return !!p&&p.textContent.includes(${js(rawPath)})&&p.textContent.includes(${js(logPath)})})()`))
@@ -636,6 +706,22 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         assert.ok(await fixture(cdp,`f.active.inject(${js([...Buffer.from('WD_AFTER_STOP\r\n')])}),true`))
         await delay(250);assert.ok((await readFile(rawPath)).equals(serialRX),'serial recorder wrote raw after Stop');assert.ok((await readFile(logPath)).equals(stoppedText),'serial recorder wrote text after Stop')
         evidence.serialOrdinaryRecording={pass:true,zeroRXRaw:true,exactRawSHA256:sha(serialRX),bytes:serialRX.length,readableText:true,textSHA256:sha(stoppedText),timestampEnabledBeforeStart:true,actualPathVisible:true,bothPathsVisible:true,noFurtherWritesAfterStop:true,syntheticNativeBoundary:true,physicalCOM:false}
+        // The restriction applies ONLY while the empty writer is active.
+        // A second, fixture-owned generation with no admitted RX is stopped
+        // explicitly and must still ask native Explorer to select its exact file.
+        const priorRawNames=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'))
+        await click(cdp,serialPane+' button','Start recording')
+        const emptyLast=await wait('new active zero RX file',async()=>{
+            const fresh=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw')&&!priorRawNames.includes(n))
+            if(fresh.length!==1)return false
+            const p=join(serialLogDir,fresh[0]);return (await stat(p)).size===0?p:false
+        })
+        await click(cdp,serialPane+' button','Stop recording and flush')
+        await wait('closed no RX recording state',()=>cdp.eval(`[...document.querySelectorAll('serial-recording-panel [role=status]')].some(e=>e.textContent.trim()==='Stopped · no RX recorded')`))
+        await verifyNativeRawReveal('Reveal last available RAW file',emptyLast,'Stopped · no RX recorded')
+        assert.equal((await readFile(emptyLast)).length,0)
+        assert.ok((await readFile(rawPath)).equals(serialRX),'closed empty test changed previous RAW bytes')
+        await assertPresetNoTX('closed empty RAW')
         const serialTraffic=()=>cdp.eval(`document.querySelector('.serial-traffic-status')?.textContent`)
         await wait('serial status physical configuration',async()=> (await serialTraffic())?.includes('115200 · 8N1 · No flow control'))
         const expectedRx=serialRX.length+Buffer.byteLength('WD_AFTER_STOP\r\n')

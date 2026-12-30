@@ -316,9 +316,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   // RC14 additive Dock gate: actual trusted menu and mirrored edge resize,
   // while the original three SSH endpoints and active pane remain live.
   function dockHit(expr){return cdp.eval(`(()=>{const e=${expr};if(!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)}
-  async function dockTrustedClick(expr,label){
+  async function dockTrustedClick(expr,label,hoverSettle=150){
    const hit=await wait('Dock exact pointer hit '+label,()=>dockHit(expr))
-   await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+   await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseMoved',button:'none',buttons:0});await delay(hoverSettle)
    const again=await wait('Dock stable hover hit '+label,()=>dockHit(expr))
    assert.ok(Math.abs(hit.x-again.x)<1&&Math.abs(hit.y-again.y)<1,'Dock target moved during hover '+label)
    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return false;window.__wdDockTrusted=null;e.addEventListener('click',ev=>{window.__wdDockTrusted={trusted:ev.isTrusted,within:e.contains(ev.target),button:ev.button}},{capture:true,once:true});return true})()`),true)
@@ -345,6 +345,38 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    try{for(let i=1;i<=8;i++){await cdp.call('Input.dispatchMouseEvent',{x:p.x+dx*i/8,y:p.y,type:'mouseMoved',button:'left',buttons:1});await delay(22)}}finally{await cdp.call('Input.dispatchMouseEvent',{x:p.x+dx,y:p.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})}
    assert.deepEqual(await wait('trusted actual Dock resize down',()=>cdp.eval('window.__wdDockGrabDown')),{trusted:true,within:true,button:0})
   }
+  // A real target click, exact focus and stable value must be proven before
+  // injecting text. The first RC14 failure had the sidebar visually docked
+  // but no evidence that the un-witnessed generic search click reached it.
+  // If a trusted search click is followed by terminal focus stealing, fail
+  // with the captured DOM focus transition and actual loopback TX evidence.
+  async function dockSearchAction(label,expected,action){
+   const target=treeSearch,peers=await connections(),before=Object.fromEntries(await Promise.all(peers.map(async s=>[s,await tx(s)])))
+   const record={label,expected,before:Object.fromEntries(peers.map(s=>[s,{bytes:before[s].length,sha256:digest(before[s])}])),samples:[]}
+   evidence.dockSearchFocusEvidence??=[];evidence.dockSearchFocusEvidence.push(record)
+   assert.equal(await cdp.eval(`(()=>{const e=${target};if(!e||e.tagName!=='INPUT'||e.disabled)return false;window.__wdDockSearchExact=e;window.__wdDockSearchTrace=[];const desc=n=>n instanceof Element?{tag:n.tagName,classes:[...n.classList].slice(0,6),exactSearch:n===e}:null;const observe=ev=>{window.__wdDockSearchTrace.push({type:ev.type,time:ev.timeStamp,trusted:ev.isTrusted,target:desc(ev.target),related:desc(ev.relatedTarget),active:desc(document.activeElement),value:e.value})};window.__wdDockSearchObserver=observe;for(const kind of ['mousedown','mouseup','click','focusin','focusout','input'])document.addEventListener(kind,observe,true);return true})()`),true)
+   const sample=()=>cdp.eval(`(()=>{const e=window.__wdDockSearchExact,a=document.activeElement,r=e?.getBoundingClientRect();return {time:performance.now(),exactMounted:!!e?.isConnected&&e===${target},focusExact:a===e,activeTag:a?.tagName,activeClass:a instanceof Element?[...a.classList].slice(0,6):[],value:e?.value,rect:r?{x:r.x,y:r.y,w:r.width,h:r.height}:null}})()`)
+   record.initial=await sample()
+   try{
+    const stable=await wait('Dock search input hit stable after layout '+label,async()=>{const a=await dockHit(target);if(!a)return false;await delay(25);const b=await dockHit(target);return b&&Math.abs(a.x-b.x)<.5&&Math.abs(a.y-b.y)<.5?b:false})
+    record.stableHit=stable
+    await dockTrustedClick(target,label,20)
+    for(const settling of [0,120,220]){if(settling)await delay(settling);const s=await sample();record.samples.push(s);assert.ok(s.exactMounted&&s.focusExact,'Trusted Dock search click did not retain exact input focus: '+label+' '+JSON.stringify(s))}
+    await action()
+    await delay(150)
+    const s=await sample();record.afterAction=s
+    assert.ok(s.exactMounted&&s.focusExact,'Dock search focus moved during input: '+label+' '+JSON.stringify(s))
+    assert.equal(s.value,expected,'Real Dock search input did not receive exact requested value')
+   }catch(error){record.failed=String(error?.message??error);throw error}
+   finally{
+    record.trace=await cdp.eval(`(()=>{const trace=window.__wdDockSearchTrace??[];const observe=window.__wdDockSearchObserver;if(observe)for(const kind of ['mousedown','mouseup','click','focusin','focusout','input'])document.removeEventListener(kind,observe,true);return trace})()`)
+    record.after={}
+    for(const s of peers){const b=await tx(s);const prefix=b.subarray(0,before[s].length).equals(before[s]);record.after[s]={bytes:b.length,sha256:digest(b),prefix,additionalHex:prefix?b.subarray(before[s].length,before[s].length+128).toString('hex'):null}}
+   }
+   assert.ok(record.trace.some(e=>e.type==='click'&&e.trusted&&e.target?.exactSearch),'Missing actual trusted search input click')
+   assert.ok(record.trace.some(e=>e.type==='input'&&e.trusted&&e.target?.exactSearch&&e.value===expected),'Missing actual trusted final search input event')
+   assert.deepEqual(await connections(),peers);for(const s of peers)await exact(s,before[s])
+  }
   const dockPeers=await connections(),dockTx=Object.fromEntries(await Promise.all(dockPeers.map(async s=>[s,await tx(s)])))
   const dockRaw=await focusRaw('A1',5),dockRx=await rx('A1'),dockCfg=await readFile(configFile)
   const dockLeft=await dockState(false);assert.ok(dockLeft.storedSide===null||dockLeft.storedSide==='left','fresh profile must default left')
@@ -359,9 +391,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(await sameDockMounted(),true);assert.equal(await cdp.eval(`document.querySelector('profile-tree .profile-tree').scrollTop`),dockScroll)
   // While the user is filtering, moving the dock must not call config.save(),
   // rebuild the tree or clear that query. Retain same saved leaf identity.
-  await click(treeSearch);await cdp.call('Input.insertText',{text:'WD-RC8-SAME'});await locateDisabled(true)
+  await dockSearchAction('focus and type saved search after Dock right','WD-RC8-SAME',()=>cdp.call('Input.insertText',{text:'WD-RC8-SAME'}));await locateDisabled(true)
   await dockTo(false);assert.equal(await sameDockMounted(),true);assert.equal(await cdp.eval(`(${treeSearch})?.value`),'WD-RC8-SAME');await awaitAddress('A');await locateDisabled(true)
-  await click(treeSearch);await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+  await dockSearchAction('clear saved search after Dock left','',async()=>{await key('a','KeyA',65,2);await key('Backspace','Backspace',8)})
   await wait('Dock user search explicitly cleared',()=>cdp.eval(`(${treeSearch})?.value===''&&!!(${savedRow('A')})&&!!(${savedRow('B')})`));await locateDisabled(false)
   const rightResize=await dockTo(true)
   await dockDrag(-30)

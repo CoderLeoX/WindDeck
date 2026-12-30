@@ -5,7 +5,7 @@
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Exe,
- [Parameter(Mandatory=$true)][ValidateSet('Baseline','Prepare','Verify')][string]$Action,
+ [Parameter(Mandatory=$true)][ValidateSet('Baseline','Prepare','Verify','ObserveNone')][string]$Action,
  [Parameter(Mandatory=$true)][string]$Directory,
  [Parameter(Mandatory=$true)][string]$BaselineFile,
  [string]$ExpectedPath
@@ -19,6 +19,13 @@ $dirItem=Get-Item -LiteralPath $Directory
 if(!$dirItem.PSIsContainer){throw 'Synthetic recording directory missing'}
 $folder=$dirItem.FullName.TrimEnd('\')
 function Same([string]$a,[string]$b) {return [string]::Equals($a,$b,[StringComparison]::OrdinalIgnoreCase)}
+# Windows PowerShell 5.1 stdout may use an OEM code page. Transfer the
+# independently observed Unicode path losslessly as UTF-8 JSON in ASCII base64.
+function Write-Witness([object]$data) {
+ $json=ConvertTo-Json -InputObject $data -Compress -Depth 5
+ $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
+ 'WD_RAW_NATIVE_V1:'+$encoded
+}
 function ShellRows {
  $shell=New-Object -ComObject Shell.Application
  $result=@()
@@ -57,7 +64,7 @@ if($Action -eq 'Baseline'){
  })
  $json=ConvertTo-Json -InputObject @($handles) -Compress
  [IO.File]::WriteAllText($BaselineFile,$json,(New-Object Text.UTF8Encoding($false)))
- [pscustomobject]@{pass=$true;action='Baseline';baselineCount=$handles.Count}|ConvertTo-Json -Compress
+ Write-Witness ([pscustomobject]@{pass=$true;action='Baseline';baselineCount=$handles.Count})
  return
 }
 $baseline=@(Get-Content -LiteralPath $BaselineFile -Raw|ConvertFrom-Json)
@@ -79,7 +86,18 @@ function Wait-NoFixture {
 if($Action -eq 'Prepare'){
  foreach($row in @(ShellRows|Where-Object inFixture)){Close-Owned $row}
  Wait-NoFixture
- [pscustomobject]@{pass=$true;action='Prepare';fixtureOpenBeforeClick=0}|ConvertTo-Json -Compress
+ Write-Witness ([pscustomobject]@{pass=$true;action='Prepare';fixtureOpenBeforeClick=0})
+ return
+}
+if($Action -eq 'ObserveNone'){
+ $deadline=(Get-Date).AddSeconds(2)
+ $checks=0
+ do{
+  if(@(ShellRows|Where-Object inFixture).Count){throw 'Empty RAW click unexpectedly opened an Explorer window'}
+  $checks++
+  Start-Sleep -Milliseconds 150
+ }while((Get-Date) -lt $deadline)
+ Write-Witness ([pscustomobject]@{pass=$true;action='ObserveNone';noFixtureWindow=$true;checks=$checks})
  return
 }
 if(!$ExpectedPath){throw 'Missing exact expected RAW file'}
@@ -108,7 +126,7 @@ $stable=@(ShellRows|Where-Object {$_.handle -eq $match.handle -and $_.inFixture 
 if($stable.Count -ne 1){throw 'RAW selection was not stable in the same Explorer window'}
 Close-Owned $stable[0]
 Wait-NoFixture
-[pscustomobject]@{
+Write-Witness ([pscustomobject]@{
  pass=$true;action='Verify';nativeExplorer=$true;selected=$full;folder=$folder;count=1;
  priorWindow=$false;closedOwned=$true;handle=$match.handle
-}|ConvertTo-Json -Compress
+})

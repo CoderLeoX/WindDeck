@@ -40,7 +40,7 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
  async function nativePicker(Action){const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./logging-native-folder.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Action',Action,'-Directory',recordingDir],{windowsHide:true,timeout:25000});const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.nativeDialog&&r.action===Action);return r}
  const rawReveal=createNativeRawReveal({run,getOwnerPid:()=>app.pid,exe,recordingDir,evidenceDir,scope:'ssh'})
  ev.rawRevealNative=[]
- async function verifyRawReveal(label,rawName,session,statePrefix){
+ async function verifyRawReveal(label,rawName,session,statePrefix,waiting=false){
    await stateIs(statePrefix)
    const expected=join(recordingDir,rawName)
    const displayed=await wait('exact RAW path displayed',async()=>{
@@ -49,12 +49,23 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
      try{return (await realpath(p)).toLowerCase()===(await realpath(expected)).toLowerCase()?p:false}catch{return false}
    })
    const tx=(await status())?.sessions?.[session]?.tx
-   const result=await rawReveal.verify(expected,label,async()=>{
+   const actualClick=async()=>{
      await cdp.eval(`(()=>{window.__wdActualRawRevealClick=null;document.addEventListener('click',e=>{window.__wdActualRawRevealClick={trusted:e.isTrusted,label:e.target.closest('button')?.textContent.trim()}},{capture:true,once:true});return true})()`)
      await click(panelText(label))
      const witness=await cdp.eval('window.__wdActualRawRevealClick')
      assert.deepEqual(witness,{trusted:true,label},'Native RAW reveal requires a trusted actual exact-button click')
-   })
+   }
+   if(waiting){
+     assert.ok(!(await panelAlert()),'Unexpected alert before empty RAW action')
+     const result=await rawReveal.verifyWaiting(expected,label,actualClick,()=>wait('empty RAW waiting for RX feedback',async()=>{
+       const message=await panelAlert();return /Wait for RX.*Open log directory/.test(message??'')?message:false
+     }))
+     assert.equal(await panelStatus(),statePrefix,'Empty RAW action changed recording state')
+     assert.equal((await status())?.sessions?.[session]?.tx,tx,'Empty RAW locator sent unexpected terminal bytes')
+     ev.rawRevealWaiting={...result,session,displayed,state:statePrefix,txUnchanged:true,trustedClick:true}
+     return
+   }
+   const result=await rawReveal.verify(expected,label,actualClick)
    // Explorer opened and closed the synthetic window. Refocus only this test app.
    await cdp.eval("(()=>{const w=require('@electron/remote').getCurrentWindow();w.show();w.focus();return true})()")
    await wait('RAW reveal no error after native action',async()=>!(await panelAlert()))
@@ -167,8 +178,8 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    const rawPath=join(selectedPath,empty.name),textPath=rawPath.replace(/\.raw$/,'.log')
    await wait('actual paths shown in panel',()=>cdp.eval(`(()=>{const e=${panel()};return e?.textContent.includes(${js(rawPath)})&&e?.textContent.includes(${js(textPath)})})()`))
    ev.checks.nativePickerSelectUnicodeZeroRXFile=true;await shot('rc9-logging-zero-rx-paths.png')
-   await verifyRawReveal('Reveal current RAW file',empty.name,'A1','Recording · waiting for RX');ev.checks.actualNativeRawRevealZeroRX=true
-   await writeFile(control,'RX_RUN');const first=await markerFile('A1',10);await stateIs('Recording RX');await pauseRX('A1');const before=await actualRaw();const beforeSeq=seq(before[0].b,'A1');exactSeq(beforeSeq);assert.equal(beforeSeq[0],1)
+   await verifyRawReveal('Reveal current RAW file',empty.name,'A1','Recording · waiting for RX',true);ev.checks.actualEmptyRawWaitForRX=true
+   await writeFile(control,'RX_RUN');const first=await markerFile('A1',10);await stateIs('Recording RX');await pauseRX('A1');const before=await actualRaw();const beforeSeq=seq(before[0].b,'A1');exactSeq(beforeSeq);assert.equal(beforeSeq[0],1);await verifyRawReveal('Reveal current RAW file',before[0].name,'A1','Recording RX');ev.checks.actualNativeRawRevealFirstRX=true
    await clock(2);await writeFile(control,'RX_RUN');await wait('simulated midnight second raw file with actual RX',async()=>{const f=await actualRaw();return f.length===2&&f.some(x=>x.name.includes('2030-01-02')&&seq(x.b,'A1').length>=5)});await pauseRX('A1');const second=await actualRaw();const allA1=second.flatMap(x=>seq(x.b,'A1'));exactSeq(allA1);assert.equal(second[0].name.includes('2030-01-01'),true);assert.equal(second[1].name.includes('2030-01-02'),true);ev.checks.crossMidnightSimulatedActualRX=true;ev.simulatedCalendarBoundary=true;ev.checks.rawAndTextReceived=true
    for(const f of second){const txt=await readFile(join(recordingDir,f.name.replace(/\.raw$/,'.log')),'utf8');assert.ok(txt.includes('WD_RX_A1_'),'missing actual readable text RX')}
    await wait('all held A1 RX admitted',async()=>(await actualRaw()).flatMap(x=>seq(x.b,'A1')).length===await rx('A1'))
