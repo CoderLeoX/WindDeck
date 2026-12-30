@@ -767,17 +767,30 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
             const startBytes=Buffer.from('WD_SERIAL_PREPAUSE\r\n'),hiddenBytes=Buffer.from('WD_SERIAL_PAUSED\r\n'),resumeBytes=Buffer.from('WD_SERIAL_RESUMED\r\n'),midnightHidden=Buffer.from('WD_SERIAL_NEXTDAY_PAUSED\r\n'),day2=Buffer.from('WD_SERIAL_NEXTDAY_RESUMED\r\n')
             const inject=async b=>assert.ok(await fixture(cdp,'f.active.inject('+js([...b])+'),true'))
             const pauseClick=async label=>{await cdp.eval('(()=>{window.__wdSerialPause=null;document.addEventListener("click",e=>{window.__wdSerialPause={trusted:e.isTrusted,label:e.target.closest("button")?.textContent.trim()}},{capture:true,once:true});return true})()');await click(cdp,serialPane+' button',label);assert.deepEqual(await cdp.eval('window.__wdSerialPause'),{trusted:true,label})}
+            // Sample this same synthetic serial leaf before pausing. A blank
+            // terminal before Pause is a distinct fixture/rendering problem.
+            const terminalObservation=()=>cdp.eval(`(()=>{const root=document.querySelector('serial-tab'),list=[...document.querySelectorAll('serial-tab')],term=root?.querySelector('.xterm'),rows=root?.querySelector('.xterm-rows'),helper=root?.querySelector('.xterm-helper-textarea'),rect=e=>e?{width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,scrollTop:e.scrollTop}:null;return {leaves:list.length,visibleLeaves:list.filter(e=>e.getClientRects().length).length,focused:document.activeElement?.className??null,root:rect(root),term:rect(term),rows:rect(rows),rowCount:rows?.childElementCount??0,text:rows?.textContent?.slice(-1000)??null,helper:rect(helper),traffic:root?.querySelector('.serial-traffic-status')?.textContent??null,ngType:typeof window.ng,ngContext:typeof root?.__ngContext__}})()`)
+            const observed=(label,marker)=>wait(label,()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes('+js(marker)+')')).then(()=>true,()=>false)
+            const trustedLogToggle=async label=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(cdp,toolbar,label);assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
+            await trustedLogToggle('Logs (recording)');await wait('recording log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
+            // Select the actual terminal surface (ordinary trusted pointer).
+            await click(cdp,'serial-tab .xterm-screen')
+            evidence.serialPauseRenderObservation={before:await terminalObservation()}
             await inject(startBytes);const p1=join(serialLogDir,firstPause)
             await wait('serial pre-pause raw exact',async()=>(await readFile(p1)).equals(startBytes))
+            const prePauseVisible=await observed('pre-pause real serial RX visible','WD_SERIAL_PREPAUSE')
+            evidence.serialPauseRenderObservation.beforePause={visible:prePauseVisible,dom:await terminalObservation()}
+            await shot(cdp,evidenceDir,'rc16-serial-before-pause-terminal.png')
+            await trustedLogToggle('Logs (recording)');await pauseState('Recording RX')
             await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
-            // While Logs fills the frame only the xterm cursor row is visible.
-            // Real toolbar click restores terminal viewport without resuming recording.
-            const pausedToolbarClick=async()=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(cdp,toolbar,'Logs (paused)');assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
-            await pausedToolbarClick()
+            await trustedLogToggle('Logs (paused)')
             await wait('paused serial log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
+            await click(cdp,'serial-tab .xterm-screen')
             await inject(hiddenBytes)
-            await wait('paused serial RX still rendered',()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes("WD_SERIAL_PAUSED")'))
-            await pausedToolbarClick();await pauseState('Paused · RX not recorded')
+            const pausedVisible=await observed('paused serial RX still rendered','WD_SERIAL_PAUSED')
+            evidence.serialPauseRenderObservation.paused={visible:pausedVisible,dom:await terminalObservation()}
+            await shot(cdp,evidenceDir,'rc16-serial-paused-terminal.png')
+            await trustedLogToggle('Logs (paused)');await pauseState('Paused · RX not recorded')
             await wait('serial skipped byte count explicit',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes.length+' bytes')+')'))
             assert.ok((await readFile(p1)).equals(startBytes));assert.deepEqual(await serialPauseFiles(),[firstPause])
             await pauseClick('Resume recording');await pauseState('Recording RX')
@@ -805,8 +818,9 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
             const released=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',releaseScript],{env:{...process.env,WD_PAUSE_VERIFY_PATHS:JSON.stringify(paths)},windowsHide:true,timeout:15000})
             assert.match(released.stdout,/PAUSE_FILE_RELEASE_OK/)
             await assertPresetNoTX('Pause/Resume/Stop');assert.ok((await serialTraffic()).includes('TX queued 0 B'))
-            evidence.serialPauseResume={pass:true,physicalCOM:false,syntheticNativeBoundary:true,trustedClicks:4,explicitSkippedBytes:skipped,zeroTX:true,continuedTerminalRX:true,sameGeneration:true,rawFiles:[firstPause,secondPause],rawBytes:[sameDay.length,day2.length],pathHashes:hashes,fileRelease:true,stopFrozen:true,calendarBoundary:'simulated renderer day rollover'}
+            evidence.serialPauseResume={pass:true,physicalCOM:false,syntheticNativeBoundary:true,trustedClicks:4,explicitSkippedBytes:skipped,zeroTX:true,continuedTerminalRX:prePauseVisible&&pausedVisible,sameGeneration:true,rawFiles:[firstPause,secondPause],rawBytes:[sameDay.length,day2.length],pathHashes:hashes,fileRelease:true,stopFrozen:true,calendarBoundary:'simulated renderer day rollover'}
             await shot(cdp,evidenceDir,'rc16-serial-pause-resume-stopped.png')
+            assert.ok(prePauseVisible&&pausedVisible,'Serial xterm visibility gate failed before and/or during Pause; inspect serialPauseRenderObservation')
         }finally{await restorePauseClock()}
         await setLogField('Log file name pattern',priorPauseSettings.name);await setLogField('Log timestamp format',priorPauseSettings.stamp)
         await click(cdp,toolbar,'Logs (closed)')
