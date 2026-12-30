@@ -30,7 +30,8 @@ const state=entry=>{
     const c=entry.recorder
     if(c.recordingGeneration!==entry.generation){entry.generation=c.recordingGeneration;entry.generationId++}
     return {status:c.status,currentRawLogPath:c.currentRawLogPath,currentLogPath:c.currentLogPath,actualDirectory:c.actualDirectory,
-        needsClose:c.needsClose,canStart:c.canStart,protocolExcludedBytes:c.protocolExcludedBytes,generationId:entry.generationId}
+        needsClose:c.needsClose,canStart:c.canStart,protocolExcludedBytes:c.protocolExcludedBytes,generationId:entry.generationId,
+        isPaused:c.isPaused,canTogglePause:c.canTogglePause,pausedExcludedBytes:c.pausedExcludedBytes}
 }
 const serialPug=read('tabby-serial/src/components/serialRecordingPanel.component.pug')
 const sshPug=read('tabby-ssh/src/components/sshTab.component.pug').split('\n.ssh-recording-panel')[1].split('\nsftp-panel.')[0]
@@ -62,13 +63,16 @@ class RecordingProxy {
     sync(data){if(data.generationId!==this.data.generationId)this.recordingGeneration={};this.data=data;Object.assign(this,data);return this.status}
     async refresh(){return this.sync(await request('state'))}
     async flush(){return this.sync(await request('flush'))}
+    async pause(){this.sync(await request('pause'));window.appRef?.tick()}
+    async resume(){this.sync(await request('resume'));window.appRef?.tick()}
 }
 class Settings {settings;disabled;settingsChange=new EventEmitter}
 Input()(Settings.prototype,'settings');Input()(Settings.prototype,'disabled');Output()(Settings.prototype,'settingsChange');
 Component({selector:'serial-log-settings',standalone:true,template:'<label>Fixture settings (unchanged)<input [disabled]="disabled" value="RAW plus text"></label>'})(Settings)
-window.clickWitness=[];
+window.clickWitness=[];window.pauseWitness=[];
 document.addEventListener('click',event=>{
     if(event.target.closest('button')?.textContent.trim().startsWith('Reveal '))window.clickWitness.push(event.isTrusted)
+    if(/^(Pause|Resume) recording$/.test(event.target.closest('button')?.textContent.trim()||''))window.pauseWitness.push(event.isTrusted)
 },true);
 const Actual=route==='serial'?SerialActual:SSHActual
 class Fixture extends Actual {
@@ -81,7 +85,7 @@ class Fixture extends Actual {
         this.recording.status={state:'idle',writtenRawBytes:0,rawPendingBytes:0,pendingBytes:0};
         this.refresh();
     }
-    get statusLabel(){const s=this.recording.status;return s.state==='recording'?(s.writtenRawBytes?'Recording RX':'Recording · waiting for RX'):s.state==='closed'?(s.writtenRawBytes?'Stopped · flushed':'Stopped · no RX recorded'):'Not recording'}
+    get statusLabel(){if(this.recording.isPaused)return 'Paused · RX not recorded';const s=this.recording.status;return s.state==='recording'?(s.writtenRawBytes?'Recording RX':'Recording · waiting for RX'):s.state==='closed'?(s.writtenRawBytes?'Stopped · flushed':'Stopped · no RX recorded'):'Not recording'}
     get recordingStatusLabel(){return this.statusLabel}
     async refresh(){await this.recording.refresh();window.appRef?.tick()}
     async start(){this.recording.sync(await request('start'));window.appRef?.tick()}
@@ -111,6 +115,8 @@ const server=createServer(async(req,res)=>{
         if(action==='start'){assert.equal(c.start({directory:e.directory,timestampText:true},'fixture '+route,'endpoint'),true);await c.flush()}
         else if(action==='stop')await c.stop()
         else if(action==='flush')await c.flush()
+        else if(action==='pause'){assert.equal(c.pause(),true);await c.flush()}
+        else if(action==='resume')assert.equal(c.resume(),true)
         else if(action==='append'){assert.equal(c.append(Buffer.from(url.searchParams.get('text')),false,new Date(2026,11,Number(url.searchParams.get('day')),0,0,1)),true)}
         else if(action==='remove'){await rm(c.currentRawLogPath)}
         else if(action==='lstat'){
@@ -146,10 +152,27 @@ try{
         await page.getByRole('button',{name:'Open log directory',exact:true}).click()
         await page.waitForFunction(()=>window.calls.open.length===1)
         assert.equal(await page.evaluate(()=>window.calls.open[0]),recorder.actualDirectory)
+        const generation=recorder.recordingGeneration
+        const initialRaw=recorder.currentRawLogPath
+        await page.getByRole('button',{name:'Pause recording',exact:true}).click()
+        await page.getByRole('button',{name:'Resume recording',exact:true}).waitFor()
+        await page.evaluate(()=>window.fixture.append(27,'HIDDEN'))
+        await page.getByText('Paused RX excluded: 6 bytes (not recoverable in this log).').waitFor()
+        assert.equal((await readFile(initialRaw)).length,0)
+        await page.getByRole('button',{name:'Resume recording',exact:true}).click()
+        await page.getByRole('button',{name:'Pause recording',exact:true}).waitFor()
+        assert.equal(recorder.recordingGeneration,generation)
         await page.evaluate(()=>window.fixture.append(27,'12345678901234567'))
         await reveal.click();await waitCalls(1)
         const old=recorder.currentRawLogPath
         assert.deepEqual(await readFile(old),Buffer.from('7'))
+        await page.getByRole('button',{name:'Pause recording',exact:true}).click()
+        await page.getByRole('button',{name:'Resume recording',exact:true}).waitFor()
+        await page.evaluate(()=>window.fixture.append(28,'SKIP'))
+        assert.equal(recorder.currentRawLogPath,old)
+        assert.deepEqual(await readFile(old),Buffer.from('7'))
+        await page.getByRole('button',{name:'Resume recording',exact:true}).click()
+        await page.getByRole('button',{name:'Pause recording',exact:true}).waitFor()
         await page.evaluate(()=>window.fixture.append(28,'next'))
         // Same visible control dispatches a single trusted click, not direct method.
         await reveal.click();await waitCalls(2)
@@ -180,8 +203,9 @@ try{
         await reveal.click();await waitCalls(4)
         assert.equal(await page.evaluate(()=>window.calls.reveal[3]),emptyLast)
         assert.deepEqual(errors,[])
+        assert.deepEqual(await page.evaluate(()=>window.pauseWitness),Array(4).fill(true))
         assert.deepEqual(await page.evaluate(()=>window.clickWitness),Array(6).fill(true))
-        results.push({route,width:360,height:380,rawRevealCalls:4,textOpenCalls:1,directoryOpenCalls:1,trustedClicks:6,missingRejected:true,activeEmptyWait:true,closedEmptyReveal:true,sizeRollover:true,midnightRollover:true,errors})
+        results.push({route,width:360,height:380,rawRevealCalls:4,textOpenCalls:1,directoryOpenCalls:1,trustedClicks:6,pauseResumeTrusted:4,pausedBytesExcluded:10,missingRejected:true,activeEmptyWait:true,closedEmptyReveal:true,sizeRollover:true,midnightRollover:true,errors})
         await page.close()
     }
     console.log(JSON.stringify({pass:true,results}))

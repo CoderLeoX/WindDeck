@@ -161,3 +161,77 @@ test('WindTerm date/time flags expand deterministically across midnight and pres
     assert.match(logFilenamePreview('%C-%d'),/^Invalid:/)
     assert.match(logFilenamePreview('%C-%m-%d/%I'),/^Invalid:/)
 }))
+
+test('manual pause excludes only paused RX, keeps generation and writer, breaks UTF8 boundary and respects stop',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{sessionId:'pause',now:()=>before}))
+    assert.equal(c.pause(),false);assert.equal(c.resume(),false)
+    assert.ok(c.start({directory:dir,filenamePattern:'%n_%Y-%m-%d',timestampText:true,timestampFormat:'%v'},'Board','COM3'))
+    const generation=c.recordingGeneration
+    const prefix=Buffer.from([0x41,0xe4]);const suffix=Buffer.from([0xbd,0xa0,0x42])
+    assert.ok(c.append(prefix,false,before));await c.flush()
+    const path=c.currentRawLogPath!
+    assert.equal(c.pause(),true);assert.equal(c.pause(),false);assert.equal(c.isPaused,true)
+    assert.ok(c.append(Buffer.from('hidden'),false,before))
+    assert.ok(c.append(Buffer.from([0,255]),true,before))
+    assert.equal(c.pausedExcludedBytes,8)
+    await c.flush();assert.deepEqual(await readFile(path),prefix)
+    assert.equal(c.resume(),true);assert.equal(c.resume(),false)
+    assert.equal(c.recordingGeneration,generation)
+    assert.ok(c.append(suffix,false,before));await c.flush()
+    assert.equal(c.currentRawLogPath,path)
+    assert.equal(c.pause(),true)
+    c.freezeStart();assert.equal(c.resume(),false);c.resumeStart()
+    const status=await c.stop()
+    assert.equal(c.isPaused,false);assert.equal(status.state,'closed')
+    assert.equal(status.rejectedBytes,0);assert.equal(status.writtenRawBytes,5)
+    assert.deepEqual(await readFile(path),Buffer.concat([prefix,suffix]))
+    assert.equal(await readFile(status.textPath!,'utf8'),'A\ufffd\ufffd\ufffdB')
+    assert.equal(c.pausedExcludedBytes,8)
+    assert.ok(c.start({directory:dir},'New','COM3'));assert.equal(c.pausedExcludedBytes,0);await c.stop()
+}))
+test('pause across local midnight creates no empty slices and resumes with normal size rotation',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog({...opts,maxSegmentBytes:3},notify,{sessionId:'pause-midnight',now:()=>before}))
+    assert.ok(c.start({directory:dir,filenamePattern:'%n_%Y-%m-%d',timestampText:true,timestampFormat:'%v'},'Board','COM3'))
+    assert.ok(c.append(Buffer.from('A'),false,before))
+    const generation=c.recordingGeneration
+    assert.ok(c.pause());assert.ok(c.append(Buffer.from('HIDDEN'),false,after));await c.flush()
+    assert.deepEqual((await readdir(dir)).filter(n=>n.endsWith('.raw')),['Board_2026-12-29-pause-midnight-0001.raw'])
+    assert.ok(c.resume());assert.ok(c.append(Buffer.from('BCDE'),false,after));await c.stop()
+    assert.equal(c.recordingGeneration,generation);assert.equal(c.pausedExcludedBytes,6)
+    const paths=(await readdir(dir)).filter(n=>n.endsWith('.raw')).sort()
+    assert.deepEqual(paths,['Board_2026-12-29-pause-midnight-0001.raw','Board_2026-12-30-pause-midnight-0002.raw','Board_2026-12-30-pause-midnight-0003.raw'])
+    assert.deepEqual(await Promise.all(paths.map(async n=>(await readFile(join(dir,n))).toString())),['A','BCD','E'])
+}))
+
+test('pause/resume and Stop interleave with an outstanding real raw write and preserve admission order',()=>temp(async dir=>{
+    const fs=await import('node:fs/promises')
+    let allowWrite!:()=>void,entered!:()=>void
+    const gate=new Promise<void>(r=>allowWrite=r), started=new Promise<void>(r=>entered=r)
+    let delayed=false
+    const storage={
+        mkdir:async(path:string)=>{await fs.mkdir(path,{recursive:true})},
+        openExclusive:async(path:string)=>{
+            const f=await fs.open(path,'ax')
+            return {write:async(data:Buffer,offset:number,length:number,position:null)=>{
+                if(path.endsWith('.raw')&&!delayed){delayed=true;entered();await gate}
+                return f.write(data,offset,length,position)
+            },sync:()=>f.sync(),close:()=>f.close()}
+        },
+    }
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{storage,sessionId:'pause-race',now:()=>before}))
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'Board','COM3'))
+    assert.ok(c.append(Buffer.from('PRE'),false,before));await started
+    assert.ok(c.pause());assert.ok(c.append(Buffer.from('SKIP'),false,before))
+    // A pause flush cannot overtake later admitted data when the user resumes
+    // before the storage barrier has finished.
+    assert.ok(c.resume());assert.ok(c.append(Buffer.from('POST'),false,before))
+    await c.prepareConnection({directory:dir,autoStart:true},'Board','COM3')
+    assert.ok(c.pause());assert.ok(c.append(Buffer.from('X'),true,before))
+    c.freezeStart();const close=c.stop();assert.equal(c.resume(),false);assert.equal(c.pause(),false)
+    assert.equal(c.append(Buffer.from('AFTER STOP'),false,before),false)
+    allowWrite();const result=await close
+    assert.equal(result.state,'closed');assert.equal(result.writtenRawBytes,7);assert.equal(result.rawPendingBytes,0)
+    assert.equal(c.pausedExcludedBytes,5);assert.equal(result.rejectedBytes,0)
+    assert.deepEqual(await readFile(result.rawPath!),Buffer.from('PREPOST'))
+    assert.equal(await readFile(result.textPath!,'utf8'),'PREPOST')
+}))

@@ -42,10 +42,27 @@ export class SerialRecordingController {
     private activePort=''
     private recordProtocolRx=true
     protocolExcludedBytes=0
+    private paused=false
+    pausedExcludedBytes=0
     constructor(private notify?:(state:DailyLogStatus)=>void,private factory:Factory=(opt,notify)=>new DailySessionLog(opt,notify)){}
     get status():DailyLogStatus {return this.writer?.snapshot()??{...this.currentStatus}}
     get canStart():boolean{return !this.disposed&&!this.frozen&&!this.writer&&!this.closing}
     get needsClose():boolean{return !!this.writer||!!this.closing}
+    /** Pausing stops RX admission immediately without closing the writer or changing generation. */
+    get isPaused():boolean{return this.paused&&this.status.state==='recording'}
+    get canTogglePause():boolean{return !!this.writer&&!this.closing&&!this.frozen&&!this.disposed&&this.status.state==='recording'}
+    pause():boolean{
+        if(!this.canTogglePause||this.paused)return false
+        this.paused=true
+        // Flush already admitted bytes; new arrivals while paused are explicitly skipped.
+        void this.writer!.flush()
+        return true
+    }
+    resume():boolean{
+        if(!this.canTogglePause||!this.paused)return false
+        this.paused=false
+        return true
+    }
     /** A stopped log remains the same generation; a new admitted recording attempt gets a new token. */
     get recordingGeneration (): object { return this.writerGeneration }
     get actualDirectory():string|null {const path=this.status.rawPath;return path?dirname(path):null}
@@ -84,6 +101,7 @@ export class SerialRecordingController {
         this.started=true
         this.currentStatus=idleLogStatus()
         this.protocolExcludedBytes=0
+        this.paused=false;this.pausedExcludedBytes=0
         try{
             const cfg=normalizeSerialRecordingSettings(settings)
             if(!isAbsolute(cfg.directory.trim())||!port?.trim())throw Error('Choose an absolute log directory and a valid session endpoint.')
@@ -94,6 +112,12 @@ export class SerialRecordingController {
     }
     append(data:Buffer,protocolOwned=false,receivedAt?:Date):boolean{
         if(!this.writer||this.closing)return false
+        if(this.paused){
+            if(this.writer.snapshot().state!=='recording')return false
+            if(data.length)this.writer.breakTextDecoder()
+            this.pausedExcludedBytes+=data.length
+            return true
+        }
         if(protocolOwned&&!this.recordProtocolRx){
             if(data.length)this.writer.breakTextDecoder()
             this.protocolExcludedBytes+=data.length
@@ -106,6 +130,7 @@ export class SerialRecordingController {
         if(this.closing)return this.closing
         if(!this.writer)return Promise.resolve(this.status)
         const writer=this.writer
+        this.paused=false
         this.closing=writer.close().then(s=>{
             this.currentStatus=s;this.writer=undefined;this.closing=undefined;return s
         })

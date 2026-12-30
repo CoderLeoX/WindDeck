@@ -30,9 +30,9 @@ terminal-toolbar([tab]='this')
     button.btn.btn-sm.btn-link((click)='setReceiveHexDump(!receiveHexDump)', [class.active]='receiveHexDump')
         span(translate) RX hex
 
-    button.btn.btn-sm.btn-link.me-2(*ngIf='hostApp.platform !== Platform.Web', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording"')
+    button.btn.btn-sm.btn-link.me-2(*ngIf='hostApp.platform !== Platform.Web', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording" && !recording.isPaused', [class.text-warning]='recording.isPaused')
         i.fas.fa-file-alt.me-1
-        | Logs ({{recording.status.state}})
+        | Logs ({{recording.isPaused ? "paused" : recording.status.state}})
 
 .serial-traffic-status
     span.text-muted(title='Serial line settings') {{serialLineSettings}}

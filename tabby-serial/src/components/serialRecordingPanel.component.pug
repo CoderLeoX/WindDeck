@@ -5,6 +5,7 @@ button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveSettings()', [d
 .small(role='status', *ngIf='settingsMessage', [class.text-danger]='settingsSaveFailed') {{settingsMessage}}
 .d-flex.flex-wrap.gap-2
     button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='start()', [disabled]='!connected || !recording.canStart || closingTab || startingRecording || savingSettings') {{startingRecording ? "Selecting directory…" : "Start recording"}}
+    button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='recording.isPaused ? recording.resume() : recording.pause()', [disabled]='!recording.canTogglePause || closingTab', [attr.aria-pressed]='recording.isPaused', title='Pause skips incoming RX without backfilling; resume continues the same recording') {{recording.isPaused ? "Resume recording" : "Pause recording"}}
     button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stop()', [disabled]='recording.status.state === "closing" || closingTab') Stop recording and flush
     button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog')
         | {{openingCurrentLog ? "Opening log..." : currentLogLabel}}
@@ -14,6 +15,7 @@ button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveSettings()', [d
 .log-path.small(*ngIf='recording.status.rawPath') Raw: {{recording.status.rawPath}}
 .log-path.small(*ngIf='recording.status.textPath') Text: {{recording.status.textPath}}
 .small.text-muted Raw written {{recording.status.writtenRawBytes}} bytes; pending raw {{recording.status.rawPendingBytes}} bytes; memory budget {{recording.status.pendingBytes}} bytes.
+.small.text-warning(role='status', *ngIf='recording.isPaused || recording.pausedExcludedBytes') Paused RX excluded: {{recording.pausedExcludedBytes}} bytes (not recoverable in this log).
 .small.text-warning(*ngIf='recording.protocolExcludedBytes') Protocol RX excluded: {{recording.protocolExcludedBytes}} bytes.
 .small.text-danger(role='alert', *ngIf='recording.status.error') {{recording.status.error}} (Rejected {{recording.status.rejectedBytes}}, uncertain {{recording.status.uncertainRawBytes}} bytes.)
 .small.text-warning(role='alert', *ngIf='openLogError') {{openLogError}}
