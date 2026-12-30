@@ -59,12 +59,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const focusState=want=>wait('actual focus layout state '+want,()=>cdp.eval(`(()=>{const e=${focusButton};return e?.getAttribute('aria-pressed')===${js(String(want))}&&e?.textContent.trim()===${js(want?'Exit focus layout':'Focus layout')};})()`))
   const activateFocus=async want=>{await click(focusButton);await focusState(want)}
   const layoutMenuItem=t=>text('.workspace-layout-menu .dropdown-menu.show button',t)
-  const logButton=s=>`[...(${pane(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Log')`
-  const logStop=()=>text('body .dropdown-menu.show button','Stop recording and flush')
-  const logStatus=()=>cdp.eval(`document.querySelector('body .dropdown-menu.show [role=status]')?.textContent.trim()??null`)
+  // RC12 uses the actual pane-local inline recording panel, not RC11's dropdown.
+  // The inline panel may consume the entire split and remove xterm's rendered
+  // marker rows. Keep the exact pre-open DOM pane identity, not a sibling title.
+  const logPane=s=>`(()=>{const e=window.__wdFocusLogAnchors?.[${js(s)}];return e?.isConnected?e:null})()`
+  const logButton=s=>`[...(${logPane(s)})?.querySelectorAll('button[aria-expanded]')??[]].find(e=>e.textContent.trim().startsWith('Logs (')&&e.textContent.trim().endsWith(')'))`
+  const logPanel=s=>inner(logPane(s),'.ssh-recording-panel')
+  const logStop=s=>`[...(${logPanel(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Stop recording and flush')`
+  const logState=async(s,state)=>cdp.eval(`(${logButton(s)})?.textContent.trim()===${js('Logs ('+state+')')}`)
   async function logMenu(s){
+   await wait('anchor unique exact live RX pane before opening log panel '+s,()=>cdp.eval(`(()=>{const candidates=[...document.querySelectorAll('ssh-tab')].filter(e=>(${visible})(e)&&e.querySelector('.xterm-rows')?.textContent.includes(${js(marker(s))}));if(candidates.length!==1)return false;window.__wdFocusLogAnchors??={};window.__wdFocusLogAnchors[${js(s)}]=candidates[0];return true})()`))
+   assert.equal(await logState(s,'recording'),true,'selected exact pane recording label')
    await click(logButton(s))
-   await wait('active pane recording state and Stop accessible',async()=>String(await logStatus()).startsWith('recording')&&await cdp.eval(`(()=>{const e=${logStop()};return !!e&&!e.disabled})()`))
+   await wait('active pane recording panel and Stop accessible',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};return !!p&&!!e&&!e.disabled&&(${visible})(e)})()`))
+  }
+  async function closeLogMenu(s){
+   await click(logButton(s))
+   await wait('exact inline recording panel closed and same pane marker restored',()=>cdp.eval(`!(${logPanel(s)})&&(${logButton(s)})?.getAttribute('aria-expanded')==='false'&&(${logPane(s)})===(${pane(s)})`))
   }
   const digest=b=>createHash('sha256').update(b).digest('hex')
   async function focusRaw(s,minimum){
@@ -96,7 +107,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await click(layoutButton)
   for(const name of ['Session tree','Saved commands','Session status bar'])assert.equal(await cdp.eval(`(${layoutMenuItem(name)})?.disabled`),true,'focus must not change saved panel setting')
   await key('Escape','Escape',27)
-  await logMenu('A1');await shot('rc12-focus-log-stop-accessible.png');await key('Escape','Escape',27)
+  await logMenu('A1');await shot('rc12-focus-log-stop-accessible.png');await closeLogMenu('A1')
   await wait('live RX advances in focus',async()=>await rx('A1')>=baseLayout+8)
   const focusedRaw=await focusRaw('A1',baseLayout+6)
   assert.equal(focusedRaw.name,startRaw.name);assert.equal(digest(focusedRaw.b.subarray(0,startRaw.b.length)),digest(startRaw.b),'focus changed existing raw bytes')
@@ -105,8 +116,12 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   widths.push(await layoutSize(1024));assert.deepEqual(await visiblePanels(),[false,false,false,false]);assert.equal(await sameMounted(),true)
   widths.push(await layoutSize(800));assert.deepEqual(await visiblePanels(),[false,false,false,false]);await shot('rc12-focus-800.png')
   // Keyboard activation is sent to the real focus-exit button, not the terminal.
-  await wait('keyboard Exit target focused',()=>cdp.eval(`(()=>{const e=${focusButton};e?.focus();return document.activeElement===e})()`))
-  await key('Enter','Enter',13);await focusState(false)
+  await wait('keyboard Exit target focused',()=>cdp.eval(`(()=>{const e=${focusButton};e?.focus();if(document.activeElement!==e)return false;window.__wdFocusKeyboardClick=false;e.addEventListener('click',event=>{window.__wdFocusKeyboardClick=event.isTrusted&&event.detail===0},{once:true});return true})()`))
+  // CDP rawKeyDown Enter omits the character event native button activation
+  // requires. Use a full Enter key event; verify its trusted keyboard click.
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+  await focusState(false);await wait('trusted keyboard Exit button activation',()=>cdp.eval('window.__wdFocusKeyboardClick===true'))
   await layoutSize(1280);await wait('restored original four workspace panels',async()=>(await visiblePanels()).every(Boolean))
   await configPref('showProfileTree',true);await configPref('showSessionStatusBar',true)
   // Explicit layout preferences persist; entering/exiting transient focus may not reset them.
@@ -123,6 +138,76 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const exitRaw=await focusRaw('A1',focusedRaw.seq+2);assert.equal(exitRaw.name,focusedRaw.name);assert.equal(digest(exitRaw.b.subarray(0,focusedRaw.b.length)),digest(focusedRaw.b))
   evidence.checks.focusHidesMountedPanelsAndKeyboardExit=true;evidence.checks.focusLayoutPreferencesIndependentlyPersist=true;evidence.checks.focusLiveRxRawPrefixNoTxNoReconnect=true;evidence.focusLayout={widths,initial:{bytes:startRaw.b.length,sha256:digest(startRaw.b)},focused:{bytes:focusedRaw.b.length,sha256:digest(focusedRaw.b)},exited:{bytes:exitRaw.b.length,sha256:digest(exitRaw.b)},rawContiguousThrough:exitRaw.seq}
   await shot('rc12-focus-layout-restored.png')
+  // Actual CDK pane drag after the Focus gate; preserve every prior peer and
+  // restore initial A1/A2 geometry before the unchanged search/browse gates.
+  const splitRoot=()=>`(${pane('A1')})?.closest('split-tab')`
+  const dragLayout=()=>cdp.eval(`(()=>{const a=${pane('A1')},b=${pane('A2')},split=${splitRoot()};if(!a||!b||!split||b.closest('split-tab')!==split)return null
+   const rect=e=>{const r=(e.closest('.child')??e).getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}}
+   return {A1:rect(a),A2:rect(b),active:split.classList.contains('tab-drag-active'),overflow:getComputedStyle(split).overflowX,zones:split.querySelectorAll('split-tab-drop-zone.active').length,highlighted:split.querySelectorAll('split-tab-drop-zone.highlighted').length}
+  })()`)
+  const sameRect=(a,b)=>['x','y','w','h'].every(k=>Math.abs(a[k]-b[k])<=4)
+  const dragOrder=async left=>wait('exact A1/A2 split geometry '+left,async()=>{const g=await dragLayout();return g&&g[left].x+g[left].w/2<g[left==='A1'?'A2':'A1'].x+g[left==='A1'?'A2':'A1'].w/2&&!g.active&&g.overflow==='clip'&&g.zones===0?g:false})
+  const assertClip=async()=>wait('non-drag split clip restored and cannot scroll',()=>cdp.eval(`(()=>{const e=${splitRoot()};if(!e||e.classList.contains('tab-drag-active')||getComputedStyle(e).overflowX!=='clip'||getComputedStyle(e).overflowY!=='clip'||e.querySelector('split-tab-drop-zone.active'))return false
+   e.scrollLeft=20;e.scrollTop=20;return e.scrollLeft===0&&e.scrollTop===0
+  })()`))
+  const peerSet=['A1','A2','B1'],dragTx=Object.fromEntries(await Promise.all(peerSet.map(async s=>[s,await tx(s)]))),dragRx=Object.fromEntries(await Promise.all(peerSet.map(async s=>[s,await rx(s)])))
+  async function assertDragPeers(){assert.deepEqual(await connections(),peerSet);for(const s of peerSet){assert.equal((await status()).sessions[s].closed,false);await exact(s,dragTx[s])}}
+  const initialDrag=await dragOrder('A1');await assertClip()
+  // The visible 'rearrange panes' overlay is enabled by the default Windows
+  // Ctrl+Shift hotkey. Identify exact A2 using its RX marker and equal pane geometry.
+  const sourceDragPoint=()=>cdp.eval(`(()=>{const p=${pane('A2')},root=p?.closest('split-tab'),r=(p?.closest('.child')??p)?.getBoundingClientRect();if(!r||!root)return null
+   const exact=[...root.querySelectorAll('split-tab-pane-label.active.positioned')].filter(e=>{const b=e.getBoundingClientRect();return ['x','y','width','height'].every(k=>Math.abs(b[k]-r[k])<=4)})
+   if(exact.length!==1)return null;const label=exact[0].querySelector('.rearrange-label'),b=label?.getBoundingClientRect();if(!b)return null
+   const x=b.x+b.width/2,y=b.y+b.height/2,hit=document.elementFromPoint(x,y);return label.contains(hit)?{x,y}:null
+  })()`)
+  // Root left/right edge zones deliberately straddle the split boundary.
+  // Pick a point inside both the real inner CDK drop-list and the split.
+  const rootEdgeZone=side=>`[...(${splitRoot()})?.querySelectorAll('split-tab-drop-zone.active')??[]].find(z=>z.style.left===(${js(side)}==='left'?'-5%':'95%')&&z.style.top==='10%'&&z.style.width==='10%')`
+  const edgePoint=side=>cdp.eval(`(()=>{const split=${splitRoot()},zone=${rootEdgeZone(side)},inner=zone?.querySelector('.cdk-drop-list');if(!split||!inner)return null
+   const s=split.getBoundingClientRect(),r=inner.getBoundingClientRect(),lo=Math.max(s.left+3,r.left+2),hi=Math.min(s.right-3,r.right-2);if(hi<=lo)return null
+   const x=(lo+hi)/2,y=(Math.max(s.top,r.top)+Math.min(s.bottom,r.bottom))/2,hit=document.elementFromPoint(x,y)
+   return inner.contains(hit)?{x,y,side:${js(side)}}:null
+  })()`)
+  const rawMod=(type,key,code,num,mods)=>cdp.call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:num,modifiers:mods})
+  const dragMouse=(type,p,buttons)=>cdp.call('Input.dispatchMouseEvent',{type,x:p.x,y:p.y,button:type==='mouseMoved'&&buttons===0?'none':'left',buttons,clickCount:type==='mouseMoved'?0:1,modifiers:10})
+  async function moveDrag(from,to){for(let i=1;i<=12;i++){await dragMouse('mouseMoved',{x:from.x+(to.x-from.x)*i/12,y:from.y+(to.y-from.y)*i/12},1);await delay(22)}}
+  async function dragA2(side,cancel){
+   let start,current,down=false,ctrl=false,shift=false
+   try{
+    await focusTextarea('A2')
+    await rawMod('rawKeyDown','Control','ControlLeft',17,2);ctrl=true
+    await rawMod('rawKeyDown','Shift','ShiftLeft',16,10);shift=true
+    start=await wait('exact A2 pane rearrange overlay hit-test',sourceDragPoint)
+    await dragMouse('mouseMoved',start,0);await dragMouse('mousePressed',start,1);down=true
+    current={x:start.x+12,y:start.y+2};await dragMouse('mouseMoved',current,1)
+    await wait('actual CDK dragging enables root unclipped active drop zones',async()=>{const d=await dragLayout();return d?.active&&d.overflow==='visible'&&d.zones>0&&await cdp.eval('!!document.querySelector(".cdk-drag-preview")')})
+    const target=await wait('inside-root '+side+' edge CDK hit-test',()=>edgePoint(side));await moveDrag(current,target);current=target
+    await wait('actual target root '+side+' drop zone CDK highlighted',()=>cdp.eval(`(${rootEdgeZone(side)})?.classList.contains('highlighted')===true`))
+    if(cancel){
+     await moveDrag(current,start);current=start
+     await wait('cancel by returning to source, no highlighted drop target',()=>cdp.eval(`!(${splitRoot()})?.querySelector('split-tab-drop-zone.highlighted')`))
+    }
+    await dragMouse('mouseReleased',current,0);down=false
+   }finally{
+    if(down&&start){await moveDrag(current??start,start);await dragMouse('mouseReleased',start,0)}
+    if(shift)await rawMod('keyUp','Shift','ShiftLeft',16,2)
+    if(ctrl)await rawMod('keyUp','Control','ControlLeft',17,0)
+   }
+   await assertClip();await assertDragPeers()
+  }
+  await dragA2('left',true)
+  const cancelled=await dragOrder('A1');assert.ok(sameRect(initialDrag.A1,cancelled.A1)&&sameRect(initialDrag.A2,cancelled.A2),'cancelled CDK drag changed pane geometry')
+  await dragA2('left',false)
+  const swapped=await dragOrder('A2');assert.ok(swapped.A2.x+10<initialDrag.A2.x&&swapped.A1.x>initialDrag.A1.x+10,'A2 was not moved to the actual left edge')
+  await shot('rc12-real-cdk-pane-swapped.png')
+  await dragA2('right',false)
+  const restored=await dragOrder('A1');assert.ok(sameRect(initialDrag.A1,restored.A1)&&sameRect(initialDrag.A2,restored.A2),'restored CDK split geometry differs')
+  await wait('all peer RX continues through CDK drags',async()=>{for(const s of peerSet)if(await rx(s)<dragRx[s]+5)return false;return true})
+  await assertDragPeers();await n(2,1);await focusTextarea('A1');await focusS('A1')
+  evidence.checks.splitActualCdkDragCancelAndExactMove=true;evidence.checks.splitDragClipRestoredAndNoWrongPeerTx=true
+  evidence.splitDrag={initial:initialDrag,afterCancel:cancelled,swapped,restored,syntheticLoopbackOnly:true}
+  await shot('rc12-real-cdk-pane-restored.png')
+
   // Real Windows xterm scrollback selection: browser Range is geometry only.
   // Stabilize the synthetic A1 marker stream just for this trusted drag and
   // search. This does not pause sibling peers, RX processing, or input.
@@ -216,9 +301,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(await cdp.eval(`!!(${badge('A')})`),false);evidence.checks.closedPaneRemoved=true
   await assertRxThrough('A1',rxWhile+5);assert.ok(!(await readdir(recordingDir)).some(name=>name.startsWith('capture-health-')),'default-off capture health wrote sidecar');evidence.checks.defaultCaptureHealthNoSidecar=true
   await cycleTo('B','B1');const stopPeers=await connections();const stopTx=Object.fromEntries(await Promise.all(stopPeers.map(async s=>[s,await tx(s)])))
-  await activateFocus(true);await logMenu('B1');await click(logStop())
-  await wait('actual B1 Stop flush completed',async()=>{if(!await logStatus())await click(logButton('B1'));return String(await logStatus()).startsWith('closed')})
-  await key('Escape','Escape',27)
+  await activateFocus(true);await logMenu('B1');await click(logStop('B1'))
+  await wait('actual B1 Stop flush completed',async()=>await logState('B1','closed')&&await cdp.eval(`!!(${logPanel('B1')})&&!(${logStop('B1')})`))
+  await closeLogMenu('B1')
   const stoppedRaw=await focusRaw('B1',5),stopRx=await rx('B1')
   await wait('B1 SSH RX remains live after Stop',async()=>await rx('B1')>=stopRx+8)
   const stoppedAfter=await readFile(join(recordingDir,stoppedRaw.name));assert.equal(digest(stoppedAfter),digest(stoppedRaw.b),'Stop in focus failed to drain/freeze raw')
