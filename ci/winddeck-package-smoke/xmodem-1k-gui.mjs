@@ -743,6 +743,67 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         evidence.serialTrafficStatus={pass:true,configuration:'115200 · 8N1 · No flow control',beforeReset:expectedRx,afterReset:0,newRX:4,txQueued:0,hexClearDoesNotResetTraffic:true,syntheticNativeBoundary:true}
         await shot(cdp,evidenceDir,'rc10-serial-traffic-counters.png')
         await click(cdp,toolbar,'RX hex')
+        // RC16 same-package pause/resume over the existing deny-by-default synthetic COM.
+        // Execute after old exact traffic count and reset checks; never change those gates.
+        await click(cdp,toolbar,'Logs (closed)')
+        const priorPauseSettings=await presetFields()
+        const setLogField=async(label,value)=>{
+            const selector=serialPane+' input[aria-label="'+label+'"]'
+            assert.ok(await cdp.eval('(()=>{const e=document.querySelector('+js(selector)+');if(!e||e.disabled)return false;e.scrollIntoView({block:"center"});e.focus();e.select();return document.activeElement===e})()'))
+            await cdp.call('Input.insertText',{text:value})
+        }
+        const newSerialPattern='SERPAUSE_%n_%a_%C-%B-%d_%I-%M-%S_%p'
+        const newSerialStamp='[%a %A %b %B %C %I:%M:%S.%e %p] %v'
+        await setLogField('Log file name pattern',newSerialPattern);await setLogField('Log timestamp format',newSerialStamp)
+        assert.equal((await presetFields()).name,newSerialPattern);assert.equal((await presetFields()).stamp,newSerialStamp)
+        const seqClock=async(day)=>cdp.eval('(()=>{if(!window.__wdPauseNativeDate){window.__wdPauseNativeDate=Date;const N=Date;window.Date=class extends N{constructor(...a){super(...(a.length?a:[window.__wdPauseEpoch]))}}};const N=window.__wdPauseNativeDate;window.__wdPauseEpoch=new N(2030,0,'+day+','+(day===1?23:0)+','+(day===1?59:0)+','+(day===1?50:10)+').getTime();return true})()')
+        const restorePauseClock=()=>cdp.eval('(()=>{if(window.__wdPauseNativeDate){window.Date=window.__wdPauseNativeDate;delete window.__wdPauseNativeDate;delete window.__wdPauseEpoch}return true})()')
+        const pauseState=prefix=>wait('serial pause state '+prefix,()=>cdp.eval('[...document.querySelectorAll("serial-recording-panel .d-flex.flex-wrap.gap-2 [role=status]")].some(e=>e.textContent.trim().startsWith('+js(prefix)+'))'))
+        try{
+            await seqClock(1);await click(cdp,serialPane+' button','Start recording');await pauseState('Recording · waiting for RX')
+            const serialPauseFiles=async()=>(await readdir(serialLogDir)).filter(n=>n.startsWith('SERPAUSE_')&&n.endsWith('.raw')).sort()
+            const firstPause=await wait('new-format serial empty RAW',async()=>{const f=await serialPauseFiles();return f.length===1&&await stat(join(serialLogDir,f[0])).then(x=>x.size===0)?f[0]:false})
+            assert.match(firstPause,/^SERPAUSE_.+_Tue_30-January-01_11-59-50_PM-[a-f0-9]+-0001\.raw$/)
+            const startBytes=Buffer.from('WD_SERIAL_PREPAUSE\r\n'),hiddenBytes=Buffer.from('WD_SERIAL_PAUSED\r\n'),resumeBytes=Buffer.from('WD_SERIAL_RESUMED\r\n'),midnightHidden=Buffer.from('WD_SERIAL_NEXTDAY_PAUSED\r\n'),day2=Buffer.from('WD_SERIAL_NEXTDAY_RESUMED\r\n')
+            const inject=async b=>assert.ok(await fixture(cdp,'f.active.inject('+js([...b])+'),true'))
+            const pauseClick=async label=>{await cdp.eval('(()=>{window.__wdSerialPause=null;document.addEventListener("click",e=>{window.__wdSerialPause={trusted:e.isTrusted,label:e.target.closest("button")?.textContent.trim()}},{capture:true,once:true});return true})()');await click(cdp,serialPane+' button',label);assert.deepEqual(await cdp.eval('window.__wdSerialPause'),{trusted:true,label})}
+            await inject(startBytes);const p1=join(serialLogDir,firstPause)
+            await wait('serial pre-pause raw exact',async()=>(await readFile(p1)).equals(startBytes))
+            await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
+            await inject(hiddenBytes)
+            await wait('serial skipped byte count explicit',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes.length+' bytes')+')'))
+            await wait('paused serial RX still rendered',()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes("WD_SERIAL_PAUSED")'))
+            assert.ok((await readFile(p1)).equals(startBytes));assert.deepEqual(await serialPauseFiles(),[firstPause])
+            await pauseClick('Resume recording');await pauseState('Recording RX')
+            await inject(resumeBytes);const sameDay=Buffer.concat([startBytes,resumeBytes])
+            await wait('serial resumed same raw filename',async()=>(await readFile(p1)).equals(sameDay))
+            await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
+            await seqClock(2);await inject(midnightHidden)
+            const skipped=hiddenBytes.length+midnightHidden.length
+            await wait('serial paused across midnight count',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+skipped+' bytes')+')'))
+            assert.deepEqual(await serialPauseFiles(),[firstPause]);assert.ok((await readFile(p1)).equals(sameDay))
+            await pauseClick('Resume recording');await inject(day2)
+            const secondPause=await wait('serial day rotate after resume',async()=>{const f=await serialPauseFiles();return f.length===2?f.find(n=>n!==firstPause):false})
+            assert.match(secondPause,/^SERPAUSE_.+_Wed_30-January-02_12-00-10_AM-[a-f0-9]+-0002\.raw$/)
+            assert.equal(firstPause.match(/-([a-f0-9]+)-0001\.raw$/)[1],secondPause.match(/-([a-f0-9]+)-0002\.raw$/)[1])
+            const p2=join(serialLogDir,secondPause)
+            await wait('serial actual resumed next-day exact raw',async()=>(await readFile(p2)).equals(day2))
+            await click(cdp,serialPane+' button','Stop recording and flush');await pauseState('Stopped · flushed')
+            const t1=p1.replace(/\.raw$/,'.log'),t2=p2.replace(/\.raw$/,'.log')
+            assert.equal((await readFile(t1)).toString('utf8'),'[Tue Tuesday Jan January 30 11:59:50.000 PM] '+startBytes.toString()+'[Tue Tuesday Jan January 30 11:59:50.000 PM] '+resumeBytes.toString())
+            assert.equal((await readFile(t2)).toString('utf8'),'[Wed Wednesday Jan January 30 12:00:10.000 AM] '+day2.toString())
+            const paths=[p1,t1,p2,t2],hashes=await Promise.all(paths.map(async p=>sha(await readFile(p))))
+            await inject(Buffer.from('WD_SERIAL_STOPPED\r\n'));await delay(350)
+            assert.deepEqual(await Promise.all(paths.map(async p=>sha(await readFile(p)))),hashes)
+            const releaseScript='$ErrorActionPreference="Stop"; $paths=ConvertFrom-Json $env:WD_PAUSE_VERIFY_PATHS; foreach($path in $paths){$f=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$f.Dispose()}; Write-Output "PAUSE_FILE_RELEASE_OK"'
+            const released=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',releaseScript],{env:{...process.env,WD_PAUSE_VERIFY_PATHS:JSON.stringify(paths)},windowsHide:true,timeout:15000})
+            assert.match(released.stdout,/PAUSE_FILE_RELEASE_OK/)
+            await assertPresetNoTX('Pause/Resume/Stop');assert.ok((await serialTraffic()).includes('TX queued 0 B'))
+            evidence.serialPauseResume={pass:true,physicalCOM:false,syntheticNativeBoundary:true,trustedClicks:4,explicitSkippedBytes:skipped,zeroTX:true,continuedTerminalRX:true,sameGeneration:true,rawFiles:[firstPause,secondPause],rawBytes:[sameDay.length,day2.length],pathHashes:hashes,fileRelease:true,stopFrozen:true,calendarBoundary:'simulated renderer day rollover'}
+            await shot(cdp,evidenceDir,'rc16-serial-pause-resume-stopped.png')
+        }finally{await restorePauseClock()}
+        await setLogField('Log file name pattern',priorPauseSettings.name);await setLogField('Log timestamp format',priorPauseSettings.stamp)
+        await click(cdp,toolbar,'Logs (closed)')
         evidence.draftTextareaSafety=await verifyDraftTextareaSafety(cdp,evidenceDir)
         evidence.narrowSerial=await verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir})
         evidence.pacedSerial=await verifyPacedGui(cdp,file,evidenceDir)
