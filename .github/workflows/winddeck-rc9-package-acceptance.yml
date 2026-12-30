@@ -1,7 +1,7 @@
-name: WindDeck RC16 actual Windows Workbench parity acceptance
+name: WindDeck RC17 actual Windows Workbench parity acceptance
 on:
   push:
-    branches: [rc16-workbench-parity-acceptance]
+    branches: [rc17-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -36,15 +36,15 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18261091315'
-          CANDIDATE_DIGEST: 'sha256:38b747348cf3da36705883a81d62f11cadf907e6871986f5034ca1b3f77cb8f6'
-          SOURCE_EVIDENCE_ID: '18260823330'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:ce544cae276a17eccfb3178d3a899d25f9e4edeea146e372b310c4b14bc0c10a'
+          CANDIDATE_ID: '18263388499'
+          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
+          SOURCE_EVIDENCE_ID: '18264590022'
+          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne 'f0d2966bc61fbdba58bc4a21d334ad8d33a14adb0032dc9a714783e8a6b6322f'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit 'fbd1885054113b35ca370c670dbe8df94f9adb5e' -SourceTree 'c855b018ae4b6467b58887b3631850f6b19fd495' -SourceProjection '5cf03249ea464408e29d909e56d2e1a5169a81e0de2a3ffd4263ea03c0540624' -SshCount 88
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
       - name: Actual saved-profile pane targeting and read-only log browsing
         shell: powershell
         run: |
@@ -81,6 +81,14 @@ jobs:
           $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged GUI interaction evidence missing'}
           if(!$r.gui.rc16WelcomePrecondition.activeWelcomeMenuEnabled -or !$r.gui.rc16WelcomePrecondition.closedThroughTrustedMenu -or !$r.gui.rc16WelcomePrecondition.zeroRootTabs -or !$r.gui.rc16WelcomePrecondition.zeroNewPeers){throw 'Exact Welcome-to-empty precondition missing'}
+          $keyWitness=@($r.gui.rc16FocusKeyTxWitness)
+          if($keyWitness.Count -ne 4 -or ($keyWitness.stage -join ',') -ne 'AltEnter-enter,AltEnter-exit,F11-enter,F11-exit'){throw 'Exact four layout shortcut witnesses missing'}
+          for($i=0;$i -lt $keyWitness.Count;$i++){
+            $w=$keyWitness[$i];$expectedFullscreen=($i -eq 2)
+            if($w.peer -ne $keyWitness[0].peer -or $w.beforeBytes -ne $w.afterBytes -or [string]$w.deltaHex -ne '' -or $w.nativeFullscreen -ne $expectedFullscreen){throw "Unintended exact peer TX or incorrect native fullscreen state at $($w.stage)"}
+            if($i -gt 0 -and $w.beforeBytes -ne $keyWitness[$i-1].afterBytes){throw 'Unexpected peer TX between shortcut stages'}
+          }
+          if($r.gui.rc16SplitGeometry.Count -ne 4 -or ($r.gui.rc16SplitGeometry.direction -join ',') -ne 'r,b,l,t'){throw 'Missing exact stable four-direction geometry witness'}
           foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar','searchSelectedHistoryLocalNoTX','searchStablePeerGeometry','searchA1ResumedBeforeLiveBrowse','explorerFocusAndExactCloseNativeDefaultCancel','focusHidesMountedPanelsAndKeyboardExit','focusLayoutPreferencesIndependentlyPersist','focusLiveRxRawPrefixNoTxNoReconnect','focusActualStopDrainsAndSSHStaysOpen','splitActualCdkDragCancelAndExactMove','splitDragClipRestoredAndNoWrongPeerTx','breadcrumbExactSameNameGroupsAndSplitLeaf','breadcrumbRealLocateExactSavedRowNoSaveOrTx','breadcrumbSearchFilterPreserved','breadcrumbDisabledFocusNarrowHiddenTree','navigationBroadcastAcrossTabsExactOnceLockedPaneZero','navigationFocusedOnlyExactOnceAfterCancel','navigationBroadcastWithinSplitExactOnceUnselectedZero','finderExactDuplicateAndSavedFilterPreserved','finderSidebarUniqueEnterReleaseExactSplit','finderFocusNarrowEscapeAndNoUnexpectedTx','finderClosedExactLeafNoLongerListed','dockTrustedLayoutFlipSearchScrollSameTreeNoTx','dockMirroredDragFocusAndNarrowWidthPersistence','dockRawPrefixExactSameThreePeers','dockRightAndWidthPersistActualProcessRestart','rc16MenuNoSessionGuard','rc16AltEnterFocusF11NativeFullscreenNoTX','rc16SessionMenuRenameExact','rc16PinAndPinnedCloseGuard','rc16DuplicateAndCloseExactPeer','rc16FourWaySplitActualGeometryNoUnexpectedTx','rc16AllNewPeersClosedAndNoRecovery'){
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
@@ -89,7 +97,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc16-workbench-parity-evidence
+          name: winddeck-rc17-workbench-parity-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
