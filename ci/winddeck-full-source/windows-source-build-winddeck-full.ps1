@@ -77,8 +77,8 @@ try {
     Pin (Join-Path $work 'tabby-core/test/hotkeysFormFocus.test.mjs') '578ad1a29396f0e3bd80c8089711b73ebcbb0f718ed9a6e7a3ad25534d7ab19d'
     Pin (Join-Path $work 'tabby-core/test/workspaceSidebarDock.test.mjs') 'c210dcfea35737e35b64717a7f0d6634730c310cc23292ed2d36278936e27ef3'
     Pin (Join-Path $work 'tabby-core/test/openSessionFinder.test.mjs') 'c343540603e0dad5ee76ad0b10e92e142539a1dad483eef76849535605c6d785'
-    Pin (Join-Path $work 'tabby-serial/test/currentLogOpener.test.ts') '8c5098c394fb2d0793224718841fe178e8251500575c33c1aa7c28a767e091c1'
-    Pin (Join-Path $work 'tabby-serial/test/currentLogOpener.template.test.mjs') 'cf35123d9bf5466b52f0383f5134a67845811bd91043c9a6b26f987740229885'
+    Pin (Join-Path $work 'tabby-serial/test/currentLogOpener.test.ts') 'ee574b8ca38f6fe1b4da584c1b8bee593884121c3aa61da2a21274c9f5b00bec'
+    Pin (Join-Path $work 'tabby-serial/test/currentLogOpener.template.test.mjs') '780f2f7d52c1c951a3d56cc182cc891565453b48814350c4dc2d6f92f82f43bc'
     Pin (Join-Path $work 'tabby-ssh/test/shellLogging.template.test.ts') '5ef499c9e60e88affe7bba73c8bf40344cca65f073892d7fdbb6afdcab39660f'
     Tool source-diff-check git.exe @('diff','--cached','--check')
     "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=2cd086963d5880db552d1a530ca0a6c660b5d351cc724cedc22bc387486ff7ea" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
