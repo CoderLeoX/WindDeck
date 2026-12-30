@@ -1,15 +1,43 @@
-name: WindDeck RC17 actual Windows Workbench parity acceptance
+name: WindDeck RC18 actual Windows Workbench parity acceptance
 on:
   push:
-    branches: [rc17-workbench-parity-acceptance]
+    branches: [rc18-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
+env:
+  WD_BINDING_SHA256: '0f940c5a1a6e00f9287a10857c2e1697483298c3b7c84bdc5d728b921c530f59'
 jobs:
+  binding-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact independent QA branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          persist-credentials: false
+      - name: Validate one immutable binding before Windows fan-out
+        shell: bash
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          cd checkpoint
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path('ci/winddeck-package-smoke/release-binding.json')
+          raw=p.read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=os.environ['WD_BINDING_SHA256']: raise SystemExit('Wrong immutable release binding')
+          lock=json.loads(raw)
+          script=pathlib.Path('ci/winddeck-package-smoke/release-binding-preflight.py')
+          if hashlib.sha256(script.read_bytes()).hexdigest()!=lock['scripts']['preflight_sha256']: raise SystemExit('Wrong binding preflight script')
+          PY
+          python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
   interaction:
+    needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -32,19 +60,18 @@ jobs:
           node-version: '22.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: Bind immutable package and source evidence
+      - name: Verify exact source evidence and same immutable package
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18263388499'
-          CANDIDATE_DIGEST: 'sha256:a4281937c76977f43424071b10364d1c24b339c0ae538821be5c4f4613034c12'
-          SOURCE_EVIDENCE_ID: '18264590022'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:c942a17e38648e0f3d68912e233d2ffcb563c434793f1f5050e3fab6e560d03b'
         run: |
           $ErrorActionPreference='Stop'
           $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '1a81ce20c039e4ec6965f5c1a99171a2c01e66e89faa7f6c09992bef82880535'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '3cca6a1b9f3eb60edb1aca94a6003581862eeb3b' -SourceTree '5b4eebdbd6e33bd2eb6d46db5216a25ee2278334' -SourceProjection 'f99d0c1c42fe65cbc61805db1f3e0c6e2d72ba824da6a6baaf89f6633ede225f' -SshCount 88
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
       - name: Actual saved-profile pane targeting and read-only log browsing
         shell: powershell
         run: |
@@ -97,7 +124,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc17-workbench-parity-evidence
+          name: winddeck-rc18-workbench-parity-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
