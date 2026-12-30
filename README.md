@@ -3,7 +3,7 @@
 **An open-source terminal workbench for embedded systems and everyday engineering.**
 
 [简体中文](README.zh-CN.md) · [Build from source](docs/BUILDING.md) ·
-[RC6 verification](docs/RC6-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
+[RC17 verification](docs/RC17-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
 [License and credits](NOTICE.md)
 
 WindDeck brings serial console access, SSH, file transfer and continuous
@@ -17,24 +17,25 @@ behavior analysis (including REA) inform feature requirements, not copied
 proprietary implementations, assets or branding. WindDeck is independent and
 is not affiliated with either project.
 
-## Current candidate: 0.1.0-rc.6
+## Current candidate: 0.1.0-rc.17
 
-The RC6 Windows x64 candidate was built from frozen source commit
-[`a78df4f2`](https://github.com/CoderLeoX/WindDeck/tree/a78df4f22825af9712ae9be6c3a4378f7e0ae750)
-and passed **361/361 source regression tests** and **11/11 actual Windows
-package acceptance jobs**, including its final immutable-artifact evidence
-verification. It is an unsigned release candidate, not a stable or
-hardware-certified release.
+The Windows x64 build uses frozen source commit
+[`3cca6a1`](https://github.com/CoderLeoX/WindDeck/tree/3cca6a1b9f3eb60edb1aca94a6003581862eeb3b).
+It passed **524 TAP source regression tests and 2 capture-health checks**.
+The same immutable package has passed targeted workbench, connection, logging
+and SFTP acceptance. All **15/15 legacy package acceptance jobs** and independent targeted
+serial logging checks also passed. It is an unsigned candidate, not a stable or hardware-certified
+release. See [RC17 validation](docs/RC17-VALIDATION.md) for exact scope.
 
 | Area | Verified behavior and limits |
 |---|---|
-| Serial | Device and baud settings, Ask every time, cancellation without opening, clear enumeration failure, ownership and reconnect guards. Actual Windows native enumeration and GUI with a synthetic deny-only port adapter; physical UART/USB adapter RX/TX remains pending. |
-| SSH | Actual packaged GUI authentication, PTY and bidirectional echo against an isolated local server. Explicit one-time RSA-SHA2-512 key selection after Host Key verification, password fallback, cancellation, and no automatic private-key scanning. Real user server acceptance remains pending. |
-| Workbench | Session tree and groups, direct creation and endpoint search, tabs/splits, active connection controls, narrow layout and real restart persistence. |
-| QuickBar | Persistent command groups, editing, scoped direct confirmation/cancellation, actual terminal TX and echo. |
-| File transfer | Dual-pane SFTP, bidirectional copy verified by SHA-256, no overwrite on collision, actual reconnect, delayed zero-byte completion, cancellation and visible partial-file errors against an isolated peer. |
-| Continuous logging | Opt-in raw RX and optional timestamped text, date/size rotation, current-log path and close/flush behavior. Actual packaged SSH RX logging verified; real 24-hour and physical serial recording remain pending. |
-| XMODEM | XMODEM-128 upload with CRC/checksum, cancellation and independent receiver verification, including real Windows software-peer tests. Real U-Boot/USB bridge testing remains pending. Download, 1K, Y/ZMODEM are not promised. |
+| Serial | Per-connection port and baud, Ask every time, cancel without opening, clear errors, ownership and reconnect safeguards. Native Windows enumeration and synthetic peer tests; physical UART/USB adapter RX/TX and hotplug are still open. |
+| SSH | Saved-session and Quick Connect, explicit host-key/identity choices, password fallback, pane-level Disconnect/Connect/Reconnect, PTY and bidirectional echo against isolated localhost peers. No automatic private-key scanning. Real user endpoints remain outside this gate. |
+| Workbench | Session tree and groups, endpoint search, tabs, four-direction splits, pane connection controls, focus layout, fullscreen, narrow-window recovery and persistence. Layout hotkeys stay local; exact tested shortcuts no longer send terminal bytes. |
+| QuickBar | Persistent command groups, editing, scoped confirmation/cancellation and actual terminal TX/echo, with prior regression scope retained in the acceptance checklist. |
+| File transfer | Dual-pane SFTP with explicit path entry, Back/Forward/Up, Refresh and filter; failed or stale responses cannot pollute navigation history. Bidirectional copies verified by SHA-256; no overwrite, cancellation without side effects and reconnect verified. |
+| Continuous logging | Opt-in raw RX and optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume and current log path/close. RC17 simulated date rollover and size rotation passed; earlier RC15 was also exercised across a natural midnight. Physical UART recording and exact RC17 long-duration natural-midnight testing remain open. |
+| XMODEM | XMODEM-128 upload with CRC/checksum, cancellation and synthetic receiver verification. While transfer is held, emergency Disconnect remains available; ordinary reconnect/baud changes are guarded. Real U-Boot/USB bridge testing remains pending. Download, 1K, Y/ZMODEM are not promised. |
 
 XMODEM does not issue boot or flash commands automatically. Recording is
 opt-in. SSH identity choice is explicit; WindDeck does not silently import
@@ -43,25 +44,27 @@ backed up.
 
 ## Download and try
 
-[**RC6 verified unsigned Windows x64 candidate**](https://github.com/CoderLeoX/WindDeck/actions/runs/52418588910/artifacts/18100093781)
-contains the setup EXE, portable ZIP, SHA-256 manifest and license notices.
-GitHub Actions artifacts can expire and may require GitHub sign-in.
+The [RC17 Windows x64 candidate artifact](https://github.com/CoderLeoX/WindDeck/actions/runs/52802680160/artifacts/18263388499)
+is the exact package used by the acceptance gates, not yet a final release.
+It contains an unsigned setup EXE, portable ZIP, SHA-256 manifest and license
+notices. GitHub Actions artifacts can expire and may require sign-in.
 
-- Setup: `winddeck-0.1.0-rc.6-setup-x64.exe`
-- Portable: `winddeck-0.1.0-rc.6-portable-x64-with-crt.zip`
-- [Exact tested scope, member hashes and evidence](docs/RC6-VALIDATION.md)
+- Setup: `winddeck-0.1.0-rc.17-setup-x64.exe`
+- Portable: `winddeck-0.1.0-rc.17-portable-x64-with-crt.zip`
+- [Exact checksums, test results and remaining gates](docs/RC17-VALIDATION.md)
+- [Earlier RC6 verified scope](docs/RC6-VALIDATION.md)
 
-Try the portable build first in a fresh isolated directory with its own
-`data-winddeck` folder, or use the independent installer. Verify SHA-256 before
-running; do not overwrite another terminal application's data, credentials,
-or logs. Use a dedicated known-safe serial test adapter and an isolated SSH
-test endpoint. The installer/portable co-existence gate passed on a Windows CI
-runner; separate hands-on Windows 10/11 and real hardware tests remain open.
+This candidate has passed the documented scoped software/package acceptance;
+for isolated evaluation, verify SHA-256 and use a fresh portable directory
+with its own `data-winddeck` folder or the independent installer. Do not
+overwrite another terminal application's configuration, credentials or
+logs. Use a dedicated safe serial adapter and isolated SSH test endpoint.
 
-The candidate is unsigned. There is no stable release claim or supported
-Linux/macOS package yet. A formal release requires a maintainer-approved
-source/version tag, distribution review and explicitly documented tested
-scope.
+RC17 has also passed 13/13 isolated hands-on Windows 11 checks; Windows 10,
+physical UART and complete DPI/platform coverage remain open. WindDeck aims
+for familiar WindTerm workflows, not identical implementations or a claim
+of complete interaction parity. No stable or signed release, supported
+Linux/macOS package, or approved release tag is implied.
 
 ## Build and contribute
 
