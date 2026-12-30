@@ -306,6 +306,24 @@ hotkey-hint {
     }
 }
 
+.workspace-session-address {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    margin-inline-start: 6px;
+    color: var(--theme-fg);
+    font-size: 12px;
+
+    .workspace-address-text {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .workspace-address-locate { flex: 0 0 auto; }
+}
+
 .workspace-toolbar {
     min-height: 34px;
     overflow-x: auto;

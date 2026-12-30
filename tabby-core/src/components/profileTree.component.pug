@@ -96,7 +96,7 @@
                     span.ms-2.me-auto {{ group.name || ("Ungrouped"|translate) }}
 
                 ng-container(*ngIf='!group.collapsed')
-                    .profile-row(*ngFor='let profile of group.profiles', [class.profile-row-active]='profileSessionSummary(profile, sessionIndex)?.active')
+                    .profile-row(*ngFor='let profile of group.profiles', [attr.data-saved-profile-id]='profile.id', [attr.data-saved-profile-type]='profile.type', [class.profile-row-active]='profileSessionSummary(profile, sessionIndex)?.active')
                         a.tree-item(
                             (dblclick)='launchProfile(profile)',
                             (keydown.enter)='$event.preventDefault(); launchProfile(profile)',

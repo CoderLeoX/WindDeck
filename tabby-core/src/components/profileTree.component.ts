@@ -433,6 +433,40 @@ export class ProfileTreeComponent extends BaseComponent {
         ]
     }
 
+    canRevealSavedProfile (profile: PartialProfile<Profile>): boolean {
+        return !this.filter.trim() && !!this.managedProfile(profile)
+    }
+
+    revealSavedProfile (profile: PartialProfile<Profile>, isCurrent: () => boolean): void {
+        if (!this.canRevealSavedProfile(profile) || !isCurrent()) { return }
+        const key = savedProfileKey(profile)
+        if (!key) { return }
+        const visited = new Set<PartialProfileGroup<CollapsableProfileGroup>>()
+        const find = (groups: PartialProfileGroup<CollapsableProfileGroup>[]): PartialProfileGroup<CollapsableProfileGroup>[]|undefined => {
+            for (const group of groups) {
+                if (visited.has(group)) { continue }
+                visited.add(group)
+                if (group.profiles?.some(candidate => savedProfileKey(candidate) === key)) { return [group] }
+                const children = find(group.children ?? [])
+                if (children) { return [group, ...children] }
+            }
+            return undefined
+        }
+        const path = find(this.rootGroups as PartialProfileGroup<CollapsableProfileGroup>[])
+        if (!path) { return }
+        // Explicit reveal opens only the exact ancestry for this view. No
+        // profile save, stored UI preference change, focus change or launch.
+        for (const group of path) { group.collapsed = false }
+        const generation = this.treeGeneration
+        requestAnimationFrame(() => {
+            if (!isCurrent() || generation !== this.treeGeneration || !this.canRevealSavedProfile(profile)) { return }
+            const tree = document.querySelector('profile-tree .profile-tree')
+            const row = Array.from(tree?.querySelectorAll<HTMLElement>('.profile-row[data-saved-profile-id]') ?? [])
+                .find(candidate => candidate.dataset.savedProfileId === profile.id && candidate.dataset.savedProfileType === profile.type)
+            if (row?.getClientRects().length) { row.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
+        })
+    }
+
     get openSessions (): OpenSessionEntry<BaseTabComponent>[] {
         // Read the existing app/split state on demand, including title and pane-focus changes.
         return this.isWindowsProfileTree && !this.profileTreeDestroyed

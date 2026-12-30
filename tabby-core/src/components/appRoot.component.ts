@@ -21,6 +21,9 @@ import { canShowWindowsProfileTree } from './profileTreeLayout'
 import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionTab } from '../api/workspaceConnection'
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
+import { savedProfileKey } from './profileTreeOpenSessions'
+import type { ProfileTreeComponent } from './profileTree.component'
+import type { PartialProfile, Profile } from '../api/profileProvider'
 import { createWorkspaceSession, openWorkspaceProfileManager, showWorkspaceProfileEditor, WorkspaceSessionType } from './workspaceProfileActions'
 import { TranslateService } from '@ngx-translate/core'
 import { AppService, Command, CommandLocation, FileTransfer, HostWindowService, PlatformService } from '../api'
@@ -78,6 +81,7 @@ export class AppRootComponent {
     @HostBinding('class.platform-linux') platformClassLinux = process.platform === 'linux'
     @HostBinding('class.no-tabs') noTabs = true
     @ViewChildren(TabBodyComponent) tabBodies: TabBodyComponent[]
+    @ViewChild('workspaceProfileTree') private workspaceProfileTree?: ProfileTreeComponent
     @ViewChild('activeTransfersDropdown') activeTransfersDropdown: NgbDropdown
     unsortedTabs: BaseTabComponent[] = []
     updatesAvailable = false
@@ -355,6 +359,38 @@ export class AppRootComponent {
         const root = this.app.activeTab
         const focused = root instanceof SplitTabComponent ? root.getFocusedTab() : root
         return describeWorkspaceSession(focused) ? focused : null
+    }
+
+    get workspaceSessionAddress (): string|null {
+        const session = this.sessionStatus
+        if (!session) { return null }
+        const saved = this.currentSavedWorkspaceProfile
+        return [session.protocol, ...(saved ? this.profiles.resolveProfileGroupPath(saved.group ?? '') : []),
+            saved?.name || session.title || this.translate.instant('Session')].join(' / ')
+    }
+
+    private get currentSavedWorkspaceProfile (): PartialProfile<Profile>|undefined {
+        const tab = this.currentConnectionTab as (BaseTabComponent & { profile?: PartialProfile<Profile> })|null
+        const profile = tab?.profile
+        if (!savedProfileKey(profile)) { return undefined }
+        return this.profiles.resolveEditableProfile(profile?.id, profile?.type)
+    }
+
+    get canLocateWorkspaceSession (): boolean {
+        const profile = this.currentSavedWorkspaceProfile
+        return !!profile && this.showProfileSidebar && !this.workspaceFocusLayout &&
+            this.workspaceProfileTree?.canRevealSavedProfile(profile) === true
+    }
+
+    locateWorkspaceSession (): void {
+        if (!this.canLocateWorkspaceSession) { return }
+        const profile = this.currentSavedWorkspaceProfile
+        const tab = this.currentConnectionTab
+        const key = savedProfileKey(profile)
+        if (!profile || !key || !tab) { return }
+        this.workspaceProfileTree?.revealSavedProfile(profile, () =>
+            this.currentConnectionTab === tab && savedProfileKey(this.currentSavedWorkspaceProfile) === key &&
+            this.showProfileSidebar && !this.workspaceFocusLayout)
     }
 
     get workspaceConnection (): WorkspaceConnectionControl|null {
