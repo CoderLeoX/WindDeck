@@ -101,6 +101,59 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('local-remote-listing')
  phaseLog('open-sftp-toolbar');await click('ssh-tab terminal-toolbar button','SFTP')
  phaseLog('wait-remote-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .body .list-group')&&document.querySelector('sftp-panel .body').innerText.includes('remote-source.bin')`),20000)
+ phaseLog('navigation-history')
+ // Only real visible controls and trusted input are admitted. The peer
+ // independently records list requests; the renderer must display the
+ // matching sentinel and enabled/disabled history states.
+ const navigation=[]
+ const labelControl=(label)=>'sftp-panel button[aria-label="'+label+'"]'
+ const hit=async(selector)=>{
+  const point=await poll(()=>cdp.eval(`(()=>{const e=document.querySelector(${js(selector)});if(!e?.getClientRects().length||e.disabled)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!e.contains(document.elementFromPoint(x,y)))return false;window.__wdNavWitness=[];for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdNavWitness.push({type,trusted:event.isTrusted,button:event.button,within:e.contains(event.target)}),{capture:true,once:true});return {x,y}})()`),15000)
+  await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  const witness=await poll(()=>cdp.eval('window.__wdNavWitness?.length===3?window.__wdNavWitness:null'),5000)
+  assert.deepEqual(witness,['mousedown','mouseup','click'].map(type=>({type,trusted:true,button:0,within:true})))
+  return witness
+ }
+ const listed=async(name,back,forward)=>{
+  const observed=await poll(()=>cdp.eval(`(()=>{const panel=document.querySelector('sftp-panel'),b=panel?.querySelector('button[aria-label="Remote directory back"]'),f=panel?.querySelector('button[aria-label="Remote directory forward"]'),list=panel?.querySelector('.body .list-group');return list?.getClientRects().length&&list.innerText.includes(${js(name)})&&b&&f&&!b.disabled===${js(back)}&&!f.disabled===${js(forward)}?{sentinel:${js(name)},back:!b.disabled,forward:!f.disabled}:false})()`),15000)
+  assert.deepEqual(observed,{sentinel:name,back,forward})
+  return observed
+ }
+ const peerListings=async()=>((await status()).events.filter(e=>e.startsWith('nav-list:')||e.startsWith('nav-denied:')))
+ const expectedListing=async(before,tail)=>{
+  const v=await poll(async()=>{const events=await peerListings();return events.length>=before+tail.length?events:null},10000)
+  assert.deepEqual(v.slice(before),tail,'Wrong exact directory request sequence')
+  return tail
+ }
+ const visit=async(action,expected,sentinel,back,forward,control)=>{
+  const before=(await peerListings()).length
+  const witness=await control()
+  const display=await listed(sentinel,back,forward)
+  navigation.push({action,display,peer:await expectedListing(before,expected),witness:witness??null})
+ }
+ const enterPath=async(path)=>{
+  const witness=await hit(labelControl('Edit remote directory'))
+  const selector='sftp-panel .header input[type="text"]'
+  await fill(selector,path)
+  await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+  await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+  return witness
+ }
+ await listed('remote-source.bin',false,false)
+ await visit('open directory',['nav-list:/nav-a'],'nav-a-marker.txt',true,false,()=>remoteRow('nav-a'))
+ await visit('path entry',['nav-list:/nav-b'],'nav-b-marker.txt',true,false,()=>enterPath('/nav-b'))
+ await visit('back',['nav-list:/nav-a'],'nav-a-marker.txt',true,true,()=>hit(labelControl('Remote directory back')))
+ await visit('denied path fallback',['nav-denied:/nav-denied','nav-list:/nav-a'],'nav-a-marker.txt',true,true,()=>enterPath('/nav-denied'))
+ await click('sftp-panel .header button','Filter')
+ await fill('sftp-panel .filter-bar input','nav-a-marker')
+ await visit('refresh with forward history',['nav-list:/nav-a'],'nav-a-marker.txt',true,true,()=>click('sftp-panel .header button','Refresh'))
+ assert.equal(await cdp.eval(`document.querySelector('sftp-panel .filter-bar input')?.value`),'nav-a-marker')
+ await visit('forward',['nav-list:/nav-b'],'nav-b-marker.txt',true,false,()=>hit(labelControl('Remote directory forward')))
+ await visit('up',['nav-list:/'],'remote-source.bin',true,false,()=>hit(labelControl('Remote parent directory')))
+ await visit('back after up',['nav-list:/nav-b'],'nav-b-marker.txt',true,true,()=>hit(labelControl('Remote directory back')))
+ await visit('forward to root',['nav-list:/'],'remote-source.bin',true,false,()=>hit(labelControl('Remote directory forward')))
+ assert.equal(navigation.length,9)
  phaseLog('open-local-pane')
  // The local pane is a toggle. Admit exactly one trusted click on the
  // same rendered enabled button, not a blind repeat after a slow layout.
@@ -123,6 +176,7 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('fill-local-directory');await fill('sftp-panel input[aria-label="Local directory"]',sftpLocal)
  phaseLog('navigate-local-directory');await click('sftp-panel .local-pane button','Go')
  phaseLog('wait-local-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)
+ phaseLog('refresh-local-stale-selection');await localRow('source-local.bin');assert.equal(await button('Upload →'),true);const localRefreshWitness=await hit(labelControl('Refresh local directory'));await poll(async()=>!await button('Upload →')&&await cdp.eval(`document.querySelector('sftp-panel .local-list')?.innerText.includes('source-local.bin')`),15000);navigation.push({action:'local refresh clears selection',witness:localRefreshWitness});
  phaseLog('select-local-remote-source');await localRow('source-local.bin');await remoteRow('remote-source.bin')
  if(a.evidence){
   await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(join(a.evidence,'sftp-two-pane.png'),Buffer.from(shot.data,'base64'))
@@ -208,7 +262,7 @@ async function runSftpAndConnection(cdp,info){
  assert.ok(hostAccepted,'Reconnect did not prove a matching current host key prompt')
  const reconnected=await connection('Connected');assert.equal(reconnected.disconnectEnabled,true)
  await waitRenderedText(cdp,'SYNTHETIC-SSH-READY')
- return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls,localOpenWitness}
+ return {pass:true,initial,disconnected,reconnected,actualTwoShells:true,reconnectHostKeyVerified:true,transferEvents,uploadSha256:expectedHash(localPayload),downloadSha256:expectedHash(remotePayload),uploadedBytes:localPayload.length,downloadedBytes:remotePayload.length,remoteCollisionPreserved:true,localCollisionPreserved:true,cancelNoWrites:true,controls,localOpenWitness,navigation:{pass:true,steps:navigation,filterPreserved:true,failedPathNotAdded:true}}
 }
 
 try{
@@ -222,7 +276,7 @@ try{
  await writeFile(join(newOverride,'config.yaml'),'synthetic-new-env-override-sentinel\n')
  const beforeOld=await snapshot(old),beforeTerminus=await snapshot(legacy),beforeNewOverride=await snapshot(newOverride)
  phase='start-loopback-fixture'
- assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
+ assert.ok(a.gui,'SFTP acceptance must use actual GUI');await mkdir(sftpRemote);await mkdir(sftpLocal);await mkdir(join(sftpRemote,'nav-a'));await mkdir(join(sftpRemote,'nav-b'));await writeFile(join(sftpRemote,'nav-a','nav-a-marker.txt'),'fixture A');await writeFile(join(sftpRemote,'nav-b','nav-b-marker.txt'),'fixture B');await writeFile(join(sftpLocal,'source-local.bin'),localPayload);await writeFile(join(sftpRemote,'remote-source.bin'),remotePayload);await writeFile(join(sftpRemote,'remote-collision.bin'),remoteCollision);await writeFile(join(sftpLocal,'local-collision.bin'),localCollision);
  fixture=spawn(a.python,[fileURLToPath(new URL('./sftp_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce,'--sftp-root',sftpRemote],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
  fixture.stderr?.on('data',b=>remember('peer',b))
  fixtureWatch=watchChild(fixture,'fixture')

@@ -28,7 +28,7 @@ def mapped(path):
  name=path.lstrip('/')
  if not name:return root
  if '/' in name or '\\' in name or ':' in name or name in ('.','..') or '\x00' in name:raise OSError(13,'fixture refuses path')
- if name not in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin'}:raise OSError(13,'fixture refuses name')
+ if name not in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin','nav-a','nav-b'}:raise OSError(13,'fixture refuses name')
  x=root/name
  if x.is_symlink():raise OSError(13,'fixture refuses link')
  return x
@@ -37,11 +37,15 @@ class PeerSFTP(paramiko.SFTPServerInterface):
  def canonicalize(self,path):return '/' if path in ('','.','/') else '/'+mapped(path).name
  def list_folder(self,path):
   try:
+   if path=='/nav-denied':
+    add('nav-denied:'+path)
+    return paramiko.SFTP_PERMISSION_DENIED
    directory=mapped(path)
-   if directory!=root:return paramiko.SFTP_PERMISSION_DENIED
+   if directory not in {root,root/'nav-a',root/'nav-b'} or not directory.is_dir():return paramiko.SFTP_PERMISSION_DENIED
+   add('nav-list:'+('/' if directory==root else '/'+directory.name))
    out=[]
    for x in sorted(directory.iterdir()):
-    if not x.is_symlink() and x.is_file():
+    if not x.is_symlink() and (x.is_file() or (directory==root and x.name in {'nav-a','nav-b'} and x.is_dir())):
      at=paramiko.SFTPAttributes.from_stat(x.stat());at.filename=x.name;out.append(at)
    return out
   except OSError as e:return fail(e)
@@ -52,7 +56,7 @@ class PeerSFTP(paramiko.SFTPServerInterface):
  def open(self,path,flags,attr):
   try:
    name=mapped(path)
-   if name==root:return paramiko.SFTP_PERMISSION_DENIED
+   if name==root or name.name in {'nav-a','nav-b'}:return paramiko.SFTP_PERMISSION_DENIED
    # Only two dedicated fixture destinations allow mutation. For existing
    # collision the real O_EXCL behavior is exercised (not simulated).
    if flags & (os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC):
