@@ -1,0 +1,132 @@
+name: WindDeck RC18 exact Windows SFTP keyboard isolation and navigation acceptance
+on:
+  push:
+    branches: [rc18-sftp-keys-qa]
+    paths:
+      - '.github/workflows/winddeck-rc18-sftp-keys.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sftp:
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Bind immutable package and source evidence
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+          WD_BINDING_SHA256: '0f940c5a1a6e00f9287a10857c2e1697483298c3b7c84bdc5d728b921c530f59'
+        run: |
+          $ErrorActionPreference='Stop'
+          $base=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $bindingPath=Join-Path $base 'release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding manifest'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          $fixture=Join-Path $base 'rc9-exact.ps1'
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
+      - name: Test real dual-pane SFTP and current connection controls
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('sftp-exact-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $venv=Join-Path $env:RUNNER_TEMP 'independent-sftp-venv'
+          & python.exe -m venv $venv
+          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
+          $python=Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
+          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'sftp-smoke.mjs'='6fd105d3e2314538e91e218a056d3b016ed2f4962085d94183ed8dbd635ccb95'
+              'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
+              'sftp_fixture.py'='300ff367ea604a7b89d8643cf17ae443d3cfe7c4399f6b1e4d5c9341a73c632b'
+              'sftp-host-fixture-test.py'='6ea077aefa31f430689e876804b1a165e8edf73f819c159ddf0797e89487aa0a'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact SFTP fixture: $name"}
+          }
+          & node.exe --check (Join-Path $m3 'sftp-smoke.mjs')
+          if($LASTEXITCODE -ne 0){throw 'SFTP smoke syntax failed'}
+          & $python (Join-Path $m3 'sftp-host-fixture-test.py') | Tee-Object "$evidence\sftp-peer-test.log"
+          if($LASTEXITCODE -ne 0 -or (Get-Content "$evidence\sftp-peer-test.log" -Raw) -notmatch 'SFTP_FIXTURE_PASS'){throw 'Isolated synthetic SFTP peer fixture failed'}
+          & node.exe (Join-Path $m3 'sftp-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\sftp-connectivity.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual SFTP and connection UI gate failed'}
+          $s=Get-Content -LiteralPath "$evidence\sftp-connectivity.json" -Raw | ConvertFrom-Json
+          if(!$s.gui.sftp.localOpenWitness.state.expanded){throw 'Missing exact Local files trusted click and visible panel proof'}
+          if(!$s.gui.sftp.reconnectHostKeyVerified -or !$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
+          if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
+          $nav=$s.gui.sftp.navigation
+          $actions=@('open directory','path entry','back','denied path fallback','refresh with forward history','forward','up','back after up','forward to root','late listing discarded','back skips stale path','local refresh clears selection')
+          if(!$nav.pass -or !$nav.filterPreserved -or !$nav.failedPathNotAdded -or ($nav.steps.action -join '|') -ne ($actions -join '|')){throw 'SFTP navigation sequence missing'}
+          $denied=$nav.steps[3]
+          if(($denied.peer -join ',') -ne 'nav-denied:/nav-denied,nav-list:/nav-a'){throw 'SFTP denied path fallback missing'}
+          $race=$nav.steps[9]
+          if(($race.peer -join ',') -ne 'nav-pending:/nav-slow,nav-list:/nav-slow,nav-list:/nav-a' -or ($nav.steps[10].peer -join ',') -ne 'nav-list:/'){throw 'SFTP stale listing/history proof missing'}
+          foreach($ix in 1,2,3,5,6,7,8,9,10,11){
+            $w=@($nav.steps[$ix].witness)
+            if(($w.type -join ',') -ne 'mousedown,mouseup,click' -or @($w | Where-Object {!$_.trusted -or !$_.within -or $_.button -ne 0}).Count){throw "Missing trusted navigation control event: $ix"}
+          }
+          $w=@($race.staleWitness)
+          if(($w.type -join ',') -ne 'mousedown,mouseup,click' -or @($w | Where-Object {!$_.trusted -or !$_.within -or $_.button -ne 0}).Count){throw 'Missing trusted stale path entry witness'}
+          $kbd=$s.gui.sftp.keyboard
+          $keys=@('disabled back','disabled forward','keyboard enter directory','keyboard back','keyboard forward','keyboard up','disabled parent at root','held refresh once','remote Alt+Enter stays local','address edit Backspace then Enter','back after edit','keyboard denied fallback keeps forward','stale keyboard listing discarded; held F5 disabled','keyboard back skips stale','local keyboard enter/refresh/up/address; no remote I/O','terminal Enter/F5/Home/End native TX')
+          if(!$kbd.pass -or !$kbd.layoutUnchanged -or !$kbd.clipboardUnchanged -or !$kbd.rendererEchoPreserved -or $kbd.paneTxHex -ne '' -or $kbd.terminalTxHex -ne '0d1b5b31357e1b4f481b4f46' -or ($kbd.steps.action -join '|') -ne ($keys -join '|')){throw 'Missing exact SFTP keyboard scope/navigation/TX evidence'}
+          if(($kbd.steps[12].peer -join ',') -ne 'nav-pending:/nav-slow,nav-list:/nav-slow,nav-list:/nav-a' -or ($kbd.steps[13].peer -join ',') -ne 'nav-list:/'){throw 'Missing keyboard navigation race proof'}
+          if(($kbd.protectedActions.surface -join ',') -ne 'remote,local'){throw 'Missing remote/local protected action evidence'}
+          $protected=@('home','end','remapHome','copyControl','previousWord','nextWord','deleteLine','deletePrevious','deleteNext','insertLine','remapPaste','remapClear','remapCopy')
+          foreach($scope in @($kbd.protectedActions)){
+            if($scope.txHex -ne '' -or ($scope.witness.name -join '|') -ne ($protected -join '|')){throw 'Missing complete protected keys'}
+            foreach($entry in @($scope.witness)){
+              $strokes=@($entry.strokes)
+              if(($strokes.type -join ',') -ne 'keydown,keyup' -or @($strokes | Where-Object {!$_.trusted -or !$_.pane -or $_.terminal}).Count){throw 'Untrusted protected key witness'}
+              if($entry.name -notin @('home','end') -and (!$entry.forwarded -or @($entry.bubble | Where-Object {$_.type -eq 'keydown'}).Count -ne 1)){throw 'Protected action did not test global hotkey dispatch'}
+            }
+          }
+          foreach($step in @($kbd.steps)){
+            foreach($w in @($step.witness)){
+              $strokes=@($w.strokes)
+              $types=if($w.held){'keydown,keydown,keyup'}else{'keydown,keyup'}
+              if(($strokes.type -join ',') -ne $types -or @($strokes | Where-Object {!$_.trusted -or $_.terminal -ne $w.terminal -or $_.pane -eq $w.terminal}).Count){throw "Missing actual trusted key witness: $($step.action)"}
+              if($w.held -and !$strokes[1].repeat){throw 'Held keyboard repeat not independently observed'}
+            }
+          }
+      - name: Preserve SFTP evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc18-sftp-keyboard-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
