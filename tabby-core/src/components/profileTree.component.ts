@@ -733,7 +733,7 @@ export class ProfileTreeComponent extends BaseComponent {
 
     private saveProfileGroupCollapse (group: PartialProfileGroup<CollapsableProfileGroup>): void {
         const profileGroupCollapsed = this.readProfileGroupCollapse()
-        profileGroupCollapsed[group.id] = group.collapsed
+        profileGroupCollapsed[group.id] = group.collapsed === true
         this.persistProfileGroupCollapse(profileGroupCollapsed)
     }
 
