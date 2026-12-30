@@ -748,6 +748,16 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    }
    async function assertDisabled(label){await wait('actual disabled RC16 menu '+label,()=>cdp.eval(`(${menuItem(label)})?.disabled===true`))}
    const beforePeers=await connections(),beforeTX=Object.fromEntries(await Promise.all(beforePeers.map(async k=>[k,await tx(k)])))
+   // RC15 fixture leaves the Welcome page active even after all SSH peers
+   // close. Verify its active top-level tab controls, then close it through
+   // the real menu before the zero-active-tab guard checks.
+   await wait('actual Welcome is the only root before empty-state check',()=>cdp.eval(`document.querySelectorAll('tab-header').length===1&&document.querySelector('tab-header.active .name')?.textContent.trim()==='Welcome'&&!!document.querySelector('welcome-page')`))
+   const welcomeMenuLabels=['Duplicate tab','Rename tab','Pin tab','Close tab']
+   await openMenu('Session');for(const label of welcomeMenuLabels)await wait('Welcome active menu enabled '+label,()=>cdp.eval(`!!(${menuItem(label)})&&!((${menuItem(label)}).disabled)`));await click(rootMenu('Session'))
+   await action('Session','Close tab')
+   await wait('true zero active tab after trusted Welcome close',()=>cdp.eval(`document.querySelectorAll('tab-header').length===0&&!document.querySelector('welcome-page')`))
+   assert.deepEqual(await connections(),beforePeers,'closing Welcome unexpectedly created a peer')
+   evidence.rc16WelcomePrecondition={activeWelcomeMenuEnabled:true,closedThroughTrustedMenu:true,zeroRootTabs:true,zeroNewPeers:true}
    await openMenu('Session');for(const label of ['Duplicate tab','Rename tab','Pin tab','Close tab'])await assertDisabled(label);await click(rootMenu('Session'))
    assert.deepEqual(await connections(),beforePeers,'disabled empty-session menu created an endpoint')
    evidence.checks.rc16MenuNoSessionGuard=true
