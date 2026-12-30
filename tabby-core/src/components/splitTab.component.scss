@@ -2,6 +2,12 @@
     display: block;
     position: relative;
     flex: auto;
+
+    // Edge drop zones extend beyond the split bounds even when transparent.
+    // Clip only outside drag so hidden targets cannot scroll the tab body.
+    &:not(.tab-drag-active) {
+        overflow: clip;
+    }
 }
 
 ::ng-deep split-tab > .child {
