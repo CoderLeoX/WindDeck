@@ -732,6 +732,72 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await wait('all original synthetic peers normally closed before restart',async()=>{const statuses=(await status())?.sessions;return statuses&&stopPeers.every(s=>statuses[s]?.closed===true)})
   assert.deepEqual(await connections(),stopPeers);for(const s of stopPeers)await exact(s,stopTx[s])
   await wait('ordinary tab recovery state saved empty after explicit close',()=>cdp.eval(`(()=>{try{return JSON.parse(localStorage.tabsRecovery??'[]').length===0}catch{return false}})()`))
+  // RC16 additive package-only gates. Run after every RC15 gate and only on
+  // fresh disposable loopback peers. Never route a destructive test to a real host.
+  async function runRC16WorkbenchMenuGate(){
+   const rootMenu=t=>text('.workspace-menubar button.workspace-menu-button',t)
+   const menuItem=t=>text('.workspace-menubar .dropdown-menu.show button',t)
+   async function openMenu(which){await click(rootMenu(which));await wait('actual '+which+' menu open',()=>cdp.eval("!!document.querySelector('.workspace-menubar .dropdown-menu.show')"))}
+   async function action(which,label){
+    await openMenu(which)
+    const e=menuItem(label)
+    const p=await wait('RC16 menu hit test '+label,()=>cdp.eval(`(()=>{const e=${e};if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!e.contains(document.elementFromPoint(x,y)))return null;window.__wdRC16MenuWitness=null;e.addEventListener('click',ev=>{window.__wdRC16MenuWitness={trusted:ev.isTrusted,within:e.contains(ev.target),label:e.textContent.trim()}},{capture:true,once:true});return {x,y}})()`))
+    await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:1});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    assert.deepEqual(await wait('actual trusted RC16 menu click '+label,()=>cdp.eval('window.__wdRC16MenuWitness')),{trusted:true,within:true,label})
+    await wait('RC16 dropdown closed after '+label,()=>cdp.eval("!document.querySelector('.workspace-menubar .dropdown-menu.show')"))
+   }
+   async function assertDisabled(label){await wait('actual disabled RC16 menu '+label,()=>cdp.eval(`(${menuItem(label)})?.disabled===true`))}
+   const beforePeers=await connections(),beforeTX=Object.fromEntries(await Promise.all(beforePeers.map(async k=>[k,await tx(k)])))
+   await openMenu('Session');for(const label of ['Duplicate tab','Rename tab','Pin tab','Close tab'])await assertDisabled(label);await click(rootMenu('Session'))
+   assert.deepEqual(await connections(),beforePeers,'disabled empty-session menu created an endpoint')
+   evidence.checks.rc16MenuNoSessionGuard=true
+   const fresh=async(before)=>wait('one new B loopback peer',async()=>{const a=(await connections()).filter(s=>!before.includes(s));return a.length===1&&/^B\d+$/.test(a[0])?a[0]:null})
+   await click(launch('B'),2);const base=await fresh(beforePeers);await ready(base);await n(0,1);await focusS(base)
+   const baseTX=await tx(base);const beforeConfig=await readFile(configFile),beforeFocusRx=await rx(base),beforeFocusPeers=await connections()
+   const noUnexpectedTx=async()=>{for(const k of beforePeers)await exact(k,beforeTX[k]);await exact(base,baseTX);assert.equal((await status()).sessions[base].closed,false)}
+   const full=()=>cdp.eval("require('@electron/remote').getCurrentWindow().isFullScreen()")
+   await focusTextarea(base);assert.equal(await full(),false);await key('Enter','Enter',13,1);await focusState(true);assert.equal(await full(),false)
+   await wait('focus mode actually hides existing sidebar',()=>cdp.eval(`!(${visible})(document.querySelector('profile-tree'))`))
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(800,600);return true})()`)
+   await wait('RC16 narrow focus retained',()=>cdp.eval(`innerWidth<832&&(${focusButton})?.getAttribute('aria-pressed')==='true'`));await shot('rc16-focus-alt-enter-narrow.png')
+   await focusTextarea(base);await key('Enter','Enter',13,1);await focusState(false);assert.equal(await full(),false)
+   await wait('narrow tree remains hidden after focus exit',()=>cdp.eval(`!(${visible})(document.querySelector('profile-tree'))`))
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
+   await wait('RC16 width and saved tree restored',()=>cdp.eval(`innerWidth>1220&&(${visible})(document.querySelector('profile-tree'))`));await focusTextarea(base)
+   await key('F11','F11',122);await wait('F11 actual native full screen',()=>full());await wait('native fullscreen hides workbench chrome',()=>cdp.eval(`!(${visible})(document.querySelector('.workspace-menubar'))`))
+   await focusTextarea(base);await key('F11','F11',122);await wait('F11 actual native restores window',async()=>!(await full()));await focusState(false)
+   await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setSize(1280,800);return true})()`)
+   await wait('RC16 restore sidebar and original width',()=>cdp.eval(`innerWidth>1220&&(${visible})(document.querySelector('profile-tree'))`));await noUnexpectedTx();assert.deepEqual(await connections(),beforeFocusPeers);await wait('RX continues through focus and fullscreen',async()=>await rx(base)>beforeFocusRx+10);await assertRxThrough(base,beforeFocusRx+5)
+   assert.ok((await readFile(configFile)).equals(beforeConfig),'focus/fullscreen wrote persistent preferences')
+   evidence.checks.rc16AltEnterFocusF11NativeFullscreenNoTX=true
+   await action('Session','Rename tab');const rename=q('rename-tab-modal input.form-control')
+   await wait('real rename tab modal',()=>cdp.eval(`!!(${rename})&&(${visible})(${rename})`));await delay(350);await click(rename);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:'WD-RC16-RENAMED'});await click(text('rename-tab-modal button','Save'))
+   await wait('exact renamed current tab',()=>cdp.eval(`document.querySelector('tab-header.active .name')?.textContent.trim()==='WD-RC16-RENAMED'`));await noUnexpectedTx()
+   evidence.checks.rc16SessionMenuRenameExact=true
+   await action('Session','Pin tab');await wait('real active tab pinned',()=>cdp.eval(`!!document.querySelector('tab-header.active .pin-indicator')`));await openMenu('Session');await assertDisabled('Close tab');await click(rootMenu('Session'))
+   await action('Session','Pin tab');await wait('real active tab unpinned',()=>cdp.eval(`!document.querySelector('tab-header.active .pin-indicator')`));await noUnexpectedTx()
+   evidence.checks.rc16PinAndPinnedCloseGuard=true
+   const peersBeforeDup=await connections();await action('Session','Duplicate tab');const dup=await fresh(peersBeforeDup);await ready(dup);await n(0,2);await focusS(dup)
+   const dupTX=await tx(dup);assert.equal(await cdp.eval(`document.querySelectorAll('tab-header').length`),2)
+   await action('Session','Close tab');await n(0,1);await wait('menu exact duplicate closed',async()=> (await status())?.sessions?.[dup]?.closed===true);await focusS(base);await exact(dup,dupTX);await noUnexpectedTx()
+   evidence.checks.rc16DuplicateAndCloseExactPeer=true
+   const directions=[['Split to the right','r'],['Split down','b'],['Split to the left','l'],['Split up','t']];const geometry=[]
+   for(const [label,dir] of directions){
+    const prior=await connections();await action('View',label);const next=await fresh(prior);await ready(next);const nextTX=await tx(next);await n(0,2);await focusS(next)
+    const boxes=async()=>cdp.eval(`(()=>{const a=${pane(base)},b=${pane(next)};if(!a||!b)return null;const rect=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,cx:r.x+r.width/2,cy:r.y+r.height/2}};return{base:rect(a),new:rect(b),roots:document.querySelectorAll('tab-header').length}})()`)
+    const aligned=g=>{if(!g||g.roots!==1)return false;const a=g.base,b=g.new;if(Math.min(a.width,b.width,a.height,b.height)<50)return false;return dir==='r'?b.cx>a.cx+50&&Math.abs(b.cy-a.cy)<10:dir==='l'?b.cx<a.cx-50&&Math.abs(b.cy-a.cy)<10:dir==='b'?b.cy>a.cy+50&&Math.abs(b.cx-a.cx)<10:b.cy<a.cy-50&&Math.abs(b.cx-a.cx)<10}
+    const rects=await wait('actual split geometry '+dir,async()=>{const g=await boxes();if(!aligned(g))return null;await delay(200);const stable=await boxes();return aligned(stable)&&Math.abs(stable.new.cx-g.new.cx)<1&&Math.abs(stable.new.cy-g.new.cy)<1?stable:null})
+    geometry.push({direction:dir,peer:next,...rects});await shot('rc16-split-'+dir+'.png')
+    await noUnexpectedTx();await exact(next,nextTX);await command('Close focused pane');await n(0,1);await wait('closed new split leaf only '+next,async()=> (await status())?.sessions?.[next]?.closed===true);await focusS(base);await exact(next,nextTX);await noUnexpectedTx()
+   }
+   evidence.rc16SplitGeometry=geometry;evidence.checks.rc16FourWaySplitActualGeometryNoUnexpectedTx=true
+   await action('Session','Close tab');await n(0,0);await wait('base closed by menu',async()=> (await status())?.sessions?.[base]?.closed===true);await exact(base,baseTX)
+   await wait('all RC16 loopback sessions closed',async()=>Object.values((await status())?.sessions??{}).every(s=>s.closed===true))
+   const all=await connections();for(const k of beforePeers)await exact(k,beforeTX[k]);assert.equal(all.length,beforePeers.length+6)
+   await wait('ordinary tab recovery empty after RC16',()=>cdp.eval(`(()=>{try{return JSON.parse(localStorage.tabsRecovery??'[]').length===0}catch{return false}})()`))
+   evidence.checks.rc16AllNewPeersClosedAndNoRecovery=true
+  }
+  await runRC16WorkbenchMenuGate()
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
