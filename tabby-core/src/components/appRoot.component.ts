@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild, Optional, Inject } from '@angular/core'
+import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild, ElementRef, Optional, Inject } from '@angular/core'
 import { trigger, style, animate, transition, state } from '@angular/animations'
 import { NgbDropdown, NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { CdkDragDrop } from '@angular/cdk/drag-drop'
@@ -22,6 +22,7 @@ import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnect
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
 import { savedProfileKey } from './profileTreeOpenSessions'
+import { parseWorkspaceSSHAddress } from './workspaceAddress'
 import type { ProfileTreeComponent } from './profileTree.component'
 import type { PartialProfile, Profile } from '../api/profileProvider'
 import { createWorkspaceSession, openWorkspaceProfileManager, showWorkspaceProfileEditor, WorkspaceSessionType } from './workspaceProfileActions'
@@ -82,12 +83,18 @@ export class AppRootComponent {
     @HostBinding('class.no-tabs') noTabs = true
     @ViewChildren(TabBodyComponent) tabBodies: TabBodyComponent[]
     @ViewChild('workspaceProfileTree') private workspaceProfileTree?: ProfileTreeComponent
+    @ViewChild('workspaceAddressInput') private workspaceAddressInput?: ElementRef<HTMLInputElement>
+    @ViewChild('workspaceAddressButton') private workspaceAddressButton?: ElementRef<HTMLButtonElement>
     @ViewChild('activeTransfersDropdown') activeTransfersDropdown: NgbDropdown
     unsortedTabs: BaseTabComponent[] = []
     updatesAvailable = false
     activeTransfers: FileTransfer[] = []
     // Transient presentation only; never overwrite saved panel preferences.
     workspaceFocusLayout = false
+    workspaceAddressEditing = false
+    workspaceAddressDraft = ''
+    workspaceAddressError = false
+    private workspaceAddressLaunching = false
     // Match the existing per-device session tree width and folder preferences.
     workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
     private viewportWidth = window.innerWidth
@@ -380,6 +387,66 @@ export class AppRootComponent {
         const root = this.app.activeTab
         const focused = root instanceof SplitTabComponent ? root.getFocusedTab() : root
         return describeWorkspaceSession(focused) ? focused : null
+    }
+
+    get canEditWorkspaceAddress (): boolean {
+        return this.showWorkbench && !this.workspaceFocusLayout &&
+            this.hasProtocol('ssh') && !this.config.store.commandBlacklist.includes('core:profile-selector')
+    }
+
+    beginWorkspaceAddressEdit (): void {
+        if (!this.canEditWorkspaceAddress || this.workspaceAddressLaunching) { return }
+        this.workspaceAddressDraft = ''
+        this.workspaceAddressError = false
+        this.workspaceAddressEditing = true
+        setTimeout(() => {
+            if (this.workspaceAddressEditing && this.canEditWorkspaceAddress) {
+                this.workspaceAddressInput?.nativeElement.focus()
+            }
+        })
+    }
+
+    cancelWorkspaceAddressEdit (): void {
+        this.workspaceAddressEditing = false
+        this.workspaceAddressDraft = ''
+        this.workspaceAddressError = false
+        setTimeout(() => this.workspaceAddressButton?.nativeElement.focus())
+    }
+
+    workspaceAddressKeydown (event: KeyboardEvent): void {
+        // These keys belong to the form, not the current terminal or hotkeys.
+        event.stopPropagation()
+        if (event.key === 'Escape') {
+            event.preventDefault()
+            this.cancelWorkspaceAddressEdit()
+        } else if (event.key === 'Enter' &&
+            (event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)) {
+            event.preventDefault()
+        }
+    }
+
+    async submitWorkspaceAddress (event: Event): Promise<void> {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!this.canEditWorkspaceAddress || !this.workspaceAddressEditing || this.workspaceAddressLaunching) { return }
+        const profile = parseWorkspaceSSHAddress(this.workspaceAddressDraft)
+        if (!profile) {
+            this.workspaceAddressError = true
+            this.workspaceAddressDraft = ''
+            this.workspaceAddressInput?.nativeElement.focus()
+            return
+        }
+        this.workspaceAddressLaunching = true
+        this.workspaceAddressEditing = false
+        this.workspaceAddressDraft = ''
+        this.workspaceAddressError = false
+        try {
+            await this.profiles.launchProfile(profile)
+        } catch {
+            this.logger.warn('Address-bar connection could not launch')
+        } finally {
+            this.workspaceAddressLaunching = false
+        }
     }
 
     get workspaceSessionAddress (): string|null {
