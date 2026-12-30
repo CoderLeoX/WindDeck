@@ -66,18 +66,23 @@ export const logFilenamePresets=[
     {label:'Session + date',pattern:'%n_%Y-%m-%d'},
     {label:'Session + date/time',pattern:'%n_%Y-%m-%d_%H-%M-%S'},
     {label:'Standard',pattern:'{profile}-{port}-{date}-{session}'},
+    {label:'Session + short year',pattern:'%n_%C-%m-%d'},
 ] as const
 export const logTimestampPresets=[
     {label:'Date + time (ms)',pattern:'[%Y-%m-%d %H:%M:%S.%e] %v'},
     {label:'Time only (ms)',pattern:'[%H:%M:%S.%e] %v'},
+    {label:'12-hour clock',pattern:'[%I:%M:%S.%e %p] %v'},
     {label:'Plain text',pattern:'%v'},
     {label:'With time zone (default)',pattern:defaultTimestampFormat},
 ] as const
 
+const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']
+const months=['January','February','March','April','May','June','July','August','September','October','November','December']
 const sanitize=(s:string)=>s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/^[ .]+|[ .]+$/g,'').slice(0,48)||'session'
 function formatValues(d:Date,profile:string,filename:boolean):Record<string,string> {
     const offset=d.getTimezoneOffset()
-    return {Y:pad(d.getFullYear(),4),m:pad(d.getMonth()+1),d:pad(d.getDate()),H:pad(d.getHours()),M:pad(d.getMinutes()),S:pad(d.getSeconds()),e:pad(d.getMilliseconds(),3),
+    return {Y:pad(d.getFullYear(),4),C:pad(d.getFullYear()%100),m:pad(d.getMonth()+1),d:pad(d.getDate()),H:pad(d.getHours()),I:pad(d.getHours()%12||12),p:d.getHours()<12?'AM':'PM',M:pad(d.getMinutes()),S:pad(d.getSeconds()),e:pad(d.getMilliseconds(),3),
+        a:weekdays[d.getDay()].slice(0,3),A:weekdays[d.getDay()],b:months[d.getMonth()].slice(0,3),B:months[d.getMonth()],
         z:(offset>0?'-':'+')+pad(Math.floor(Math.abs(offset)/60))+(filename?'':':')+pad(Math.abs(offset)%60),n:sanitize(profile),'%':'%',v:''}
 }
 function checkedTimestampPrefix(pattern:string,at:Date,profile:string):string {
@@ -104,7 +109,7 @@ function logFilename(pattern:string,at:Date,profile:string,port:string,id:string
         tokens.add(token)
         return values[token]
     })
-    if(!hasDate&&!['Y','m','d'].every(t=>tokens.has(t)))throw Error('Invalid log file name pattern. The date placeholder is required ({date} or %Y/%m/%d with safe separators).')
+    if(!hasDate&&(!(tokens.has('Y')||tokens.has('C'))||!(tokens.has('m')||tokens.has('b')||tokens.has('B'))||!tokens.has('d')))throw Error('Invalid log file name pattern. Include {date} or year (%Y/%C), month (%m/%b/%B) and day (%d) with safe separators.')
     if(!pattern.includes('{session}'))stem+='-'+id
     stem+='-'+pad(segment,4)
     if(/^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)/i.test(stem)||stem.length>200)throw Error('Unsafe log file name')

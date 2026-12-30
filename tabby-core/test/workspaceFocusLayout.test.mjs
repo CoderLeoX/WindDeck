@@ -80,3 +80,24 @@ test('real template has visible persistent exit and layout menu with existing ac
     // No global keyboard hook that could swallow typed serial/SSH data.
     assert.doesNotMatch(source,/HostListener\([^\n]*key(?:down|up)[^\n]*\)\s*toggleWorkspaceFocusLayout/)
 })
+
+
+test('Windows default Alt+Enter routes to focus layout, F11 stays fullscreen, and existing guarded hotkey service is reused',()=>{
+    const windows=read('../src/configDefaults.windows.yaml')
+    assert.match(windows,/toggle-fullscreen:\r?\n    - 'F11'\r?\n  workspace-focus-layout:\r?\n    - 'Alt-Enter'/)
+    assert.equal((windows.match(/'Alt-Enter'/g)||[]).length,1)
+    assert.match(read('../src/hotkeys.ts'),/id: 'workspace-focus-layout'/)
+    const ctor=cls.members.find(ts.isConstructorDeclaration)
+    const statement=ctor.body.statements.find(x=>x.getText(ast).startsWith('this.hotkeys.hotkey$.subscribe'))
+    assert.ok(statement)
+    const callback=statement.expression.arguments[0]
+    const root=fixture().root
+    root.app={tabs:[{id:'a'},{id:'b'}],selectTab:t=>root.selected=t.id}
+    const run=new Function('root','return (function(){return '+ts.transpileModule('const cb='+callback.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText.replace(/^const cb = /,'').replace(/;\s*$/,'')+'}).call(root)')(root)
+    run('workspace-focus-layout');assert.equal(root.workspaceFocusLayout,true)
+    run('workspace-focus-layout');assert.equal(root.workspaceFocusLayout,false)
+    run('tab-2');assert.equal(root.selected,'b')
+    root.showWorkbench=false;run('workspace-focus-layout');assert.equal(root.workspaceFocusLayout,false)
+    const service=read('../src/services/hotkeys.service.ts')
+    assert.match(service,/input:focus, select:focus, textarea:focus:not\(\.xterm-helper-textarea\)/)
+})

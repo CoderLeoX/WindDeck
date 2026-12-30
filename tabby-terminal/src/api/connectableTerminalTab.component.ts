@@ -47,11 +47,31 @@ export abstract class ConnectableTerminalTabComponent<P extends ConnectableTermi
         }
     }
 
+    /** An explicit local abort may be permitted by the transport, never by Workbench. */
+    protected get workspacePaneEmergencyDisconnectAllowed (): boolean { return false }
+
+    get canDisconnectFromPane (): boolean {
+        return this.workspaceConnection.canDisconnect ||
+            (!this.workspaceConnectionAction && this.workspaceConnectionInitializers === 0 &&
+                !!this.frontend && this.workspaceConnectionLive &&
+                this.workspaceConnectionBlocked === 'Transfer or I/O busy' &&
+                this.workspacePaneEmergencyDisconnectAllowed)
+    }
+
+    async disconnectFromPane (): Promise<void> {
+        await this.runConnectionAction('disconnect', true)
+    }
+
     /** One explicit action, already bound to the focused pane. No transport bypass. */
     async runWorkspaceConnectionAction (action: WorkspaceConnectionAction): Promise<void> {
+        await this.runConnectionAction(action, false)
+    }
+
+    private async runConnectionAction (action: WorkspaceConnectionAction, fromPane: boolean): Promise<void> {
         if (action !== 'reconnect' && action !== 'disconnect') { return }
         const state = this.workspaceConnection
-        if ((action === 'reconnect' && !state.canReconnect) || (action === 'disconnect' && !state.canDisconnect)) {
+        if ((action === 'reconnect' && !state.canReconnect) ||
+            (action === 'disconnect' && !(fromPane ? this.canDisconnectFromPane : state.canDisconnect))) {
             return
         }
         this.workspaceConnectionAction = action

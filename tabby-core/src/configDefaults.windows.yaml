@@ -3,6 +3,7 @@ showSessionStatusBar: true
 hotkeys:
   toggle-fullscreen:
     - 'F11'
+  workspace-focus-layout:
     - 'Alt-Enter'
   close-tab:
     - 'Ctrl-Shift-W'

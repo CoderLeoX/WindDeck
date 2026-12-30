@@ -18,6 +18,13 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
             button(ngbDropdownItem, [disabled]='config.store.commandBlacklist.includes("core:find-open-sessions")', (click)='runWorkspaceAction("core:find-open-sessions")', translate) Find open sessions
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
+            .dropdown-divider
+            button(ngbDropdownItem, [disabled]='!app?.activeTab || config.store.commandBlacklist.includes("core:duplicate-tab")', (click)='runWorkspaceAction("core:duplicate-tab")', translate) Duplicate tab
+            button(ngbDropdownItem, [disabled]='!app?.activeTab || config.store.commandBlacklist.includes("core:rename-tab")', (click)='runWorkspaceAction("core:rename-tab")', translate) Rename tab
+            button(ngbDropdownItem, [disabled]='!app?.activeTab || config.store.commandBlacklist.includes("core:pin-tab")', (click)='runWorkspaceAction("core:pin-tab")')
+                i.fas.fa-check.me-2([class.invisible]='!app?.activeTab?.pinned')
+                span(translate) Pin tab
+            button(ngbDropdownItem, [disabled]='!app?.activeTab || app?.activeTab?.effectivelyPinned || config.store.commandBlacklist.includes("core:close-tab")', (click)='runWorkspaceAction("core:close-tab")', translate) Close tab
     .workspace-menu(ngbDropdown, placement='bottom-start')
         button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View
         .dropdown-menu(ngbDropdownMenu)
@@ -26,6 +33,12 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
                 span(translate) Session tree
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-r")', translate) Split to the right
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', translate) Split down
+            button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-l")', translate) Split to the left
+            button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-t")', translate) Split up
+            .dropdown-divider
+            button(ngbDropdownItem, (click)='toggleWorkspaceFocusLayout()')
+                i.fas.fa-check.me-2([class.invisible]='!workspaceFocusLayout')
+                span(translate) Focus layout
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:toggle-fullscreen")', translate) Toggle fullscreen mode
     .workspace-menu(ngbDropdown, placement='bottom-start')
         button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) Tools

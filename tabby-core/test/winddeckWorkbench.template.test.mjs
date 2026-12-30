@@ -63,3 +63,21 @@ test('protocol entry routes to existing selector; profile list and free-input pr
     assert.match(root, /this\.profiles\.showProfileSelector\(type\)/)
     assert.match(root, /this\.profiles\.launchProfile\(profile\)/)
 })
+
+
+test('Session menu exposes guarded current-tab operations and View exposes four-way splits', () => {
+    const menu = findClass(nodes, 'workspace-menubar')
+    for (const command of ['core:duplicate-tab', 'core:rename-tab', 'core:pin-tab', 'core:close-tab']) {
+        const node = elements(menu.children).find(x => x.outputs?.some(o => o.name === 'click' && o.handler.source.includes(`runWorkspaceAction("${command}")`)))
+        assert.ok(node, command)
+        assert.match(node.inputs.find(x => x.name === 'disabled').value.source, /activeTab/)
+        assert.match(node.inputs.find(x => x.name === 'disabled').value.source, /commandBlacklist/)
+        if (command === 'core:close-tab') assert.match(node.inputs.find(x => x.name === 'disabled').value.source, /effectivelyPinned/)
+    }
+    for (const direction of ['r', 'b', 'l', 't']) assert.ok(hasAction(menu.children, `core:split-${direction}`))
+    assert.ok(hasAction(menu.children, 'toggleWorkspaceFocusLayout()'))
+    const root = read('../src/components/appRoot.component.ts')
+    assert.match(root, /if \(this\.config\.store\.commandBlacklist\.includes\(id\)\)/)
+    assert.match(root, /this\.commands\.getActiveContexts\(\)/)
+    assert.match(root, /await command\?\.run\?\.\(\)/)
+})

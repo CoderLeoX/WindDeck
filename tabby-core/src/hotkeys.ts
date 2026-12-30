@@ -20,6 +20,10 @@ export class AppHotkeyProvider extends HotkeyProvider {
             name: this.translate.instant('Toggle fullscreen mode'),
         },
         {
+            id: 'workspace-focus-layout',
+            name: this.translate.instant('Focus layout'),
+        },
+        {
             id: 'rename-tab',
             name: this.translate.instant('Rename tab'),
         },

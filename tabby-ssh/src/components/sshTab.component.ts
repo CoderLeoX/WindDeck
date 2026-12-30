@@ -130,7 +130,7 @@ export class SSHTabComponent extends ConnectableTerminalTabComponent<SSHProfile>
     showRecordingPanel ():void { if(this.recordingAvailable&&!this.recordingClosingTab)this.recordingPanelOpen=true }
     get startingRecording ():boolean { return this.logStarter.pending }
     get startLogError ():string|null { return this.logStarter.error }
-    get recordingStatusLabel ():string { return recordingStatusLabel(this.recording.status) }
+    get recordingStatusLabel ():string { return this.recording.isPaused?'Paused · RX not recorded':recordingStatusLabel(this.recording.status) }
     get canEditRecordingSettings ():boolean { return !this.recording.needsClose&&!this.recordingClosingTab&&!this.startingRecording&&!this.savingRecordingSettings&&!this.choosingRecordingDirectory }
     get canSaveRecordingSettings ():boolean { return this.canEditRecordingSettings&&canSaveProfileRecordingSettings(this.config,this.profile) }
     updateRecordingSetting<K extends keyof SerialRecordingSettings> (key:K,value:SerialRecordingSettings[K]):void {

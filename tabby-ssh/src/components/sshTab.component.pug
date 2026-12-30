@@ -21,13 +21,19 @@ terminal-toolbar([tab]='this')
                     div(translate) Upstream Tabby documentation for working directory reporting.
                 i.fas.fa-arrow-right.ms-4
 
-    button.btn.btn-sm.btn-link.me-2((click)='reconnect()', [disabled]='recordingClosingTab')
-        i.fas.fa-redo
-        span(translate) Reconnect
+    //- Pane-local actions use the same serialized lifecycle guard as Workbench.
+    button.btn.btn-sm.btn-link.me-2(type='button', *ngIf='session?.open', (click)='runWorkspaceConnectionAction("disconnect")', [disabled]='!workspaceConnection.canDisconnect', [title]='workspaceConnection.phase')
+        i.fas.fa-times
+        span(translate) Disconnect
 
-    button.btn.btn-sm.btn-link.me-2(*ngIf='recordingAvailable', type='button', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording"', [attr.aria-expanded]='recordingPanelOpen')
+    button.btn.btn-sm.btn-link.me-2(type='button', (click)='runWorkspaceConnectionAction("reconnect")', [disabled]='!workspaceConnection.canReconnect', [title]='workspaceConnection.reconnectBlockedReason || workspaceConnection.phase')
+        i.fas([class.fa-redo]='session?.open', [class.fa-plug]='!session?.open')
+        span(*ngIf='session?.open', translate) Reconnect
+        span(*ngIf='!session?.open', translate) Connect
+
+    button.btn.btn-sm.btn-link.me-2(*ngIf='recordingAvailable', type='button', (click)='recordingPanelOpen = !recordingPanelOpen', [class.text-danger]='recording.status.state === "failed"', [class.text-success]='recording.status.state === "recording" && !recording.isPaused', [class.text-warning]='recording.isPaused', [attr.aria-expanded]='recordingPanelOpen')
         i.fas.fa-file-alt.me-1
-        | Logs ({{recording.status.state}})
+        | Logs ({{recording.isPaused ? "paused" : recording.status.state}})
 
     button.btn.btn-sm.btn-link.me-2((click)='openSFTP()', *ngIf='session && session.open')
         i.far.fa-folder-open
@@ -58,7 +64,7 @@ terminal-toolbar([tab]='this')
                 option(value='', disabled, selected) Choose filename preset…
                 option(*ngFor='let preset of filenamePresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
         .small.text-muted File name only; absolute folder above. Unique session/part suffix added automatically.
-        .small.text-muted Percent mode (without the legacy date placeholder): %n session, %Y-%m-%d, %H-%M-%S, %e milliseconds, %z zone, %% literal.
+        .small.text-muted Percent patterns (without the legacy date placeholder): %n session; %Y or %C year, %m/%b/%B month, %d day; %a/%A weekday; %H or %I hour, %M minutes, %S seconds, %p AM/PM, %e milliseconds, %z zone, %% literal.
         .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
     .form-line
         .header
@@ -70,7 +76,7 @@ terminal-toolbar([tab]='this')
             .title Timestamped text alongside raw (recommended for reading)
             .description Enable this for an ordinary readable text log; RAW always preserves exact bytes.
         input.form-check-input(type='checkbox', [ngModel]='recordingSettings.timestampText', (ngModelChange)='updateRecordingSetting("timestampText", $event)', [disabled]='!canEditRecordingSettings')
-        .small.text-muted Timestamp format (local time; %v is RX text, must be last).
+        .small.text-muted Timestamp format (local time; same date/time flags as above, %v is RX text and must be last).
         .d-flex.flex-wrap.gap-2.align-items-center(*ngIf='recordingSettings.timestampText', style='min-width:0')
             input.form-control.form-control-sm(*ngIf='recordingSettings.timestampText', [ngModel]='timestampFormatValue', (ngModelChange)='updateRecordingSetting("timestampFormat", $event)', [disabled]='!canEditRecordingSettings', style='min-width:0; flex:1 1 14rem', aria-label='Log timestamp format')
             select.form-select.form-select-sm.mt-1(#timestampPreset='', *ngIf='recordingSettings.timestampText', aria-label='Log timestamp preset', style='min-width:0; max-width:18rem; flex:1 1 10rem', [disabled]='!canEditRecordingSettings', (change)='updateRecordingSetting("timestampFormat", timestampPreset.value); timestampPreset.value = ""')
@@ -90,6 +96,7 @@ terminal-toolbar([tab]='this')
     .small(role='status', *ngIf='recordingSettingsMessage', [class.text-danger]='recordingSettingsSaveFailed') {{recordingSettingsMessage}}
     .d-flex.flex-wrap.gap-2
         button.btn.btn-sm.btn-primary(type='button', *ngIf='!recording.needsClose', (click)='startRecording()', [disabled]='!session?.open || !recording.canStart || recordingClosingTab || startingRecording || savingRecordingSettings || choosingRecordingDirectory') {{startingRecording ? "Selecting directory…" : "Start recording"}}
+        button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='recording.isPaused ? recording.resume() : recording.pause()', [disabled]='!recording.canTogglePause || recordingClosingTab', [attr.aria-pressed]='recording.isPaused', title='Pause skips incoming RX without backfilling; resume continues the same recording') {{recording.isPaused ? "Resume recording" : "Pause recording"}}
         button.btn.btn-sm.btn-secondary(type='button', *ngIf='recording.needsClose', (click)='stopRecording()', [disabled]='recording.status.state === "closing" || recordingClosingTab') Stop recording and flush
         button.btn.btn-sm.btn-link(type='button', (click)='openCurrentLog()', [disabled]='!recording.currentLogPath || openingCurrentLog') {{currentLogLabel}}
         button.btn.btn-sm.btn-link(type='button', (click)='revealRawLog()', [disabled]='!recording.currentRawLogPath || openingCurrentLog', title='Locate the exact RAW slice without opening it') {{rawLogLabel}}
@@ -98,6 +105,7 @@ terminal-toolbar([tab]='this')
     .small(*ngIf='recording.status.rawPath', style='overflow-wrap:anywhere') Raw: {{recording.status.rawPath}}
     .small(*ngIf='recording.status.textPath', style='overflow-wrap:anywhere') Text: {{recording.status.textPath}}
     .small.text-muted Raw written {{recording.status.writtenRawBytes}} bytes; pending raw {{recording.status.rawPendingBytes}} bytes.
+    .small.text-warning(role='status', *ngIf='recording.isPaused || recording.pausedExcludedBytes') Paused RX excluded: {{recording.pausedExcludedBytes}} bytes (not recoverable in this log).
     .small.text-danger(role='alert', *ngIf='recording.status.error') {{recording.status.error}} (Rejected {{recording.status.rejectedBytes}}, uncertain {{recording.status.uncertainRawBytes}} bytes.)
     .small.text-warning(role='status', *ngIf='startLogError') {{startLogError}}
     .small.text-warning(role='alert', *ngIf='openLogError') {{openLogError}}

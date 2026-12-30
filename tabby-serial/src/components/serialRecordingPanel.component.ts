@@ -32,7 +32,7 @@ export class SerialRecordingPanelComponent {
     get rawLogLabel (): string { return this.opener.rawLabel }
     get startingRecording (): boolean { return this.starter.pending }
     get startLogError (): string|null { return this.starter.error }
-    get statusLabel (): string { return recordingStatusLabel(this.recording.status) }
+    get statusLabel (): string { return this.recording.isPaused?'Paused · RX not recorded':recordingStatusLabel(this.recording.status) }
     get canSaveSettings (): boolean { return !!this.configStore&&!!this.profileIdentity&&canSaveProfileRecordingSettings(this.configStore,this.profileIdentity) }
 
     constructor (platform: PlatformService) {

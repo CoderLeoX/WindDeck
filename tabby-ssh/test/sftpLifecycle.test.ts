@@ -245,3 +245,51 @@ test('actual SSH SFTP opener guards both deferred CWD lookup and delayed panel s
     timers.shift()()
     assert.equal(tab.sftpPanelVisible, true)
 })
+
+test('remote history only records successful current locations and does not discard forward on refresh', async () => {
+    const { panel } = await panelFixture({}, {
+        readdir: async p => {
+            if (p === '/unreadable') throw Error('permission denied')
+            return [{ name: 'Log.txt', isDirectory: false }]
+        },
+    })
+    assert.equal(panel.canGoBack, false)
+    await panel.navigate('/second')
+    await panel.navigate('/third')
+    await panel.goBack()
+    assert.equal(panel.path, '/second')
+    assert.equal(panel.canGoForward, true)
+    panel.showFilter = true
+    panel.filterText = 'log'
+    await panel.refreshRemote()
+    assert.equal(panel.filterText, 'log')
+    assert.equal(panel.canGoForward, true)
+    await panel.navigate('/unreadable')
+    assert.equal(panel.path, '/second')
+    assert.equal(panel.canGoForward, true)
+    await panel.goForward()
+    assert.equal(panel.path, '/third')
+    await panel.goBack()
+    await panel.navigate('/different')
+    assert.equal(panel.canGoForward, false)
+    await panel.goBack()
+    assert.equal(panel.path, '/second')
+})
+
+test('late listings are not added to remote history and history cannot operate after invalidation', async () => {
+    const slow = deferred()
+    const { panel } = await panelFixture({}, { readdir: p => p === '/slow' ? slow.promise : Promise.resolve([]) })
+    const pending = panel.navigate('/slow')
+    assert.equal(panel.canGoBack, false)
+    await panel.navigate('/fast')
+    slow.resolve([])
+    await pending
+    await panel.goBack()
+    assert.equal(panel.path, '/original')
+    await panel.goForward()
+    assert.equal(panel.path, '/fast')
+    panel.invalidate()
+    assert.equal(panel.canGoBack, false)
+    await panel.goBack()
+    assert.equal(panel.path, '/fast')
+})

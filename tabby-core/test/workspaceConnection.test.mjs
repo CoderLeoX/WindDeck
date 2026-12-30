@@ -228,3 +228,59 @@ test('legacy open-shell reconnect reproduces session-end callbacks; new shortcut
         else assert.equal(tab.initCalls,2)
     }
 })
+
+test('SSH and serial pane-local toolbar connections use guarded same-pane action, never raw reconnect/disconnect',()=>{
+    for(const name of ['ssh','serial']){
+        const file=new URL(`../../tabby-${name}/src/components/${name}Tab.component.pug`,import.meta.url)
+        const html=pug.render(readFileSync(file,'utf8'),{doctype:'html'})
+        assert.deepEqual(parseTemplate(html,name+'-tab').errors??[],[])
+        const toolbar=html.match(/<terminal-toolbar[\s\S]*?<\/terminal-toolbar>/)?.[0]
+        assert.ok(toolbar)
+        assert.doesNotMatch(toolbar,/\(click\)=["'](?:reconnect|disconnect)\(\)/)
+        if(name==='serial'){
+            assert.match(toolbar,/disconnectFromPane\(\)/)
+            assert.match(toolbar,/!canDisconnectFromPane/)
+        }else{
+            assert.match(toolbar,/runWorkspaceConnectionAction\(&quot;disconnect&quot;\)/)
+            assert.match(toolbar,/!workspaceConnection.canDisconnect/)
+        }
+        assert.match(toolbar,/runWorkspaceConnectionAction\(&quot;reconnect&quot;\)/)
+        assert.match(toolbar,/!workspaceConnection.canReconnect/)
+        assert.match(toolbar,/workspaceConnection.reconnectBlockedReason/)
+        for(const label of ['Connect','Disconnect','Reconnect']) assert.match(toolbar,new RegExp('>'+label+'<'))
+    }
+})
+
+test('explicit serial local XMODEM disconnect retains one close while global controls and baud remain blocked',async()=>{
+    // Test actual base action lock and actual serial emergency decision together.
+    const Serial=actualMembers('../../tabby-serial/src/components/serialTab.component.ts',
+        ['workspaceConnectionBlocked','workspaceConnectionLive','workspaceConnectionRecoverySuggested','workspacePaneEmergencyDisconnectAllowed'],Tab)
+    const serial=new Serial()
+    serial.session={open:true,serial:{isOpen:true},isTransferActive:true,middleware:{blocksQuickCommands:false}}
+    serial.gate=deferred()
+    assert.equal(serial.workspaceConnection.phase,'Transfer or I/O busy')
+    assert.equal(serial.canDisconnectFromPane,true)
+    assert.equal(serial.workspaceConnection.canDisconnect,false)
+    assert.equal(serial.workspaceConnection.canReconnect,false)
+    await serial.runWorkspaceConnectionAction('disconnect')
+    await serial.runWorkspaceConnectionAction('reconnect')
+    assert.deepEqual(serial.calls,[])
+    const close=serial.disconnectFromPane()
+    assert.equal(serial.canDisconnectFromPane,false)
+    await serial.disconnectFromPane()
+    await serial.runWorkspaceConnectionAction('disconnect')
+    assert.deepEqual(serial.calls,['disconnect'])
+    serial.gate.resolve();await close
+    for(const key of ['changingBaud','pendingClose','recordingClosingTab','recovering']){
+        serial[key]=true
+        assert.equal(serial.canDisconnectFromPane,false,key)
+        await serial.disconnectFromPane()
+        serial[key]=false
+    }
+    serial.session.isTransferActive=false;serial.session.middleware.blocksQuickCommands=true
+    assert.equal(serial.canDisconnectFromPane,false,'unrelated I/O busy is not an abortable XMODEM')
+    await serial.disconnectFromPane();assert.deepEqual(serial.calls,['disconnect'])
+    const ssh=new Tab();ssh.session={open:true};ssh.block='Transfer or I/O busy'
+    assert.equal(ssh.canDisconnectFromPane,false,'SSH has no serial emergency exception')
+    await ssh.disconnectFromPane();assert.deepEqual(ssh.calls,[])
+})

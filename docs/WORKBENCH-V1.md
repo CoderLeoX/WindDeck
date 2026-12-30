@@ -35,3 +35,18 @@ keyboard/focus checks, 125%/150% DPI and screenshots on Win10/11 are required
 before release. Visual and workflow parity beyond this first shell (dual
 file manager, transfer panel, reconnect controls and richer QuickBar grouping)
 is not claimed.
+
+## RC16 interaction shortcuts
+
+The Windows Session menu exposes Duplicate, Rename, Pin/Unpin and Close tab
+through the existing context-sensitive commands. View exposes all four pane
+split directions and the reversible focus layout. For new/default Windows
+hotkey configurations, Alt+Enter toggles the focus layout and F11 retains
+fullscreen. Existing personalized hotkey settings are not rewritten; users
+who explicitly assigned Alt+Enter to fullscreen can reassign it in Settings.
+The focus layout stays transient, and all terminal input remains handled by
+the existing hotkey service. This is based on the public WindTerm tab and
+focus interaction documentation, not its implementation or private assets.
+
+- https://kingtoolbox.github.io/2021/06/28/ui_tab/
+- https://kingtoolbox.github.io/2021/06/28/ui_focus_mode/

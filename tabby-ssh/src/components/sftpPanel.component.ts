@@ -37,6 +37,8 @@ export class SFTPPanelComponent {
     showFilter = false
     filterText = ''
     private navigationGeneration = 0
+    private navigationHistory: string[] = []
+    private historyIndex = -1
     private boundSession?: SSHSession
     private destroyed = false
     showLocalPane = false
@@ -110,15 +112,40 @@ export class SFTPPanelComponent {
         }
     }
 
-    async navigate (newPath: string, fallbackOnError = true): Promise<void> {
+    get canGoBack (): boolean {
+        return !!this.captureTarget() && this.fileList !== null && this.historyIndex > 0
+    }
+
+    get canGoForward (): boolean {
+        return !!this.captureTarget() && this.fileList !== null && this.historyIndex >= 0 && this.historyIndex < this.navigationHistory.length - 1
+    }
+
+    async goBack (): Promise<void> {
+        if (this.canGoBack) {
+            await this.navigate(this.navigationHistory[this.historyIndex - 1], true, this.historyIndex - 1)
+        }
+    }
+
+    async goForward (): Promise<void> {
+        if (this.canGoForward) {
+            await this.navigate(this.navigationHistory[this.historyIndex + 1], true, this.historyIndex + 1)
+        }
+    }
+
+    async refreshRemote (): Promise<void> {
+        if (this.fileList !== null) await this.navigate(this.path)
+    }
+
+    async navigate (newPath: string, fallbackOnError = true, revisitIndex?: number): Promise<void> {
         const target = this.captureTarget()
         if (!target) return
         const generation = ++this.navigationGeneration
-        const previousPath = this.path
+        const previousPath = this.navigationHistory[this.historyIndex] ?? this.path
+        const pathChanged = this.path !== newPath
         this.path = newPath
         this.pathChange.next(this.path)
 
-        this.clearFilter()
+        if (pathChanged) this.clearFilter()
         this.remoteSelected = null
 
         let p = newPath
@@ -143,13 +170,24 @@ export class SFTPPanelComponent {
                 return
             }
             this.fileList = files
+
+            // Only a successful, current listing is a history destination.
+            // Revisit or refresh must not erase the forward stack.
+            if (revisitIndex !== undefined && this.navigationHistory[revisitIndex] === newPath) {
+                this.historyIndex = revisitIndex
+            } else if (this.navigationHistory[this.historyIndex] !== newPath) {
+                this.navigationHistory.splice(this.historyIndex + 1)
+                this.navigationHistory.push(newPath)
+                if (this.navigationHistory.length > 64) this.navigationHistory.shift()
+                this.historyIndex = this.navigationHistory.length - 1
+            }
         } catch (error) {
             if (generation !== this.navigationGeneration || !this.isCurrentTarget(target)) {
                 return
             }
             this.notifications.error(error instanceof Error ? error.message : String(error))
             if (previousPath && fallbackOnError) {
-                await this.navigate(previousPath, false)
+                await this.navigate(previousPath, false, this.historyIndex >= 0 ? this.historyIndex : undefined)
             } else {
                 // Never leave the panel stuck on "Loading" when a directory cannot be read
                 this.fileList = []
@@ -201,6 +239,13 @@ export class SFTPPanelComponent {
             if (generation === this.localNavigationGeneration && this.isLocalTargetCurrent(target)) {
                 this.notifications.error(error instanceof Error ? error.message : String(error))
             }
+        }
+    }
+
+    async refreshLocal (): Promise<void> {
+        const listing = this.localListing
+        if (listing && this.canShowLocalPane) {
+            await this.navigateLocal(listing.path, listing.identity)
         }
     }
 

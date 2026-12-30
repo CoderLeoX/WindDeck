@@ -251,6 +251,12 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         return null
     }
 
+    protected get workspacePaneEmergencyDisconnectAllowed (): boolean {
+        // Local Disconnect explicitly aborts XMODEM through disconnect() and
+        // the existing native close path. Global shortcuts remain blocked.
+        return !this.changingBaud && !!(this.xmodemBusy || this.session?.isTransferActive)
+    }
+
     protected get workspaceConnectionLive (): boolean {
         return this.session?.open === true && this.session.serial?.isOpen === true
     }

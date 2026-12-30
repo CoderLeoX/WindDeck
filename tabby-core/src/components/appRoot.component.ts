@@ -114,6 +114,10 @@ export class AppRootComponent {
         this.logger.info('v', platform.getAppVersion())
 
         this.hotkeys.hotkey$.subscribe((hotkey: string) => {
+            if (hotkey === 'workspace-focus-layout') {
+                this.toggleWorkspaceFocusLayout()
+                return
+            }
             if (hotkey.startsWith('tab-')) {
                 const index = parseInt(hotkey.split('-')[1])
                 if (index <= this.app.tabs.length) {
