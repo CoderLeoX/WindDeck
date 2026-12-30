@@ -16,6 +16,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [attr.aria-label]='"Workspace menu"
             button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("ssh")', (click)='newWorkspaceSession("ssh")', translate) New SSH session
             button(ngbDropdownItem, *ngIf='canCreateWorkspaceProtocol("serial")', (click)='newWorkspaceSession("serial")', translate) New serial session
             button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
+            button(ngbDropdownItem, [disabled]='config.store.commandBlacklist.includes("core:find-open-sessions")', (click)='runWorkspaceAction("core:find-open-sessions")', translate) Find open sessions
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
     .workspace-menu(ngbDropdown, placement='bottom-start')
         button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View

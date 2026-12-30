@@ -1,0 +1,26 @@
+.open-finder-results {
+    max-height: 50vh;
+    overflow-y: auto;
+}
+.open-finder-row {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+    min-width: 0;
+    text-align: left;
+}
+.open-finder-label {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.open-finder-title,
+.open-finder-detail {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.open-finder-detail {
+    font-size: .8em;
+    opacity: .8;
+}

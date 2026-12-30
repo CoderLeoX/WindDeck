@@ -467,6 +467,16 @@ export class ProfileTreeComponent extends BaseComponent {
         })
     }
 
+    get canFindOpenSessions (): boolean {
+        return this.isWindowsProfileTree && !this.config.store.commandBlacklist.includes('core:find-open-sessions')
+    }
+
+    async findOpenSessions (): Promise<void> {
+        if (this.canFindOpenSessions && !this.profileTreeDestroyed) {
+            await this.commands.run('core:find-open-sessions', {})
+        }
+    }
+
     get openSessions (): OpenSessionEntry<BaseTabComponent>[] {
         // Read the existing app/split state on demand, including title and pane-focus changes.
         return this.isWindowsProfileTree && !this.profileTreeDestroyed
