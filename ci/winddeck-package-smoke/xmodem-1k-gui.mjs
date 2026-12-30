@@ -1,3 +1,4 @@
+import { createNativeLogMenu, verifyNativeLogCycle, verifyNativeLogCancel } from './native-log-menu.mjs'
 // CI-only actual packaged Angular renderer, replacing ONLY the native serial
 // binding with a bounded in-memory peer. Never invoke on a user machine.
 // Source-level independent Python peer remains a separate mandatory gate.
@@ -6,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile, unlink, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createNativeRawReveal } from './native-raw-reveal.mjs'
 import { poll, delay, samePath } from './smoke-lib.mjs'
@@ -224,7 +226,22 @@ async function verifyPacedGui(cdp,file,evidenceDir) {
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(c)});if(!e||e.disabled)return false;e.value='crlf';e.dispatchEvent(new Event('change',{bubbles:true}));return e.value==='crlf'})()`))
     }
     const start=async (name,frames,interval)=>{
-        await numberValue(interval);await manual(name,frames);await click(cdp,senderButton,'Send lines');await count(name,1)
+        await numberValue(interval);await manual(name,frames)
+        if(name==='xmodem'){
+            // The real chooser and dual workbench layout settle asynchronously.
+            // One trusted click at a stable hit-tested Send lines center; never
+            // reissue a potentially transmitted command when the peer is late.
+            const expr=visible(senderButton,'Send lines')
+            const get=()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled||!e.getClientRects().length)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(e===h||e.contains(h))?{x,y,label:e.textContent.trim()}:null})()`)
+            const p=await wait('stable paced Send lines after XMODEM file chooser',async()=>{const a=await get();if(!a)return false;await delay(300);const b=await get();return b&&b.label===a.label&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1?b:false})
+            await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none'});await delay(200)
+            const q=await get();assert.ok(q&&q.label===p.label&&Math.abs(q.x-p.x)<1&&Math.abs(q.y-p.y)<1)
+            await cdp.eval('(()=>{window.__wdPacedXmodemClick=null;document.addEventListener("click",e=>{window.__wdPacedXmodemClick={trusted:e.isTrusted,label:e.target.closest("button")?.textContent.trim()}},{capture:true,once:true});return true})()')
+            await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+            await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+            assert.deepEqual(await cdp.eval('window.__wdPacedXmodemClick'),{trusted:true,label:'Send lines'})
+        }else await click(cdp,senderButton,'Send lines')
+        await count(name,1)
     }
     const waitStopped=async()=>wait('paced controls idle',()=>cdp.eval(`document.querySelector(${js(pacedCancel)})?.disabled===true`))
     const checkPause=async (name,ms)=>{await delay(ms);assert.equal((await phase(name)).actual.length,1);return exact(name)}
@@ -743,6 +760,119 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         evidence.serialTrafficStatus={pass:true,configuration:'115200 · 8N1 · No flow control',beforeReset:expectedRx,afterReset:0,newRX:4,txQueued:0,hexClearDoesNotResetTraffic:true,syntheticNativeBoundary:true}
         await shot(cdp,evidenceDir,'rc10-serial-traffic-counters.png')
         await click(cdp,toolbar,'RX hex')
+        // RC16 same-package pause/resume over the existing deny-by-default synthetic COM.
+        // Execute after old exact traffic count and reset checks; never change those gates.
+        await click(cdp,toolbar,'Logs (closed)')
+        const priorPauseSettings=await presetFields()
+        const setLogField=async(label,value)=>{
+            const selector=serialPane+' input[aria-label="'+label+'"]'
+            assert.ok(await cdp.eval('(()=>{const e=document.querySelector('+js(selector)+');if(!e||e.disabled)return false;e.scrollIntoView({block:"center"});e.focus();e.select();return document.activeElement===e})()'))
+            await cdp.call('Input.insertText',{text:value})
+        }
+        const newSerialPattern='SERPAUSE_%n_%a_%C-%B-%d_%I-%M-%S_%p'
+        const newSerialStamp='[%a %A %b %B %C %I:%M:%S.%e %p] %v'
+        await setLogField('Log file name pattern',newSerialPattern);await setLogField('Log timestamp format',newSerialStamp)
+        assert.equal((await presetFields()).name,newSerialPattern);assert.equal((await presetFields()).stamp,newSerialStamp)
+        const seqClock=async(day)=>cdp.eval('(()=>{if(!window.__wdPauseNativeDate){window.__wdPauseNativeDate=Date;const N=Date;window.Date=class extends N{constructor(...a){super(...(a.length?a:[window.__wdPauseEpoch]))}}};const N=window.__wdPauseNativeDate;window.__wdPauseEpoch=new N(2030,0,'+day+','+(day===1?23:0)+','+(day===1?59:0)+','+(day===1?50:10)+').getTime();return true})()')
+        const restorePauseClock=()=>cdp.eval('(()=>{if(window.__wdPauseNativeDate){window.Date=window.__wdPauseNativeDate;delete window.__wdPauseNativeDate;delete window.__wdPauseEpoch}return true})()')
+        const pauseState=prefix=>wait('serial pause state '+prefix,()=>cdp.eval('[...document.querySelectorAll("serial-recording-panel .d-flex.flex-wrap.gap-2 [role=status]")].some(e=>e.textContent.trim().startsWith('+js(prefix)+'))'))
+        try{
+            await seqClock(1);await click(cdp,serialPane+' button','Start recording');await pauseState('Recording · waiting for RX')
+            const serialPauseFiles=async()=>(await readdir(serialLogDir)).filter(n=>n.startsWith('SERPAUSE_')&&n.endsWith('.raw')).sort()
+            const firstPause=await wait('new-format serial empty RAW',async()=>{const f=await serialPauseFiles();return f.length===1&&await stat(join(serialLogDir,f[0])).then(x=>x.size===0)?f[0]:false})
+            assert.match(firstPause,/^SERPAUSE_.+_Tue_30-January-01_11-59-50_PM-[a-f0-9]+-0001\.raw$/)
+            const startBytes=Buffer.from('WD_SERIAL_PREPAUSE\r\n'),hiddenBytes=Buffer.from('WD_SERIAL_PAUSED\r\n'),resumeBytes=Buffer.from('WD_SERIAL_RESUMED\r\n'),midnightHidden=Buffer.from('WD_SERIAL_NEXTDAY_PAUSED\r\n'),day2=Buffer.from('WD_SERIAL_NEXTDAY_RESUMED\r\n')
+            const inject=async b=>assert.ok(await fixture(cdp,'f.active.inject('+js([...b])+'),true'))
+            const pauseClick=async label=>{await cdp.eval('(()=>{window.__wdSerialPause=null;document.addEventListener("click",e=>{window.__wdSerialPause={trusted:e.isTrusted,label:e.target.closest("button")?.textContent.trim()}},{capture:true,once:true});return true})()');await click(cdp,serialPane+' button',label);assert.deepEqual(await cdp.eval('window.__wdSerialPause'),{trusted:true,label})}
+            // Sample this same synthetic serial leaf before pausing. A blank
+            // terminal before Pause is a distinct fixture/rendering problem.
+            const terminalObservation=()=>cdp.eval(`(()=>{const root=document.querySelector('serial-tab'),list=[...document.querySelectorAll('serial-tab')],term=root?.querySelector('.xterm'),rows=root?.querySelector('.xterm-rows'),helper=root?.querySelector('.xterm-helper-textarea'),rect=e=>e?{width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,scrollTop:e.scrollTop}:null;return {leaves:list.length,visibleLeaves:list.filter(e=>e.getClientRects().length).length,focused:document.activeElement?.className??null,root:rect(root),term:rect(term),rows:rect(rows),rowCount:rows?.childElementCount??0,text:rows?.textContent?.slice(-1000)??null,helper:rect(helper),traffic:root?.querySelector('.serial-traffic-status')?.textContent??null,ngType:typeof window.ng,ngContext:typeof root?.__ngContext__}})()`)
+            const observed=(label,marker)=>wait(label,()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes('+js(marker)+')')).then(()=>true,()=>false)
+            const stableTerminalViewport=async label=>{
+                let previous=null,stable=0
+                return wait(label,async()=>{const d=await terminalObservation();const geometry=d.leaves===1&&d.visibleLeaves===1&&typeof d.focused==='string'&&d.focused.includes('xterm-helper-textarea')&&d.rowCount>=3&&d.rows?.height>=66&&d.term?.height>=66?JSON.stringify([d.term.width,d.term.height,d.rows.width,d.rows.height,d.rowCount]):null;if(!geometry){previous=null;stable=0;return false}stable=previous===geometry?stable+1:0;previous=geometry;if(stable<3){await delay(150);return false}return d},20000)
+            }
+            const trustedLogToggle=async label=>{await cdp.eval('(()=>{window.__wdLogToolbarTrusted=false;document.addEventListener("click",e=>{window.__wdLogToolbarTrusted=e.isTrusted},{capture:true,once:true});return true})()');await click(cdp,toolbar,label);assert.equal(await cdp.eval('window.__wdLogToolbarTrusted'),true)}
+            await trustedLogToggle('Logs (recording)');await wait('recording log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
+            // Select the actual terminal surface (ordinary trusted pointer).
+            await click(cdp,'serial-tab .xterm-screen')
+            evidence.serialPauseRenderObservation={before:await stableTerminalViewport('ordinary serial terminal stable before RX')}
+            await inject(startBytes);const p1=join(serialLogDir,firstPause)
+            await wait('serial pre-pause raw exact',async()=>(await readFile(p1)).equals(startBytes))
+            const prePauseVisible=await observed('pre-pause real serial RX visible','WD_SERIAL_PREPAUSE')
+            evidence.serialPauseRenderObservation.beforePause={visible:prePauseVisible,dom:await terminalObservation()}
+            await shot(cdp,evidenceDir,'rc16-serial-before-pause-terminal.png')
+            await trustedLogToggle('Logs (recording)');await pauseState('Recording RX')
+            await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
+            await trustedLogToggle('Logs (paused)')
+            await wait('paused serial log panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))
+            await click(cdp,'serial-tab .xterm-screen')
+            evidence.serialPauseRenderObservation.beforePausedRX=await stableTerminalViewport('paused serial terminal stable before RX')
+            await inject(hiddenBytes)
+            const pausedVisible=await observed('paused serial RX still rendered','WD_SERIAL_PAUSED')
+            evidence.serialPauseRenderObservation.paused={visible:pausedVisible,dom:await terminalObservation()}
+            await shot(cdp,evidenceDir,'rc16-serial-paused-terminal.png')
+            await trustedLogToggle('Logs (paused)');await pauseState('Paused · RX not recorded')
+            await wait('serial skipped byte count explicit',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+hiddenBytes.length+' bytes')+')'))
+            assert.ok((await readFile(p1)).equals(startBytes));assert.deepEqual(await serialPauseFiles(),[firstPause])
+            await pauseClick('Resume recording');await pauseState('Recording RX')
+            await inject(resumeBytes);const sameDay=Buffer.concat([startBytes,resumeBytes])
+            await wait('serial resumed same raw filename',async()=>(await readFile(p1)).equals(sameDay))
+            await pauseClick('Pause recording');await pauseState('Paused · RX not recorded')
+            await seqClock(2);await inject(midnightHidden)
+            const skipped=hiddenBytes.length+midnightHidden.length
+            await wait('serial paused across midnight count',()=>cdp.eval('document.querySelector("serial-recording-panel")?.textContent.includes('+js('Paused RX excluded: '+skipped+' bytes')+')'))
+            assert.deepEqual(await serialPauseFiles(),[firstPause]);assert.ok((await readFile(p1)).equals(sameDay))
+            await pauseClick('Resume recording');await inject(day2)
+            const secondPause=await wait('serial day rotate after resume',async()=>{const f=await serialPauseFiles();return f.length===2?f.find(n=>n!==firstPause):false})
+            assert.match(secondPause,/^SERPAUSE_.+_Wed_30-January-02_12-00-10_AM-[a-f0-9]+-0002\.raw$/)
+            assert.equal(firstPause.match(/-([a-f0-9]+)-0001\.raw$/)[1],secondPause.match(/-([a-f0-9]+)-0002\.raw$/)[1])
+            const p2=join(serialLogDir,secondPause)
+            await wait('serial actual resumed next-day exact raw',async()=>(await readFile(p2)).equals(day2))
+            await click(cdp,serialPane+' button','Stop recording and flush');await pauseState('Stopped · flushed')
+            const t1=p1.replace(/\.raw$/,'.log'),t2=p2.replace(/\.raw$/,'.log')
+            assert.equal((await readFile(t1)).toString('utf8'),'[Tue Tuesday Jan January 30 11:59:50.000 PM] '+startBytes.toString()+'[Tue Tuesday Jan January 30 11:59:50.000 PM] '+resumeBytes.toString())
+            assert.equal((await readFile(t2)).toString('utf8'),'[Wed Wednesday Jan January 30 12:00:10.000 AM] '+day2.toString())
+            const paths=[p1,t1,p2,t2],hashes=await Promise.all(paths.map(async p=>sha(await readFile(p))))
+            await inject(Buffer.from('WD_SERIAL_STOPPED\r\n'));await delay(350)
+            assert.deepEqual(await Promise.all(paths.map(async p=>sha(await readFile(p)))),hashes)
+            const releaseScript='$ErrorActionPreference="Stop"; $paths=ConvertFrom-Json $env:WD_PAUSE_VERIFY_PATHS; foreach($path in $paths){$f=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$f.Dispose()}; Write-Output "PAUSE_FILE_RELEASE_OK"'
+            const released=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',releaseScript],{env:{...process.env,WD_PAUSE_VERIFY_PATHS:JSON.stringify(paths)},windowsHide:true,timeout:15000})
+            assert.match(released.stdout,/PAUSE_FILE_RELEASE_OK/)
+            await assertPresetNoTX('Pause/Resume/Stop');assert.ok((await serialTraffic()).includes('TX queued 0 B'))
+            evidence.serialPauseResume={pass:true,physicalCOM:false,syntheticNativeBoundary:true,trustedClicks:4,explicitSkippedBytes:skipped,zeroTX:true,continuedTerminalRX:prePauseVisible&&pausedVisible,sameGeneration:true,rawFiles:[firstPause,secondPause],rawBytes:[sameDay.length,day2.length],pathHashes:hashes,fileRelease:true,stopFrozen:true,calendarBoundary:'simulated renderer day rollover'}
+            await shot(cdp,evidenceDir,'rc16-serial-pause-resume-stopped.png')
+            assert.ok(prePauseVisible&&pausedVisible,'Serial xterm visibility gate failed before and/or during Pause; inspect serialPauseRenderObservation')
+            // Direct native terminal-body Log menu, preserving old true
+            // Pause/Resume, traffic counters and all later paced/XMODEM gates.
+            const nativeMenu=createNativeLogMenu(cdp,{run,appPid,exe})
+            const nativeTarget=()=> 'document.querySelector("serial-tab .xterm-screen")'
+            const menuFiles=async()=>Promise.all((await readdir(serialLogDir)).filter(n=>n.endsWith('.raw')).sort().map(async name=>({name,bytes:await readFile(join(serialLogDir,name)),text:await readFile(join(serialLogDir,name.replace(/\.raw$/,'.log'))).catch(()=>null)})))
+            const closeNativePanel=async()=>{if(await cdp.eval('!!document.querySelector("serial-recording-panel")')){await click(cdp,toolbar,'Logs (closed)');await wait('native Log serial panel closed',()=>cdp.eval('!document.querySelector("serial-recording-panel")'))}}
+            assert.ok(await cdp.eval('(()=>{const e=document.querySelector("serial-recording-panel input[aria-label=\\"Log directory\\"]");if(!e||e.disabled)return false;e.focus();e.select();return document.activeElement===e})()'))
+            await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8})
+            await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8})
+            await wait('direct native serial picker blank path',()=>cdp.eval('document.querySelector("serial-recording-panel input[aria-label=\\"Log directory\\"]")?.value===""'))
+            await closeNativePanel()
+            const nativePickerCancel=async()=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./logging-native-folder.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Action','Cancel','-Directory',serialLogDir],{windowsHide:true,timeout:25000});return JSON.parse(stdout.trim())}
+            evidence.nativeLogCancel=await verifyNativeLogCancel({menu:nativeMenu,target:nativeTarget,header:false,files:menuFiles,nativePickerCancel,assertNotRecording:async()=>{await click(cdp,toolbar,'Logs (closed)');await pauseState('Stopped · flushed');await closeNativePanel()},assertNoTX:()=>assertPresetNoTX('native Log picker cancel')})
+            await click(cdp,toolbar,'Logs (closed)');await setLogField('Log directory',serialLogDir);await closeNativePanel()
+            const menuReceive=async label=>{await click(cdp,'serial-tab .xterm-screen');await stableTerminalViewport('native Log actual terminal ready '+label)
+                const msg='WD_NATIVE_MENU_SERIAL_'+label;const bytes=Buffer.from(msg+'\r\n')
+                await inject(bytes)
+                await wait('native Log actual serial xterm '+label,()=>cdp.eval('document.querySelector("serial-tab .xterm-rows")?.textContent.includes('+js(msg)+')'))
+                return bytes
+            }
+            evidence.nativeLogMenu=await verifyNativeLogCycle({menu:nativeMenu,target:nativeTarget,header:false,files:menuFiles,receive:menuReceive,assertNoTX:()=>assertPresetNoTX('native Log menu cycle'),
+                observePaused:async()=>{await click(cdp,toolbar,'Logs (paused)');await pauseState('Paused · RX not recorded');const n=await cdp.eval('Number(document.querySelector("serial-recording-panel")?.textContent.match(/Paused RX excluded: (\\d+) bytes/)?.[1])');await click(cdp,toolbar,'Logs (paused)');return n},
+                observeStopped:async()=>{await click(cdp,toolbar,'Logs (closed)');await pauseState('Stopped · flushed');await closeNativePanel()},
+                verifyReveal:(name,clickNative)=>nativeReveal.verify(join(serialLogDir,name),'Native Log > Reveal RAW file',clickNative)})
+            await click(cdp,toolbar,'Logs (closed)')
+            await shot(cdp,evidenceDir,'rc18-serial-native-log-menu.png')
+
+        }finally{await restorePauseClock()}
+        await setLogField('Log file name pattern',priorPauseSettings.name);await setLogField('Log timestamp format',priorPauseSettings.stamp)
+        await click(cdp,toolbar,'Logs (closed)')
         evidence.draftTextareaSafety=await verifyDraftTextareaSafety(cdp,evidenceDir)
         evidence.narrowSerial=await verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir})
         evidence.pacedSerial=await verifyPacedGui(cdp,file,evidenceDir)
