@@ -1,7 +1,7 @@
-name: WindDeck Windows — RC12 recording-entry/workbench integrated source and binary build (unverified until package acceptance)
+name: WindDeck Windows — RC13 recording-entry/workbench integrated source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc12-final-integrated-windows]
+    branches: [rc13-final-integrated-windows]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc12-final-integrated-windows'
+    if: github.ref == 'refs/heads/rc13-final-integrated-windows'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -33,11 +33,11 @@ jobs:
           path: checkpoint
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout frozen RC12 integrated source
+      - name: Checkout frozen RC13 integrated source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: 697db7139a7fed83b56eb89ed15dace147f4b8a0
+          ref: a3035333f5511d9da7a0509799e5307a8018e997
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -47,7 +47,7 @@ jobs:
           node-version: '22.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: RC12 integrated independent identity and installed co-existence acceptance
+      - name: RC13 integrated independent identity and installed co-existence acceptance
         shell: powershell
         run: .\checkpoint\ci\winddeck-full-source\windows-source-build-winddeck-full.ps1 -Mode Package
       - name: Preserve candidate binaries for diagnostics (NOT verified)
@@ -55,7 +55,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-windows-v0.1-rc12-final-integrated-candidate-unverified
+          name: winddeck-windows-v0.1-rc13-final-integrated-candidate-unverified
           path: ${{ runner.temp }}/windterm-unsigned-packages
           if-no-files-found: error
           retention-days: 3
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc12-final-integrated-source-build-evidence
+          name: winddeck-rc13-final-integrated-source-build-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: warn
           retention-days: 7
