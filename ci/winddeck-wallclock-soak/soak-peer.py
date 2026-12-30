@@ -7,7 +7,7 @@ user=os.environ['SMOKE_USER'];password=os.environ['SMOKE_PASSWORD'];key=paramiko
 def now():return time.time()
 def report():
  with lock:
-  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'txBytes':v['txBytes'],'closed':v['closed'],'rx':v['rx'],'sentBytes':v['sentBytes'],'sentSHA256':v['digest'].hexdigest(),'paused':v['paused'],'postStopSent':v['postStopSent'],'firstSent':v['firstSent'],'lastSent':v['lastSent']} for k,v in sessions.items()}}))
+  tmp=state.with_suffix('.tmp');tmp.write_text(json.dumps({'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'ports':ports,'sessions':{k:{'events':v['events'],'txBytes':v['txBytes'],'closed':v['closed'],'rx':v['rx'],'sentBytes':v['sentBytes'],'sentSHA256':v['digest'].hexdigest(),'paused':v['paused'],'postStopSent':v['postStopSent'],'firstSent':v['firstSent'],'lastSent':v['lastSent'],'maxSendGapSeconds':v['maxSendGapSeconds']} for k,v in sessions.items()}}))
   for attempt in range(50):
    try:os.replace(tmp,state);break
    except PermissionError:
@@ -34,10 +34,13 @@ class Server(paramiko.ServerInterface):
 
 def send(ch,s,post=False):
  with lock:seq=sessions[s]['rx']+1
- data=('WD_SOAK_%s_%06d\r\n'%(s,seq)).encode('ascii')
+ header=('WD_SOAK_%s_%06d_%s_'%(s,seq,args.nonce)).encode('ascii')
+ # Fixed 512-byte ASCII frames divide the 1MiB RAW cap exactly.
+ data=header+b'.'*(512-len(header)-2)+b'\r\n'
+ assert len(data)==512
  ch.sendall(data)
  with lock:
-  v=sessions[s];v['rx']=seq;v['sentBytes']+=len(data);v['digest'].update(data);v['lastSent']=now();v['firstSent']=v['firstSent'] or v['lastSent'];v['postStopSent']=v['postStopSent'] or post;report()
+  v=sessions[s];v['rx']=seq;v['sentBytes']+=len(data);v['digest'].update(data);t=now();v['maxSendGapSeconds']=max(v['maxSendGapSeconds'],t-v['lastSent']) if v['lastSent'] and not post else v['maxSendGapSeconds'];v['lastSent']=t;v['firstSent']=v['firstSent'] or v['lastSent'];v['postStopSent']=v['postStopSent'] or post;report()
 def serve(conn,s):
  t=None
  try:
@@ -52,7 +55,7 @@ def serve(conn,s):
     if sessions[s]['paused']!=paused:sessions[s]['paused']=paused;report()
    if command=='POSTSTOP' and not sessions[s]['postStopSent']:send(ch,s,True)
    if not paused and time.monotonic()>=next_rx:
-    send(ch,s);next_rx=time.monotonic()+1.0
+    send(ch,s);next_rx=time.monotonic()+.25
    try:data=ch.recv(65536)
    except socket.timeout:continue
    if not data:break
@@ -72,7 +75,7 @@ def listen(sock,label):
   try:conn,_=sock.accept()
   except socket.timeout:continue
   with lock:
-   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'txBytes':0,'closed':False,'rx':0,'sentBytes':0,'digest':hashlib.sha256(),'paused':False,'postStopSent':False,'firstSent':None,'lastSent':None};report()
+   counts[label]+=1;s=label+str(counts[label]);sessions[s]={'events':[],'txBytes':0,'closed':False,'rx':0,'sentBytes':0,'digest':hashlib.sha256(),'paused':False,'postStopSent':False,'firstSent':None,'lastSent':None,'maxSendGapSeconds':0};report()
   th=threading.Thread(target=serve,args=(conn,s),daemon=True);threads.append(th);th.start()
  sock.close()
 listeners=[]
