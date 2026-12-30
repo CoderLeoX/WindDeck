@@ -60,18 +60,22 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const activateFocus=async want=>{await click(focusButton);await focusState(want)}
   const layoutMenuItem=t=>text('.workspace-layout-menu .dropdown-menu.show button',t)
   // RC12 uses the actual pane-local inline recording panel, not RC11's dropdown.
-  const logButton=s=>`[...(${pane(s)})?.querySelectorAll('button[aria-expanded]')??[]].find(e=>e.textContent.trim().startsWith('Logs (')&&e.textContent.trim().endsWith(')'))`
-  const logPanel=s=>inner(pane(s),'.ssh-recording-panel')
+  // The inline panel may consume the entire split and remove xterm's rendered
+  // marker rows. Keep the exact pre-open DOM pane identity, not a sibling title.
+  const logPane=s=>`(()=>{const e=window.__wdFocusLogAnchors?.[${js(s)}];return e?.isConnected?e:null})()`
+  const logButton=s=>`[...(${logPane(s)})?.querySelectorAll('button[aria-expanded]')??[]].find(e=>e.textContent.trim().startsWith('Logs (')&&e.textContent.trim().endsWith(')'))`
+  const logPanel=s=>inner(logPane(s),'.ssh-recording-panel')
   const logStop=s=>`[...(${logPanel(s)})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Stop recording and flush')`
   const logState=async(s,state)=>cdp.eval(`(${logButton(s)})?.textContent.trim()===${js('Logs ('+state+')')}`)
   async function logMenu(s){
+   await wait('anchor unique exact live RX pane before opening log panel '+s,()=>cdp.eval(`(()=>{const candidates=[...document.querySelectorAll('ssh-tab')].filter(e=>(${visible})(e)&&e.querySelector('.xterm-rows')?.textContent.includes(${js(marker(s))}));if(candidates.length!==1)return false;window.__wdFocusLogAnchors??={};window.__wdFocusLogAnchors[${js(s)}]=candidates[0];return true})()`))
    assert.equal(await logState(s,'recording'),true,'selected exact pane recording label')
    await click(logButton(s))
    await wait('active pane recording panel and Stop accessible',()=>cdp.eval(`(()=>{const p=${logPanel(s)},e=${logStop(s)};return !!p&&!!e&&!e.disabled&&(${visible})(e)})()`))
   }
   async function closeLogMenu(s){
    await click(logButton(s))
-   await wait('exact inline recording panel closed',()=>cdp.eval(`!(${logPanel(s)})&&(${logButton(s)})?.getAttribute('aria-expanded')==='false'`))
+   await wait('exact inline recording panel closed and same pane marker restored',()=>cdp.eval(`!(${logPanel(s)})&&(${logButton(s)})?.getAttribute('aria-expanded')==='false'&&(${logPane(s)})===(${pane(s)})`))
   }
   const digest=b=>createHash('sha256').update(b).digest('hex')
   async function focusRaw(s,minimum){

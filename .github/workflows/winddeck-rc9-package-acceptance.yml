@@ -1,7 +1,7 @@
-name: RC12 exact same package Focus inline Logs and strict narrow diagnostics
+name: RC12 same artifact Focus exact mounted-pane recheck
 on:
   push:
-    branches: [rc12-focus-narrow-diagnostic]
+    branches: [rc12-focus-exact-pane-recheck]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,112 +9,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  xmodem-gui:
-    outputs:
-      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
-      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
-    runs-on: windows-2022
-    env:
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 35
-    steps:
-      - name: Checkout exact independent CI branch
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
-        with:
-          path: checkpoint
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Node x64
-        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
-        with:
-          node-version: '22.24.0'
-          architecture: x64
-          package-manager-cache: false
-      - name: Verify exact source evidence and same immutable package
-        shell: powershell
-        env:
-          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          CANDIDATE_ID: '18202436355'
-          CANDIDATE_DIGEST: 'sha256:791b955b9f3de905442cfb8995c72f267b809d08da8038bd628a708c7fa905e6'
-          SOURCE_EVIDENCE_ID: '18202591018'
-          SOURCE_EVIDENCE_DIGEST: 'sha256:ac94aa9569fda465989844fa662b58505746e7460791e7349cdb1f742f392920'
-        run: |
-          $ErrorActionPreference='Stop'
-          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne '05b3efdbf08048406f277b6b9cf36568de6b3ce0bc3e1b1e295f3c7ceda9303e'){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -SourceCommit '4247b2d3125bf4b87bb890315eb9e73e1340ef75' -SourceTree 'bd1b4ca41de8515b54d9f3736ac6e9951f753e9c' -SourceProjection '6781568bcc6f9fec18b44c71e64dbbf6241cc4df88f4557d5f482c1236147627' -SshCount 84
-      - name: Verify actual package XMODEM-1K GUI over isolated synthetic native boundary
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
-          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
-          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-          if($archive.Count -ne 1){throw 'Expected one portable ZIP for connectivity'}
-          $extract=Join-Path $env:RUNNER_TEMP ('independent-connectivity-'+[guid]::NewGuid().ToString('N'))
-          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
-          $venv=Join-Path $env:RUNNER_TEMP 'independent-connectivity-venv'
-          & python.exe -m venv $venv
-          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
-          $python=Join-Path $venv 'Scripts\python.exe'
-          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
-          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
-          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
-          $fixtureHashes=[ordered]@{
-              'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
-              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'xmodem-package-smoke.mjs'='6add5ec81591ce4177cd5994a6921c1f59e587be06dc712b60795f20fcb6c436'
-              'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
-              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-              'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
-              'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
-              'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
-              'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='fc80872652305a65d95e9c642f577af712e49a908d0feb2c266393d542077118'
-          }
-          foreach($name in $fixtureHashes.Keys){
-              if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong reviewed M3 fixture byte stream: $name"}
-          }
-          & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
-          if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
-          $tap=Get-Content -LiteralPath "$evidence\connectivity-helpers.log" -Raw
-          foreach($line in '# tests 11','# pass 11','# fail 0','# skipped 0'){
-              if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact M3 TAP summary: $line"}
-          }
-          & node.exe --test --test-reporter=tap "$m3\serial-profile-gui.test.mjs" 2>&1 | Tee-Object "$evidence\serial-profile-guard.log"
-          if($LASTEXITCODE -ne 0){throw 'Serial GUI boundary guard tests failed'}
-          & $python (Join-Path $m3 'host-fixture-test.py')
-          if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
-          & node.exe (Join-Path $m3 'xmodem-package-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
-          if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
-          if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
-          if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
-          if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
-          $x=$r.gui.xmodem1k
-          if(!$x.narrowSerial.pass -or !$x.narrowSerial.syntheticNativeBoundary -or $x.narrowSerial.physicalCOM -ne $false -or !$x.narrowSerial.zeroTX -or ($x.narrowSerial.sizes.width -join ',') -ne '1280,1024,800'){throw 'Missing actual narrow serial layout evidence'}
-          if(!(Test-Path (Join-Path $evidence 'rc12-narrow-serial-gui.json'))){throw 'Missing individual narrow serial geometry evidence'}
-          if(!$x.pacedSerial.pass -or !$x.pacedSerial.defaultOff -or !$x.pacedSerial.complete.complete -or !$x.pacedSerial.cancel.complete -or !$x.pacedSerial.browse.complete -or !$x.pacedSerial.disconnect.complete -or !$x.pacedSerial.xmodem.complete -or !$x.serialTrafficStatus.pass -or $x.serialTrafficStatus.txQueued -ne 0 -or !$x.serialTrafficStatus.hexClearDoesNotResetTraffic -or !$x.serialOrdinaryRecording.pass -or !$x.serialOrdinaryRecording.zeroRXRaw -or !$x.serialOrdinaryRecording.actualPathVisible -or !$x.serialOrdinaryRecording.noFurtherWritesAfterStop -or !$x.serialOrdinaryRecording.readableText -or !$x.serialOrdinaryRecording.syntheticNativeBoundary -or $x.serialOrdinaryRecording.physicalCOM -ne $false){throw 'Missing actual packaged serial ordinary log evidence'}
-          if(!$x.uniquePortAutoSelected -or !$x.pass -or !$x.syntheticNativeBoundary -or $x.physicalSerialOpenTested -ne $false -or $x.physicalSerialRxTxTested -ne $false -or !$x.default128 -or !$x.disconnectReset128 -or !$x.crc.reset128 -or !$x.checksum.reset128 -or ($x.crc.frames -join ',') -ne '1024,128' -or ($x.checksum.frames -join ',') -ne '128,128,128,128,128,128,128,128,128' -or $x.crc.payloadSha256 -ne $x.fixturePayloadSha256 -or $x.checksum.payloadSha256 -ne $x.fixturePayloadSha256){throw 'Actual XMODEM-1K GUI synthetic peer evidence missing'}
-          if(!(Test-Path (Join-Path $evidence 'workbench-connected-ssh.png'))){throw 'Missing real connected workbench screenshot'}
-          if(!$r.gui.quickbarDirect.cancelledWithoutSending -or !$r.gui.quickbarDirect.confirmedSendExactlyOnce -or !$r.gui.quickbarDirect.nativeCancel.defaultCancel -or !$r.gui.receivedLog.rxExact -or !$r.gui.receivedLog.actualTabCloseDrained -or !$r.gui.receivedLog.txOnlyAbsent -or !$r.gui.receivedLog.passwordAbsent){throw 'Actual direct QuickBar and shared SSH logging gates failed'}
-          if(($r.gui.quickbarDirect.extendedEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent,tx-only-received,rx-proof-sent,quickbar-nonce-received,quickbar-echo-sent,quickbar-no-duplicate'){throw 'Wrong exact extended peer events'}
-          if(($r.sshEvents -join ',') -ne 'password-auth,session-channel,pty,shell,ready-sent,nonce-received,echo-sent'){throw 'Unexpected actual peer event sequence'}
-          'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-      - name: Preserve independent acceptance evidence
-        id: acceptance_evidence
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: winddeck-rc9-real-xmodem-gui-evidence
-          path: ${{ runner.temp }}/windterm-build-evidence
-          if-no-files-found: error
-          retention-days: 7
-
   interaction:
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
@@ -170,7 +64,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='e5620ab82170d477109ad863e3f69c08f96c1effa1a468e7218a151c518123d2'
-              'interaction-gui.mjs'='385b2a75dd1f7f052c17f0711b6d5d14fa97234277663511bdfbf1da25b9549f'
+              'interaction-gui.mjs'='8aec741f5f6a07d30cd540db388052d32f4a91cf29c640c20535d4acd29cb5bb'
               'session-tree-native-menu.ps1'='cbbfdb9b45d5f63978b476f8923bae7e66ec50e76d4a205de9f0d49a04e4d259'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='1d8ea882a622feb69f305b80acd0a3b6e982bcd0de1a9aa2891250b56245938e'
