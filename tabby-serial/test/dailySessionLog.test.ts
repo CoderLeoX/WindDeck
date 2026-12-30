@@ -180,7 +180,7 @@ test('malformed imported auto-start values never create a writer, open a path or
 }))
 test('imported path, template and mode values are constrained; explicit boolean options stay intact',()=>{
     const config=normalizeSerialRecordingSettings({autoStart:1,directory:{path:'/synthetic-logger'},filenamePattern:[],timestampText:'false',recordProtocolRx:'true'})
-    assert.deepEqual(config,{autoStart:false,directory:'',filenamePattern:'{profile}-{port}-{date}-{session}',maxFileSizeMiB:0,timestampText:false,recordProtocolRx:false})
+    assert.deepEqual(config,{autoStart:false,directory:'',filenamePattern:'{profile}-{port}-{date}-{session}',maxFileSizeMiB:0,maxTextFileSizeMiB:0,timestampText:false,timestampFormat:'[%Y-%m-%d %H:%M:%S.%e %z] %v',recordProtocolRx:false})
     assert.equal(normalizeSerialRecordingSettings().recordProtocolRx,true)
     assert.equal(normalizeSerialRecordingSettings({recordProtocolRx:false}).recordProtocolRx,false)
     assert.equal(normalizeSerialRecordingSettings({recordProtocolRx:true}).recordProtocolRx,true)
