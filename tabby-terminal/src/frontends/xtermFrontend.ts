@@ -647,6 +647,11 @@ export class XTermFrontend extends Frontend {
             // or the tab's own overlay inputs - the deferred focus from a window
             // focus event would otherwise land right after the user clicks into one
             const active = document.activeElement
+            // A queued window-focus timer may run after the address dialog
+            // restored its editor. Preserve the visibly focused address form.
+            if (active instanceof HTMLElement && active.closest('.workspace-address-form')?.getClientRects().length) {
+                return
+            }
             const tabHost = this.element?.parentElement
             if (
                 active instanceof HTMLElement

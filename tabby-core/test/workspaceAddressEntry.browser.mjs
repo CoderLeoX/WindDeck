@@ -26,6 +26,13 @@ const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=
 assert.equal(methods.length,names.length)
 // Match tsconfig's ES2016 async transform; native ES2020 await bypasses the fixture's Zone-aware Promise scheduling.
 const body=ts.transpileModule('class Actual{'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText
+const serviceAst=ts.createSourceFile('app.service.ts',read('tabby-core/src/services/app.service.ts'),ts.ScriptTarget.Latest,true)
+const serviceClass=serviceAst.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='AppService')
+const windowFocusHook=serviceClass.members.find(ts.isConstructorDeclaration).body.statements.find(x=>x.getText(serviceAst).startsWith('hostWindow.windowFocused$.subscribe')).getText(serviceAst)
+const frontendAst=ts.createSourceFile('xtermFrontend.ts',read('tabby-terminal/src/frontends/xtermFrontend.ts'),ts.ScriptTarget.Latest,true)
+const frontendClass=frontendAst.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='XTermFrontend')
+const frontendFocusMethod=frontendClass.members.find(x=>x.name?.getText(frontendAst)==='focus').getText(frontendAst)
+const frontendFocusBody=ts.transpileModule('class ActualFrontend{'+frontendFocusMethod+'}',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText
 const style=sass.compileString(read('tabby-core/src/components/appRoot.component.scss')).css
 const rootPug=read('tabby-core/src/components/appRoot.component.pug')
 const sections=rootPug.slice(rootPug.indexOf('    .workspace-session-address('),rootPug.indexOf('    .workspace-layout-menu.ms-auto'))
@@ -35,12 +42,16 @@ const snippet=String.raw`nav.workspace-menubar([class.workspace-address-editing]
     button.btn Tools
 `+sections+String.raw`    button.btn.ms-auto(type='button', (click)='workspaceSessionAddress = null') Idle fixture
     button.btn(type='button', (click)='workspaceFocusLayout = !workspaceFocusLayout') Focus fixture
-textarea(aria-label='Terminal adapter', (input)='terminalInput = $event.target.value')
+div.fixture-terminal-host
+    textarea.xterm-helper-textarea(aria-label='Terminal adapter', (input)='terminalInput = $event.target.value', (keydown)='onTerminalKey($event)')
+input(aria-label='Ordinary modal/profile input fixture')
+button.btn(type='button', (click)='switchTab()') Switch tab fixture
 button.btn(type='button', (click)='oldConfig.ssh.verifyHostKeys = !oldConfig.ssh.verifyHostKeys') Host key fixture
 section.test-message-box(*ngIf='dialog', role='dialog', [attr.aria-label]='dialog.message')
     p {{dialog.message}}
     p {{dialog.detail}}
     button.btn(*ngFor='let button of dialog.buttons;let i=index', type='button', [attr.data-default]='i===dialog.defaultId', (click)='respond(i)') {{button}}
+    button.btn(type='button',(click)='failDialog()') Fail dialog fixture
 `
 const template=pug.render(snippet,{doctype:'html',pretty:true})
 const entry=`
@@ -51,15 +62,24 @@ import {CommonModule} from '@angular/common';
 import {bootstrapApplication} from '@angular/platform-browser';
 import {parseWorkspaceSSHAddress} from ${JSON.stringify(resolve(root,'tabby-core/src/components/workspaceAddress.ts'))};
 ${body}
+function installWindowFocus(hostWindow) { ${windowFocusHook} }
+${frontendFocusBody}
 class TranslatePipe{transform(x){return x}};Pipe({name:'translate',standalone:true})(TranslatePipe)
 class Fixture extends Actual {
  constructor(){super();this.showWorkbench=true;this.workspaceFocusLayout=false;this.workspaceAddressEditing=false;this.workspaceAddressDraft='';this.workspaceAddressError=false;this.canLocateWorkspaceSession=true;
- this.workspaceSessionAddress='SSH / nested / Existing saved identity';this.terminalInput='';this.oldConfig={commandBlacklist:[],ssh:{verifyHostKeys:true}};this.config={store:this.oldConfig,save:()=>{throw Error('Unexpected config save')}};this.locates=0;this.launched=[];this.warnings=[];this.events=[];this.dialogs=[];this.dialog=null;
- this.translate={instant:(s,v)=>v?.address?s.replace('{address}',v.address):s};this.platform={showMessageBox:options=>{this.dialog=options;this.dialogs.push(options);return new Promise(r=>this.dialogResolve=r)}};
+ this.workspaceSessionAddress='SSH / nested / Existing saved identity';this.terminalInput='';this.oldConfig={commandBlacklist:[],ssh:{verifyHostKeys:true}};this.config={store:this.oldConfig,save:()=>{throw Error('Unexpected config save')}};this.locates=0;this.launched=[];this.warnings=[];this.events=[];this.dialogs=[];this.dialog=null;this.terminalKeys=[];this.windowFocusEmits=0;this.terminalFocuses=0;
+ this.switchTab();installWindowFocus.call(this.app,{windowFocused$:{subscribe:f=>this.windowFocus=f}});
+ this.translate={instant:(s,v)=>v?.address?s.replace('{address}',v.address):s};this.platform={showMessageBox:options=>{this.dialog=options;this.dialogs.push(options);return new Promise((r,j)=>{this.dialogResolve=r;this.dialogReject=j})}};
  this.logger={warn:m=>this.warnings.push(m)};this.profiles={launchProfile:async p=>this.launched.push(p)};
  document.addEventListener('keydown',e=>this.events.push(e.key));window.fixture=this;
- window.snapshot=()=>({launched:this.launched,events:this.events,terminalInput:this.terminalInput,locates:this.locates,config:this.oldConfig,dialogs:this.dialogs,dialog:this.dialog,editing:this.workspaceAddressEditing,focus:this.workspaceFocusLayout,warnings:this.warnings,active:document.activeElement?.getAttribute('aria-label')});
- } hasProtocol(type){return type==='ssh'}locateWorkspaceSession(){this.locates++}respond(i){this.dialog=null;this.dialogResolve({response:i})}
+ window.snapshot=()=>({launched:this.launched,events:this.events,terminalInput:this.terminalInput,locates:this.locates,config:this.oldConfig,dialogs:this.dialogs,dialog:this.dialog,editing:this.workspaceAddressEditing,focus:this.workspaceFocusLayout,warnings:this.warnings,terminalKeys:this.terminalKeys,windowFocusEmits:this.windowFocusEmits,terminalFocuses:this.terminalFocuses,active:document.activeElement?.getAttribute('aria-label')});
+ } hasProtocol(type){return type==='ssh'}locateWorkspaceSession(){this.locates++}
+ switchTab(){const tab={emitFocused:()=>{this.windowFocusEmits++;const terminal=document.querySelector('textarea.xterm-helper-textarea');const frontend=new ActualFrontend();frontend.element={parentElement:document.querySelector('.fixture-terminal-host')};frontend.xterm={textarea:terminal,focus:()=>{this.terminalFocuses++;terminal.focus()}};frontend.focus()}};this.app??={};this.app.activeTab=tab;this.app._activeTab=tab;this.currentConnectionTab={}}
+ onTerminalKey(e){if(e.key==='Escape')this.terminalKeys.push('1b');if(e.key==='Enter')this.terminalKeys.push('0d')}
+ // This simulates Electron's host:window-focused IPC before the native
+ // showMessageBox reply. The fixture also invokes the same hook after return.
+ respond(i){this.dialog=null;document.activeElement?.blur();this.windowFocus();this.dialogResolve({response:i})}
+ failDialog(){this.dialog=null;document.activeElement?.blur();this.windowFocus();this.dialogReject(Error('fixture dialog failed'))}
 }
 ViewChild('workspaceAddressInput')(Fixture.prototype,'workspaceAddressInput');
 ViewChild('workspaceAddressButton')(Fixture.prototype,'workspaceAddressButton');
@@ -106,26 +126,47 @@ try{
  await input.press('Enter');assert.equal((await snap()).dialogs.length,1);assert.deepEqual((await snap()).launched,[])
  await dialog.getByRole('button',{name:'Connect',exact:true}).click();await page.waitForFunction(()=>window.snapshot().launched.length===1)
  assert.deepEqual((await snap()).launched,[{type:'ssh',name:'ssh://127.0.0.1:2222',options:{host:'127.0.0.1',port:2222}}])
- await input.waitFor({state:'detached'});assert.equal(await page.locator('.workspace-session-address').isVisible(),true)
+ await input.waitFor({state:'detached'});assert.equal(await page.locator('.workspace-session-address').isVisible(),true);await page.waitForFunction(()=>window.snapshot().active==='Terminal adapter')
  await page.getByRole('button',{name:'Idle fixture'}).click();await page.waitForFunction(()=>!document.querySelector('.workspace-session-address'));assert.equal(await address.isVisible(),true)
- await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'})
+ await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();const beforeCancel=await snap();await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'})
+ await page.waitForTimeout(60);assert.equal((await snap()).windowFocusEmits,beforeCancel.windowFocusEmits+1);assert.equal((await snap()).terminalFocuses,beforeCancel.terminalFocuses)
  assert.equal((await snap()).launched.length,1);assert.equal(await input.inputValue(),'ssh://host.example:22')
+ await page.waitForFunction(()=>window.snapshot().active==='SSH host address');await page.waitForTimeout(60)
+ const afterNativeCancel=await snap();await page.evaluate(()=>window.fixture.windowFocus())
+ assert.equal((await snap()).active,'SSH host address');assert.equal((await snap()).windowFocusEmits,afterNativeCancel.windowFocusEmits)
+ // Real Escape now reaches the returned form, not the existing terminal.
+ await page.keyboard.press('Escape');await input.waitFor({state:'detached'});assert.deepEqual((await snap()).terminalKeys,[])
+ // Explicit terminal click after a subsequent Cancel still owns terminal focus;
+ // a later window-focus event must not steal focus back to the address bar.
+ await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});await page.waitForFunction(()=>window.snapshot().active==='SSH host address')
+ const terminal=page.getByRole('textbox',{name:'Terminal adapter'})
+ await terminal.click();const deliberate=await snap();await page.evaluate(()=>window.fixture.windowFocus());await page.waitForFunction(n=>window.snapshot().terminalFocuses>n,deliberate.terminalFocuses);assert.equal((await snap()).active,'Terminal adapter')
+ await page.keyboard.press('Escape');assert.deepEqual((await snap()).terminalKeys,['1b']);assert.equal(await input.isVisible(),true)
  // Synthetic adapter permits editing behind its dialog; real native modal does not.
  // Still reject a stale address confirmation rather than launch either address.
- await go.click();await dialog.waitFor();await input.fill('other.example');await dialog.getByRole('button',{name:'Connect',exact:true}).click();await dialog.waitFor({state:'detached'})
- assert.equal((await snap()).launched.length,1);assert.equal(await input.inputValue(),'other.example')
+ await input.fill('host.example');await go.click();await dialog.waitFor();await input.fill('other.example');await dialog.getByRole('button',{name:'Connect',exact:true}).click();await dialog.waitFor({state:'detached'})
+ assert.equal((await snap()).launched.length,1);assert.equal(await input.inputValue(),'other.example');await page.waitForFunction(()=>window.snapshot().active==='Terminal adapter')
+ await input.fill('host.example');await go.click();await dialog.waitFor();await page.evaluate(()=>window.fixture.switchTab());await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'})
+ await page.waitForFunction(()=>window.snapshot().active==='Terminal adapter');assert.equal((await snap()).launched.length,1)
  await cancel.click();assert.equal(await input.count(),0)
+ // Unrelated profile/modal input still follows normal window-focus handling.
+ await page.getByRole('textbox',{name:'Ordinary modal/profile input fixture'}).focus();const oldFocus=await snap();await page.evaluate(()=>window.fixture.windowFocus());await page.waitForFunction(()=>window.snapshot().active==='Terminal adapter');assert.equal((await snap()).windowFocusEmits,oldFocus.windowFocusEmits+1)
  await page.getByRole('button',{name:'Focus fixture'}).click();assert.equal(await address.count(),0)
  await page.getByRole('button',{name:'Focus fixture'}).click();assert.equal(await address.isVisible(),true)
  await page.getByRole('button',{name:'Host key fixture'}).click()
  await address.click();await input.fill('host.example');await go.click();await dialog.waitFor();assert.match(await dialog.innerText(),/requires SSH host key verification/)
  assert.equal(await dialog.getByRole('button',{name:'Connect',exact:true}).count(),0);await dialog.getByRole('button',{name:'OK',exact:true}).click();await dialog.waitFor({state:'detached'})
  assert.equal((await snap()).launched.length,1);assert.equal((await snap()).config.ssh.verifyHostKeys,false)
+ await page.waitForFunction(()=>window.snapshot().active==='SSH host address');await page.waitForTimeout(60)
+ const afterWarning=await snap();await page.evaluate(()=>window.fixture.windowFocus());assert.equal((await snap()).windowFocusEmits,afterWarning.windowFocusEmits);assert.equal((await snap()).active,'SSH host address')
  await page.getByRole('button',{name:'Host key fixture'}).click()
+ // Native adapter failure has the same return-to-editor focus guard.
+ await input.fill('host.example');await go.click();await dialog.waitFor();await dialog.getByRole('button',{name:'Fail dialog fixture'}).click();await dialog.waitFor({state:'detached'});await page.waitForFunction(()=>window.snapshot().active==='SSH host address');await page.waitForTimeout(60);assert.equal((await snap()).active,'SSH host address')
+ assert.equal((await snap()).launched.length,1)
  await input.fill('host.example');await go.click();await dialog.waitFor();assert.equal((await snap()).launched.length,1)
  await dialog.getByRole('button',{name:'Connect',exact:true}).click();await page.waitForFunction(()=>window.snapshot().launched.length===2)
  assert.deepEqual((await snap()).launched[1],{type:'ssh',name:'ssh://host.example:22',options:{host:'host.example',port:22}})
  await page.setViewportSize({width:1280,height:800});await address.waitFor();assert.equal(await address.isVisible(),true)
- const final=await snap();assert.deepEqual(final.config,{commandBlacklist:[],ssh:{verifyHostKeys:true}});assert.equal(final.dialogs.length,5);assert.equal(final.terminalInput,'');assert.deepEqual(final.warnings,[]);assert.deepEqual(errors,[])
- console.log('WORKSPACE_ADDRESS_BROWSER_PASS: real Pug/Angular trusted buttons+keyboard, 800px/restore, exact 2 explicitly confirmed launch adapters, cancel, stale draft and host-key-off blocked, no unintended adapter input')
+ const final=await snap();assert.deepEqual(final.config,{commandBlacklist:[],ssh:{verifyHostKeys:true}});assert.equal(final.dialogs.length,8);assert.equal(final.terminalInput,'');assert.deepEqual(final.terminalKeys,['1b']);assert.deepEqual(final.warnings,['Address-bar connection could not launch']);assert.deepEqual(errors,[])
+ console.log('WORKSPACE_ADDRESS_BROWSER_PASS: real Pug/Angular trusted buttons+keyboard, 800px/restore, exact 2 explicitly confirmed launch adapters, Cancel/return-to-editor protected against actual queued xterm focus and late window IPC, stale/tab/host-key/failure guarded, only deliberate terminal Escape TX')
 }finally{await browser?.close();server.close();rmSync(temp,{recursive:true,force:true})}
