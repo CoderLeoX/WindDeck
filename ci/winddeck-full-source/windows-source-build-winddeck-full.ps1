@@ -475,7 +475,23 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         if(($savedLayout.restored.ids -join ',') -cne 'A1,A2,A3' -or $savedLayout.restored.orientation -cne 'h' -or $savedLayout.restored.inner.orientation -cne 'v'){throw 'Actual saved-layout topology differs'}
         foreach($name in 'pass','actualNgbModalXterm','focusBlurRelease','realOutsideXtermFocus','syntheticReleaseRejected','sameKeyRecovery','forcedCloseQuarantine'){if($layoutKeys.$name -ne $true){throw "Missing actual layout held-key proof $name"}}
         if($layoutKeys.crossClosingChords -ne 5 -or $layoutKeys.heldClickGuard -ne 3 -or $layoutKeys.crossBlurChords -ne 4){throw 'Actual layout cross-key matrix incomplete'}
-        Tool rc24-rx-record-jit node.exe @('tabby-terminal/test/rxRecordView.browser.mjs')
+        # Native Windows clipboard serializes text line separators as CRLF.
+        # Preserve exact Unicode/content and all record/raw/zero-TX assertions.
+        $rxTest='tabby-terminal/test/rxRecordView.browser.mjs'
+        $rxTestPath=Join-Path $work $rxTest
+        $rxOverlay=Join-Path $ci 'ci/winddeck-full-source/rxRecordView.browser.mjs'
+        Pin $rxTestPath 'f9d35bb504cb1f66cc3884b8b54e74ca0af036d9ce65b16ceb37904e634e37f9'
+        Pin $rxOverlay 'f67dfdd18ae027e8971be8d8ab2d983caa4f6895731c18bdb4cfa2b8e0f5a97d'
+        $rxBefore=[IO.File]::ReadAllBytes($rxTestPath)
+        try {
+          Copy-Item -LiteralPath $rxOverlay -Destination $rxTestPath -Force
+          Pin $rxTestPath 'f67dfdd18ae027e8971be8d8ab2d983caa4f6895731c18bdb4cfa2b8e0f5a97d'
+          (git.exe diff -- $rxTest) | Set-Content -LiteralPath "$logs\build-only-rx-windows-clipboard-newline.diff" -Encoding UTF8
+          Tool rc24-rx-record-jit node.exe @('tabby-terminal/test/rxRecordView.browser.mjs')
+        } finally {
+          [IO.File]::WriteAllBytes($rxTestPath,$rxBefore)
+          Pin $rxTestPath 'f9d35bb504cb1f66cc3884b8b54e74ca0af036d9ce65b16ceb37904e634e37f9'
+        }
         $rxLines=@(Get-Content -LiteralPath "$logs\rc24-rx-record-jit.log" | Where-Object {$_ -match '^\{"angular":"PASS"'})
         if($rxLines.Count -ne 1){throw 'Missing real RX record JIT result'}
         $rx=$rxLines[0] | ConvertFrom-Json
