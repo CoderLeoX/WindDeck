@@ -42,7 +42,8 @@ class ProxyPreview {
  close(){this.snapshot=null;this.closed=true}
  async refresh(){this.opening=true;try{const d=await request('preview');if(!this.closed){this.recording.path=d.path;this.snapshot=d.result;this.error=d.error}}finally{this.opening=false;window.app?.tick()}}
 }
-const exp={};new Function('require','exports','CommonModule',${JSON.stringify(code)})(k=>k==='@angular/core'?ng:{LogTailPreview:ProxyPreview},exp,CommonModule);
+const findHelper={};new Function('exports',${JSON.stringify(ts.transpileModule(read('tabby-terminal/src/recording/logTailFind.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2016}}).outputText)})(findHelper);
+const exp={};new Function('require','exports','CommonModule',${JSON.stringify(code)})(k=>k==='@angular/core'?ng:k.endsWith('logTailFind')?findHelper:{LogTailPreview:ProxyPreview},exp,CommonModule);
 const {LogTailPreviewComponent}=exp;
 ${focus}
 const witness=window.witness={global:[],txA:[],txB:[],trusted:[]};
@@ -50,10 +51,10 @@ document.addEventListener('keydown',e=>witness.global.push(e.key));
 document.addEventListener('keyup',e=>witness.global.push(e.key));
 document.addEventListener('keydown',e=>witness.trusted.push(e.isTrusted),true);
 class Fixture {
- constructor(){this.recording={path:null};window.fixture=this;request('state').then(s=>Object.assign(this.recording,s))}
+ constructor(){this.showPreview=true;this.recording={path:null};window.fixture=this;request('state').then(s=>Object.assign(this.recording,s))}
  async rotate(){Object.assign(this.recording,await request('rotate'));window.app?.tick()}
 }
-ng.Component({selector:'wd-fixture',standalone:true,imports:[CommonModule,LogTailPreviewComponent],template:'<div class="workspace-address-form"><input aria-label="Existing address editor"></div><div style="display:flex"><section style="min-width:0;width:50%"><div id="ta"></div><textarea aria-label="Existing local text editor"></textarea><log-tail-preview [recording]="recording"></log-tail-preview></section><section style="min-width:0;width:50%"><div id="tb"></div></section></div>'})(Fixture)
+ng.Component({selector:'wd-fixture',standalone:true,imports:[CommonModule,LogTailPreviewComponent],template:'<div class="workspace-address-form"><input aria-label="Existing address editor"></div><div style="display:flex"><section style="min-width:0;width:50%"><div id="ta"></div><textarea aria-label="Existing local text editor"></textarea><log-tail-preview *ngIf="showPreview" [recording]="recording"></log-tail-preview></section><section style="min-width:0;width:50%"><div id="tb"></div></section></div>'})(Fixture)
 bootstrapApplication(Fixture).then(app=>{
  const a=new Terminal({cols:32,rows:4}),b=new Terminal({cols:32,rows:4});
  for(const [t,id,key] of [[a,'ta','txA'],[b,'tb','txB']]){t.open(document.getElementById(id));t.onData(s=>witness[key].push(s))}
@@ -70,6 +71,7 @@ const server=createServer(async(req,res)=>{
   if(path==='/xterm.css'){res.setHeader('Content-Type','text/css');res.end(readFileSync(resolve(root,'node_modules/@xterm/xterm/css/xterm.css')));return}
   if(!path.startsWith('/api/')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/xterm.css"><wd-fixture></wd-fixture><script src="/bundle.js"></script>');return}
   if(path==='/api/rotate'){controller.append(Buffer.from('新片段🙂\n'),false,after);await controller.flush()}
+  if(path==='/api/bulk'){controller.append(Buffer.from('A'.repeat(65536)+'\r\n中文🙂 NEEDLE\r\n'),false,after);await controller.flush()}
   if(path==='/api/preview'){previews++;await helper.refresh()}
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...state(),result:helper.result,error:helper.error}))
  }catch(e){res.statusCode=500;res.end(String(e))}
@@ -99,17 +101,54 @@ try{
     const priorGlobal=await page.evaluate(()=>window.witness.global.length)
     await page.context().grantPermissions(['clipboard-read','clipboard-write'])
     await page.keyboard.press('Control+a');await page.keyboard.press('Control+c')
-    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),expected)
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),process.platform==='win32'?expected.replace(/\n/g,'\r\n'):expected)
     for(const key of ['Home','End','Backspace','ArrowLeft','Escape'])await page.keyboard.press(key)
     assert.deepEqual(await page.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
     assert.equal(await page.evaluate(()=>window.witness.global.length),priorGlobal)
     assert.equal(await area.inputValue(),expected)
     assert.ok(await area.evaluate(e=>e.getBoundingClientRect().right<=window.innerWidth))
+    if(width===800){
+        const find=page.getByRole('button',{name:'Find in snapshot'})
+        await find.click()
+        const query=page.getByRole('textbox',{name:'Find literal in log snapshot'})
+        await query.fill('SCRIPT')
+        const next=page.getByRole('button',{name:'Next match'}),prev=page.getByRole('button',{name:'Previous match'})
+        await next.click()
+        const selected=()=>area.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))
+        assert.equal(await selected(),'script')
+        await prev.click();assert.equal(await selected(),'script')
+        await page.keyboard.press('Control+c')
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'script')
+        const checkbox=page.getByLabel('Match case')
+        await checkbox.focus();await page.keyboard.down('Space');await page.keyboard.down('Space');await page.keyboard.up('Space')
+        assert.equal(await checkbox.isChecked(),true);assert.equal(await next.isDisabled(),true)
+        await checkbox.focus();await page.keyboard.down('Space');await page.keyboard.press('Escape');await page.keyboard.up('Space')
+        assert.equal(await checkbox.isChecked(),true)
+        await query.fill('中文');assert.equal(await next.isDisabled(),true)
+        await query.fill('初始🙂');assert.equal(await next.isDisabled(),true)
+        await query.fill('初始');await query.press('Enter');assert.equal(await selected(),'初始')
+        await query.fill('🙂');await next.click();assert.equal(await selected(),'🙂')
+        await query.fill('.*');assert.equal(await next.isDisabled(),true)
+        await query.fill('a'.repeat(160));assert.ok((await query.inputValue()).length<=128)
+        // Real input key born in query remains owned while hiding the panel
+        // and moving focus into the other real terminal.
+        await query.fill('');await query.focus();await page.keyboard.down('a')
+        await page.getByRole('button',{name:'Hide text preview'}).click()
+        await page.locator('#tb .xterm-screen').click();await page.keyboard.down('a');await page.keyboard.up('a')
+        assert.deepEqual(await page.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
+        await page.getByRole('button',{name:'Preview latest text log'}).click()
+        await area.waitFor();await page.waitForFunction(()=>document.querySelector('textarea[aria-label="Read-only text log preview"]')?.value.length>0)
+        assert.equal(await query.count(),0);assert.equal(previews,n+2)
+        await page.getByRole('button',{name:'Find in snapshot'}).click()
+        await query.fill('script')
+        await area.click()
+    }
     // Explicit refresh is the only read after rotation.
     await page.evaluate(()=>window.fixture.rotate())
     await page.waitForTimeout(50)
     assert.equal(await area.count(),1)
     assert.equal(await area.inputValue(),width===800?'':expected)
+    if(width===800)assert.equal(await page.getByRole('textbox',{name:'Find literal in log snapshot'}).count(),0)
     await page.evaluate(()=>window.delayedFocus());await page.waitForTimeout(50)
     assert.equal(await area.evaluate(e=>document.activeElement===e),true)
     const refresh=page.getByRole('button',{name:'Refresh preview'})
@@ -118,7 +157,7 @@ try{
     const updated=width===800?'新片段🙂\n':'新片段🙂\n新片段🙂\n'
     await page.waitForFunction(value=>document.querySelector('textarea[aria-label="Read-only text log preview"]')?.value===value,updated)
     assert.equal(await area.inputValue(),updated)
-    assert.equal(previews,n+2)
+    assert.equal(previews,n+(width===800?3:2))
     await page.evaluate(()=>window.delayedFocus());await page.waitForTimeout(50)
     assert.equal(await refresh.evaluate(e=>document.activeElement===e),true)
     await page.getByRole('button',{name:'Hide text preview'}).click()
@@ -133,7 +172,32 @@ try{
     assert.deepEqual(errors,[])
     await page.close()
  }
- console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,terminalUnintendedTX:0}))
+ const large=await browser.newPage({viewport:{width:1024,height:700}})
+ const errors=[];large.on('pageerror',e=>errors.push(e.message))
+ await large.goto('http://127.0.0.1:'+server.address().port)
+ await large.evaluate(()=>fetch('/api/bulk').then(r=>r.json()))
+ await large.getByRole('button',{name:'Preview latest text log'}).click()
+ const area=large.getByRole('textbox',{name:'Read-only text log preview'})
+ await large.waitForFunction(()=>document.querySelector('textarea[aria-label="Read-only text log preview"]')?.value.includes('NEEDLE'))
+ const largeSnapshotBytes=Buffer.byteLength(await area.inputValue());assert.ok(largeSnapshotBytes<=65536)
+ await large.getByRole('button',{name:'Find in snapshot'}).click()
+ const query=large.getByRole('textbox',{name:'Find literal in log snapshot'})
+ const samples=[]
+ for(let i=0;i<20;i++){const t=performance.now();await query.fill(i%2?'A':'NEEDLE');samples.push(performance.now()-t)}
+ assert.match(await large.locator('.log-find-controls [role=status]').innerText(),/4096\+ matches/)
+ await query.fill('中文🙂');await large.getByRole('button',{name:'Next match'}).click()
+ assert.equal(await area.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'中文🙂')
+ await query.fill('');await query.focus();await large.keyboard.down('b');await large.keyboard.down('c')
+ await large.evaluate(()=>{window.fixture.showPreview=false;window.app.tick()})
+ await large.locator('#tb .xterm-screen').click()
+ await large.keyboard.down('b');await large.keyboard.up('b');await large.keyboard.down('c');await large.keyboard.up('c')
+ assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
+ await large.keyboard.press('b');await large.keyboard.press('c')
+ assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],['b','c']])
+ assert.deepEqual(errors,[])
+ samples.sort((a,b)=>a-b)
+ console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,terminalUnintendedTX:0,find:true,capped:4096,largeSnapshotBytes,queryEditP95ms:samples[18]}))
+ await large.close()
 }finally{
  await browser?.close();await new Promise(r=>server.close(r));helper.close();await controller.stop();rmSync(dir,{recursive:true,force:true})
 }
