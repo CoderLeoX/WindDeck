@@ -57,8 +57,12 @@ export class TerminalToolbarComponent {
         return `${location} — ${quickCommandTargetLabel(tab.profile.type, tab.profile.name, tab.displayTitle, tab.quickCommandEndpoint)}`
     }
 
+    private get quickBarEnabled (): boolean {
+        return !this.config.store.commandBlacklist?.includes('terminal:quickbar')
+    }
+
     get quickBarAvailable (): boolean {
-        return !this.quickBarOpen && this.tab?.canSendQuickCommand === true && this.currentTerminal() === this.tab
+        return this.quickBarEnabled && !this.quickBarOpen && this.tab?.canSendQuickCommand === true && this.currentTerminal() === this.tab
     }
 
     async openQuickBar (selection?: QuickCommand): Promise<void> {
@@ -67,7 +71,7 @@ export class TerminalToolbarComponent {
         }
         const tab = this.tab
         let stale = false
-        const target = captureQuickCommandTarget(tab, () => stale || this.tab !== tab ? null : this.currentTerminal())
+        const target = captureQuickCommandTarget(tab, () => stale || !this.quickBarEnabled || this.tab !== tab ? null : this.currentTerminal())
         const commands = this.quickCommands
         if (!target || !commands.length) {
             return
@@ -86,7 +90,7 @@ export class TerminalToolbarComponent {
                 name: item.title,
                 group: item.group,
                 result: item,
-            }))).catch(() => null)
+            })), { terminalSafeKeyboard: true }).catch(() => null)
             if (!command || !commands.includes(command)) {
                 return
             }

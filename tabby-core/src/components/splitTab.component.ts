@@ -7,6 +7,7 @@ import { TabsService, NewTabParameters } from '../services/tabs.service'
 import { HotkeysService } from '../services/hotkeys.service'
 import { TabRecoveryService } from '../services/tabRecovery.service'
 import { AppService } from '../services/app.service'
+import { detachLayoutRecoveryToken } from '../layoutRecoverySnapshot'
 
 export type SplitOrientation = 'v' | 'h'
 export type SplitDirection = 'r' | 't' | 'b' | 'l'
@@ -108,7 +109,16 @@ export class SplitContainer {
         return s
     }
 
-    async serialize (tabsRecovery: TabRecoveryService, options?: GetRecoveryTokenOptions): Promise<RecoveryToken> {
+    /** Capture arrangement and exact leaf references before any asynchronous token read. */
+    snapshotLayout (): SplitContainer {
+        const snapshot = new SplitContainer()
+        snapshot.orientation = this.orientation
+        snapshot.ratios = [...this.ratios]
+        snapshot.children = this.children.map(child => child instanceof SplitContainer ? child.snapshotLayout() : child)
+        return snapshot
+    }
+
+    async serialize (tabsRecovery: Pick<TabRecoveryService, 'getFullRecoveryToken'>, options?: GetRecoveryTokenOptions): Promise<RecoveryToken> {
         const children: any[] = []
         for (const child of this.children) {
             if (child instanceof SplitContainer) {
@@ -691,6 +701,17 @@ export class SplitTabComponent extends BaseTabComponent implements AfterViewInit
     /** @hidden */
     async getRecoveryToken (options?: GetRecoveryTokenOptions): Promise<any> {
         return this.root.serialize(this.tabRecovery, options)
+    }
+
+    /** Saved templates are independent of live pane reordering and profile proxies. */
+    async getLayoutRecoveryToken (): Promise<RecoveryToken> {
+        const root = this.root.snapshotLayout()
+        // Keep the existing sequential provider calls, but detach each token
+        // as it arrives before awaiting another leaf. Never read live history.
+        return root.serialize({
+            getFullRecoveryToken: async (tab, options) =>
+                detachLayoutRecoveryToken(await this.tabRecovery.getFullRecoveryToken(tab, options)),
+        }, { includeState: false })
     }
 
     /** @hidden */

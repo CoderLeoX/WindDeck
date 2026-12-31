@@ -1,0 +1,74 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import ts from 'typescript'
+import { readFileSync } from 'node:fs'
+const source = readFileSync(new URL('../src/recording/rxRecordTimeline.ts', import.meta.url), 'utf8')
+const { RxRecordTimeline, RxRecordCapture, escapeRxRecord } = await import('data:text/javascript;base64,'+Buffer.from(ts.transpile(source, {target:ts.ScriptTarget.ES2016, module:ts.ModuleKind.ESNext})).toString('base64'))
+const at = Date.UTC(2027,0,1,0,0,1,250)
+const withoutTime = text => text.split('\n').map(line=>line.replace(/^\[[^\]]+\] /,''))
+
+test('LF completion is the receipt timestamp; fragmented CRLF, Unicode and identical text remain distinct',()=>{
+    const t=new RxRecordTimeline()
+    t.receive('同\ud83d',at);t.receive('\ude42\r',at+200);assert.equal(t.snapshot().records,0)
+    t.receive('\n重复\r\n重复\r',at+500);t.receive('\n',at+1500)
+    const s=t.snapshot();assert.equal(s.records,3);assert.equal(s.partialUnits,0)
+    assert.deepEqual(withoutTime(s.text),['[capture boundary] 同🙂','重复','重复'])
+    const lines=s.text.split('\n');assert.match(lines[0],/01\.750 [+-]/);assert.match(lines[1],/01\.750 [+-]/);assert.match(lines[2],/02\.750 [+-]/)
+})
+
+test('bare CR, tab, escapes, terminal controls, bidi and isolated surrogate are explicit',()=>{
+    assert.equal(escapeRxRecord('x\\y\u001b[31m\r\t\x00\u009b\u202e\ud800🙂'), 'x\\\\y\\x1b[31m\\r\\t\\x00\\x9b\\u202e\\ud800🙂')
+    const t=new RxRecordTimeline();t.receive('a\rb\r\n',at)
+    assert.deepEqual(withoutTime(t.snapshot().text),['[capture boundary] a\\rb'])
+})
+
+test('long records truncate exactly, preserve UTF-16 pair integrity, cap oversized input',()=>{
+    const t=new RxRecordTimeline();t.receive('a'.repeat(4095)+'🙂xyz\r',at);t.receive('\n',at)
+    let s=t.snapshot();assert.equal(s.records,1);assert.equal(s.omittedLongUnits,5);assert.match(s.text,/\[5 UTF-16 units truncated\]$/);assert.ok(!s.text.includes('\\ud83d'))
+    t.receive('x'.repeat(4096)+'\r\n',at);s=t.snapshot();assert.equal(s.omittedLongUnits,5)
+    t.receive('q'.repeat(80000)+'\n',at);s=t.snapshot();assert.ok(s.omittedInputUnits>=14465);assert.equal(s.records,3);assert.ok(s.text.length<20000)
+})
+
+test('ring eviction, byte-like escape expansion, empty records and sustained RX remain bounded',()=>{
+    const t=new RxRecordTimeline();t.receive('\n'.repeat(100000),at);let s=t.snapshot();assert.equal(s.records,1024);assert.equal(s.evictedRecords,65536-1024);assert.equal(s.omittedInputUnits,100000-65536)
+    for(let i=0;i<400;i++)t.receive('\x1b'.repeat(4096)+'\n',at+i)
+    s=t.snapshot();assert.ok(s.records<=16);assert.ok(s.text.length<=262144+16*100);assert.ok(s.evictedRecords>65000)
+})
+
+test('pause skips and discards incomplete boundaries; reset isolates new session while honoring pause',()=>{
+    const t=new RxRecordTimeline();t.receive('one\nnot complete',at);t.setPaused(true);t.receive('private paused\n',at);let s=t.snapshot();assert.equal(s.records,1);assert.equal(s.omittedInputUnits,12);assert.equal(s.pausedUnits,15);assert.ok(!s.text.includes('private'))
+    t.setPaused(false);t.receive('two\nthree\n',at);s=t.snapshot();assert.deepEqual(withoutTime(s.text),['[capture boundary] one','[capture boundary] two','three'])
+    t.setPaused(true);t.reset();t.receive('new paused\n',at);s=t.snapshot();assert.equal(s.records,0);assert.equal(s.pausedUnits,11);assert.equal(s.evictedRecords,0)
+    t.setPaused(false);t.receive('new only\n',at);assert.deepEqual(withoutTime(t.snapshot().text),['[capture boundary] new only'])
+})
+
+test('1 MiB mixed representative input and adversarial LF event time and memory are bounded',()=>{
+    const t=new RxRecordTimeline(),line='[IPC] CMD17 completed 中文🙂 '
+    const data=(line.repeat(8)+'\r\n').repeat(16)
+    const costs=[];for(let i=0;i<400;i++){const start=performance.now();t.receive(data,at+i);costs.push(performance.now()-start)}
+    const start=performance.now();t.receive('\n'.repeat(65536),at);const lfCost=performance.now()-start
+    const before=performance.now(),s=t.snapshot(),snapshotCost=performance.now()-before
+    assert.ok(s.records<=1024);assert.ok(s.text.length<400000);assert.ok(s.evictedRecords>60000)
+    console.log(JSON.stringify({units:data.length*400,receiveP95MS:costs.sort((a,b)=>a-b)[Math.floor(costs.length*.95)],adversarialLFMS:lfCost,snapshotMS:snapshotCost,records:s.records,renderedUnits:s.text.length}))
+})
+
+test('actual SSH/serial UTF8 splitter protects fragmented wire text before record admission',()=>{
+    const splitSrc=readFileSync(new URL('../../tabby-core/src/utfSplitter.ts',import.meta.url),'utf8')
+    // Compile the actual shared splitter, not an invented decoder.
+    const js=ts.transpile(splitSrc,{target:ts.ScriptTarget.ES2016,module:ts.ModuleKind.CommonJS})
+    const exports={};new Function('exports','Buffer',js)(exports,Buffer)
+    const splitter=new exports.UTF8Splitter(),t=new RxRecordTimeline(),raw=Buffer.from('甲🙂乙\r\n丙\r\n')
+    for(let i=0;i<raw.length;i++)t.receive(splitter.write(raw.subarray(i,i+1)).toString(),at+i)
+    assert.deepEqual(withoutTime(t.snapshot().text),['[capture boundary] 甲🙂乙','丙']);assert.equal(splitter.flush().length,0)
+})
+
+
+test('receive decoder handles every UTF-8 fragment, exact LF timestamp, pauses, prefix omission and stale reset',()=>{
+    const cap=new RxRecordCapture(),raw=Buffer.from('甲🙂乙\r\n重复\r\n')
+    for(let i=0;i<raw.length;i++)cap.receive(raw.subarray(i,i+1),at+i)
+    let s=cap.snapshot();assert.deepEqual(withoutTime(s.text),['[capture boundary] 甲🙂乙','重复']);assert.equal(s.pendingUTF8Bytes,0)
+    cap.receive(Buffer.from([0xe4]),at);assert.equal(cap.snapshot().pendingUTF8Bytes,1)
+    cap.setPaused(true);cap.receive(Buffer.from('NOT CAPTURED\n'),at,100);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,1);assert.equal(s.pausedReceiveBytes,113);assert.equal(s.pendingUTF8Bytes,0);assert.ok(!s.text.includes('NOT CAPTURED'))
+    cap.setPaused(false);cap.receive(Buffer.from('uncertain boundary\n'),at,500);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,501);assert.match(s.text,/\[capture boundary\] uncertain boundary$/)
+    cap.reset();cap.receive(Buffer.from([0xff,0x0a]),at);s=cap.snapshot();assert.equal(s.records,1);assert.match(s.text,/�$/);assert.equal(s.omittedReceiveBytes,0);assert.equal(s.pausedReceiveBytes,0)
+})

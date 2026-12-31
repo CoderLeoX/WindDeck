@@ -67,7 +67,7 @@ export class SSHShellSession extends BaseSession {
                 if (!this.ssh) throw new Error('SSH session closed during initialization')
                 this.shell = channel
                 this.rxSubscription = channel.data$.subscribe(data => {
-                    if (this.ssh) receiveSSHShellData(data, bytes => this.emitOutput(bytes), this.recording)
+                    if (this.ssh) receiveSSHShellData(data, (bytes, at) => this.emitOutput(bytes, at.getTime()), this.recording)
                 })
             })
             if (!this.ssh) {

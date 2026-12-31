@@ -1,0 +1,17 @@
+:host {
+    display: block;
+    position: absolute;
+    z-index: 6;
+    left: 8px;
+    right: 20px;
+    bottom: 8px;
+    max-height: 60%;
+    overflow: auto;
+    padding: 8px;
+    border: 1px solid #555;
+    border-radius: 4px;
+    background: var(--bs-body-bg, #202020);
+    color: var(--bs-body-color, #eee);
+    font-size: .85rem;
+}
+textarea { width: 100%; height: min(24vh, 180px); min-height: 45px; font-family: monospace; resize: vertical; }
