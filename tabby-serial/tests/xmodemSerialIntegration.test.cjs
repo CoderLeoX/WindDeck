@@ -1018,3 +1018,30 @@ test('YMODEM confirmation freezes canonical chosen destination against later obj
         assert.deepEqual(await readFile(original),Buffer.of(9,0x1a));await assert.rejects(readFile(replacement),{code:'ENOENT'})
     }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
 })
+
+for(const [i,[kind,recordProtocolRx]] of [['plain',false],['duplicate',false],['fragment',false],['mixed',false],['bad-crc',true],['can',true],['fragment',true]].entries()){
+ test('YMODEM final-drain '+kind+' recordProtocolRx='+recordProtocolRx+' preserves RX classification and save boundary',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'wd-y-final-drain-')),gate=deferred();let drains=0
+  const port='COM'+(1130+i),f=tabFixture(port,{drainHook:()=>++drains===7?gate.promise:Promise.resolve()}),t=f.tab,destination=join(dir,'selected.bin'),c=new recordingCore.SerialRecordingController()
+  try{
+   await t.initializeSession();const s=t.session,native=s.serial.port;setupYReceive(t,destination)
+   s.profile.name='fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx};s.setRecordingController(c);assert.equal(c.start(s.profile.options.recording,'fixture',port),true)
+   const p=t.startYmodemReceive(),content=Buffer.of(0,1,0x1a),{frames}=await driveYReceive(native,content)
+   await until(()=>drains===7);assert.equal(s.isTransferActive,true)
+   const prompt=Buffer.from('> '),late=Buffer.from('late prompt'),trailer=yReceiveEnd()
+   native.emitData(prompt);await until(()=>Buffer.concat(s.received).length===prompt.length)
+   const corrupt=Buffer.from(trailer);corrupt[4]^=1
+   const bad=kind==='duplicate'?[trailer]:kind==='fragment'?[trailer.subarray(0,1),trailer.subarray(1)]:kind==='mixed'?[Buffer.concat([Buffer.from('ambiguous'),trailer])]:kind==='bad-crc'?[corrupt]:kind==='can'?[Buffer.of(CAN,CAN)]:[]
+   if(bad.length){for(const b of bad) {native.emitData(b);await sleep(5)}native.emitData(late);await sleep(10)}
+   assert.deepEqual(Buffer.concat(s.received),prompt);assert.deepEqual(Buffer.concat(s.receivedIngress.map(x=>x.data)),prompt)
+   gate.resolve();await p
+   assert.deepEqual(native.recording,Buffer.from([CRC_REQUEST,ACK,CRC_REQUEST,ACK,NAK,ACK,CRC_REQUEST,ACK]))
+   if(bad.length){await until(()=>!s.open);await assert.rejects(readFile(destination),{code:'ENOENT'});assert.doesNotMatch(t.xmodemStatus,/file saved/)}
+   else{assert.deepEqual(await readFile(destination),content);assert.equal(s.ordinaryInputAvailable,true)}
+   const ended=await c.stop()
+   const raw=recordProtocolRx?Buffer.concat([...frames,prompt,...bad,...(bad.length?[late]:[])]):prompt
+   assert.deepEqual(await readFile(ended.rawPath),raw)
+   assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),prompt.toString())
+  }finally{gate.resolve();await t.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+ })
+}

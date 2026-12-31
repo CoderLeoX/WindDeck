@@ -15,9 +15,9 @@ const root=fileURLToPath(new URL('../../',import.meta.url)),read=p=>readFileSync
 const executablePath=process.env.CHROMIUM_EXECUTABLE;assert.ok(executablePath)
 const text=read('tabby-serial/src/components/serialTab.component.ts'),ast=ts.createSourceFile('serialTab.component.ts',text,ts.ScriptTarget.Latest,true)
 const klass=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='SerialTabComponent');assert.ok(klass)
-const names=['xmodemBusy','xmodemReceiveAvailable','ymodemReceiveAvailable','startYmodemReceive','cancelXmodem']
+const names=['xmodemBusy','xmodemReceiveAvailable','ymodemReceiveAvailable','startYmodemReceive','cancelXmodem','yReceiveLauncherKey','yReceiveLauncherClick']
 const methods=names.map(name=>{const m=klass.members.find(x=>x.name?.getText(ast)===name);assert.ok(m,name);return m.getText(ast)})
-const actual=ts.transpileModule('class ActualReceiveActions {'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+const guards=text.slice(text.indexOf('// Only keys physically born'),text.indexOf('/** @hidden */'));const actual=ts.transpileModule(guards+'\nclass ActualReceiveActions {'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const source=read('tabby-serial/src/components/serialTab.component.pug'),at=source.indexOf('    .serial-payload-panel(*ngIf=')
 assert.ok(at>=0);const panel=pug.render(source.slice(at).split('\n').map(l=>l.slice(4)).join('\n'),{doctype:'html'})
 const modal='<section *ngIf="chooser" role="dialog" aria-label="Synthetic chooser"><button (click)="pick(true)">Select local destination</button><button (click)="pick(false)">Cancel chooser</button></section>'+
@@ -38,6 +38,7 @@ function adapterSource(){
   inject(bytes){const r=this.controller.splitReceive(Uint8Array.from(bytes));this.ordinary.push(...r.ordinary)}
  }
  class Fixture extends ActualReceiveActions{
+  ngAfterViewInit(){const term=new Terminal({cols:80,rows:8});term.open(document.querySelector('#terminal'));term.onData(data=>{if(this.session.ordinaryInputAvailable)this.session.tx.push(...new TextEncoder().encode(data))});this.term=term;this.frontend=Object.assign(new ActualFrontend(),{xterm:term,element:term.element,closed:false})}
   constructor(){
    super();this.session=new Peer();this.quickCommandEndpoint='COM293';this.sessionGeneration=1;this.inputSafetyGeneration=0;this.hasFocus=true;this.blurred$=new Subject();this.tabClosing=false;this.logBrowseMode=false;this.alternateScreenActive=false;this.recovering=false;this.changingBaud=false;this.xmodemSession=null;this.xmodemGeneration=0;this.xmodemPanelOpen=true;this.xmodemSaving=false;this.xmodemBlockSize=128;this.xmodemReceiveMode='crc';this.xmodemSent=0;this.xmodemTotal=0;this.xmodemStatus='';this.xmodemFile=null;this.ymodemUploadAvailable=false;this.saved=[];this.chooser=false;this.question=null;this.events=[]
    const target={directory:'/owned-test',identity:'test',name:'selected.bin',path:'/owned-test/selected.bin'}
@@ -64,12 +65,17 @@ function adapterSource(){
  Component({selector:'wd-y-receive',standalone:true,imports:[CommonModule,FormsModule],template:panelHtml})(Fixture)
  bootstrapApplication(Fixture).catch(e=>console.error(e))
 }
+const frontendPath='tabby-terminal/src/frontends/xtermFrontend.ts'
+const fa=ts.createSourceFile(frontendPath,read(frontendPath),ts.ScriptTarget.Latest,true)
+const fc=fa.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='XTermFrontend')
+const focus=fc.members.find(x=>x.name?.getText(fa)==='focus').getText(fa)
+const frontend=ts.transpileModule('class ActualFrontend{'+focus+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const entry=[
- "import 'zone.js';import '@angular/compiler';import {Component} from '@angular/core';import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms';import {bootstrapApplication} from '@angular/platform-browser';import {Subject} from 'rxjs';",
+ "import 'zone.js';import '@angular/compiler';import {Component} from '@angular/core';import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms';import {bootstrapApplication} from '@angular/platform-browser';import {Subject} from 'rxjs';import {Terminal} from '@xterm/xterm';",
  'import {SerialXModemController} from '+JSON.stringify(resolve(root,'tabby-serial/src/xmodemSession.ts'))+';',
  'import {makeFrame,CRC_REQUEST,EOT} from '+JSON.stringify(resolve(root,'tabby-serial/src/xmodemSender.ts'))+';',
- actual,
- 'const panelHtml='+JSON.stringify('<button id="away" (click)="awayBack()">Switch away and back</button><button (click)="reset()">New test session</button>'+panel+modal)+';',
+ actual,frontend,
+ 'const panelHtml='+JSON.stringify('<button id="away" (click)="awayBack()">Switch away and back</button><button (click)="reset()">New test session</button>'+panel+modal+'<div id="terminal" style="width:800px;height:160px"></div>')+';',
  '('+adapterSource.toString()+')();',
 ].join('\n')
 const directory=mkdtempSync(join(tmpdir(),'wd-y-rx-browser-')),input=join(directory,'entry.mjs'),out=join(directory,'app.js')
@@ -93,6 +99,36 @@ try{
  assert.deepEqual((await state()).saved,[]);await peer('trailer');await wait(()=>!fixture.xmodemBusy)
  s=await state();assert.deepEqual(s.tx,[67,6,67,6,21,6,67,6]);assert.deepEqual(s.saved,[{path:'/owned-test/selected.bin',bytes:[0,4,24,255,26]}]);assert.match(s.status,/file saved.*Exact declared byte count/)
  await click('New test session');await start.click();await click('Select local destination');await click('Receive');await wait(()=>fixture.session.tx.length===1);await click('Cancel');await peer('unarmed');await wait(()=>!fixture.xmodemBusy);s=await state();assert.deepEqual(s.tx,[67]);assert.deepEqual(s.ordinary,[]);assert.equal(s.saved.length,1);assert.deepEqual(errors,[])
+ // Real xterm: a held launcher key cannot open or leak on focus change.
+ await click('New test session');await start.focus();await page.keyboard.down('Enter');await page.keyboard.down('Enter')
+ assert.equal(await page.evaluate(()=>fixture.chooser),false)
+ await start.click();assert.equal(await page.evaluate(()=>fixture.chooser),false)
+ await page.evaluate(()=>fixture.frontend.focus());await page.waitForFunction(()=>document.activeElement===fixture.term.textarea)
+ await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.deepEqual((await state()).tx,[])
+ await page.keyboard.press('Enter');assert.deepEqual((await state()).tx,[13])
+ await click('New test session');for(const key of ['Enter','Space']){
+  await start.focus();await page.keyboard.down(key);assert.equal(await page.evaluate(()=>fixture.chooser),false)
+  await page.keyboard.up(key);await wait(()=>fixture.chooser);await click('Cancel chooser');await wait(()=>!fixture.xmodemBusy)
+  assert.deepEqual((await state()).tx,[])
+ }
+ // Cross-key hold cannot trigger chooser or hand a repeat to terminal.
+ await start.focus();await page.keyboard.down('x');await page.keyboard.down('Enter');await page.keyboard.up('Enter')
+ assert.equal(await page.evaluate(()=>fixture.chooser),false);await start.click();assert.equal(await page.evaluate(()=>fixture.chooser),false)
+ await page.evaluate(()=>fixture.frontend.focus());await page.waitForFunction(()=>document.activeElement===fixture.term.textarea);await page.keyboard.down('x');await page.keyboard.up('x');assert.deepEqual((await state()).tx,[])
+ await page.keyboard.press('x');await wait(()=>fixture.session.tx.length===1);assert.deepEqual((await state()).tx,[120])
+ // Fresh exact same key after an unobserved release retires the orphan; a
+ // synthetic release must never retire it.
+ await click('New test session');await start.focus();await page.keyboard.down('Enter')
+ await page.evaluate(()=>{fixture.frontend.focus();document.activeElement.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));window.dispatchEvent(new Event('blur'))})
+ await page.waitForFunction(()=>document.activeElement===fixture.term.textarea);await page.keyboard.down('Enter');assert.deepEqual((await state()).tx,[]);await page.keyboard.up('Enter')
+ await page.keyboard.press('Enter');assert.deepEqual((await state()).tx,[13])
+ // Native modifier shortcuts do not activate the launcher.
+ await click('New test session');await start.focus();await page.keyboard.press('Control+Enter');assert.equal(await page.evaluate(()=>fixture.chooser),false)
+ await page.keyboard.press('Shift+Space');assert.equal(await page.evaluate(()=>fixture.chooser),false);assert.deepEqual((await state()).tx,[])
+ // Lost trusted release recovery: native fresh keydown is distinct from repeat.
+ await start.focus();await page.keyboard.down('Enter');await page.evaluate(()=>fixture.frontend.focus());await page.waitForFunction(()=>document.activeElement===fixture.term.textarea)
+ const cdp=await page.context().newCDPSession(page);await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,autoRepeat:false});await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13});assert.deepEqual((await state()).tx,[13]);await page.keyboard.up('Enter')
+ await cdp.detach()
  const events=await page.evaluate(()=>fixture.events);assert.ok(events.length>=15&&events.every(e=>e.trusted));console.log(JSON.stringify({pass:true,trustedClicks:events.length,actualAngularPug:true,productionReceiveMethods:true,productionTransferController:true,unarmedZeroTX:true,defaultCancel:true,staleAwayBackZeroTX:true,explicitSaved:s.saved,activeCancelQuarantine:true,nativeDialogAdapter:true}))
  await page.close()
 }finally{await browser?.close();await new Promise(r=>server.close(r));rmSync(directory,{recursive:true,force:true})}

@@ -102,3 +102,16 @@ test('real allocation uses one capped declared-length buffer, rejects over-cap b
  const rejected=await rx.download();peak=Math.max(peak,process.memoryUsage().arrayBuffers);assert.equal(rejected.status,'failed');assert.equal(rejected.bytes,undefined);assert.match(rejected.error,/size limit/);assert.ok(peak-beforeBad<1024*1024)
  assert.throws(()=>new YModemReceive({maxBytes:CAP+1,write:async()=>{}}),/bounds/)
 })
+
+test('final ACK drain accepts plain prompt but refuses all ambiguous framing without another ACK',async()=>{
+ const prefix=[[[C],meta()],[[ACK,C],data],[[ACK],u(EOT)],[[NAK],u(EOT)],[[ACK,C],blank()]]
+ success(await scripted([...prefix,[[ACK],rx=>assert.equal(rx.receive(txt('> ')),0)]]))
+ for(const fragments of [[blank()],[blank().subarray(0,1),blank().subarray(1)],[corrupt(blank())],[u(STX)],[u(EOT)],[u(CAN,CAN)],[concat(txt('> '),blank())]]){
+  const r=await scripted([...prefix,[[ACK],rx=>{
+   assert.equal(rx.receive(txt('plain prompt')),0)
+   for(const p of fragments)assert.equal(rx.receive(p),p.length)
+   assert.equal(rx.receive(txt('quarantined')),11)
+  }]])
+  failed(r,/framing during final ACK drain/)
+ }
+})

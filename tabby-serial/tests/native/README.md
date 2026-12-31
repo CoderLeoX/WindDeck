@@ -84,3 +84,7 @@ The Windows packaged native picker/dialog and real UART remain separate
 acceptance gates. The Chromium/Angular test uses actual Pug and receive
 methods with isolated boundary adapters; the native Linux PTY and MockBinding
 tests use production SerialTab/SerialSession and the real local atomic writer.
+
+While the final native ACK drain is outstanding, a separate plain prompt is ordinary RX; a chunk containing SOH/STX/EOT/CAN is ambiguous and quarantined in full (including a mixed prefix), fails the receive without saving and never sends a second ACK. Subsequent bytes are also quarantined until reconnect. After a successfully settled drain the unarmed serial path is raw again.
+
+The YMODEM receive launcher activates on unmodified trusted Enter/Space release (not keydown); a pointer start is refused while any key born on this launcher is held. Repeats and lost-release recovery are scoped to those local physical keys, not arbitrary OS-native dialog input.

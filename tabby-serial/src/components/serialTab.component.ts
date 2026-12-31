@@ -13,6 +13,40 @@ import type { XModemBlockSize, XModemMode } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
 import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture, splitPacedText } from '../serialPayload'
 
+// Only keys physically born on the YMODEM receive launcher belong here.
+// Native pickers may return focus to xterm before a held key is released.
+const yReceiveHeldKeys = new Set<string>()
+const yReceiveKeyTarget = new WeakMap<EventTarget, symbol>()
+const yReceiveActivateOnRelease = new WeakSet<KeyboardEvent>()
+let yReceivePending: { id: string, token: symbol }|undefined
+const yReceiveUnmodified = (event: KeyboardEvent) => !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing
+const yReceiveKeyId = (event: KeyboardEvent) => event.code && event.code !== 'Unidentified' ? event.code : event.key
+function invalidateYReceiveKey (): void { yReceivePending = undefined }
+function guardYReceiveKey (event: KeyboardEvent): void {
+    const id = yReceiveKeyId(event)
+    if (!yReceiveHeldKeys.has(id)) return
+    if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
+        const activate = event.type === 'keyup' && yReceiveUnmodified(event) && yReceiveHeldKeys.size === 1 && yReceivePending?.id === id &&
+            event.target === document.activeElement && event.target instanceof HTMLButtonElement && event.target.isConnected && !event.target.disabled && yReceiveKeyTarget.get(event.target) === yReceivePending.token
+        yReceiveHeldKeys.delete(id)
+        invalidateYReceiveKey()
+        if (!yReceiveHeldKeys.size) {
+            document.removeEventListener('keydown', guardYReceiveKey, true)
+            document.removeEventListener('keyup', guardYReceiveKey, true)
+            document.removeEventListener('focusout', invalidateYReceiveKey, true)
+            window.removeEventListener('blur', invalidateYReceiveKey, true)
+        }
+        if (event.type === 'keydown') return
+        if (activate) {
+            event.preventDefault()
+            yReceiveActivateOnRelease.add(event)
+            return
+        }
+    }
+    event.preventDefault()
+    event.stopImmediatePropagation()
+}
+
 /** @hidden */
 @Component({
     selector: 'serial-tab',
@@ -738,6 +772,39 @@ Start the remote sender manually before receiving. This sends protocol control b
         } finally {
             if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
         }
+    }
+
+    yReceiveLauncherKey (event: KeyboardEvent): void {
+        const activation = event.key === 'Enter' || event.key === ' '
+        if (event.type === 'keyup') {
+            if (yReceiveActivateOnRelease.has(event)) {
+                yReceiveActivateOnRelease.delete(event)
+                event.stopPropagation()
+                void this.startYmodemReceive()
+            }
+            return
+        }
+        if (!event.isTrusted) { if (activation) event.preventDefault(); return }
+        event.stopPropagation()
+        if (event.key !== 'Tab') event.preventDefault()
+        if (event.repeat) return
+        if (!yReceiveHeldKeys.size) {
+            document.addEventListener('keydown', guardYReceiveKey, true)
+            document.addEventListener('keyup', guardYReceiveKey, true)
+            document.addEventListener('focusout', invalidateYReceiveKey, true)
+            window.addEventListener('blur', invalidateYReceiveKey, true)
+        }
+        const id = yReceiveKeyId(event)
+        yReceiveHeldKeys.add(id)
+        invalidateYReceiveKey()
+        if (activation && yReceiveUnmodified(event) && yReceiveHeldKeys.size === 1 && event.currentTarget) {
+            const token = Symbol()
+            yReceiveKeyTarget.set(event.currentTarget, token)
+            yReceivePending = { id, token }
+        }
+    }
+    yReceiveLauncherClick (): void {
+        if (!yReceiveHeldKeys.size) void this.startYmodemReceive()
     }
 
     async startYmodemReceive (): Promise<void> {

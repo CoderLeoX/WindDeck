@@ -111,6 +111,13 @@ export class YModemReceive {
 
     receive (data: Uint8Array): number {
         if (this.state === 'quarantined') return data.length
+        // A peer may retransmit while the final native ACK is still draining.
+        // A plain prompt can resume, but any framing byte makes this entire
+        // chunk ambiguous. Never expose it as ordinary RX or authorize a save.
+        if (this.state === 'final-drain' && data.some(b => b === SOH || b === STX || b === EOT || b === CAN)) {
+            this.stop('YMODEM framing during final ACK drain; reconnect')
+            return data.length
+        }
         if (this.state !== 'receiving') return 0
         for (const b of data) {
             if (this.frame) {
@@ -192,7 +199,7 @@ export class YModemReceive {
             // A timeout response must not overtake a newly queued frame.
             if (this.frame || (!allowWaiting && this.waitingForControl)) throw new Error('Control raced a partial or new YMODEM frame')
             this.waitingForControl = false
-            // Sender can resume ordinary RX after the final ACK is committed,
+            // Sender can resume plain ordinary RX after the final ACK is committed,
             // but the controller still blocks TX until native drain settles.
             if (final) this.state = 'final-drain'
             return this.options.write(Uint8Array.from(bytes))
