@@ -5,7 +5,7 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {StringDecoder} from 'node:string_decoder'
-import {scanThroughput,frame,CAP_BYTES} from './serial-soak-scan.mjs'
+import {scanThroughput,frame,CAP_BYTES,dayFiles,dayBytes,assertFrozenDay} from './serial-soak-scan.mjs'
 const nonce='SMOKE_0123456789abcdef',ts='[2026-12-30 08:55:00.000 +00:00] '
 const stem='WD-SOAK-B-COM293-2026-12-30-0123456789abcdef'
 const sha=b=>createHash('sha256').update(b).digest('hex')
@@ -69,5 +69,17 @@ test('natural two-day fixture model: RAW boundary inside Unicode scalar and text
   const buf=await import('node:fs/promises').then(fs=>fs.readFile(join(d,n)))
   await writeFile(join(d,n),Buffer.from(buf.toString('utf8').replaceAll('2026-12-31','2026-12-30')))
   await assert.rejects(scanThroughput(d,st,async()=>st,nonce,{finalIds:['B1','B2']}),/timestamp\/filename day mismatch/)
+ }finally{await rm(d,{recursive:true,force:true})}
+})
+
+test('completed local day exact file set and bytes frozen, new date grows; reject mutation/deletion/addition',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'serial-midnight-audit-'))
+ try{
+  await seed(d,{midnight:true});const x=await scanThroughput(d,st,async()=>st,nonce,{finalIds:['B1','B2']});const oldDay='2026-12-30',newDay='2026-12-31',frozen=dayFiles(x.fileProof,oldDay);assert.ok(Object.keys(frozen).length>=2);assert.ok(dayBytes(dayFiles(x.fileProof,newDay))>0);assertFrozenDay(x.fileProof,oldDay,frozen)
+  assert.deepEqual(x.calendar.B.dayStamps[oldDay],{first:Date.parse('2026-12-30T08:55:00.000+00:00'),last:Date.parse('2026-12-30T08:55:00.000+00:00')});assert.equal(x.calendar.B.dayStamps[newDay].first,Date.parse('2026-12-31T08:55:00.000+00:00'))
+  const n=Object.keys(frozen)[0],changed={...x.fileProof,[n]:{...frozen[n],sha256:'bad'}};assert.throws(()=>assertFrozenDay(changed,oldDay,frozen),/completed local-day files changed/)
+  const deleted={...x.fileProof};delete deleted[n];assert.throws(()=>assertFrozenDay(deleted,oldDay,frozen),/completed local-day files changed/)
+  assert.throws(()=>assertFrozenDay({...x.fileProof,extra:frozen[n]},oldDay,frozen),/completed local-day files changed/)
+  const next=Object.entries(dayFiles(x.fileProof,newDay))[0];assertFrozenDay({...x.fileProof,[next[0]]:{...next[1],bytes:next[1].bytes+512}},oldDay,frozen)
  }finally{await rm(d,{recursive:true,force:true})}
 })

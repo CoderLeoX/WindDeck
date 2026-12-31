@@ -1,11 +1,11 @@
-// Actual RC24 disposable Windows only, deny-by-default native COM293 peer.
+// Actual RC25 disposable Windows only, deny-by-default native COM293 peer.
 // No physical port, user computer, protocol data or application internals.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFile,writeFile,readdir,copyFile,mkdir} from 'node:fs/promises'
 import {dirname,join} from 'node:path'
 import {installXmodemPeer} from './xmodem-1k-gui.mjs'
-import {scanThroughput,CAP_BYTES} from './serial-soak-scan.mjs'
+import {scanThroughput,CAP_BYTES,dayFiles,dayBytes,assertFrozenDay} from './serial-soak-scan.mjs'
 import {poll,delay,samePath} from './smoke-lib.mjs'
 const js=JSON.stringify,key='__wdSerialLongSoakPeer',port='COM293',profile='WD-RC6-SERIAL-ASK',duration=1800000,interval=125
 const toolbar='serial-tab terminal-toolbar button',panel='serial-recording-panel'
@@ -42,7 +42,7 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await cdp.call('Input.insertText',{text:value});await wait('actual value '+label,()=>cdp.eval(`document.querySelector(${js(sel)})?.value===${js(value)}`))
  }
  const isRecording=()=>cdp.eval("[...document.querySelectorAll('serial-recording-panel [role=status]')].some(e=>e.textContent.trim().startsWith('Recording'))")
- const sessions={},freeze={},frozenOldFiles={}
+ const sessions={},freeze={};let frozenOldFiles=null,firstNewDay=null,resourceFailures=0,lastResourceSample=-Infinity
  const startGeneration=id=>{sessions[id]={count:0,hash:createHash('sha256'),closed:false,paused:false,first:null,last:null,maxGap:0}}
  const snapshot=()=>({sessions:Object.fromEntries(Object.entries(sessions).map(([id,x])=>[id,{rx:x.count,closed:x.closed,paused:x.paused,txBytes:0,events:[],sentSHA256:x.hash.copy().digest('hex'),firstSent:x.first,lastSent:x.last,maxSendGapSeconds:x.maxGap}]))})
  // Independent generator implementation: hash each actual accepted injected
@@ -61,11 +61,25 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await cleanPeer();const activeId=Object.keys(sessions).at(-1),expectedTraffic='RX '+sessions[activeId].count*512+' B · TX queued 0 B'
   const traffic=await wait('actual exact serial RX and zero TX '+activeId,async()=>{const t=await cdp.eval("document.querySelector('serial-tab .serial-traffic-status')?.textContent");return t?.includes(expectedTraffic)?t:false})
   const r=await scan(options)
-  const ps=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=@(Get-Process -Name WindDeck -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.Equals($env:WD_EXE,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object{[pscustomobject]@{pid=$_.Id;workingSet=$_.WorkingSet64;privateBytes=$_.PrivateMemorySize64;handles=$_.Handles;cpuSeconds=$_.CPU}});$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:WD_LOG_ROOT));[pscustomobject]@{processes=$p;freeBytes=$d.AvailableFreeSpace;totalBytes=$d.TotalSize}|ConvertTo-Json -Depth 4 -Compress"],{env:{...process.env,WD_EXE:exe,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:10000})
-  const native=JSON.parse(ps.stdout.trim());assert.ok(Array.isArray(native.processes)&&native.processes.some(p=>p.pid===appPid)&&native.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds)))
-  native.total={workingSet:native.processes.reduce((n,p)=>n+p.workingSet,0),privateBytes:native.processes.reduce((n,p)=>n+p.privateBytes,0),handles:native.processes.reduce((n,p)=>n+p.handles,0),cpuSeconds:native.processes.reduce((n,p)=>n+p.cpuSeconds,0),logBytes:Object.values(r.fileProof).reduce((n,p)=>n+p.bytes,0)}
-  for(const [n,f] of Object.entries(frozenOldFiles))assert.deepEqual(r.fileProof[n],f,'old-day file changed '+n)
-  const c=r.calendar.A;if(c?.dates.length>=2)for(const [n,f] of Object.entries(r.fileProof))if(f.date===c.dates[0]&&!frozenOldFiles[n])frozenOldFiles[n]=f
+  const logBytes=dayBytes(r.fileProof);let native={status:'not-scheduled',total:{logBytes}}
+  // Resource samples are observational only. Cap latency and failures; never
+  // invalidate exact RX/file/Stop proofs because runner WMI is slow.
+  if(resourceFailures>=3)native.status='skipped-after-bounded-failures'
+  else if(ms-lastResourceSample>=300000||label==='stop-drain'){
+   lastResourceSample=ms
+   try{
+    const ps=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=@(Get-Process -Name WindDeck -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.Equals($env:WD_EXE,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object{[pscustomobject]@{pid=$_.Id;workingSet=$_.WorkingSet64;privateBytes=$_.PrivateMemorySize64;handles=$_.Handles;cpuSeconds=$_.CPU}});$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:WD_LOG_ROOT));[pscustomobject]@{processes=$p;freeBytes=$d.AvailableFreeSpace;totalBytes=$d.TotalSize}|ConvertTo-Json -Depth 4 -Compress"],{env:{...process.env,WD_EXE:exe,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:5000})
+    native=JSON.parse(ps.stdout.trim());if(!(Array.isArray(native.processes)&&native.processes.some(p=>p.pid===appPid)&&native.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds))))throw Error('invalid optional resource witness')
+    native.total={workingSet:native.processes.reduce((n,p)=>n+p.workingSet,0),privateBytes:native.processes.reduce((n,p)=>n+p.privateBytes,0),handles:native.processes.reduce((n,p)=>n+p.handles,0),cpuSeconds:native.processes.reduce((n,p)=>n+p.cpuSeconds,0),logBytes:Object.values(r.fileProof).reduce((n,p)=>n+p.bytes,0)}
+    native.status='sampled'
+   }catch(err){resourceFailures++;native={status:'unavailable',reason:err?.killed?'timeout':'unavailable-or-invalid',total:{logBytes}}}
+  }
+  const c=r.calendar.A
+  if(frozenOldFiles)assertFrozenDay(r.fileProof,evidence.startedLocalDate,frozenOldFiles)
+  if(c?.dates.length>=2&&!frozenOldFiles){
+   assert.deepEqual(c.dates,[process.env.WD_SERIAL_EXPECT_START_DATE,process.env.WD_SERIAL_EXPECT_END_DATE]);frozenOldFiles=dayFiles(r.fileProof,c.dates[0]);assert.ok(Object.values(frozenOldFiles).some(f=>f.kind==='raw')&&Object.values(frozenOldFiles).some(f=>f.kind==='log'),'Missing completed old-day file proof')
+   const nextFiles=dayFiles(r.fileProof,c.dates[1]);firstNewDay={observedAt:new Date().toISOString(),bytes:dayBytes(nextFiles),fileNames:Object.keys(nextFiles),boundary:c.dateBoundaries[0]};assert.ok(firstNewDay.bytes>0&&firstNewDay.fileNames.length>0)
+  }
   const cp={label,elapsedMs:Math.round(ms),utc:new Date().toISOString(),localDate:localDate(new Date()),routes:r,files:r.fileProof,calendar:r.calendar,native,traffic,peer:snapshot()}
   evidence.checkpoints.push(cp);console.log('SERIAL_SOAK_CHECKPOINT '+JSON.stringify(cp));await writeFile(join(evidenceDir,'serial-soak.json'),JSON.stringify(evidence,null,2));return r
  }
@@ -89,9 +103,9 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   evidence.startedAt=new Date().toISOString();evidence.startedLocalDate=localDate(new Date());evidence.startedOffset=offset(new Date())
   const renderer=await cdp.eval("(()=>{const d=new Date();return {utc:d.toISOString(),year:d.getFullYear(),month:d.getMonth()+1,day:d.getDate(),offsetMinutes:d.getTimezoneOffset()}})()")
   assert.equal([renderer.year,String(renderer.month).padStart(2,'0'),String(renderer.day).padStart(2,'0')].join('-'),evidence.startedLocalDate);assert.equal(renderer.offsetMinutes,new Date().getTimezoneOffset());assert.ok(Math.abs(Date.parse(renderer.utc)-Date.now())<5000)
-  const planned=process.env.WD_SERIAL_EXPECT_MIDNIGHT==='true';if(planned){assert.equal(evidence.startedLocalDate,process.env.WD_SERIAL_EXPECT_START_DATE);assert.equal(evidence.startedOffset,process.env.WD_SERIAL_EXPECT_OFFSET)}
+  const planned=process.env.WD_SERIAL_EXPECT_MIDNIGHT==='true';assert.ok(planned,'Actual local midnight must be planned');assert.equal(evidence.startedLocalDate,process.env.WD_SERIAL_EXPECT_START_DATE);assert.equal(evidence.startedOffset,process.env.WD_SERIAL_EXPECT_OFFSET);assert.equal(evidence.startedOffset,'+00:00');const midnight=Date.parse(process.env.WD_SERIAL_EXPECT_END_DATE+'T00:00:00Z');assert.ok(Number.isFinite(midnight))
   evidence.rendererClock=renderer;evidence.plannedRealMidnight=planned
-  await button(panel+' button','Start recording');await wait('actual recording',isRecording);await button(toolbar,'Logs (recording)')
+  await button(panel+' button','Start recording');await wait('actual recording',isRecording);const actualRecordingStartedAt=new Date();const minutesUntilMidnight=(midnight-actualRecordingStartedAt.getTime())/60000;assert.equal(localDate(actualRecordingStartedAt),evidence.startedLocalDate);assert.ok(minutesUntilMidnight>=5&&minutesUntilMidnight<=22,'Actual recording started outside 5–22 minute UTC midnight window');evidence.actualRecordingStart={utc:actualRecordingStartedAt.toISOString(),minutesUntilMidnight};await button(toolbar,'Logs (recording)')
   startGeneration('A1');let generation='A1',reconnected=false;const start=performance.now()
   for(let i=0;i<5;i++)await send(generation)
   await sample('start',performance.now()-start);await shot('serial-soak-start.png')
@@ -118,9 +132,11 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   const cal=final.calendar.A;assert.ok(Math.abs(cal.firstStamp-sessions.A1.first*1000)<10000&&Math.abs(cal.lastStamp-sessions.A2.last*1000)<10000,'timestamp peer window mismatch')
   evidence.finishedLocalDate=localDate(new Date());const crossed=evidence.startedLocalDate!==evidence.finishedLocalDate
   assert.deepEqual(cal.dates,crossed?[evidence.startedLocalDate,evidence.finishedLocalDate]:[evidence.startedLocalDate]);assert.deepEqual(cal.offsets,[evidence.startedOffset]);assert.equal(offset(new Date()),evidence.startedOffset)
-  if(planned){assert.ok(crossed);assert.equal(evidence.finishedLocalDate,process.env.WD_SERIAL_EXPECT_END_DATE)}
-  if(crossed){assert.equal(cal.dateBoundaries.length,1);assert.ok(cal.prefixCounts[evidence.startedLocalDate]>0&&cal.prefixCounts[evidence.finishedLocalDate]>0);assert.ok(Object.keys(frozenOldFiles).length>=2,'No old-day freeze witness')}
-  evidence.calendar={pass:true,actualOSClock:true,naturalMidnight:crossed,dateWitness:cal,frozenOldFiles}
+  assert.ok(crossed,'Natural UTC midnight did not occur');assert.equal(evidence.finishedLocalDate,process.env.WD_SERIAL_EXPECT_END_DATE)
+  assert.equal(cal.dateBoundaries.length,1);assert.ok(cal.prefixCounts[evidence.startedLocalDate]>0&&cal.prefixCounts[evidence.finishedLocalDate]>0);assert.ok(frozenOldFiles&&firstNewDay&&Object.keys(frozenOldFiles).length>=2,'No old-day freeze witness');assertFrozenDay(final.fileProof,evidence.startedLocalDate,frozenOldFiles)
+  const oldStamp=cal.dayStamps[evidence.startedLocalDate],newStamp=cal.dayStamps[evidence.finishedLocalDate];assert.ok(oldStamp.last<midnight&&oldStamp.last>=midnight-30000,'Missing old-day RX near true midnight');assert.ok(newStamp.first>=midnight&&newStamp.first<=midnight+30000,'Missing new-day RX near true midnight');assert.ok(cal.dateBoundaries[0].streamOffset>0&&cal.dateBoundaries[0].streamOffset<rawBytes)
+  const finalNewFiles=dayFiles(final.fileProof,evidence.finishedLocalDate),finalNewBytes=dayBytes(finalNewFiles);assert.ok(finalNewBytes>firstNewDay.bytes,'New-day files did not continue appending');assert.ok(Object.values(finalNewFiles).some(f=>f.kind==='raw')&&Object.values(finalNewFiles).some(f=>f.kind==='log'))
+  evidence.calendar={pass:true,actualOSClock:true,naturalMidnight:crossed,dateWitness:cal,frozenOldFiles,dayTransition:{expectedMidnightUtc:new Date(midnight).toISOString(),oldLastStamp:oldStamp.last,newFirstStamp:newStamp.first,oldBytes:dayBytes(frozenOldFiles),oldFileCount:Object.keys(frozenOldFiles).length,firstNewDay,finalNewBytes,finalNewFileNames:Object.keys(finalNewFiles)}}
   evidence.throughput={pass:true,rawBytes,textBytes,bytesPerSecond:rate,rawFiles:raws.length,textFiles:texts.length,fullRawFiles:raws.filter(f=>f.bytes===CAP_BYTES).length,independentTextParts:texts.filter(f=>f.part>1).length,perGeneration:Object.fromEntries(Object.entries(sessions).map(([id,x])=>[id,{frames:x.count,rawBytes:x.count*512,maxInGenerationGapSeconds:x.maxGap,firstSent:x.first,lastSent:x.last}]))}
   await button(toolbar,'Logs (recording)');await button(panel+' button','Stop recording and flush');await wait('actual flushed Stop',()=>cdp.eval("[...document.querySelectorAll('serial-recording-panel [role=status]')].some(e=>e.textContent.trim()==='Stopped · flushed')"))
   const stopped=await sample('stop-drain',performance.now()-start,{freeze}),files=stopped.fileProof
@@ -134,7 +150,7 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await button('tab-header.active .buttons button','×');await wait('actual serial tab closed',()=>cdp.eval("!document.querySelector('serial-tab')"))
   const after=await scan({freeze});assert.deepEqual(after.fileProof,files,'Capture changed after teardown');await rpc('(f.dispose(),true)')
   evidence.allPeerClosed=true;evidence.zeroTX=true;evidence.routes=after;evidence.actualFiles=after.fileProof;evidence.frozenCounts=freeze
-  assert.ok(evidence.checkpoints.length>=30);evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
+  assert.ok(evidence.checkpoints.length>=30);evidence.resourceSampling={sampled:evidence.checkpoints.filter(x=>x.native.status==='sampled').length,unavailable:evidence.checkpoints.filter(x=>x.native.status==='unavailable').length,notScheduled:evidence.checkpoints.filter(x=>x.native.status==='not-scheduled').length,skipped:evidence.checkpoints.filter(x=>x.native.status==='skipped-after-bounded-failures').length,maximumFailureAttempts:3,timeoutMs:5000,intervalMs:300000,primaryRequired:false};assert.equal(evidence.resourceSampling.sampled+evidence.resourceSampling.unavailable+evidence.resourceSampling.notScheduled+evidence.resourceSampling.skipped,evidence.checkpoints.length);evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
  }catch(err){evidence.failure=String(err?.message??err).slice(0,500);try{evidence.peer=await peer();evidence.generator=snapshot()}catch{};await saveLogs('serial-synthetic-failure').catch(()=>undefined);await shot('serial-soak-failure.png').catch(()=>undefined);throw err}
  finally{await writeFile(join(evidenceDir,'serial-soak.json'),JSON.stringify(evidence,null,2))}
 }

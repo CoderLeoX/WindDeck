@@ -7,6 +7,9 @@ import {readFile,readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 export const FRAME_BYTES=512
 export const CAP_BYTES=1048576
+export const dayFiles=(fileProof,day)=>Object.fromEntries(Object.entries(fileProof).filter(([,f])=>f.date===day))
+export const dayBytes=(files)=>Object.values(files).reduce((n,f)=>n+f.bytes,0)
+export function assertFrozenDay(fileProof,day,frozen){assert.deepEqual(dayFiles(fileProof,day),frozen,'completed local-day files changed')}
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const decoder=new TextDecoder('utf-8',{fatal:true})
 const unicode=Buffer.from('中文🙂é','utf8')
@@ -108,7 +111,8 @@ export async function scanThroughput(recordingDir,before,readStatus,nonce,{final
   if(body.length%FRAME_BYTES){assert.ok(!routeFinal,'incomplete final text '+route);const tail=body.subarray(textFrames*FRAME_BYTES),id=Object.keys(before.sessions).filter(id=>id[0]===route&&Number(id.slice(1))>=oldTextGen).find(id=>frame(id,item(id).textCount+1,nonce).subarray(0,tail.length).equals(tail));assert.ok(id&&!isFinal(id),'invalid final text tail '+route)}
   // Bound evidence: summarize dates/counts and offsets, not all timestamps.
   const prefixCounts=Object.fromEntries(dates.map(date=>[date,prefixes.filter(p=>p.date===date).length]))
-  calendar[route]={dates,dateBoundaries,prefixCounts,offsets:[...new Set(prefixes.map(p=>p.offset))],firstStamp:prefixes[0]?.stamp,lastStamp:prefixes.at(-1)?.stamp}
+  const dayStamps=Object.fromEntries(dates.map(date=>{const p=prefixes.filter(item=>item.date===date);return [date,{first:p[0]?.stamp,last:p.at(-1)?.stamp}]}))
+  calendar[route]={dates,dateBoundaries,prefixCounts,dayStamps,offsets:[...new Set(prefixes.map(p=>p.offset))],firstStamp:prefixes[0]?.stamp,lastStamp:prefixes.at(-1)?.stamp}
  }
  const after=await readStatus();assert.ok(after?.sessions,'missing post-scan peer witness')
  const out={}
