@@ -9,12 +9,23 @@ import { RxRecordCapture, RxRecordMatch, findRxRecords } from '../recording/rxRe
 // A witnessed release or fresh same-key stroke retires it; never consume an
 // unrelated key or a deliberate fresh terminal keystroke.
 const orphanedRXKeys = new Set<string>()
+const orphanedRXQueryKeys = new Set<string>()
+const queryModifierKeys = new Set(['Alt', 'AltGraph', 'Control', 'Meta', 'Shift', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'Symbol', 'SymbolLock'])
+function queryPhysicalKey (event: KeyboardEvent): string {
+    // Keyboard code remains stable if Shift/Ctrl is released before the
+    // originally held input key. Older devices may only supply key.
+    return event.code && event.code !== 'Unidentified' ? event.code : event.key
+}
 function guardOrphanedRXKey (event: KeyboardEvent): void {
-    if (!orphanedRXKeys.has(event.key)) return
+    const physical = queryPhysicalKey(event)
+    const closing = orphanedRXKeys.has(event.key)
+    const query = orphanedRXQueryKeys.has(physical)
+    if (!closing && !query) return
     const release = event.isTrusted && (event.type === 'keyup' || !event.repeat)
     if (release) {
-        orphanedRXKeys.delete(event.key)
-        if (!orphanedRXKeys.size) {
+        if (closing) orphanedRXKeys.delete(event.key)
+        if (query) orphanedRXQueryKeys.delete(physical)
+        if (!orphanedRXKeys.size && !orphanedRXQueryKeys.size) {
             document.removeEventListener('keydown', guardOrphanedRXKey, true)
             document.removeEventListener('keyup', guardOrphanedRXKey, true)
         }
@@ -23,13 +34,14 @@ function guardOrphanedRXKey (event: KeyboardEvent): void {
     event.preventDefault()
     event.stopImmediatePropagation()
 }
-function quarantineRXKeys (keys: Set<string>): void {
-    if (!keys.size) return
-    if (!orphanedRXKeys.size) {
+function quarantineRXKeys (keys: Set<string>, queryKeys: Set<string>): void {
+    if (!keys.size && !queryKeys.size) return
+    if (!orphanedRXKeys.size && !orphanedRXQueryKeys.size) {
         document.addEventListener('keydown', guardOrphanedRXKey, true)
         document.addEventListener('keyup', guardOrphanedRXKey, true)
     }
     keys.forEach(key => orphanedRXKeys.add(key))
+    queryKeys.forEach(key => orphanedRXQueryKeys.add(key))
 }
 
 /** User-opened, pane-local live record view. No terminal writes or screen mapping. */
@@ -43,6 +55,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @Output() close = new EventEmitter<void>()
     @ViewChild('records', { static: true }) records: ElementRef<HTMLTextAreaElement>
     @ViewChild('pauseButton', { static: true }) pauseButton: ElementRef<HTMLButtonElement>
+    @ViewChild('findCase') private findCase?: ElementRef<HTMLInputElement>
     private findInput?: ElementRef<HTMLInputElement>
     @ViewChild('findInput') set mountedFindInput (input: ElementRef<HTMLInputElement>|undefined) {
         this.findInput = input
@@ -58,13 +71,19 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     private lastRevision = -1
     private destroyed = false
     private readonly heldClosingKeys = new Set<string>()
+    private readonly heldQueryKeys = new Set<string>()
     private pendingClosingKey?: {target: HTMLElement, key: string}
     private readonly outsideKeyGuard = (event: KeyboardEvent): void => {
-        if (event.target instanceof Node && this.element.nativeElement.contains(event.target) || !this.heldClosingKeys.has(event.key)) return
-        // Focus may move into an actual terminal before the held local key
-        // is released. Capture repeats/releases before xterm's key handler.
+        const physical = queryPhysicalKey(event)
+        const inReader = event.target instanceof Node && this.element.nativeElement.contains(event.target)
+        const closing = !inReader && this.heldClosingKeys.has(event.key)
+        const query = event.target !== this.findInput?.nativeElement && this.heldQueryKeys.has(physical)
+        if (!closing && !query) return
+        // A still-held query key must not repeat into another control/terminal
+        // after focus changes, even if Find itself is hidden.
         if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
-            this.releaseClosingKey(event.key)
+            if (closing) this.releaseClosingKey(event.key)
+            if (query) this.releaseQueryKey(physical)
             this.pendingClosingKey = undefined
             if (event.type === 'keydown') return
         }
@@ -172,17 +191,29 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         this.refresh(true)
     }
 
+    private installOutsideGuard (): void {
+        if (this.heldClosingKeys.size || this.heldQueryKeys.size) return
+        document.addEventListener('keydown', this.outsideKeyGuard, true)
+        document.addEventListener('keyup', this.outsideKeyGuard, true)
+    }
+
     private holdClosingKey (key: string): void {
-        if (!this.heldClosingKeys.size) {
-            document.addEventListener('keydown', this.outsideKeyGuard, true)
-            document.addEventListener('keyup', this.outsideKeyGuard, true)
-        }
+        this.installOutsideGuard()
         this.heldClosingKeys.add(key)
     }
 
     private releaseClosingKey (key: string): void {
         this.heldClosingKeys.delete(key)
-        if (!this.heldClosingKeys.size) this.removeOutsideGuard()
+        if (!this.heldClosingKeys.size && !this.heldQueryKeys.size) this.removeOutsideGuard()
+    }
+
+    private holdQueryKey (key: string): void {
+        this.installOutsideGuard()
+        this.heldQueryKeys.add(key)
+    }
+
+    private releaseQueryKey (key: string): void {
+        if (this.heldQueryKeys.delete(key) && !this.heldClosingKeys.size && !this.heldQueryKeys.size) this.removeOutsideGuard()
     }
 
     private removeOutsideGuard (): void {
@@ -198,10 +229,17 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @HostListener('keydown', ['$event']) onKeyDown (event: KeyboardEvent): void {
         event.stopPropagation()
         const target = event.target
+        if (event.isTrusted && target === this.findInput?.nativeElement && !queryModifierKeys.has(event.key) &&
+            !['Escape', 'Enter', ' '].includes(event.key)) {
+            const physical = queryPhysicalKey(event)
+            if (physical) this.holdQueryKey(physical)
+        }
         if (['Escape', 'Enter', ' '].includes(event.key)) {
             // Even Enter/Space on readonly text can still be held when a
             // different key or mouse click requests Close.
-            const action = event.key === 'Escape' || target instanceof HTMLButtonElement || (event.key === 'Enter' && target === this.findInput?.nativeElement)
+            const action = event.key === 'Escape' || target instanceof HTMLButtonElement ||
+                (event.key === 'Enter' && target === this.findInput?.nativeElement) ||
+                (event.key === ' ' && target === this.findCase?.nativeElement)
             const prevented = event.defaultPrevented
             if (action && !event.isComposing) event.preventDefault()
             if (!event.isTrusted) { this.pendingClosingKey = undefined; return }
@@ -226,6 +264,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
 
     @HostListener('keyup', ['$event']) onKeyUp (event: KeyboardEvent): void {
         event.stopPropagation()
+        if (event.isTrusted) this.releaseQueryKey(queryPhysicalKey(event))
         if (!this.heldClosingKeys.has(event.key)) return
         const prevented = event.defaultPrevented
         event.preventDefault()
@@ -240,6 +279,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         if (event.key === 'Escape') this.requestClose()
         else if (pending.target instanceof HTMLButtonElement && !pending.target.disabled) pending.target.click()
         else if (event.key === 'Enter' && pending.target === this.findInput?.nativeElement) this.navigateFind(1)
+        else if (event.key === ' ' && this.findCase && pending.target === this.findCase.nativeElement && !this.findCase.nativeElement.disabled) this.findCase.nativeElement.click()
     }
 
     @HostListener('focusout') onFocusOut (): void { this.pendingClosingKey = undefined }
@@ -249,8 +289,9 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         this.destroyed = true
         this.pendingClosingKey = undefined
         this.removeOutsideGuard()
-        quarantineRXKeys(this.heldClosingKeys)
+        quarantineRXKeys(this.heldClosingKeys, this.heldQueryKeys)
         this.heldClosingKeys.clear()
+        this.heldQueryKeys.clear()
         this.subscriptions.unsubscribe()
         this.receiveSubscription?.unsubscribe()
         if (this.timer !== undefined) clearInterval(this.timer)
