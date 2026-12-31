@@ -434,7 +434,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const menuButton=label=>text('.workspace-menubar button.workspace-menu-button',label)
    const menuChoice=label=>text('.workspace-menubar .dropdown-menu.show button',label)
    const menuAction=async(group,label)=>{await dockTrustedClick(menuButton(group),'RC20 open '+group);await dockTrustedClick(menuChoice(label),'RC20 '+label);await wait('RC20 menu closed '+label,()=>cdp.eval("!document.querySelector('.workspace-menubar .dropdown-menu.show')"))}
-   await select('A','A1')
+   const ensureFocusA1=async()=>{if(await focused()!=='A1')await select('A','A1');else await focusS('A1')}
+   await ensureFocusA1()
    await menuAction('Session','Next tab');await focusS('B1')
    await menuAction('Session','Previous tab');await focusS('A1')
    await menuAction('Session','Toggle last tab');await focusS('B1')
@@ -455,7 +456,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
     await wait('RC20 persisted tab position '+direction,async()=>{const raw=(await readFile(configFile)).toString();const saved=raw.match(/tabsLocation:\s*(top|bottom|left|right)(?:\s|$)/)?.[1]??'top';return saved===direction})
     positions.push({direction,...state});await shot('rc20-tabs-'+direction+'.png')
    }
-   await select('A','A1');assert.deepEqual(await connections(),peers);for(const k of peers)await exact(k,before[k])
+   await ensureFocusA1();assert.deepEqual(await connections(),peers);for(const k of peers)await exact(k,before[k])
    await wait('RC20 recording remains live after layouts',async()=>await rx('A1')>=startRx+5)
    const last=await focusRaw('A1',recorded.seq+2);assert.equal(last.name,recorded.name);assert.equal(digest(last.b.subarray(0,recorded.b.length)),digest(recorded.b))
    evidence.rc20LayoutPositions=positions
