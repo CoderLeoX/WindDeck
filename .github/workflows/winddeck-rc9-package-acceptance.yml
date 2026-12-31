@@ -1,7 +1,7 @@
 name: WindDeck immutable Windows immutable package legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc22-windterm-parity-acceptance]
+    branches: [rc23-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'd5c82811bd2cc38e4e40c87c9d899195c891a41225a0d05a20cd00a52a1b30b7'
+  WD_BINDING_SHA256: '1b24fb9b8294eb426f185c5273f009df3fc77618fe67f564aeba8f95e4134156'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -1212,7 +1212,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='4a3dc209647662f79defb129a6221959b366cf31ee68f172e7fdc212dd3784de'
+              'xmodem-1k-gui.mjs'='37044912904c03f9b70d0336ab0236215b907862b7069cc7cdf57b585f725635'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }

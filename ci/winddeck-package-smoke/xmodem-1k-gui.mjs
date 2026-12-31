@@ -164,11 +164,48 @@ const visible = (sel, txt) => `[...document.querySelectorAll(${js(sel)})].find(e
 async function wait (name, fn, ms=15000) {
     try { return await poll(fn,ms) } catch { throw Error('XMODEM GUI: timed out waiting for '+name) }
 }
-async function click (cdp, sel, txt) {
-    const expr=txt===undefined?`document.querySelector(${js(sel)})`:visible(sel,txt)
-    const point=await wait(txt??sel,()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||(!e.contains(h)&&!h.contains(e)))return false;return{x,y}})()`))
+// Pre-click geometry may move on hover or in a layout transition. Re-sample
+// the exact unique visible target and actual hit without sending any click
+// until the same DOM node has settled; never retry a dispatched click.
+const clickTraceByCdp=new WeakMap()
+async function click(cdp,selector,text){
+    const trace=clickTraceByCdp.get(cdp);assert.ok(trace,'Missing isolated legacy click trace')
+    const label=text??selector
+    const filter=text===undefined?'true':"e.textContent.trim()==="+js(text)
+    const resolve="[...document.querySelectorAll("+js(selector)+")].filter(e=>e.isConnected&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&e.getClientRects().length&&("+filter+"))"
+    const locate=(mode,point)=>cdp.eval("(()=>{const a="+resolve+";if(a.length!==1)return {state:'not-unique',count:a.length};const e=a[0];"
+        +(mode==='start'?"e.scrollIntoView({block:'center'});window.__wdLegacy15SerialCandidate=e;":"if(window.__wdLegacy15SerialCandidate!==e)return {state:'changed-node'};")
+        +"const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!e.contains(h))return {state:'not-hit',x,y};"
+        +(mode==='arm'?"const q="+js(point)+";if(Math.abs(x-q.x)>=1||Math.abs(y-q.y)>=1)return {state:'moved',x,y};const hit=document.elementFromPoint(q.x,q.y);if(!hit||!e.contains(hit))return {state:'old-point-not-hit',x,y};window.__wdLegacy15SerialClick=null;e.addEventListener('click',ev=>{window.__wdLegacy15SerialClick={trusted:ev.isTrusted,within:e.contains(ev.target)}},{capture:true,once:true});":"")
+        +"return {state:'hit',x,y}})()")
+    const stable=(a,b)=>a?.state==='hit'&&b?.state==='hit'&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1
+    const row={label,attempts:[],dispatched:false}
+    trace.push(row)
+    const deadline=Date.now()+20000
+    let point=null
+    for(let n=1;n<=80&&Date.now()<deadline;n++){
+        const p=await locate('start')
+        const attempt={n,p};row.attempts.push(attempt)
+        if(p.state!=='hit'){await delay(120);continue}
+        await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none'})
+        await delay(120)
+        const q=attempt.q=await locate('sample')
+        if(!stable(p,q)){await delay(120);continue}
+        await delay(80)
+        const r=attempt.r=await locate('sample')
+        if(!stable(q,r)){await delay(120);continue}
+        const a=attempt.arm=await locate('arm',{x:r.x,y:r.y})
+        if(!stable(r,a)){await delay(120);continue}
+        point={x:r.x,y:r.y};break
+    }
+    assert.ok(point,'Legacy15 serial GUI: exact pointer target did not settle before click '+label)
+    // One trusted physical-like press/release only. No retry past this point.
+    row.dispatched=true;row.point=point
     await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1})
     await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1})
+    const proof=await wait('actual trusted click '+label,()=>cdp.eval('window.__wdLegacy15SerialClick'))
+    row.proof=proof
+    assert.deepEqual(proof,{trusted:true,within:true})
 }
 const controls = cdp => cdp.eval(`(()=>{const s=document.querySelector(${js(label)}),f=document.querySelector(${js(fileSelector)}),panel=s?.closest('.serial-payload-panel');if(!s||!f||!panel)return null;const b=t=>[...panel.querySelectorAll('button')].find(e=>e.textContent.trim()===t);return {index:s.selectedIndex,options:[...s.options].map(o=>o.textContent.trim()),disabled:s.disabled,fileDisabled:f.disabled,startDisabled:b('Start')?.disabled,cancelDisabled:b('Cancel')?.disabled,status:panel.querySelector('[role="status"]')?.textContent.trim()}})()`)
 async function choose1k(cdp) {
@@ -574,12 +611,13 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
     const initial=await readFile(configFile,'utf8')
     assert.ok(initial.includes(profile)&&!initial.includes(path),'Run after successful deny-only Ask fixture')
     const file=join(dirname(configFile),'WD-SYNTHETIC-XMODEM-1025.bin')
-    const evidence={physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,fixturePayloadSha256:sha(payload)}
+    const evidence={physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,fixturePayloadSha256:sha(payload),clickAttempts:[]}
+    clickTraceByCdp.set(cdp,evidence.clickAttempts)
     await writeFile(file,payload,{flag:'wx'})
     try {
         assert.ok(await cdp.eval('('+installXmodemPeer.toString()+')('+[key,path,[...payload]].map(js).join(',')+')'))
         await click(cdp,'.workspace-toolbar button.workspace-action','Serial')
-        await click(cdp,'selector-modal a.list-group-item .title',profile)
+        await click(cdp,'selector-modal a.list-group-item:has(profile-icon i.fa-microchip):not(:has(profile-icon i.fa-history)) .title',profile)
         await wait('actual synthetic enumeration before open',async()=> (await stats(cdp)).listCalls>0)
         // The product directly selects the sole enumerated port; actual
         // RC7 evidence showed the Baud rate selector, with zero native opens.
@@ -813,5 +851,5 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         }
         // Retain deny-by-default synthetic boundary until caller kills renderer.
         throw error
-    } finally { await unlink(file).catch(()=>undefined) }
+    } finally { clickTraceByCdp.delete(cdp);await unlink(file).catch(()=>undefined) }
 }
