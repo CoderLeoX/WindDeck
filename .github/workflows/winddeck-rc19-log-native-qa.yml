@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '53c7f92bbfbe795f8bcfef13668676f2482fe2ca8d3f315e1fa0d2b1cdcc4a67'
+  WD_BINDING_SHA256: '1b24fb9b8294eb426f185c5273f009df3fc77618fe67f564aeba8f95e4134156'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -101,11 +101,11 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='cc6d1956fcb3c8eb5551c2cf821af76bfd28af4995eaa48a7b10b71ac13e1d8d'
-              'xmodem-receive-gui.mjs'='c771eab084274691535ecdd5eb353a5b1fadfa36c0a4404f5622f9a15813e31d'
-              'ymodem-upload-gui.mjs'='356ab31de86683e681f99795d0ea55d8b90fc4b833238305749e73ea0e8c8d24'
-              'rc23-ymodem-native-confirm.ps1'='291e08dc7446020aff05c5f7b700811ff456811d56914a1a0a8cd972eb331e4f'
-              'rc22-receive-native-dialog.ps1'='bf1f43c20da4e8e3c128595c6bb70402ee0358ce093d0273c940c4da3ba67dbc'
+              'xmodem-1k-gui.mjs'='ec88be4166cfbbada93e650c4f2c4876f50dc1f455454b0c148a91c066ca0c50'
+              'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
+              'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
+              'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
+              'rc22-receive-native-dialog.ps1'='d04da3dd0658ccf201dcb95a6244a5704a22b80f3a097a0e2d87246c7f264db2'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
               'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'

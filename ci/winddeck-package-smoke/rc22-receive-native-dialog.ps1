@@ -43,9 +43,84 @@ public static class WdReceiveOwned {
  public static string Text(IntPtr h){var s=new StringBuilder(4096);SendMessage(h,13,(IntPtr)4096,s);return s.ToString();}
  public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
  public static string Class(IntPtr h){var s=new StringBuilder(256);GetClassName(h,s,256);return s.ToString();}
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l,t,r,b; }
+ [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO {
+  public uint cbSize,flags; public IntPtr active,focus,capture,menuOwner,moveSize,caret; public RECT rcCaret;
+ }
+ [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT {public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT {public int dx,dy;public uint data,flags,time;public UIntPtr extra;}
+ [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT key; [FieldOffset(0)] public MOUSEINPUT mouse; }
+ [StructLayout(LayoutKind.Sequential)] public struct INPUT {public uint type;public INPUTUNION u;}
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint tid,ref GUITHREADINFO info);
+ [DllImport("user32.dll",SetLastError=true)] public static extern uint SendInput(uint n,INPUT[] input,int size);
+ [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+ public static IntPtr ForegroundFocus(){
+  var info=new GUITHREADINFO();info.cbSize=(uint)Marshal.SizeOf(typeof(GUITHREADINFO));
+  return GetGUIThreadInfo(0,ref info)?info.focus:IntPtr.Zero;
+ }
+ public static bool NeutralModifiers(){
+  foreach(int k in new int[]{0x10,0x11,0x12,0x5B,0x5C})if((GetAsyncKeyState(k)&0x8000)!=0)return false;
+  return true;
+ }
+ private static INPUT Key(ushort vk,ushort scan,uint flags){
+  var v=new INPUT();v.type=1;v.u.key.vk=vk;v.u.key.scan=scan;v.u.key.flags=flags;return v;
+ }
+ private static void Input(INPUT[] events){
+  if(SendInput((uint)events.Length,events,Marshal.SizeOf(typeof(INPUT)))!=(uint)events.Length)throw new InvalidOperationException("Incomplete native keyboard input");
+ }
+ public static void SelectAll(){Input(new INPUT[]{Key(0x11,0,0),Key(0x41,0,0),Key(0x41,0,2),Key(0x11,0,2)});}
+ public static void TypeUnicode(string text){
+  var events=new List<INPUT>();foreach(char ch in text){events.Add(Key(0,ch,4));events.Add(Key(0,ch,6));}Input(events.ToArray());
+ }
+ public static void Enter(){Input(new INPUT[]{Key(0x0D,0,0),Key(0x0D,0,2)});}
+ [StructLayout(LayoutKind.Sequential)] public struct POINT {public int x,y;public POINT(int a,int b){x=a;y=b;}}
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT rect);
+ [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+ [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent,IntPtr child);
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+ [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+ private static INPUT Mouse(uint flags){var v=new INPUT();v.type=0;v.u.mouse.flags=flags;return v;}
+ public sealed class ClickProof {public int X,Y;public long Edit,Hit;public string HitClass;}
+ public static ClickProof ClickExactFilenameEdit(IntPtr dialog,IntPtr edit,uint owner){
+  if(GetForegroundWindow()!=dialog||!Owned(dialog,owner)||!Owned(edit,owner)||!IsChild(dialog,edit)||!IsWindowVisible(edit)||Class(edit)!="Edit"||!NeutralModifiers())
+   throw new InvalidOperationException("Exact foreground native filename Edit witness changed");
+  RECT rect;if(!GetWindowRect(edit,out rect)||rect.r-rect.l<4||rect.b-rect.t<4)throw new InvalidOperationException("Native filename Edit geometry invalid");
+  var point=new POINT(rect.l+(rect.r-rect.l)/2,rect.t+(rect.b-rect.t)/2);var hit=WindowFromPoint(point);
+  if(hit!=edit&&!IsChild(edit,hit))throw new InvalidOperationException("Native filename Edit center is not actual hit");
+  POINT cursor;
+  if(!SetCursorPos(point.x,point.y)||!GetCursorPos(out cursor)||cursor.x!=point.x||cursor.y!=point.y)
+   throw new InvalidOperationException("Native filename Edit pointer placement not verified");
+  hit=WindowFromPoint(cursor);
+  if(GetForegroundWindow()!=dialog||(hit!=edit&&!IsChild(edit,hit))||!Owned(hit,owner)||!NeutralModifiers())
+   throw new InvalidOperationException("Native filename Edit pointer/ownership changed before single click");
+  Input(new INPUT[]{Mouse(0x0002),Mouse(0x0004)});
+  return new ClickProof{X=point.x,Y=point.y,Edit=edit.ToInt64(),Hit=hit.ToInt64(),HitClass=Class(hit)};
+ }
  public static bool Owned(IntPtr h,uint pid){for(int i=0;h!=IntPtr.Zero&&i<12;i++,h=GetWindow(h,4))if(Pid(h)==pid)return true;return false;}
 }
 "@
+# The product prints the canonical absolute path in a distinct Destination field.
+# Match the complete field, not any substring or basename. Only permit visual
+# line-wrap whitespace inside a field when its following Mode line is present.
+function Get-DestinationFields([object[]]$Names){
+ $fields=@()
+ foreach($datum in $Names){
+  if($null -eq $datum){continue}
+  $s=[string]$datum
+  $complete=[regex]::Matches($s,'(?s)(?:\A|\r?\n)Destination:[ \t]*(?<value>.*?)(?=\r?\nMode: crc(?:\r?\n|\z))')
+  if($complete.Count -gt 0){
+   foreach($m in $complete){
+    $value=$m.Groups['value'].Value
+    $fields+=@([regex]::Replace($value,'[ \t]*\r?\n[ \t]*',''))
+   }
+  }else{
+   $single=[regex]::Matches($s,'(?m)^Destination:[ \t]*(?<value>[^\r\n]+)\r?$')
+   foreach($m in $single){$fields+=@($m.Groups['value'].Value)}
+  }
+ }
+ return @($fields | Select-Object -Unique)
+}
 $deadline=(Get-Date).AddSeconds(15)
 $dialog=$null;$last=@()
 do{
@@ -67,9 +142,18 @@ do{
   $all=$names -join "`n"
   $isSave=$all.Contains('Choose a new local XMODEM destination') -and $all.Contains('never overwrite')
   $endpoint=$all.Contains('COM294')
-  $target=$all.IndexOf($full,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $fields=@(Get-DestinationFields $names)
+  $target=$fields.Count -gt 0
+  foreach($field in $fields){if(![string]::Equals($field,$full,[StringComparison]::OrdinalIgnoreCase)){$target=$false}}
   $prompt=$all.Contains('Receive a file over XMODEM?') -and $all.Contains('Mode: crc') -and $all.Contains('Existing files are never overwritten.')
-  $last+=@([ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt})
+  $row=[ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt}
+  if($Action.StartsWith('Confirm') -and $endpoint -and $prompt -and !$target){
+   # Disposable CI + exact owner/prompt only, report the actual synthetic path witness.
+   $row['expectedDestination']=$full
+   $row['observedDestination']=$fields
+   $row['destinationText']=@($names|Where-Object {$_ -and ([string]$_).Contains('Destination:')}|Select-Object -Unique -First 4)
+  }
+  $last+=@($row)
   if(($Action.StartsWith('Save') -and $isSave) -or ($Action.StartsWith('Confirm') -and $endpoint -and $target -and $prompt)){
    $matches+=@([pscustomobject]@{Handle=$h;Automation=$w;ExactEndpoint=$endpoint;ExactTarget=$target;ExactPrompt=$prompt})
   }
@@ -89,15 +173,79 @@ function Find-ExactControl([int]$Id,[string]$Class){
 if($Action.StartsWith('Save')){
  if($Action -eq 'SaveCancel'){
   $button=Find-ExactControl 2 'Button'
- }else{
-  $eds=@([WdReceiveOwned]::Children($dlg)|Where-Object { [WdReceiveOwned]::Class($_) -eq 'Edit' -and [WdReceiveOwned]::IsWindowVisible($_) -and [WdReceiveOwned]::GetDlgCtrlID($_) -in @(1001,1148,1152) })
-  if($eds.Count -ne 1){throw "Native file-name edit ambiguity count=$($eds.Count)"}
-  $ed=$eds[0];[void][WdReceiveOwned]::SendMessage($ed,12,[IntPtr]::Zero,$full)
-  if([WdReceiveOwned]::Text($ed) -ne $full){throw 'Native filename edit value mismatch'}
-  $button=Find-ExactControl 1 'Button'
+  if(![WdReceiveOwned]::PostMessage($button,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Native Save dialog cancellation failed'}
+  [ordered]@{pass=$true;action=$Action;owned=$true;exactDestination=$false;cancelled=$true;owner=$OwnerPid}|ConvertTo-Json -Compress
+  exit 0
  }
- if(![WdReceiveOwned]::PostMessage($button,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Native Save dialog button invocation failed'}
- [ordered]@{pass=$true;action=$Action;owned=$true;exactDestination=($Action -eq 'SaveSelect');cancelled=($Action -eq 'SaveCancel');owner=$OwnerPid}|ConvertTo-Json -Compress
+ $eds=@([WdReceiveOwned]::Children($dlg)|Where-Object { [WdReceiveOwned]::Class($_) -eq 'Edit' -and [WdReceiveOwned]::IsWindowVisible($_) -and [WdReceiveOwned]::GetDlgCtrlID($_) -in @(1001,1148,1152) })
+ if($eds.Count -ne 1){throw "Native file-name edit ambiguity count=$($eds.Count)"}
+ $ed=$eds[0]
+ # Do not use WM_SETTEXT or BM_CLICK to submit a path: the Shell picker can
+ # leave its internal selection at the default even when Edit readback agrees.
+ # Real foreground keyboard input is constrained to this exact owned Edit.
+ if([WdReceiveOwned]::GetForegroundWindow() -ne $dlg -or ![WdReceiveOwned]::Owned($ed,$OwnerPid) -or ![WdReceiveOwned]::IsChild($dlg,$ed)){throw 'Save dialog is not the exact foreground owned dialog'}
+ # Common Item Dialog UIA may model the filename field as a ComboBox or Pane.
+ # The verified HWND, control ID and foreground GetGUIThreadInfo are authoritative.
+ # Keep UIA identities as corroboration only; never operate an unbound UIA control.
+ $uiaCandidates=@();$editElement=$null
+ function Uia-Identity($el){
+  try{
+   return [ordered]@{type=$el.Current.ControlType.ProgrammaticName;name=$el.Current.Name;automationId=$el.Current.AutomationId;hwnd=$el.Current.NativeWindowHandle}
+  }catch{return $null}
+ }
+ try{$editElement=[System.Windows.Automation.AutomationElement]::FromHandle($ed);$uiaCandidates+=@(Uia-Identity $editElement)}catch{}
+ try{
+  foreach($el in $dialog.Automation.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){
+   try{
+    if($el.Current.IsOffscreen){continue}
+    $hwnd=[IntPtr]$el.Current.NativeWindowHandle
+    if($hwnd -eq $ed -or $el.Current.Name -match '^File name:?$'){
+     $row=Uia-Identity $el
+     if($row){$uiaCandidates+=@($row)}
+    }
+   }catch{}
+  }
+ }catch{}
+ [void](Find-ExactControl 1 'Button')
+ try{
+  $clickProof=[WdReceiveOwned]::ClickExactFilenameEdit($dlg,$ed,$OwnerPid)
+  $pointer=[ordered]@{x=$clickProof.X;y=$clickProof.Y;edit=$clickProof.Edit;hit=$clickProof.Hit;hitClass=$clickProof.HitClass}
+ }catch{
+  throw ('Exact filename pointer focus failed: '+$_.Exception.Message+'; '+(ConvertTo-Json -Compress -Depth 5 -InputObject @{edit=$ed.ToInt64();editClass=[WdReceiveOwned]::Class($ed);editId=[WdReceiveOwned]::GetDlgCtrlID($ed);foreground=[WdReceiveOwned]::GetForegroundWindow().ToInt64();uiaCandidates=$uiaCandidates}))
+ }
+ function Exact-FilenameFocus {
+  return ([WdReceiveOwned]::GetForegroundWindow() -eq $dlg -and [WdReceiveOwned]::ForegroundFocus() -eq $ed -and [WdReceiveOwned]::IsWindowVisible($ed) -and [WdReceiveOwned]::Owned($ed,$OwnerPid) -and [WdReceiveOwned]::IsChild($dlg,$ed))
+ }
+ $focusDeadline=(Get-Date).AddSeconds(3)
+ while(!(Exact-FilenameFocus) -and (Get-Date) -lt $focusDeadline){Start-Sleep -Milliseconds 50}
+ $uiaFocused=$null
+ try{$uiaFocused=Uia-Identity ([System.Windows.Automation.AutomationElement]::FocusedElement)}catch{}
+ $nativeIdentity=[ordered]@{edit=$ed.ToInt64();editClass=[WdReceiveOwned]::Class($ed);editId=[WdReceiveOwned]::GetDlgCtrlID($ed);owner=[WdReceiveOwned]::Pid($ed);foreground=[WdReceiveOwned]::GetForegroundWindow().ToInt64();nativeFocus=[WdReceiveOwned]::ForegroundFocus().ToInt64();uiaCandidates=$uiaCandidates;uiaFocused=$uiaFocused;pointer=$pointer}
+ if(!(Exact-FilenameFocus) -or ![WdReceiveOwned]::NeutralModifiers()){throw ('Cannot establish exact foreground filename focus and neutral keyboard: '+(ConvertTo-Json -Compress -Depth 6 -InputObject $nativeIdentity))}
+ [WdReceiveOwned]::SelectAll()
+ Start-Sleep -Milliseconds 100
+ if(!(Exact-FilenameFocus) -or ![WdReceiveOwned]::NeutralModifiers()){throw 'Filename focus/modifiers changed before path entry'}
+ [WdReceiveOwned]::TypeUnicode($full)
+ $valueDeadline=(Get-Date).AddSeconds(3)
+ $actual=''
+ do{
+  if(!(Exact-FilenameFocus)){throw 'Filename focus changed while entering path'}
+  $actual=[WdReceiveOwned]::Text($ed)
+  if([string]::Equals($actual,$full,[StringComparison]::Ordinal)){break}
+  Start-Sleep -Milliseconds 50
+ }while((Get-Date) -lt $valueDeadline)
+ if(![string]::Equals($actual,$full,[StringComparison]::Ordinal)){throw ('Native typed filename differs from exact synthetic target: '+(ConvertTo-Json -Compress -InputObject @{expected=$full;observed=$actual}))}
+ $valuePattern=$null;$uiaValueVerified=$false
+ # Read UIA ValuePattern only if it genuinely maps to this exact HWND.
+ if($editElement -and [IntPtr]$editElement.Current.NativeWindowHandle -eq $ed -and $editElement.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $editElement.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)){
+  if(![string]::Equals(([System.Windows.Automation.ValuePattern]$valuePattern).Current.Value,$full,[StringComparison]::Ordinal)){throw 'Filename exact mapped UIA value differs from synthetic target'}
+  $uiaValueVerified=$true
+ }
+ # Recheck focus, exact visible text and destination absence immediately before
+ # the one physical-like Enter. No second attempt or default Save fallback.
+ if(!(Exact-FilenameFocus) -or ![WdReceiveOwned]::NeutralModifiers() -or ![string]::Equals([WdReceiveOwned]::Text($ed),$full,[StringComparison]::Ordinal) -or (Test-Path -LiteralPath $full)){throw 'Exact filename/ownership changed before submitting'}
+ [WdReceiveOwned]::Enter()
+ [ordered]@{pass=$true;action=$Action;owned=$true;exactDestination=$true;cancelled=$false;owner=$OwnerPid;ownedFocusedEdit=$true;nativePointerFocus=$true;keyboardInput=$true;singleEnter=$true;nativeEditValue=$actual;nativeIdentity=$nativeIdentity;uiaValueVerified=$uiaValueVerified}|ConvertTo-Json -Compress -Depth 6
  exit 0
 }
 $cancelNames=@('Cancel',([string][char]0x53D6+[char]0x6D88))

@@ -3,7 +3,7 @@
 // never open or list a physical COM device. No product code is injected.
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile, writeFile, readdir, mkdir, rm, rmdir, lstat } from 'node:fs/promises'
+import { readFile, writeFile, readdir, mkdir, rm, rmdir, lstat, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { poll, delay, samePath } from './smoke-lib.mjs'
@@ -153,17 +153,47 @@ export function installReceivePeer (key,path) {
 
 const fixture=(cdp,expr)=>cdp.eval(`(()=>{const f=window[${js(key)}];if(!f)throw Error('Missing receive fixture');return ${expr}})()`)
 const stats=cdp=>fixture(cdp,'f.snapshot()')
-const shown=(sel,text)=>`[...document.querySelectorAll(${js(sel)})].find(e=>e.getClientRects().length&&e.textContent.trim()===${js(text)})`
 async function wait(label,fn,ms=20000){try{return await poll(fn,ms)}catch{throw Error('RC22 receive GUI: timeout '+label)}}
-async function click(cdp,selector,text){
-    const e=text===undefined?`document.querySelector(${js(selector)})`:shown(selector,text)
-    const locate=()=>cdp.eval(`(()=>{const e=${e};if(!e||e.disabled||!e.getClientRects().length)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&e.contains(h)?{x,y}:null})()`)
-    const p=await wait(text??selector,locate);await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});await delay(100)
-    const q=await wait('stable pointer hit '+(text??selector),locate);assert.ok(Math.abs(p.x-q.x)<1&&Math.abs(p.y-q.y)<1)
-    assert.equal(await cdp.eval(`(()=>{const e=${e};if(!e||e.disabled)return false;window.__wdRc22Click=null;e.addEventListener('click',x=>{window.__wdRc22Click={trusted:x.isTrusted,within:e.contains(x.target)}},{capture:true,once:true});return true})()`),true)
-    await cdp.call('Input.dispatchMouseEvent',{...q,type:'mousePressed',button:'left',clickCount:1})
-    await cdp.call('Input.dispatchMouseEvent',{...q,type:'mouseReleased',button:'left',clickCount:1})
-    assert.deepEqual(await wait('actual trusted click '+(text??selector),()=>cdp.eval('window.__wdRc22Click')),{trusted:true,within:true})
+// Pre-click geometry may move on hover or in a layout transition. Re-sample
+// the exact unique visible target and actual hit without sending any click
+// until the same DOM node has settled; never retry a dispatched click.
+async function click(cdp,selector,text,trace){
+    const label=text??selector
+    const filter=text===undefined?'true':"e.textContent.trim()==="+js(text)
+    const resolve="[...document.querySelectorAll("+js(selector)+")].filter(e=>e.isConnected&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&e.getClientRects().length&&("+filter+"))"
+    const locate=(mode,point)=>cdp.eval("(()=>{const a="+resolve+";if(a.length!==1)return {state:'not-unique',count:a.length};const e=a[0];"
+        +(mode==='start'?"e.scrollIntoView({block:'center'});window.__wdRc22Candidate=e;":"if(window.__wdRc22Candidate!==e)return {state:'changed-node'};")
+        +"const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!e.contains(h))return {state:'not-hit',x,y};"
+        +(mode==='arm'?"const q="+js(point)+";if(Math.abs(x-q.x)>=1||Math.abs(y-q.y)>=1)return {state:'moved',x,y};const hit=document.elementFromPoint(q.x,q.y);if(!hit||!e.contains(hit))return {state:'old-point-not-hit',x,y};window.__wdRc22Click=null;e.addEventListener('click',ev=>{window.__wdRc22Click={trusted:ev.isTrusted,within:e.contains(ev.target)}},{capture:true,once:true});":"")
+        +"return {state:'hit',x,y}})()")
+    const stable=(a,b)=>a?.state==='hit'&&b?.state==='hit'&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1
+    const row={label,attempts:[],dispatched:false}
+    trace.push(row)
+    const deadline=Date.now()+20000
+    let point=null
+    for(let n=1;n<=80&&Date.now()<deadline;n++){
+        const p=await locate('start')
+        const attempt={n,p};row.attempts.push(attempt)
+        if(p.state!=='hit'){await delay(120);continue}
+        await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none'})
+        await delay(120)
+        const q=attempt.q=await locate('sample')
+        if(!stable(p,q)){await delay(120);continue}
+        await delay(80)
+        const r=attempt.r=await locate('sample')
+        if(!stable(q,r)){await delay(120);continue}
+        const a=attempt.arm=await locate('arm',{x:r.x,y:r.y})
+        if(!stable(r,a)){await delay(120);continue}
+        point={x:r.x,y:r.y};break
+    }
+    assert.ok(point,'RC22 receive GUI: exact pointer target did not settle before click '+label)
+    // One trusted physical-like press/release only. No retry past this point.
+    row.dispatched=true;row.point=point
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1})
+    const proof=await wait('actual trusted click '+label,()=>cdp.eval('window.__wdRc22Click'))
+    row.proof=proof
+    assert.deepEqual(proof,{trusted:true,within:true})
 }
 async function shot(cdp,evidenceDir,name){
     if(!evidenceDir)return
@@ -183,38 +213,46 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     assert.match(dirname(configFile),/[\\/]data-winddeck$/i)
     const initial=await readFile(configFile,'utf8')
     assert.ok(initial.includes(profile)&&!initial.includes(port),'Exact existing Ask profile and unused synthetic port required')
-    const destinationRoot=join(dirname(configFile),'WD-RC22-RECEIVE-'+randomBytes(8).toString('hex'))
-    await mkdir(destinationRoot)
+    // Match the product's fs.realpath of the chosen parent, including Windows junction ancestors.
+    const parent=await realpath(dirname(configFile))
+    const leaf='WD-RC22-RECEIVE-'+randomBytes(8).toString('hex')
+    const created=join(parent,leaf)
+    await mkdir(created)
+    const destinationRoot=await realpath(created)
+    assert.ok(samePath(destinationRoot,created)&&samePath(dirname(destinationRoot),parent),'Synthetic canonical root must retain exact leaf and parent')
     const paths=Object.fromEntries(['chooser-cancel','confirm-cancel','success','race','cancel-button','cancel-ctrlc'].map(n=>[n,join(destinationRoot,n+'.bin')]))
     const vectors=await independentFrames(run,python)
-    const evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,independentPythonCrc:true,nativeDialogs:[],checks:{}}
+    const evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,independentPythonCrc:true,nativeDialogs:[],clickAttempts:[],checks:{}}
+    const guiClick=(selector,text)=>click(cdp,selector,text,evidence.clickAttempts)
     const clean=async()=>{const x=await stats(cdp);assert.deepEqual(x.faults,[]);assert.deepEqual(x.unexpectedTx,[]);return x}
     const scenario=async name=>(await stats(cdp)).scenarios.find(t=>t.name===name)
     const native=async(action,file)=>{
         let stdout
         try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc22-receive-native-dialog.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Root',destinationRoot,'-Destination',file,'-Action',action],{windowsHide:true,timeout:30000}))}catch(e){console.error('RC22_NATIVE_DIALOG_ERROR '+String(e.stderr??'').slice(0,4000));throw e}
         const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.action===action&&r.owned&&(action==='SaveCancel'?r.cancelled:r.exactDestination))
+        if(action==='SaveSelect')assert.ok(r.ownedFocusedEdit&&r.nativePointerFocus&&r.keyboardInput&&r.singleEnter&&[1001,1148,1152].includes(r.nativeIdentity?.editId)&&r.nativeIdentity?.pointer?.edit===r.nativeIdentity?.edit&&samePath(r.nativeEditValue,file),'Exact real native keyboard-selected path required')
         if(action.startsWith('Confirm'))assert.ok(r.defaultCancel&&r.exactEndpoint&&r.exactPrompt)
         evidence.nativeDialogs.push(r);return r
     }
     const choose=async(name,approve=true)=>{
-        await click(cdp,receiveButtons,'Receive file')
+        await guiClick(receiveButtons,'Receive file')
         await native('SaveSelect',paths[name])
         await native(approve?'ConfirmReceive':'ConfirmCancel',paths[name])
     }
     const openPanel=async()=>{
-        if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await click(cdp,toolbar,'XMODEM')
+        if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
         await wait('receive control available',()=>enabled(cdp))
         const mode=await cdp.eval(`(()=>{const e=document.querySelector('select[aria-label="XMODEM receive mode"]');return {index:e?.selectedIndex,label:e?.options[0]?.textContent.trim()}})()`)
         assert.equal(mode.index,0);assert.match(mode.label,/CRC/)
     }
     try{
         assert.ok(await cdp.eval('('+installReceivePeer.toString()+')('+[key,port].map(js).join(',')+')'))
-        await click(cdp,'.workspace-toolbar button.workspace-action','Serial')
-        await click(cdp,'selector-modal a.list-group-item .title',profile)
+        await guiClick('.workspace-toolbar button.workspace-action','Serial')
+        // Explicitly choose the saved serial profile, not its Recent alias (fa-history).
+        await guiClick('selector-modal a.list-group-item:has(profile-icon i.fa-microchip):not(:has(profile-icon i.fa-history)) .title',profile)
         await wait('deny-only synthetic list',async()=>(await stats(cdp)).listCalls>0)
         await wait('sole-port baud selector',()=>cdp.eval(`[...document.querySelectorAll('selector-modal input')].some(e=>e.getClientRects().length&&e.getAttribute('placeholder')==='Baud rate')`))
-        await click(cdp,'selector-modal a.list-group-item .title','115200')
+        await guiClick('selector-modal a.list-group-item .title','115200')
         await wait('synthetic port opened',async()=>(await stats(cdp)).opens.length===1)
         assert.deepEqual((await stats(cdp)).opens,[{path:port,baudRate:115200}])
         // A real unarmed serial session must treat a remote protocol-shaped
@@ -229,7 +267,7 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         evidence.checks.unarmedZmodemSerialZeroTX=true;evidence.unarmedSerial={bytes:probeBytes,unexpectedTX:0}
         await openPanel()
 
-        await click(cdp,receiveButtons,'Receive file');await native('SaveCancel',paths['chooser-cancel'])
+        await guiClick(receiveButtons,'Receive file');await native('SaveCancel',paths['chooser-cancel'])
         await wait('chooser cancel returns without TX',()=>enabled(cdp))
         assert.equal((await clean()).scenarios.length,0);await absent(paths['chooser-cancel'])
         evidence.checks.chooserCancelZeroTX=true
@@ -261,7 +299,7 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
 
         for(const name of ['cancel-button','cancel-ctrlc']){
             if(name==='cancel-ctrlc'){
-                await click(cdp,toolbar,'Connect')
+                await guiClick(toolbar,'Connect')
                 await wait('same synthetic port reconnected',async()=>(await stats(cdp)).opens.length===2&&(await stats(cdp)).active)
                 await openPanel()
             }
@@ -270,11 +308,11 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
             await wait('final ACK native drain held',async()=>(await scenario(name))?.heldDrain===true)
             assert.ok(await heldCancelEnabled(cdp),'Cancel was disabled before final ACK drain')
             await shot(cdp,evidenceDir,'rc22-receive-'+name+'-held.png')
-            if(name==='cancel-button')await click(cdp,receiveButtons,'Cancel')
+            if(name==='cancel-button')await guiClick(receiveButtons,'Cancel')
             else{
                 // Real single-session terminal key event; no direct session
                 // calls, and no clipboard or global keyboard manipulation.
-                await click(cdp,'serial-tab .xterm-screen')
+                await guiClick('serial-tab .xterm-screen')
                 await wait('actual terminal textarea focus',()=>cdp.eval(`document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true`))
                 await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})
                 await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})
@@ -294,7 +332,7 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
             await clean();await shot(cdp,evidenceDir,'rc22-receive-'+name+'-closed.png')
             evidence.checks[name==='cancel-button'?'cancelButtonFinalAckDrainNoFileNoExtraTx':'ctrlCFinalAckDrainNoFileNoExtraTx']=true
         }
-        await click(cdp,'tab-header.active .buttons button','×')
+        await guiClick('tab-header.active .buttons button','×')
         await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
         const final=await clean();assert.deepEqual(final.opens,[{path:port,baudRate:115200},{path:port,baudRate:115200}])
         assert.deepEqual((await readdir(destinationRoot)).sort(),['race.bin','success.bin'])
