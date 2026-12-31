@@ -55,6 +55,18 @@ button.btn(
 ) Mark
 
 button.btn(
+    *ngIf='multiMark || pinned',
+    type='button',
+    (click)='togglePinnedMarks(); queryInput.focus()',
+    [disabled]='!pinned && (!query || invalidMark)',
+    [class.btn-link]='!pinned',
+    [class.btn-info]='pinned',
+    [attr.aria-pressed]='pinned',
+    ngbTooltip='Keep colored marks in this pane when search is closed',
+    placement='bottom'
+) {{pinned ? 'Unpin' : 'Pin'}}
+
+button.btn(
     [disabled]='multiMark',
     (click)='options.regex = !options.regex; saveSearchOptions()',
     [class.btn-link]='!options.regex',

@@ -1,6 +1,7 @@
 import { Injector } from '@angular/core'
 import { Observable, Subject, AsyncSubject, ReplaySubject, BehaviorSubject, filter } from 'rxjs'
 import { BaseTerminalProfile, ResizeEvent } from '../api/interfaces'
+import type { PinnedMarkOptions } from './pinnedMarks'
 
 export interface SearchOptions {
     regex?: boolean
@@ -97,6 +98,8 @@ export abstract class Frontend {
     abstract findNext (term: string, searchOptions?: SearchOptions): SearchState
     abstract findPrevious (term: string, searchOptions?: SearchOptions): SearchState
     abstract cancelSearch (focus?: boolean): void
+    hasPinnedMarks (): boolean { return false }
+    setPinnedMarks (_options: PinnedMarkOptions | null): void { }
 
     abstract saveState (): any
     abstract restoreState (state: string): void

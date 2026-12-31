@@ -143,3 +143,17 @@ test('live result updates are pane-local, ignored while editing, and unsubscribe
     b.next({resultCount:2});assert.equal(s.panel.state.resultCount,2)
     s.panel.ngOnDestroy();b.next({resultCount:3});assert.equal(s.panel.state.resultCount,2)
 })
+test('pin snapshots literal marks without changing search, and can clear a pane-local pin after reopening',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    let stored=null
+    s.frontend.setPinnedMarks=o=>{stored=o};s.frontend.hasPinnedMarks=()=>!!stored
+    s.panel.toggleMultiMark();s.panel.query=String.raw`a\|b|WARN`;s.panel.onQueryChange();await s.settle()
+    const before=s.panel.state;s.panel.togglePinnedMarks()
+    assert.deepEqual(stored,{terms:['a|b','WARN'],caseSensitive:false,wholeWord:false})
+    assert.equal(s.panel.state,before);assert.equal(s.panel.pinned,true);assert.equal(s.focus(),0)
+    s.panel.ngOnDestroy();assert.ok(stored)
+    const other=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    other.panel.frontend=s.frontend;other.panel.ngOnChanges({frontend:{firstChange:true}})
+    assert.equal(other.panel.pinned,true);other.panel.togglePinnedMarks();assert.equal(stored,null);assert.equal(other.panel.pinned,false)
+    other.panel.ngOnDestroy()
+})

@@ -12,6 +12,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     query = ''
     multiMark = false
     invalidMark = false
+    pinned = false
     @Input() frontend: Frontend
     state: SearchState = { resultCount: 0 }
     options: SearchOptions = {
@@ -60,6 +61,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     ngOnChanges (changes: SimpleChanges): void {
         if (!changes.frontend) { return }
         this.resultsSubscription?.unsubscribe()
+        this.pinned = !!this.frontend?.hasPinnedMarks?.()
         this.resultsSubscription = this.frontend?.searchResults$?.subscribe(state => {
             if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark) {
                 this.ngZone.run(() => { this.state = state })
@@ -88,8 +90,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
 
     // Multi-mark uses bounded literal alternatives, never user-supplied regex.
     // A pipe separates terms; backslash escapes a literal pipe or backslash.
-    private searchTerm (): string | null {
-        if (!this.multiMark) { return this.query }
+    private markTerms (): string[] | null {
         if (this.query.length > 1024) { return null }
         const terms: string[] = []
         let part = ''
@@ -109,8 +110,25 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         if (unique.length > 16 || unique.some(x => x.length > 128)) {
             return null
         }
-        return unique.sort((a, b) => b.length - a.length)
-            .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+        return unique
+    }
+
+    private searchTerm (): string | null {
+        if (!this.multiMark) { return this.query }
+        const terms = this.markTerms()
+        return terms?.sort((a, b) => b.length - a.length)
+            .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') ?? null
+    }
+
+    togglePinnedMarks (): void {
+        if (this.pinned) {
+            this.frontend.setPinnedMarks(null)
+        } else {
+            const terms = this.markTerms()
+            if (!this.multiMark || !terms?.length) { return }
+            this.frontend.setPinnedMarks({terms, caseSensitive: !!this.options.caseSensitive, wholeWord: !!this.options.wholeWord})
+        }
+        this.pinned = this.frontend.hasPinnedMarks()
     }
 
     onQueryChange (): void {

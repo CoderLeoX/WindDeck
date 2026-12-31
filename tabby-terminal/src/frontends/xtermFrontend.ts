@@ -19,6 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
+import { PinnedMarks, PinnedMarkOptions } from './pinnedMarks'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -103,6 +104,7 @@ export class XTermFrontend extends Frontend {
     private copyOnSelect = false
     private preventNextOnSelectionChangeEvent = false
     private search = new SearchAddon()
+    private pinnedMarks?: PinnedMarks
     private searchState: SearchState = { resultCount: 0 }
     private fitAddon = new FitAddon()
     private serializeAddon = new SerializeAddon()
@@ -610,6 +612,7 @@ export class XTermFrontend extends Frontend {
         }
         super.destroy()
         disposeWebglAddon(this.webGLAddon)
+        this.pinnedMarks?.dispose()
         this.xterm.dispose()
     }
 
@@ -871,6 +874,14 @@ export class XTermFrontend extends Frontend {
         return this.wrapSearchResult(
             this.search.findPrevious(term, this.getSearchOptions(searchOptions)),
         )
+    }
+
+    hasPinnedMarks (): boolean { return !!this.pinnedMarks }
+
+    setPinnedMarks (options: PinnedMarkOptions | null): void {
+        this.pinnedMarks?.dispose()
+        this.pinnedMarks = undefined
+        if (options) { this.pinnedMarks = new PinnedMarks(this.xterm, options) }
     }
 
     cancelSearch (focus = true): void {
