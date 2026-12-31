@@ -69,7 +69,7 @@ jobs:
               'sftp_fixture.py'='300ff367ea604a7b89d8643cf17ae443d3cfe7c4399f6b1e4d5c9341a73c632b'
               'sftp-host-fixture-test.py'='6ea077aefa31f430689e876804b1a165e8edf73f819c159ddf0797e89487aa0a'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
