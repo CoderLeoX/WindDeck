@@ -95,7 +95,7 @@ jobs:
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'xmodem-package-smoke.mjs'='5f6c8f0622fc08c36e9abb5f7a90933fecd73dbbaecba5bc1dd25a147d738058'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
@@ -270,7 +270,7 @@ jobs:
               'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
               'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
