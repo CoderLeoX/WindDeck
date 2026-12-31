@@ -73,8 +73,8 @@ let selectorAdapter;
 class Picker extends SelectorModalComponent{
  constructor(){super({close:v=>selectorAdapter.close(v),dismiss:()=>selectorAdapter.dismiss()})}
 }
-Input()(Picker.prototype,'options');Input()(Picker.prototype,'name');ViewChildren('item')(Picker.prototype,'itemChildren');
-Component({selector:'selector-modal',standalone:true,imports:[CommonModule,FormsModule],schemas:[CUSTOM_ELEMENTS_SCHEMA],host:{'(keydown)':'onKeyDown($event)','(keyup)':'onKeyUp($event)'},template:${JSON.stringify(template)}})(Picker)
+Input()(Picker.prototype,'options');Input()(Picker.prototype,'name');Input()(Picker.prototype,'terminalSafeKeyboard');ViewChildren('item')(Picker.prototype,'itemChildren');
+Component({selector:'selector-modal',standalone:true,imports:[CommonModule,FormsModule],schemas:[CUSTOM_ELEMENTS_SCHEMA],host:{'(keydown)':'onKeyDown($event)','(keyup)':'onKeyUp($event)','(focusout)':'onFocusOut()','(document:keyup)':'onOutsideKeyUp($event)','(window:blur)':'onWindowBlur()'},template:${JSON.stringify(template)}})(Picker)
 class Fixture{
  constructor(){
   this.config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s,store:{hotkeys:JSON.parse(localStorage.getItem('quickbar-picker-hotkeys')||'{}'),commandBlacklist:[],terminal:{quickCommands:[{title:'Storage',commands:[{title:'Portable control',text:'\\\\x03',appendCR:false,escaped:true}]},{title:'Inspect',commands:[{title:'Other',text:'echo OTHER',appendCR:true}]}]}},save:()=>localStorage.setItem('quickbar-picker-hotkeys',JSON.stringify(this.config.store.hotkeys))};
@@ -82,7 +82,7 @@ class Fixture{
   this.a=new BaseTerminalTabComponent('ssh','A');this.b=new BaseTerminalTabComponent('serial','B');
   this.app={activeTab:this.a,tabs:[this.a,this.b],activeTabChange$:new Event()};
   this.options=null;this.name='';this.opens=0;this.confirmations=[];this.notices=[];this.events=[];this.trusted=[];
-  selectorAdapter={get active(){return !!window.fixture.options},show:(name,options)=>this.ngZone.run(()=>{this.name=name;this.options=options;this.opens++;this.detect.detectChanges();return new Promise((resolve,reject)=>{this.resolve=resolve;this.reject=reject;setTimeout(()=>document.querySelector('selector-modal input')?.focus(),20)})}),close:v=>{this.options=null;this.resolve(v)},dismiss:()=>{this.options=null;this.reject(Error('cancelled'))}};
+  selectorAdapter={get active(){return !!window.fixture.options},show:(name,options,keyboardScope)=>this.ngZone.run(()=>{this.name=name;this.options=options;this.terminalSafeKeyboard=keyboardScope?.terminalSafeKeyboard===true;this.opens++;this.detect.detectChanges();return new Promise((resolve,reject)=>{this.resolve=resolve;this.reject=reject;setTimeout(()=>document.querySelector('selector-modal input')?.focus(),20)})}),close:v=>{this.options=null;this.resolve(v)},dismiss:()=>{this.options=null;this.reject(Error('cancelled'))}};
   const translate={instant:x=>x},notify={notice:x=>this.notices.push(x),error:x=>this.notices.push(x)};
   this.platform={showMessageBox:async opts=>{this.confirmations.push(opts);const accepted=window.confirm(opts.message+'\\n'+opts.detail);if(this.invalidate){this.a.session={open:true,supportsWorkingDirectory:()=>false};this.a.sessionChanged$.emit();this.invalidate=false}if(this.blacklistOnConfirm){this.config.store.commandBlacklist=['terminal:quickbar'];this.blacklistOnConfirm=false}return {response:accepted?1:0}}};
   this.toolA=new TerminalToolbarComponent(this.app,this.config,selectorAdapter,this.platform,translate,notify);this.toolA.tab=this.a;this.toolA.ngOnInit();
@@ -104,7 +104,7 @@ class Fixture{
  bind(){this.settings.setHotkeys('quickbar-picker',[{strokes:'F6'}])}
  snapshot(){return {a:[...this.a.sent],b:[...this.b.sent],opens:this.opens,events:[...this.events],confirmations:[...this.confirmations],binding:this.config.store.hotkeys['quickbar-picker']??[],trusted:[...this.trusted],notices:[...this.notices]}}
 }
-Component({selector:'fixture-app',standalone:true,imports:[CommonModule,FormsModule,Picker],schemas:[CUSTOM_ELEMENTS_SCHEMA],template:'<button id="bind" (click)="bind()">Bind F6</button><button id="choose-a" (click)="select(a)">Focus A</button><button id="choose-b" (click)="select(b)">Focus B</button><input id="editor"><button id="local-button">Local button</button><div id="term-a" style="width:800px;height:170px"></div><div id="term-b" style="width:800px;height:170px"></div><ngb-modal-window *ngIf="options"><selector-modal [name]="name" [options]="options"></selector-modal></ngb-modal-window>'})(Fixture);
+Component({selector:'fixture-app',standalone:true,imports:[CommonModule,FormsModule,Picker],schemas:[CUSTOM_ELEMENTS_SCHEMA],template:'<button id="bind" (click)="bind()">Bind F6</button><button id="choose-a" (click)="select(a)">Focus A</button><button id="choose-b" (click)="select(b)">Focus B</button><input id="editor"><button id="local-button">Local button</button><div id="term-a" style="width:800px;height:170px"></div><div id="term-b" style="width:800px;height:170px"></div><ngb-modal-window *ngIf="options"><selector-modal [name]="name" [options]="options" [terminalSafeKeyboard]="terminalSafeKeyboard"></selector-modal></ngb-modal-window>'})(Fixture);
 bootstrapApplication(Fixture).catch(console.error);
 `)
 let browser,server

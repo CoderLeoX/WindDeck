@@ -90,7 +90,7 @@ export class TerminalToolbarComponent {
                 name: item.title,
                 group: item.group,
                 result: item,
-            }))).catch(() => null)
+            })), { terminalSafeKeyboard: true }).catch(() => null)
             if (!command || !commands.includes(command)) {
                 return
             }

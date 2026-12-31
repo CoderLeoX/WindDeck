@@ -651,6 +651,10 @@ export class XTermFrontend extends Frontend {
             // or the tab's own overlay inputs - the deferred focus from a window
             // focus event would otherwise land right after the user clicks into one
             const active = document.activeElement
+            // The terminal picker owns even its non-input/modal-window focus.
+            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel')).some(picker =>
+                picker.getClientRects().length > 0 && getComputedStyle(picker).visibility === 'visible')
+            if (terminalPickerVisible) { return }
             // A queued window-focus timer may run after a workspace control
             // restored focus. Preserve explicit visible address/QuickBar focus.
             if (active instanceof HTMLElement && (active.closest('.workspace-address-form')?.getClientRects().length ||

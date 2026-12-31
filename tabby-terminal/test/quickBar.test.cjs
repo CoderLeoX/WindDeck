@@ -759,3 +759,22 @@ test('QuickBar command blacklist disables direct, pending selection and pending-
     const confirmed=setup();confirmed.platform.showMessageBox=async()=>{confirmed.config.store.commandBlacklist=['terminal:quickbar'];return {response:1}}
     await confirmed.toolbar.openQuickBar();assert.deepEqual(confirmed.a.sent,[]);assert.deepEqual(confirmed.b.sent,[])
 })
+
+test('QuickBar opts into scoped release-only selector; generic selector options and key lifecycle unchanged',async()=>{
+    const x=setup()
+    x.selector.show=async(_name,choices,scope)=>{assert.deepEqual(scope,{terminalSafeKeyboard:true});return choices[0].result}
+    x.platform.showMessageBox=async()=>({response:0})
+    await x.toolbar.openQuickBar();assert.deepEqual(x.a.sent,[])
+    const {SelectorService}=loadTS('../../tabby-core/src/services/selector.service.ts',{
+        '@angular/core':{Injectable:decorator},'@ng-bootstrap/ng-bootstrap':{},
+        '../components/selectorModal.component':{SelectorModalComponent:class{}},
+        './hotkeys.service':{},
+    })
+    const opens=[];let finish,clear=0
+    const modal={open(...args){const ref={componentInstance:{},result:new Promise(resolve=>finish=resolve)};opens.push({args,ref});return ref}}
+    const service=new SelectorService(modal,{clearCurrentKeystrokes:()=>clear++})
+    let p=service.show('Generic',[]);assert.equal(opens[0].args.length,1);assert.equal(opens[0].ref.componentInstance.terminalSafeKeyboard,false);assert.equal(clear,0)
+    finish('ordinary');assert.equal(await p,'ordinary');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,0)
+    p=service.show('QuickBar',[],{terminalSafeKeyboard:true});assert.deepEqual(opens[1].args[1],{keyboard:false,backdrop:'static'});assert.equal(opens[1].ref.componentInstance.terminalSafeKeyboard,true);assert.equal(clear,1)
+    finish('local');assert.equal(await p,'local');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,2)
+})
