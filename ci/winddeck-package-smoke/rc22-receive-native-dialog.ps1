@@ -1,0 +1,143 @@
+#requires -Version 5.1
+param(
+ [Parameter(Mandatory=$true)][int]$OwnerPid,
+ [Parameter(Mandatory=$true)][string]$Exe,
+ [Parameter(Mandatory=$true)][string]$Root,
+ [Parameter(Mandatory=$true)][string]$Destination,
+ [Parameter(Mandatory=$true)][ValidateSet('SaveSelect','SaveCancel','ConfirmReceive','ConfirmCancel')][string]$Action
+)
+$ErrorActionPreference='Stop'
+if($env:GITHUB_ACTIONS -ne 'true'){throw 'Disposable Windows CI only'}
+$expected=(Resolve-Path -LiteralPath $Exe).Path
+$owner=Get-Process -Id $OwnerPid -ErrorAction Stop
+if($owner.Path -ne $expected -or $owner.ProcessName -ne 'WindDeck'){throw 'Wrong isolated WindDeck owner'}
+$rootPath=(Resolve-Path -LiteralPath $Root).Path
+if((Split-Path -Leaf $rootPath) -notmatch '^WD-RC22-RECEIVE-[0-9a-f]{16}$' -or (Split-Path -Leaf (Split-Path -Parent $rootPath)) -ne 'data-winddeck'){throw 'Unexpected test destination root'}
+$full=[IO.Path]::GetFullPath($Destination)
+if((Split-Path -Parent $full) -ne $rootPath -or (Split-Path -Leaf $full) -notmatch '^(chooser-cancel|confirm-cancel|success|race|cancel-button|cancel-ctrlc)\.bin$'){throw 'Destination is outside exact synthetic root'}
+if(Test-Path -LiteralPath $full){throw 'Synthetic destination exists before confirmation'}
+if((Get-Item -LiteralPath $rootPath).Attributes-band [IO.FileAttributes]::ReparsePoint){throw 'Synthetic root is redirected'}
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Collections.Generic;
+public static class WdReceiveOwned {
+ public delegate bool Callback(IntPtr h, IntPtr p);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(Callback fn, IntPtr p);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h,uint cmd);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h,StringBuilder s,int n);
+ [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h,Callback fn,IntPtr p);
+ [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr wp,string lp);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr wp,StringBuilder lp);
+ [DllImport("user32.dll",EntryPoint="SendMessageW")] public static extern IntPtr SendPtr(IntPtr h,uint m,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr wp,IntPtr lp);
+ [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int index);
+ public static IntPtr[] All(){var r=new List<IntPtr>();EnumWindows((h,p)=>{r.Add(h);return true;},IntPtr.Zero);return r.ToArray();}
+ public static IntPtr[] Children(IntPtr h){var r=new List<IntPtr>();EnumChildWindows(h,(w,p)=>{r.Add(w);return true;},IntPtr.Zero);return r.ToArray();}
+ public static string Text(IntPtr h){var s=new StringBuilder(4096);SendMessage(h,13,(IntPtr)4096,s);return s.ToString();}
+ public static uint Pid(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return p;}
+ public static string Class(IntPtr h){var s=new StringBuilder(256);GetClassName(h,s,256);return s.ToString();}
+ public static bool Owned(IntPtr h,uint pid){for(int i=0;h!=IntPtr.Zero&&i<12;i++,h=GetWindow(h,4))if(Pid(h)==pid)return true;return false;}
+}
+"@
+$deadline=(Get-Date).AddSeconds(15)
+$dialog=$null;$last=@()
+do{
+ $matches=@();$last=@()
+ foreach($h in [WdReceiveOwned]::All()){
+  if(![WdReceiveOwned]::Owned($h,$OwnerPid) -or ![WdReceiveOwned]::IsWindowVisible($h)){continue}
+  $class=[WdReceiveOwned]::Class($h)
+  $nativeCommon=$class -eq '#32770'
+  $ownedViews=$class -eq 'Chrome_WidgetWin_1' -and [WdReceiveOwned]::GetWindow($h,4) -ne [IntPtr]::Zero
+  if(!$nativeCommon -and !($Action.StartsWith('Confirm') -and $ownedViews)){continue}
+  $names=@([WdReceiveOwned]::Text($h))
+  foreach($ch in [WdReceiveOwned]::Children($h)){$names+=@([WdReceiveOwned]::Text($ch))}
+  $w=$null
+  try{
+   $w=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+   $names+=@($w.Current.Name)
+   foreach($el in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){try{$names+=@($el.Current.Name)}catch{}}
+  }catch{}
+  $all=$names -join "`n"
+  $isSave=$all.Contains('Choose a new local XMODEM destination') -and $all.Contains('never overwrite')
+  $endpoint=$all.Contains('COM294')
+  $target=$all.IndexOf($full,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $prompt=$all.Contains('Receive a file over XMODEM?') -and $all.Contains('Mode: crc') -and $all.Contains('Existing files are never overwritten.')
+  $last+=@([ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt})
+  if(($Action.StartsWith('Save') -and $isSave) -or ($Action.StartsWith('Confirm') -and $endpoint -and $target -and $prompt)){
+   $matches+=@([pscustomobject]@{Handle=$h;Automation=$w;ExactEndpoint=$endpoint;ExactTarget=$target;ExactPrompt=$prompt})
+  }
+ }
+ if($matches.Count -eq 1){$dialog=$matches[0];break}
+ if($matches.Count -gt 1){throw 'Ambiguous exact owned XMODEM dialog'}
+ Start-Sleep -Milliseconds 150
+}while((Get-Date) -lt $deadline)
+if(!$dialog){throw ('Exact process-owned native XMODEM dialog not observed: '+(ConvertTo-Json -Compress -InputObject @($last)))}
+$dlg=[IntPtr]$dialog.Handle
+$dialogClass=[WdReceiveOwned]::Class($dlg)
+if(![WdReceiveOwned]::Owned($dlg,$OwnerPid) -or ($dialogClass -ne '#32770' -and !($Action.StartsWith('Confirm') -and $dialogClass -eq 'Chrome_WidgetWin_1' -and [WdReceiveOwned]::GetWindow($dlg,4) -ne [IntPtr]::Zero))){throw 'Native dialog ownership invalid'}
+function Find-ExactControl([int]$Id,[string]$Class){
+ $rows=@([WdReceiveOwned]::Children($dlg)|Where-Object { [WdReceiveOwned]::GetDlgCtrlID($_) -eq $Id -and [WdReceiveOwned]::Class($_) -eq $Class -and [WdReceiveOwned]::IsWindowVisible($_) })
+ if($rows.Count -ne 1){throw "Ambiguous native child control $Id $Class count=$($rows.Count)"};return $rows[0]
+}
+if($Action.StartsWith('Save')){
+ if($Action -eq 'SaveCancel'){
+  $button=Find-ExactControl 2 'Button'
+ }else{
+  $eds=@([WdReceiveOwned]::Children($dlg)|Where-Object { [WdReceiveOwned]::Class($_) -eq 'Edit' -and [WdReceiveOwned]::IsWindowVisible($_) -and [WdReceiveOwned]::GetDlgCtrlID($_) -in @(1001,1148,1152) })
+  if($eds.Count -ne 1){throw "Native file-name edit ambiguity count=$($eds.Count)"}
+  $ed=$eds[0];[void][WdReceiveOwned]::SendMessage($ed,12,[IntPtr]::Zero,$full)
+  if([WdReceiveOwned]::Text($ed) -ne $full){throw 'Native filename edit value mismatch'}
+  $button=Find-ExactControl 1 'Button'
+ }
+ if(![WdReceiveOwned]::PostMessage($button,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Native Save dialog button invocation failed'}
+ [ordered]@{pass=$true;action=$Action;owned=$true;exactDestination=($Action -eq 'SaveSelect');cancelled=($Action -eq 'SaveCancel');owner=$OwnerPid}|ConvertTo-Json -Compress
+ exit 0
+}
+$cancelNames=@('Cancel',([string][char]0x53D6+[char]0x6D88))
+$receiveNames=@('Receive',([string][char]0x63A5+[char]0x6536))
+$buttons=@{};$uiaButtons=@{}
+foreach($h in [WdReceiveOwned]::Children($dlg)){
+ if([WdReceiveOwned]::Class($h) -eq 'Button' -and [WdReceiveOwned]::IsWindowVisible($h)){
+  $name=[WdReceiveOwned]::Text($h).Replace('&','').Trim()
+  if($cancelNames -contains $name){if($buttons.ContainsKey('Cancel')){throw 'Ambiguous Cancel button'};$buttons.Cancel=$h}
+  if($receiveNames -contains $name){if($buttons.ContainsKey('Receive')){throw 'Ambiguous Receive button'};$buttons.Receive=$h}
+ }
+}
+try{
+ foreach($el in $dialog.Automation.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){
+  if($el.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button -or $el.Current.IsOffscreen){continue}
+  $name=$el.Current.Name.Replace('&','').Trim()
+  if($cancelNames -contains $name){if($uiaButtons.ContainsKey('Cancel')){throw 'Ambiguous UIA Cancel'};$uiaButtons.Cancel=$el}
+  if($receiveNames -contains $name){if($uiaButtons.ContainsKey('Receive')){throw 'Ambiguous UIA Receive'};$uiaButtons.Receive=$el}
+ }
+}catch{if($dialogClass -ne '#32770'){throw}}
+foreach($label in @('Cancel','Receive')){if(!$buttons.ContainsKey($label) -and !$uiaButtons.ContainsKey($label)){throw 'Exact native confirmation buttons absent'}}
+$nativeDefaultCancel=$false;$styleCancel=$false;$styleReceive=$false;$raw=0
+if($buttons.ContainsKey('Cancel')){
+ $raw=[WdReceiveOwned]::SendPtr($dlg,0x400,[IntPtr]::Zero,[IntPtr]::Zero).ToInt64()
+ $nativeDefaultCancel=((($raw -shr 16) -band 0xffff) -eq 0x534b) -and (($raw -band 0xffff) -eq [WdReceiveOwned]::GetDlgCtrlID($buttons.Cancel))
+ $styleCancel=(([WdReceiveOwned]::GetWindowLong($buttons.Cancel,-16)-band 15)-eq 1)
+}
+if($buttons.ContainsKey('Receive')){$styleReceive=(([WdReceiveOwned]::GetWindowLong($buttons.Receive,-16)-band 15)-eq 1)}
+$focusCancel=$false
+try{
+ $focus=[System.Windows.Automation.AutomationElement]::FocusedElement
+ if($buttons.ContainsKey('Cancel')){$focusCancel=([IntPtr]$focus.Current.NativeWindowHandle -eq $buttons.Cancel)}
+ if(!$focusCancel -and $uiaButtons.ContainsKey('Cancel')){$focusCancel=$focus.Equals($uiaButtons.Cancel)}
+}catch{}
+$defaultCancel=$nativeDefaultCancel -or ($styleCancel -and !$styleReceive) -or $focusCancel
+if(!$defaultCancel){throw 'Exact owned native dialog default Cancel not established'}
+$selected=if($Action -eq 'ConfirmCancel'){'Cancel'}else{'Receive'}
+if($buttons.ContainsKey($selected)){
+ if(![WdReceiveOwned]::PostMessage($buttons[$selected],0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Native confirmation invocation failed'}
+}else{
+ $uiaButtons[$selected].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+[ordered]@{pass=$true;action=$Action;owned=$true;exactDestination=$dialog.ExactTarget;exactEndpoint=$dialog.ExactEndpoint;exactPrompt=$dialog.ExactPrompt;defaultCancel=$defaultCancel;defaultIdCancel=$nativeDefaultCancel;styleCancel=$styleCancel;styleReceive=$styleReceive;focusCancel=$focusCancel;owner=$OwnerPid;dialogClass=$dialogClass}|ConvertTo-Json -Compress
