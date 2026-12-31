@@ -2,7 +2,7 @@ import { AfterViewInit, Component, ElementRef, EventEmitter, HostListener, Input
 import { Subscription } from 'rxjs'
 import type { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import type { BaseSession } from '../session'
-import { RxRecordCapture } from '../recording/rxRecordTimeline'
+import { RxRecordCapture, RxRecordMatch, findRxRecords } from '../recording/rxRecordTimeline'
 
 // If an external tab close destroys the reader while a local key is held,
 // retain only that bounded key quarantine (no component/session references).
@@ -43,6 +43,14 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @Output() close = new EventEmitter<void>()
     @ViewChild('records', { static: true }) records: ElementRef<HTMLTextAreaElement>
     @ViewChild('pauseButton', { static: true }) pauseButton: ElementRef<HTMLButtonElement>
+    private findInput?: ElementRef<HTMLInputElement>
+    @ViewChild('findInput') set mountedFindInput (input: ElementRef<HTMLInputElement>|undefined) {
+        this.findInput = input
+        // No deferred focus timer: a user-opened search may take focus only
+        // while this same pane and its reader still own the active control.
+        if (input && this.findOpen && this.tab.hasFocus && this.element.nativeElement.contains(document.activeElement)) input.nativeElement.focus()
+    }
+
     private timeline = new RxRecordCapture()
     private receiveSubscription?: Subscription
     private readonly subscriptions = new Subscription()
@@ -66,6 +74,11 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     snapshot = this.timeline.snapshot()
     paused = false
     generation = 1
+    findOpen = false
+    findQuery = ''
+    findMatchCase = false
+    findMatches: RxRecordMatch[] = []
+    findIndex = -1
 
     constructor (private zone: NgZone, private element: ElementRef<HTMLElement>) { }
 
@@ -77,10 +90,13 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 this.bindSession(session)
                 this.timeline.reset()
                 this.generation++
+                // Never retain a prior session's query or match offsets.
+                this.findQuery = ''
+                this.findMatchCase = false
                 this.refresh(true)
             })))
             this.timer = setInterval(() => {
-                if (this.destroyed || !this.element.nativeElement.getClientRects().length || document.activeElement === this.records?.nativeElement || this.lastRevision === this.timeline.revision) return
+                if (this.destroyed || this.findOpen || !this.element.nativeElement.getClientRects().length || document.activeElement === this.records?.nativeElement || this.lastRevision === this.timeline.revision) return
                 this.zone.run(() => this.refresh())
             }, 500)
         })
@@ -101,10 +117,53 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         const follow = box && (box.scrollHeight - box.clientHeight - box.scrollTop < 4)
         this.snapshot = this.timeline.snapshot()
         this.lastRevision = this.timeline.revision
+        if (this.findOpen) this.updateFind()
         // Only the viewer's own scroll area follows the tail. Never scroll xterm.
         if (follow && box && document.activeElement !== box) requestAnimationFrame(() => {
             if (!this.destroyed && document.activeElement !== box) box.scrollTop = box.scrollHeight
         })
+    }
+
+    toggleFind (): void {
+        this.findOpen = !this.findOpen
+        if (!this.findOpen) {
+            this.findQuery = ''
+            this.findMatchCase = false
+        }
+        this.updateFind()
+    }
+
+    setFindQuery (value: string): void {
+        // HTML maxlength protects ordinary typing/paste; enforce the same
+        // bound and detach storage even for a programmatically supplied value.
+        this.findQuery = value.slice(0, 128).split('').join('')
+        this.updateFind()
+    }
+
+    setFindMatchCase (matchCase: boolean): void {
+        this.findMatchCase = matchCase
+        this.updateFind()
+    }
+
+    private updateFind (): void {
+        this.findIndex = -1
+        this.findMatches = this.findOpen ? findRxRecords(this.snapshot.text, this.findQuery, this.findMatchCase) : []
+    }
+
+    navigateFind (step: 1|-1): void {
+        const count = this.findMatches.length
+        const box = this.records?.nativeElement
+        if (!this.findOpen || !count || !box || !this.tab.hasFocus || box.value !== this.snapshot.text) return
+        this.findIndex = this.findIndex < 0 ? (step === 1 ? 0 : count-1) : (this.findIndex+count+step) % count
+        const match = this.findMatches[this.findIndex]
+        // Select and reveal just this reader's complete timestamped record.
+        // wrap=off and LF-only snapshot records make line indices stable.
+        box.focus()
+        box.setSelectionRange(match.start, match.end)
+        const style = getComputedStyle(box)
+        const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize)*1.2
+        box.scrollTop = Math.max(0, (match.recordIndex+.5)*lineHeight - box.clientHeight/2)
+        box.scrollLeft = 0
     }
 
     togglePause (): void {
@@ -142,7 +201,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         if (['Escape', 'Enter', ' '].includes(event.key)) {
             // Even Enter/Space on readonly text can still be held when a
             // different key or mouse click requests Close.
-            const action = event.key === 'Escape' || target instanceof HTMLButtonElement
+            const action = event.key === 'Escape' || target instanceof HTMLButtonElement || (event.key === 'Enter' && target === this.findInput?.nativeElement)
             const prevented = event.defaultPrevented
             if (action && !event.isComposing) event.preventDefault()
             if (!event.isTrusted) { this.pendingClosingKey = undefined; return }
@@ -156,7 +215,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         }
         if (event.isComposing) { this.pendingClosingKey = undefined; return }
         if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
-            const controls = Array.from(this.element.nativeElement.querySelectorAll<HTMLElement>('button:not(:disabled), textarea'))
+            const controls = Array.from(this.element.nativeElement.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea'))
             const current = controls.indexOf(document.activeElement as HTMLElement)
             if (current >= 0 && controls.length) {
                 event.preventDefault()
@@ -180,6 +239,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
             !this.element.nativeElement.getClientRects().length) return
         if (event.key === 'Escape') this.requestClose()
         else if (pending.target instanceof HTMLButtonElement && !pending.target.disabled) pending.target.click()
+        else if (event.key === 'Enter' && pending.target === this.findInput?.nativeElement) this.navigateFind(1)
     }
 
     @HostListener('focusout') onFocusOut (): void { this.pendingClosingKey = undefined }
@@ -195,5 +255,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         this.receiveSubscription?.unsubscribe()
         if (this.timer !== undefined) clearInterval(this.timer)
         this.timeline.reset()
+        this.findQuery = ''
+        this.findMatches = []
     }
 }

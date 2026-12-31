@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 import { readFileSync } from 'node:fs'
 const source = readFileSync(new URL('../src/recording/rxRecordTimeline.ts', import.meta.url), 'utf8')
-const { RxRecordTimeline, RxRecordCapture, escapeRxRecord } = await import('data:text/javascript;base64,'+Buffer.from(ts.transpile(source, {target:ts.ScriptTarget.ES2016, module:ts.ModuleKind.ESNext})).toString('base64'))
+const { RxRecordTimeline, RxRecordCapture, escapeRxRecord, findRxRecords } = await import('data:text/javascript;base64,'+Buffer.from(ts.transpile(source, {target:ts.ScriptTarget.ES2016, module:ts.ModuleKind.ESNext})).toString('base64'))
 const at = Date.UTC(2027,0,1,0,0,1,250)
 const withoutTime = text => text.split('\n').map(line=>line.replace(/^\[[^\]]+\] /,''))
 
@@ -71,4 +71,36 @@ test('receive decoder handles every UTF-8 fragment, exact LF timestamp, pauses, 
     cap.setPaused(true);cap.receive(Buffer.from('NOT CAPTURED\n'),at,100);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,1);assert.equal(s.pausedReceiveBytes,113);assert.equal(s.pendingUTF8Bytes,0);assert.ok(!s.text.includes('NOT CAPTURED'))
     cap.setPaused(false);cap.receive(Buffer.from('uncertain boundary\n'),at,500);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,501);assert.match(s.text,/\[capture boundary\] uncertain boundary$/)
     cap.reset();cap.receive(Buffer.from([0xff,0x0a]),at);s=cap.snapshot();assert.equal(s.records,1);assert.match(s.text,/�$/);assert.equal(s.omittedReceiveBytes,0);assert.equal(s.pausedReceiveBytes,0)
+})
+
+
+test('bounded literal record find selects full immutable timestamps, not match occurrences or folded offsets',()=>{
+    const cap=new RxRecordCapture(),rows=['INFO 中文🙂','error ERROR [x]*?','ERROR İSTANBUL','empty','info 中文🙂']
+    rows.forEach((row,i)=>cap.receive(Buffer.from(row+'\r\n'),at+i))
+    const text=cap.snapshot().text
+    const selected=(q,c=false)=>findRxRecords(text,q,c).map(m=>({index:m.recordIndex,record:text.slice(m.start,m.end)}))
+    assert.deepEqual(selected('error').map(x=>x.index),[1,2])
+    assert.deepEqual(selected('error',true).map(x=>x.index),[1])
+    assert.deepEqual(selected('中文🙂').map(x=>x.index),[0,4])
+    assert.deepEqual(selected('[x]*?').map(x=>x.index),[1])
+    assert.match(selected('i̇stanbul')[0].record,/ERROR İSTANBUL$/)
+    assert.deepEqual(selected('missing'),[])
+    assert.deepEqual(selected(''),[])
+    assert.deepEqual(selected('a'.repeat(129)),[])
+    assert.deepEqual(selected('error\nERROR'),[])
+    assert.deepEqual(selected('\ud83d'),[])
+    assert.ok(selected('error')[0].record.startsWith('['))
+    assert.equal(cap.snapshot().text,text)
+})
+
+test('find cost and retained offsets are bounded by 1024 real records',()=>{
+    const cap=new RxRecordCapture()
+    cap.receive(Buffer.from('EARLY\n'),at)
+    for(let i=0;i<1100;i++)cap.receive(Buffer.from('VALUE '+i+' 中文🙂 '+'x'.repeat(180)+'\n'),at+i)
+    const snapshot=cap.snapshot();assert.equal(snapshot.records,1024)
+    assert.equal(findRxRecords(snapshot.text,'EARLY',true).length,0)
+    const costs=[]
+    for(let i=0;i<30;i++){const started=performance.now(),matches=findRxRecords(snapshot.text,i%2?'VALUE':'x',true);costs.push(performance.now()-started);assert.equal(matches.length,1024);assert.equal(matches[0].recordIndex,0);assert.equal(matches[1023].recordIndex,1023);assert.match(snapshot.text.slice(matches[1023].start,matches[1023].end),/VALUE 1099/)}
+    assert.equal(findRxRecords(snapshot.text,'[.*]',true).length,0)
+    console.log(JSON.stringify({findRecords:snapshot.records,findUnits:snapshot.text.length,findP95MS:costs.sort((a,b)=>a-b)[28]}))
 })
