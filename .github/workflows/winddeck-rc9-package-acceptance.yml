@@ -91,9 +91,9 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='8a99b393927b80976ef88b2c3779ad5063bf0dc8bd830805adc884b0dcfc0717'
+              'interaction-gui.mjs'='a1725369a991c87f64e515e882e68d93dbe5b49d507260f616d91764141ea733'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
-              'tab-order-native-menu.ps1'='613fa282538f32531e4e553edebc7f2130055e7672e79fda99c273575f0dbf43'
+              'tab-order-native-menu.ps1'='2f0aa6e81a6cf6738d9999cb0027411137c640a4c6082ea84da6e4a08e75b2d5'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='86f1e72a0454883a720beda8a517ccb779d701970755dc897951c43770ff31df'
@@ -145,14 +145,14 @@ jobs:
           if($mark.initial.rows.Count -ne 2 -or $mark.disabled.rows.Count -ne 2 -or $mark.enabled.rows.Count -ne 2 -or $mark.recolored.rows.Count -ne 2 -or $mark.returned.rows.Count -ne 2 -or $mark.added.rows.Count -ne 3 -or $mark.removed.rows.Count -ne 2){throw 'Missing exact RC23 per-pattern lifecycle rows'}
           if(($mark.initial.rows.text -join '|') -cne ($r.gui.rc20Mark.markers -join '|') -or $mark.initial.rows[0].color -cne 'rgb(163, 49, 49)' -or $mark.initial.rows[1].color -cne 'rgb(37, 92, 158)' -or $mark.disabled.rows[0].enabled -or $mark.disabled.rows[0].count -ne 0 -or !$mark.disabled.rows[1].enabled -or !$mark.enabled.rows[0].enabled -or $mark.enabled.rows[0].count -ne 1 -or $mark.recolored.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.recolored.rows[1].choice -cne 'Teal' -or $mark.returned.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.added.rows[2].choice -cne 'Blue' -or $mark.removed.rows[0].text -cne $mark.initial.rows[1].text -or $mark.removed.rows[1].text -cne $mark.added.rows[2].text -or $mark.painted.Count -ne 2 -or $mark.initialPainted.Count -ne 2 -or $mark.disabledPainted.Count -ne 2 -or $mark.enabledPainted.Count -ne 2){throw 'Incorrect exact RC23 mark color or lifecycle evidence'}
           $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
-          if(!$rc23order.actualRecoveryTokens -or $rc23order.nativeLiveProcessRestart -ne $false -or $rc23order.activeLeaf -ne 'B1' -or $rc23order.peerCount -ne 5 -or $rc23actions.Count -lt 8 -or $rc23actions.Count -gt 9){throw 'RC23 exact native tab order evidence missing'}
-          if(($rc23order.initial.id -join ',') -cne ($rc23order.final.id -join ',') -or @($rc23order.final|Where-Object {$_.pinned}).Count -ne 0){throw 'RC23 original root order/pins not restored'}
+          if(!$rc23order.actualRecoveryTokens -or $rc23order.nativeLiveProcessRestart -ne $false -or $rc23order.activeLeaf -ne 'B1' -or $rc23order.peerCount -ne 5 -or $rc23actions.Count -lt 10 -or $rc23actions.Count -gt 24){throw 'RC23 exact native tab order evidence missing'}
+          if(@($rc23order.initial).Count -ne 5 -or @($rc23order.stored).Count -ne 4 -or ($rc23order.initial.id -join ',') -cne ($rc23order.final.id -join ',') -or @($rc23order.final|Where-Object {$_.pinned}).Count -ne 0){throw 'RC23 original root order/pins not restored'}
           $rc23keys=@($rc23actions|Where-Object {$_.method -ceq 'Keyboard'})
           if($rc23keys.Count -ne 2){throw 'RC23 exact native keyboard action witnesses missing'}
-          foreach($w in $rc23keys){if(($w.native.keyEvents -join ',') -cne 'keydown,keyup'){throw 'RC23 missing actual native Enter release'}}
+          foreach($w in $rc23keys){if(($w.native.keyEvents -join ',') -cne 'keydown,keyup' -or $w.native.focusProof -cnotin @('FocusedElement','HasKeyboardFocus','SelectionItem')){throw 'RC23 missing actual native Enter release'}}
           if(@($rc23actions|Where-Object {$_.orderMenu -ceq 'Absent' -and !$_.native.orderMenuPresent}).Count -ne 2){throw 'RC23 singleton pin-section guards missing'}
-          foreach($w in $rc23actions|Where-Object {$_.item -cne 'Pin tab'}){if(($w.native.labels.label -join '|') -cne 'Move earlier|Move later|Move to first in section|Move to last in section' -or @($w.native.labels|Where-Object {$_.enabled}).Count -ne 2){throw 'RC23 exact enabled/disabled submenu boundaries missing'}}
-          foreach($w in $rc23actions){if(!$w.clickWitness.trusted -or !$w.clickWitness.within -or !$w.clickWitness.defaultPrevented -or $w.clickWitness.button -ne 2 -or !$w.native.ownedNativeMenu -or $w.activeLeaf -ne 'B1' -or $w.peerCount -ne 5 -or (!$w.clickWitness.inactive -and $w.root -ceq 'A')){throw 'RC23 exact native tab-order identity witness missing'}}
+          foreach($w in $rc23actions|Where-Object {$_.item -cne 'Pin tab'}){if(($w.native.labels.label -join '|') -cne 'Move earlier|Move later|Move to first in section|Move to last in section' -or @($w.native.labels|Where-Object {$_.enabled}).Count -notin @(2,4)){throw 'RC23 exact enabled/disabled submenu boundaries missing'}}
+          foreach($w in $rc23actions){if(!$w.clickWitness.trusted -or !$w.clickWitness.within -or !$w.clickWitness.defaultPrevented -or $w.clickWitness.button -ne 2 -or !$w.native.ownedNativeMenu -or $w.activeLeaf -ne 'B1' -or $w.peerCount -ne 5 -or ($w.clickWitness.inactive -ne ($w.root -cne 'B'))){throw 'RC23 exact native tab-order identity witness missing'}}
           $quick=$r.gui.rc23QuickBarTransfer
           if($quick.kind -cne 'winddeck.quickbar.group' -or $quick.version -ne 1 -or !$quick.exportReadonly -or !$quick.clipboardUnchangedUntilManualCopy -or !$quick.duplicateAndInvalidRejected -or !$quick.cancelConfigUnchanged -or !$quick.explicitSave -or !$quick.cancelled.pass -or !$quick.cancelled.defaultCancel -or !$quick.approved.pass -or $quick.exactByteTail -cne '03' -or $quick.otherPeerBytes -ne 0 -or $quick.configSha256 -notmatch '^[0-9a-f]{64}$' -or !$quick.restart.actualNewProcess -or !$quick.restart.isolatedPortableConfig -or !$quick.restart.noActiveTarget){throw 'Missing exact RC23 data transfer/native confirmation/restart witness'}
       - name: Preserve actual interaction evidence

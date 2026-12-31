@@ -87,7 +87,7 @@ $parent=Find-OwnedItem 'Move tab within pin section'
 $present=($null -ne $parent)
 if($OrderMenu -eq 'Absent' -and $present){throw 'Order submenu exposed for singleton pin section'}
 if($OrderMenu -eq 'Present' -and !$present){throw 'Order submenu missing'}
-$labels=@();$keys=@()
+$labels=@();$keys=@();$focusProof=$null
 if($Item -eq 'Pin tab'){
  if($Method -ne 'Invoke'){throw 'Pin state changes only through existing exact invoke route'}
  Invoke-Item $pin
@@ -110,8 +110,28 @@ if($Item -eq 'Pin tab'){
  if($Method -eq 'Keyboard'){
   Hover-Item $target.el
   Start-Sleep -Milliseconds 180
-  $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
-  if(!$focused -or $focused.Current.Name -cne $Item -or !$owned.Contains([int]$focused.Current.ProcessId) -or !$focused.Current.IsEnabled){throw 'Exact owned native submenu focus unavailable; no keyboard input'}
+  # Windows menu providers sometimes report selection on the native item
+  # rather than moving UIA FocusedElement from the owner. Accept only exact
+  # native item identity with a documented focus/selection property, and
+  # retry SetFocus once without sending any keyboard input.
+  function Get-ExactItemFocusProof {
+   $el=Find-OwnedItem $Item
+   if(!$el -or !$el.Current.IsEnabled){return}
+   $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+   if($focused -and $focused.Current.Name -ceq $Item -and $owned.Contains([int]$focused.Current.ProcessId) -and $focused.Current.IsEnabled){
+    return 'FocusedElement'
+   }
+   if($el.Current.HasKeyboardFocus){return 'HasKeyboardFocus'}
+   $selection=$null
+   if($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$selection) -and $selection.Current.IsSelected){return 'SelectionItem'}
+  }
+  $focusProof=Get-ExactItemFocusProof
+  if(!$focusProof){
+   try{$target.el.SetFocus()}catch{}
+   Start-Sleep -Milliseconds 150
+   $focusProof=Get-ExactItemFocusProof
+  }
+  if(!$focusProof){throw 'Exact owned native submenu focus unavailable; no keyboard input'}
   Assert-Foreground
   # The OS owns menu activation semantics. It may activate on keydown;
   # release immediately after the real hold and assert exact once/zero TX in JS.
@@ -123,4 +143,4 @@ if($Item -eq 'Pin tab'){
   }
  }else{Invoke-Item $target.el}
 }
-[ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true;orderMenuPresent=$present;labels=$labels;method=$Method;keyEvents=$keys}|ConvertTo-Json -Depth 4 -Compress
+[ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true;orderMenuPresent=$present;labels=$labels;method=$Method;keyEvents=$keys;focusProof=$focusProof}|ConvertTo-Json -Depth 4 -Compress
