@@ -18,6 +18,9 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, (click)='openProfileManager()', translate) Manage profiles
             button(ngbDropdownItem, [disabled]='config.store.commandBlacklist.includes("core:find-open-sessions")', (click)='runWorkspaceAction("core:find-open-sessions")', translate) Find open sessions
             button(ngbDropdownItem, (click)='runWorkspaceAction("core:reopen-tab")', translate) Reopen last tab
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspaceTabs || config.store.commandBlacklist.includes("core:previous-tab")', (click)='runWorkspaceAction("core:previous-tab")', translate) Previous tab
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspaceTabs || config.store.commandBlacklist.includes("core:next-tab")', (click)='runWorkspaceAction("core:next-tab")', translate) Next tab
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspaceTabs || config.store.commandBlacklist.includes("core:toggle-last-tab")', (click)='runWorkspaceAction("core:toggle-last-tab")', translate) Toggle last tab
             .dropdown-divider
             button(ngbDropdownItem, [disabled]='!app?.activeTab || config.store.commandBlacklist.includes("core:duplicate-tab")', (click)='runWorkspaceAction("core:duplicate-tab")', translate) Duplicate tab
             button(ngbDropdownItem, [disabled]='!app?.activeTab || config.store.commandBlacklist.includes("core:rename-tab")', (click)='runWorkspaceAction("core:rename-tab")', translate) Rename tab
@@ -35,6 +38,11 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-b")', translate) Split down
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-l")', translate) Split to the left
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-t")', translate) Split up
+            .dropdown-divider
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-nav-previous")', (click)='runWorkspaceAction("core:pane-nav-previous")', translate) Focus previous pane
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-nav-next")', (click)='runWorkspaceAction("core:pane-nav-next")', translate) Focus next pane
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-maximize")', (click)='runWorkspaceAction("core:pane-maximize")', translate) Maximize or restore pane
+            button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:save-split-tab-as-profile")', (click)='runWorkspaceAction("core:save-split-tab-as-profile")', translate) Save layout as profile
             .dropdown-divider
             button(ngbDropdownItem, (click)='toggleWorkspaceFocusLayout()')
                 i.fas.fa-check.me-2([class.invisible]='!workspaceFocusLayout')
@@ -111,6 +119,20 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='toggleSessionStatusBar()')
                 i.fas.fa-check.me-2([class.invisible]='!showSessionStatusBar || workspaceFocusLayout')
                 span(translate) Session status bar
+            .dropdown-divider
+            h6.dropdown-header(translate) Tabs location
+            button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='setWorkspaceTabLocation("top")', [attr.aria-label]='"Tabs: top"|translate')
+                i.fas.fa-check.me-2([class.invisible]='config.store.appearance.tabsLocation !== "top"')
+                span(translate) Top
+            button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='setWorkspaceTabLocation("bottom")', [attr.aria-label]='"Tabs: bottom"|translate')
+                i.fas.fa-check.me-2([class.invisible]='config.store.appearance.tabsLocation !== "bottom"')
+                span(translate) Bottom
+            button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='setWorkspaceTabLocation("left")', [attr.aria-label]='"Tabs: left"|translate')
+                i.fas.fa-check.me-2([class.invisible]='config.store.appearance.tabsLocation !== "left"')
+                span(translate) Left
+            button(ngbDropdownItem, [disabled]='workspaceFocusLayout', (click)='setWorkspaceTabLocation("right")', [attr.aria-label]='"Tabs: right"|translate')
+                i.fas.fa-check.me-2([class.invisible]='config.store.appearance.tabsLocation !== "right"')
+                span(translate) Right
     button.btn.workspace-menu-button.workspace-focus-toggle(
         type='button',
         [attr.aria-label]='(workspaceFocusLayout ? "Exit focus layout" : "Focus layout")|translate',
