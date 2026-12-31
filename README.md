@@ -3,7 +3,7 @@
 **An open-source terminal workbench for embedded systems and everyday engineering.**
 
 [简体中文](README.zh-CN.md) · [Build from source](docs/BUILDING.md) ·
-[RC19 verification](docs/RC19-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
+[RC24 verification](docs/RC24-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
 [License and credits](NOTICE.md)
 
 WindDeck brings serial console access, SSH, file transfer and continuous
@@ -17,27 +17,31 @@ behavior analysis (including REA) inform feature requirements, not copied
 proprietary implementations, assets or branding. WindDeck is independent and
 is not affiliated with either project.
 
-## Current candidate: 0.1.0-rc.19
+## Current candidate: 0.1.0-rc.24
 
-The Windows x64 candidate uses frozen source commit
-[`ae305022`](https://github.com/CoderLeoX/WindDeck/tree/ae305022be6b93c57afe81ad4dc6079d74914661).
-It passed **539/539 TAP source regression tests and 2/2 capture-health checks**; all final cloud gates passed on the original package (legacy 15/15, workbench 48/48, SFTP 12/12 + 16/16, native logging and connection/address). Two independent hands-on Windows 11 checks passed: targeted address focus 6/6 and previous desktop regression 13/13.
-This is an unsigned candidate, not a stable or hardware-certified release.
-See [RC19 validation](docs/RC19-VALIDATION.md) for exact scope.
+The validated Windows x64 candidate uses frozen source commit
+[`fd73dc16`](https://github.com/CoderLeoX/WindDeck/tree/fd73dc162d43dd06e206df83a3cd458fd1e93459).
+It passed **661/661 source tests, 2/2 capture-health checks, 10 actual Windows
+Chromium/JIT groups and 22/22 same-package native acceptance gates**, including
+73/73 Workbench checks. Actual independent installer and portable startup,
+SSH loopback, native serial enumeration and software-simulated serial peer
+tests passed. This is an unsigned candidate, not a hardware-certified or
+stable release. See [RC24 validation](docs/RC24-VALIDATION.md) for exact scope.
 
 | Area | Behavior and tested limits |
 |---|---|
-| Serial | Per-connection port and baud, Ask every time, cancel without opening, clear errors, ownership and reconnect safeguards. Native Windows enumeration and synthetic peer tests; physical UART/USB adapter RX/TX and hotplug remain open. |
-| SSH and address bar | Saved-session and Quick Connect, explicit host-key/identity choices, password fallback, pane-level Disconnect/Connect/Reconnect. The address bar accepts a DNS name or IPv4 address with optional SSH port, shows an explicit confirmation defaulting to Cancel, requires global host-key verification to be enabled at launch, and uses ordinary saved defaults/history. The native confirmation returns focus to its still-current address editor after Cancel, so subsequent editing keys do not leak to the terminal. It is not an isolated/private connection mode; IPv6 and URL credentials are not supported. |
-| Workbench | Session tree and groups, endpoint search, tabs, four-direction splits, per-pane controls, focus layout, fullscreen, narrow-window recovery and persistence. Layout hotkeys stay local; 48/48 actual package workbench checks passed. |
-| QuickBar | Persistent command groups, editing, scoped confirmation/cancellation and terminal TX/echo. |
-| File transfer | Dual-pane SFTP with editable address, history, filter and refresh. Focused file panes support keyboard Back/Forward/Up, F5 Refresh, Alt+D address entry, Home/End first/last item and Enter to open folders. Known terminal-send/copy/paste/clear actions, including user-remapped keys, stay out of the terminal while filer focus is active. Real Windows SFTP test observed 0 unintended shell bytes and verified normal terminal input, SHA-256 copies, no overwrite and cancellation without side effects. |
-| Continuous logging | Opt-in raw RX and optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume and current log path/close. Native terminal-leaf Log menu exposes current-pane recording actions directly; the actual package menu passed 10/10 on each of SSH and synthetic serial. RC19 repeated simulated date/size rotation; RC15 proved natural midnight separately. Physical UART recording and RC19 long-duration natural-midnight testing remain open. |
-| XMODEM | XMODEM-128 and 1K upload with synthetic CRC/checksum, cancellation and synthetic receiver verification. While transfer is held, emergency Disconnect remains available; ordinary reconnect/baud changes are guarded. Real U-Boot/USB bridge testing remains pending. Download and Y/ZMODEM are not promised. |
+| Serial | Per-connection port and baud, Ask every time, cancel without opening, clear errors, ownership, paced send, RX hex and reconnect safeguards. Native Windows enumeration and synthetic peer tests; physical UART/USB adapter RX/TX and hotplug remain open. |
+| SSH and address bar | Saved sessions, Quick Connect, explicit host-key/identity choices, password fallback, pane-level Disconnect/Connect/Reconnect. DNS or IPv4 with optional SSH port, confirmation defaulting to Cancel, and local editor focus. The address bar uses ordinary defaults/history, not isolated/private connection mode; IPv6 and URL credentials are not supported there. |
+| Workbench | Session tree and groups, endpoint search, open-session finder, tabs, four-direction splits, per-pane controls, focus layout, fullscreen, tab ordering and pinned boundaries, dock side and tab position, saved split layouts with no inline credentials/history copied. Actual Windows workbench 73/73. |
+| Terminal input and search | Intelligent Ctrl+C copies selected text without TX or sends one interrupt per distinct press; held repeat is suppressed. Split/root broadcast respects locked panes. Multi-pattern literal Mark, persistent per-pane colored highlights, enable/remove/recolor and local focus. |
+| QuickBar | Persistent command groups, reordering, group filter, versioned data-only group import/export, literal/escaped commands and explicit target confirmation. The opt-in picker can be bound to F6; the unbound key retains ordinary terminal behavior. |
+| File transfer | Dual-pane SFTP with editable address, history, filter and refresh; pane-local navigation, keyboard isolation, SHA-256 copies, no overwrite and cancel verification. |
+| Continuous logging | Opt-in RAW RX, optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume, native per-pane Log menu, current slice/preview and copy. A separate bounded logical RX-record timestamp view supports 1024 records, per-pane local clipboard and zero TX; it is not a physical screen-line timestamp gutter. RC24 real Windows synthetic SSH/serial native gates passed; RC24 physical UART and natural-midnight soak not yet claimed. |
+| Explicit serial file transfer | XMODEM-128/1K upload (CRC/checksum), atomic no-clobber XMODEM download and single-file YMODEM upload; native synthetic peers verified positive/negative cases, cancellation, emergency Disconnect and late-frame quarantine. YMODEM download, physical U-Boot/USB bridge and manual ZMODEM remain open. |
 
 Automatic inherited ZMODEM detection is disabled because rejecting a remote
 init can itself transmit protocol bytes into an unarmed session. Use explicit
-XMODEM/SFTP; YMODEM and manual ZMODEM remain future work.
+XMODEM/YMODEM upload or SFTP where applicable.
 
 XMODEM does not issue boot or flash commands automatically. Recording is
 opt-in. SSH identity choice is explicit; WindDeck does not silently import
@@ -46,15 +50,15 @@ backed up.
 
 ## Download and try
 
-The [RC19 Windows x64 candidate artifact](https://github.com/CoderLeoX/WindDeck/actions/runs/52823634258/artifacts/18272061074)
+The [RC24 Windows x64 candidate artifact](https://github.com/CoderLeoX/WindDeck/actions/runs/53032306576/artifacts/18359280291)
 is the exact package used in the acceptance gates, not a final release.
 It contains an unsigned setup EXE, portable ZIP, SHA-256 manifest and license
 notices. GitHub Actions artifacts can expire and may require sign-in.
 
-- Setup: `winddeck-0.1.0-rc.19-setup-x64.exe`
-- Portable: `winddeck-0.1.0-rc.19-portable-x64-with-crt.zip`
-- [Exact checksums, test results and remaining gates](docs/RC19-VALIDATION.md)
-- [Prior RC17 validation](docs/RC17-VALIDATION.md) · [RC6 validation](docs/RC6-VALIDATION.md)
+- Setup: `winddeck-0.1.0-rc.24-setup-x64.exe`
+- Portable: `winddeck-0.1.0-rc.24-portable-x64-with-crt.zip`
+- [Exact checksums, test results and remaining gates](docs/RC24-VALIDATION.md)
+- [Prior RC22 validation](docs/RC22-VALIDATION.md) · [RC19 validation](docs/RC19-VALIDATION.md) · [RC6 validation](docs/RC6-VALIDATION.md)
 
 For isolated
 evaluation, verify SHA-256 and use a fresh portable directory with its own
