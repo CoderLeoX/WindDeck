@@ -1,4 +1,5 @@
 import {verifyInteractionGui} from './interaction-gui.mjs'
+import {seedRC25NavigatorProfiles} from './rc25-navigator-gui.mjs'
 import {seedRC24LayoutProfile,verifyRC24SavedLayoutAfterRestart} from './rc24-saved-layout-gui.mjs'
 /* Windows GitHub Runner prototype. Use only a disposable runner and newly unpacked/test-installed EXE. */
 import assert from 'node:assert/strict'
@@ -86,7 +87,7 @@ try{
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.ports?.A?r:null},15000)
  const profiles=['A','B'].map(s=>({id:'ssh:custom:wd-rc8-'+s,name:'WD-RC8-SAME',group:'wd-rc8-'+s,type:'ssh',disableDynamicTitle:true,options:{host:'127.0.0.1',port:info.ports[s],user,auth:'password',password,x11:false,agentForward:false,privateKeys:[],scripts:[],reuseSession:false,recording:{autoStart:true,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:1,recordProtocolRx:true}}}))
- const groups=['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s}));seedRC24LayoutProfile(profiles,groups)
+ const groups=['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s}));seedRC24LayoutProfile(profiles,groups);seedRC25NavigatorProfiles(profiles,groups)
  await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups,ssh:{verifyHostKeys:true,knownHosts:['A','B'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'Escape fixture',commands:[{title:'Control',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03',escaped:true},{title:'Literal',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03'}]},{title:'Alias fixture',commands:[{title:'Ctrl+C alias',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\c-c',escaped:true}]}],warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}

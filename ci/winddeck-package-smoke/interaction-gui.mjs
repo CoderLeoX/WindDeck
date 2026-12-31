@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
+import {prepareRC25NavigatorCatalog,verifyRC25Navigator} from './rc25-navigator-gui.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -42,6 +43,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
  const keyLetter=letter=>key(letter,'Key'+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0),0,letter)
  try{
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
+  await prepareRC25NavigatorCatalog(cdp,{wait,click,text})
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
   await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
@@ -1824,6 +1826,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc24LayoutCredentialGuardAndLocalKeysZeroTX=true
   evidence.checks.rc24LayoutSnapshotFolderAndExplicitRecoveryExact=true
 
+  evidence.rc25Navigator=await verifyRC25Navigator(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress:value=>{evidence.rc25Navigator=value}})
+  evidence.checks.rc25AddressNavigatorNativeScopeAndZeroTX=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
