@@ -2,7 +2,8 @@
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Exe,
- [Parameter(Mandatory=$true)][ValidateSet('New SSH session','New serial session','New session folder','Duplicate endpoint (review settings)...','Focus session','Close session...')][string]$Item
+ [Parameter(Mandatory=$true)][ValidateSet('New SSH session','New serial session','New session folder','Duplicate endpoint (review settings)...','Focus session','Rename session...','Close session...','Locate saved session')][string]$Item,
+ [switch]$ExplorerMenu
 )
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -and $env:ALLOW_DISPOSABLE_SMOKE -ne 'yes'){throw 'Require disposable runner'}
@@ -43,13 +44,36 @@ do{
  if($matches.Count -gt 1){throw 'Ambiguous owned context menu item'}
  if($matches.Count -eq 1){
   $el=$matches[0]
+  $menuLabels=@()
+  if($ExplorerMenu){
+   # Count and order only the actual owned menu item siblings. Preserve the
+   # strict exact-item/InvokePattern path below; no receiver-side click fallback.
+   $walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+   $parent=$walker.GetParent($el)
+   $itemCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::MenuItem)
+   for($depth=0;$depth -lt 6 -and $parent;$depth++){
+    if(!$owned.Contains([int]$parent.Current.ProcessId)){break}
+    $candidate=@()
+    foreach($entry in $parent.FindAll([System.Windows.Automation.TreeScope]::Descendants,$itemCondition)){
+     try{
+      if(!$entry.Current.IsOffscreen -and $owned.Contains([int]$entry.Current.ProcessId)){
+       $candidate+=@([pscustomobject]@{Name=$entry.Current.Name;Y=$entry.Current.BoundingRectangle.Top})
+      }
+     }catch{}
+    }
+    $menuLabels=@($candidate | Sort-Object Y | ForEach-Object {$_.Name})
+    if($menuLabels.Count -eq 4 -and ($menuLabels -join '|') -ceq 'Focus session|Rename session...|Close session...|Locate saved session'){break}
+    $parent=$walker.GetParent($parent)
+   }
+   if($menuLabels.Count -ne 4 -or ($menuLabels -join '|') -cne 'Focus session|Rename session...|Close session...|Locate saved session'){throw ('Exact four-item owned Explorer menu missing: '+($menuLabels -join '|'))}
+  }
   $pattern=$null
   if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){
    $pattern.Invoke()
   }else{
    throw 'Owned native menu item has no InvokePattern; no unsafe key/mouse fallback'
   }
-  [ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true}|ConvertTo-Json -Compress
+  [ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true;menuLabels=@($menuLabels)}|ConvertTo-Json -Compress
   exit 0
  }
  Start-Sleep -Milliseconds 200

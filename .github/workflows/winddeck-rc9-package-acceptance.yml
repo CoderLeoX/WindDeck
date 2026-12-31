@@ -1,7 +1,7 @@
-name: WindDeck RC21 actual Windows Workbench parity acceptance
+name: WindDeck RC22 actual Windows Workbench parity acceptance (unbound QA overlay)
 on:
   push:
-    branches: [rc21-workbench-parity-acceptance]
+    branches: [rc22-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -91,8 +91,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='96aa75f5a2a85b011ed000185af83396686e569fadc48d000a94135718128642'
-              'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
+              'interaction-gui.mjs'='ab5d49ef5024efbafe67c9c640f5522c15dda85ba585cd6cac503c8fbf945f69'
+              'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='5e5da4cb81adac296ad286efa2b05d6a41cec84517c01acfcd3239ee3be035bd'
@@ -117,9 +117,16 @@ jobs:
             if($i -gt 0 -and $w.beforeBytes -ne $keyWitness[$i-1].afterBytes){throw 'Unexpected peer TX between shortcut stages'}
           }
           if($r.gui.rc16SplitGeometry.Count -ne 4 -or ($r.gui.rc16SplitGeometry.direction -join ',') -ne 'r,b,l,t'){throw 'Missing exact stable four-direction geometry witness'}
-          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar','searchSelectedHistoryLocalNoTX','searchStablePeerGeometry','searchA1ResumedBeforeLiveBrowse','explorerFocusAndExactCloseNativeDefaultCancel','focusHidesMountedPanelsAndKeyboardExit','focusLayoutPreferencesIndependentlyPersist','focusLiveRxRawPrefixNoTxNoReconnect','focusActualStopDrainsAndSSHStaysOpen','splitActualCdkDragCancelAndExactMove','splitDragClipRestoredAndNoWrongPeerTx','breadcrumbExactSameNameGroupsAndSplitLeaf','breadcrumbRealLocateExactSavedRowNoSaveOrTx','breadcrumbSearchFilterPreserved','breadcrumbDisabledFocusNarrowHiddenTree','navigationBroadcastAcrossTabsExactOnceLockedPaneZero','navigationFocusedOnlyExactOnceAfterCancel','navigationBroadcastWithinSplitExactOnceUnselectedZero','finderExactDuplicateAndSavedFilterPreserved','finderSidebarUniqueEnterReleaseExactSplit','finderFocusNarrowEscapeAndNoUnexpectedTx','finderClosedExactLeafNoLongerListed','dockTrustedLayoutFlipSearchScrollSameTreeNoTx','dockMirroredDragFocusAndNarrowWidthPersistence','dockRawPrefixExactSameThreePeers','dockRightAndWidthPersistActualProcessRestart','rc16MenuNoSessionGuard','rc16AltEnterFocusF11NativeFullscreenNoTX','rc16SessionMenuRenameExact','rc16PinAndPinnedCloseGuard','rc16DuplicateAndCloseExactPeer','rc16FourWaySplitActualGeometryNoUnexpectedTx','rc16AllNewPeersClosedAndNoRecovery','rc20TabPaneMenuGeometryPersistNoTX','rc20ActualMultiMarkNavigationNoTX','rc20NativeEscapeAndLiteralExactOnceCancelZeroTX','rc20NativeUtf8RotationRawTextExact','rc21NativePinColorsPersistenceAndFocusedControlsZeroTX','rc21NativeQuickBarGroupFilterAliasZeroWrongTX','rc21ActualLogPreviewClipboardNoTX','rc21ActualPreviewCurrentRotationUnicode','rc21DirectFinderArrowTraversalNoTX'){
+          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar','searchSelectedHistoryLocalNoTX','searchStablePeerGeometry','searchA1ResumedBeforeLiveBrowse','explorerFocusAndExactCloseNativeDefaultCancel','focusHidesMountedPanelsAndKeyboardExit','focusLayoutPreferencesIndependentlyPersist','focusLiveRxRawPrefixNoTxNoReconnect','focusActualStopDrainsAndSSHStaysOpen','splitActualCdkDragCancelAndExactMove','splitDragClipRestoredAndNoWrongPeerTx','breadcrumbExactSameNameGroupsAndSplitLeaf','breadcrumbRealLocateExactSavedRowNoSaveOrTx','breadcrumbSearchFilterPreserved','breadcrumbDisabledFocusNarrowHiddenTree','navigationBroadcastAcrossTabsExactOnceLockedPaneZero','navigationFocusedOnlyExactOnceAfterCancel','navigationBroadcastWithinSplitExactOnceUnselectedZero','finderExactDuplicateAndSavedFilterPreserved','finderSidebarUniqueEnterReleaseExactSplit','finderFocusNarrowEscapeAndNoUnexpectedTx','finderClosedExactLeafNoLongerListed','dockTrustedLayoutFlipSearchScrollSameTreeNoTx','dockMirroredDragFocusAndNarrowWidthPersistence','dockRawPrefixExactSameThreePeers','dockRightAndWidthPersistActualProcessRestart','rc16MenuNoSessionGuard','rc16AltEnterFocusF11NativeFullscreenNoTX','rc16SessionMenuRenameExact','rc16PinAndPinnedCloseGuard','rc16DuplicateAndCloseExactPeer','rc16FourWaySplitActualGeometryNoUnexpectedTx','rc16AllNewPeersClosedAndNoRecovery','rc20TabPaneMenuGeometryPersistNoTX','rc20ActualMultiMarkNavigationNoTX','rc20NativeEscapeAndLiteralExactOnceCancelZeroTX','rc20NativeUtf8RotationRawTextExact','rc21NativePinColorsPersistenceAndFocusedControlsZeroTX','rc21NativeQuickBarGroupFilterAliasZeroWrongTX','rc21ActualLogPreviewClipboardNoTX','rc21ActualPreviewCurrentRotationUnicode','rc21DirectFinderArrowTraversalNoTX','rc22ExplorerInactiveLeafRenameCancelKeyupNoTX','rc22ExplorerLocateInactiveExactSavedNoLaunch','rc22ExplorerNativeFourItemsExact'){
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
+          $rc22menus=@($r.gui.rc22ExplorerMenus)
+          if($rc22menus.Count -ne 8 -or ($rc22menus.item -join '|') -ne 'Rename session...|Rename session...|Rename session...|Rename session...|Locate saved session|Focus session|Close session...|Close session...'){throw 'Exact RC22 native Explorer menu action witnesses missing'}
+          foreach($menu in $rc22menus){if(($menu.labels -join '|') -ne 'Focus session|Rename session...|Close session...|Locate saved session' -or !$menu.witness.trusted -or !$menu.witness.within -or $menu.witness.button -ne 2 -or !$menu.witness.defaultPrevented){throw 'Wrong owned RC22 native menu identity/order'}}
+          $rc22keys=@($r.gui.rc22RenameKeys)
+          if($rc22keys.Count -ne 4 -or ($rc22keys.key -join '|') -ne 'Escape| |Enter|Enter'){throw 'Exact RC22 release-only rename key sequence missing'}
+          foreach($w in $rc22keys){if($w.events.Count -ne 2 -or ($w.events.type -join ',') -ne 'keydown,keyup'){throw 'RC22 rename keydown/up witness incomplete'};foreach($k in $w.events){if(!$k.trusted -or !$k.exact -or !$k.focused -or $k.repeat){throw 'RC22 rename key was not trusted exact focus'}}}
+          if($r.gui.rc22Locate.id -ne 'ssh:custom:wd-rc8-A' -or $r.gui.rc22Locate.type -ne 'ssh' -or !$r.gui.rc22Locate.bStillExpanded -or !$r.gui.rc22Locate.inactiveA -or $r.gui.rc22Locate.active -ne 'B1'){throw 'Exact RC22 inactive saved-session Locate witness missing'}
           if(!$r.gui.rc20PaneMaximize.maximized.a.max -or !$r.gui.rc20PaneMaximize.maximized.b.min -or $r.gui.rc20PaneMaximize.restored.a.max -or $r.gui.rc20PaneMaximize.restored.b.min){throw 'Missing real maximize/restore witness'}
           if($r.gui.rc20LayoutPositions.Count -ne 4 -or ($r.gui.rc20LayoutPositions.direction -join ',') -ne 'left,right,bottom,top'){throw 'Missing RC20 real geometry witnesses'}
           if($r.gui.rc20Mark.markers.Count -ne 2 -or $r.gui.rc20Mark.beforeNav -eq $r.gui.rc20Mark.afterNav){throw 'Missing real RC20 mark navigation witness'}
@@ -134,7 +141,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc21-workbench-parity-evidence
+          name: winddeck-rc22-workbench-parity-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
