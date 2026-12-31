@@ -37,3 +37,50 @@ The native sender/receiver scripts execute actual Linux PTYs and independent Pyt
 NODE_PATH="$DEPS/node_modules" XMODEM_PEER_PATH="$DEPS/python" node --test tabby-serial/tests/*.test.cjs tabby-serial/tests/*.test.mjs tabby-serial/tests/native/*.test.cjs
 ```
 
+
+## Explicit single-file YMODEM receive
+
+The desktop receive action selects a **new canonical local path**, then confirms
+the exact live serial session, baud rate, destination and CRC mode with Cancel
+as the default. It reserves the same per-session transfer controller as XMODEM
+and YMODEM upload. Before confirmation the reservation suppresses competing TX
+but keeps RX ordinary; cancellation, stale focus/profile or reconnect cannot
+send an initial C. No remote shell, boot or flashing command is sent.
+
+The receiver is an independent implementation of the public
+[X/YMODEM Protocol Reference (Chuck Forsberg)](https://android.googlesource.com/platform/external/syslinux/+/refs/heads/oreo-m7-release/com32/libupload/ymodem.txt).
+It accepts one CRC file of 1 byte–64 MiB, including mixed 128/1K blocks, and
+requires a declared decimal length (safe ASCII basename, no path). It never
+uses remote names, permissions or time metadata to write local paths. The
+declared length removes protocol padding without trimming actual data bytes.
+Corrupt complete frames and exact duplicates are retried within bounded
+per-frame/total deadlines; partial frame timeout, premature EOT, additional
+data, nonempty final header (batch), or uncertain transport fail closed.
+Compatibility with native senders' optional historic record-count suffix is
+limited to the CRC-checked pathname block, not used as a length. There is no
+automatic detection, batch receive, checksum or YMODEM-G support.
+
+Only a complete CRC-checked payload after the EOT/trailing empty header and
+final ACK drain can reach the existing create-only atomic local save. Old
+destination/parent identity, late cancellation and stale session are checked;
+existing files or symlinks are never overwritten. Unsupported hard-link
+filesystems fail safely rather than writing a partial final file. The same
+ordinary local identity/race limitations described above for XMODEM apply. A committed
+ACK only proves local transmission, not remote receipt; the sender's completion
+is separately checked in interoperability tests. Active cancellation closes
+the exact serial session and quarantines late protocol bytes. Local memory
+is capped by the exact declared length and a 2-hour total transfer deadline;
+the received buffer is cleared after save or failure.
+
+Independent native tests use GNU lrzsz as an external test sender, not embedded
+or copied into WindDeck (GPL program only used as a standalone QA peer).
+The owned PTY relay can inject one complete CRC corruption, lost data ACK or
+lost metadata ACK+C; the production SerialTab entrypoint must still save exact
+bytes and independently verify both peer and local counts. Example:
+
+    LRZSZ_SB=/path/to/sb node --test --test-name-pattern='actual native PTY SerialTab YMODEM receive' tabby-serial/tests/xmodemSerialIntegration.test.cjs
+
+The Windows packaged native picker/dialog and real UART remain separate
+acceptance gates. The Chromium/Angular test uses actual Pug and receive
+methods with isolated boundary adapters; the native Linux PTY and MockBinding
+tests use production SerialTab/SerialSession and the real local atomic writer.

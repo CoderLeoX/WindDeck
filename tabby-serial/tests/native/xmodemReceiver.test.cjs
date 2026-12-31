@@ -175,7 +175,7 @@ test('damaged prior duplicate may recover only with exact retransmission, withou
     }
 })
 test('controller quarantine spans terminal-parser transition through final ACK drain',async()=>{
-    const {SerialXModemController}=load('xmodemSession',{'./xmodemSender':sender,'./xmodemReceiver':{XModemReceiver},'./ymodemUpload':load('ymodemUpload',{'./xmodemSender':sender})})
+    const {SerialXModemController}=load('xmodemSession',{'./xmodemSender':sender,'./xmodemReceiver':{XModemReceiver},'./ymodemUpload':load('ymodemUpload',{'./xmodemSender':sender}),'./ymodemReceive':load('ymodemReceive',{'./xmodemSender':sender})})
     const c=new SerialXModemController(),controls=[];let release
     const result=c.receiveFile({responseTimeoutMs:100,write:async b=>{
         controls.push(...b);if(controls.length===3)await new Promise(r=>release=r)
