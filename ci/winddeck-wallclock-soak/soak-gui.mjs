@@ -15,7 +15,34 @@ export async function verifyWallclockSoak(cdp,{status,control,evidenceDir,record
   const localOffset=d=>{const n=-d.getTimezoneOffset();return (n<0?'-':'+')+String(Math.floor(Math.abs(n)/60)).padStart(2,'0')+':'+String(Math.abs(n)%60).padStart(2,'0')}
   const frozenOldFiles={}
   const wait=(label,fn,ms=20000)=>poll(fn,ms,100).catch(e=>{throw Error(label+': '+e.message)})
-  async function click(expr,count=1){const p=await wait('actual target '+expr.slice(0,100),()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled||!e.getClientRects().length)return false;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&(h===e||e.contains(h))?{x,y}:false})()`));await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});for(let n=1;n<=count;n++){await cdp.call('Input.dispatchMouseEvent',{...p,type:'mousePressed',button:'left',buttons:1,clickCount:n});await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseReleased',button:'left',buttons:0,clickCount:n})}}
+  async function click(expr,count=1){
+    assert.ok(count===1||count===2,'Unexpected pointer gesture')
+    const row={label:expr.slice(0,120),attempts:[],dispatched:0};(evidence.clickAttempts??=[]).push(row)
+    const locate=(mode,point)=>cdp.eval(`(()=>{const e=${expr};if(!e||!e.isConnected||e.disabled||!e.getClientRects().length)return {state:'not-visible'};if(${js(mode)}==='start'){e.scrollIntoView({block:'center'});window.__wdSoakClickCandidate=e}else if(window.__wdSoakClickCandidate!==e)return {state:'changed-node'};const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!e.contains(h))return {state:'not-hit',x,y};if(${js(mode)}==='arm'){const q=${js(point)};if(Math.abs(x-q.x)>=1||Math.abs(y-q.y)>=1||!e.contains(document.elementFromPoint(q.x,q.y)))return {state:'moved',x,y};window.__wdSoakClickProof=null;e.addEventListener('click',ev=>window.__wdSoakClickProof={trusted:ev.isTrusted,within:e.contains(ev.target),button:ev.button},{capture:true,once:true})}return {state:'hit',x,y}})()`)
+    const stable=(a,b)=>a?.state==='hit'&&b?.state==='hit'&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1
+    let point=null
+    const deadline=Date.now()+20000
+    for(let n=1;n<=80&&Date.now()<deadline;n++){
+      const a=await locate('start'),attempt={n,a};row.attempts.push(attempt)
+      if(a.state!=='hit'){await delay(120);continue}
+      await cdp.call('Input.dispatchMouseEvent',{x:a.x,y:a.y,type:'mouseMoved',button:'none',buttons:0});await delay(120)
+      const b=attempt.b=await locate('sample');if(!stable(a,b)){await delay(120);continue}
+      await delay(80);const c=attempt.c=await locate('sample');if(!stable(b,c)){await delay(120);continue}
+      const d=attempt.arm=await locate('arm',{x:c.x,y:c.y});if(!stable(c,d)){await delay(120);continue}
+      point={x:c.x,y:c.y};break
+    }
+    assert.ok(point,'No stable actual target '+row.label);row.point=point
+    for(let n=1;n<=count;n++){
+      // Second press is an intentional profile-row double-click only.
+      // Revalidate same target before it; never retry a dispatched click.
+      if(n>1){const d=await locate('arm',point);assert.ok(stable({state:'hit',...point},d),'Double-click target moved after first click')}
+      row.dispatched=n
+      await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',buttons:1,clickCount:n})
+      await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',buttons:0,clickCount:n})
+      const proof=await wait('trusted actual click '+row.label,()=>cdp.eval('window.__wdSoakClickProof'))
+      assert.deepEqual(proof,{trusted:true,within:true,button:0});(row.proof??=[]).push(proof)
+    }
+  }
   async function key(k,code,num){await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num});await delay(80);await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num})}
   async function ready(id){await wait('real SSH ready '+id,async()=>{const prompt=await cdp.eval(`(()=>{const e=document.querySelector('ngb-modal-window input[type=password]');return !!e&&e.getClientRects().length>0})()`);if(prompt){await click("document.querySelector('ngb-modal-window input[type=password]')");await cdp.call('Input.insertText',{text:password});await key('Enter','Enter',13)}const x=(await status())?.sessions?.[id];return x?.events?.includes('ready-sent')&&x.rx>=3&&!x.closed},30000)}
   async function launch(r,id){await click(`([...document.querySelectorAll('profile-tree .profile-row')].find(e=>e.querySelector('.no-wrap')?.textContent.trim()===${js('WD-SOAK-'+r)})?.querySelector('a.tree-item'))`,2);await ready(id)}
