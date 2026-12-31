@@ -1,0 +1,41 @@
+name: RC22 receive Windows source and native file QA
+on:
+  push:
+    branches: [rc22-serial-receive-qa]
+permissions:
+  contents: read
+jobs:
+  windows-receive:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 05a7523b18a359d6f6bae34f1901b5eefa10a472
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify source and run Windows native FS / synthetic serial tests
+        shell: pwsh
+        run: |
+          $expected = '05a7523b18a359d6f6bae34f1901b5eefa10a472'
+          if ((git rev-parse HEAD).Trim() -ne $expected) { throw 'Wrong product source' }
+          if ((git rev-parse 'HEAD^{tree}').Trim() -ne '07887ac941f859faf8afea757ce17f145ff99825') { throw 'Wrong product tree' }
+          Write-Host "Product source $expected; Windows $([System.Environment]::OSVersion.VersionString)"
+          $deps = Join-Path $env:RUNNER_TEMP 'wd-rc22-receive-deps'
+          npm install --prefix "$deps" --no-save --no-package-lock --ignore-scripts @serialport/stream@11.0.1 @serialport/binding-mock@10.2.2 typescript@4.9.5 clone-deep@4.0.1 rxjs@7.8.2
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependencies failed' }
+          $env:NODE_PATH = Join-Path $deps 'node_modules'
+          $pattern = '^(Serial receive|Receive |atomic receive|cancellation while staging|invalid or altered|production sender/receiver|invalid CRC|EOT after|CAN CAN stops|local cancel and disconnect|size bound|partial frame timeout|retry budget|remote CAN|out-of-order)'
+          node --test --test-reporter=tap --test-name-pattern="$pattern" tabby-serial/tests/xmodemSerialIntegration.test.cjs tabby-serial/tests/native/xmodemReceiver.test.cjs tabby-serial/tests/native/atomicReceiveSave.test.cjs | Tee-Object -FilePath rc22-receive-windows.tap
+          if ($LASTEXITCODE -ne 0) { throw 'Receive tests failed' }
+          $tap = Get-Content -Raw rc22-receive-windows.tap
+          if ($tap -notmatch '(?m)^# tests 25\s*$' -or $tap -notmatch '(?m)^# pass 25\s*$' -or $tap -notmatch '(?m)^# fail 0\s*$' -or $tap -notmatch '(?m)^# skipped 0\s*$') { throw 'Unexpected test coverage' }
+          Write-Host 'RC22 Windows exact-source receive QA: 25/25, no physical COM, native file system tests passed'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-windows-receive-qa
+          path: rc22-receive-windows.tap
+          if-no-files-found: ignore
