@@ -4,6 +4,7 @@ import {writeFile,readFile,readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
+import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -1190,7 +1191,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    while(rc23LiveOrder.indexOf(root)>i)await rc23Do(root,'Move earlier')
   }
   await rc23Check(rc23OriginalOrder,[])
-  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,hitDiagnostics:rc23HitDiagnostics,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
   evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
   evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
   await shot('rc23-native-tab-order-restored.png')
@@ -1596,6 +1597,221 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // Keep this saved fixture in the disposable portable config for the
    // existing full-process restart gate, not in any live/user configuration.
   }
+
+  // RC24 RX records: dedicated paused synthetic peers preserve deterministic
+  // raw evidence. All UI actions use actual packaged renderer controls.
+  {
+   const prior=await connections(),priorTX=Object.fromEntries(await Promise.all(prior.map(async k=>[k,await tx(k)])))
+   const openPeer=async group=>{const old=await connections();await click(launch(group),2);const s=await wait('RX records fresh '+group,async()=>{const d=(await connections()).filter(k=>!old.includes(k));return d.length===1&&d[0].startsWith(group)?d[0]:null});await ready(s);return s}
+   const a=await openPeer('A'),b=await openPeer('B'),baseA=await tx(a),baseB=await tx(b),configBefore=await readFile(configFile)
+   const anchored=s=>`window.__wdRxPanes[${js(s)}]`
+   assert.equal(await cdp.eval(`(()=>{window.__wdRxPanes={};for(const [id,p] of [[${js(b)},${pane(b)}]]){if(!p)return false;window.__wdRxPanes[id]=p}return true})()`),true)
+   await select('A',a)
+   assert.equal(await cdp.eval(`(()=>{const p=${pane(a)};if(!p)return false;window.__wdRxPanes[${js(a)}]=p;return true})()`),true)
+   const actualSelect=async(group,s)=>{await select(group);const anchor=anchored(s);await wait('RX view exact selected pane '+s,()=>cdp.eval(`!!(${anchor})?.isConnected&&(${visible})(${anchor})&&document.querySelector('tab-body.active')?.contains(${anchor})`))}
+   const pausePeer=async s=>{await writeFile(control,'PAUSE_UTF8_'+s);await wait('RX view peer paused '+s,async()=>(await status()).sessions[s].searchPaused);return rx(s)}
+   const pausedA=await pausePeer(a),pausedB=await pausePeer(b)
+   const rawA=await focusRaw(a,pausedA),rawB=await focusRaw(b,pausedB)
+   const prefixes={[a]:rawA.b,[b]:rawB.b},names={[a]:rawA.name,[b]:rawB.name},suffix={[a]:[],[b]:[]}
+   const expectedPayload=(s,stage)=>Buffer.from(stage==='bulk'?Array.from({length:1100},(_,i)=>'WD_REC_'+s+'_bulk_'+String(i).padStart(4,'0')+'\r\n').join(''):'WD_REC_'+s+'_'+stage+'_中文🙂\r\n')
+   const feed=async(s,stage)=>{
+    const startedAt=Date.now()
+    await writeFile(control,'RXVIEW_'+s+'_'+stage)
+    await wait('RX view peer payload completed '+s+'/'+stage,async()=>(await status()).sessions[s].events.includes('rxview-'+stage+'-sent'),30000)
+    suffix[s].push(expectedPayload(s,stage))
+    await wait('exact raw recorder after RX viewer '+s+'/'+stage,async()=>(await readFile(join(recordingDir,names[s]))).equals(Buffer.concat([prefixes[s],...suffix[s]])),20000)
+    return startedAt
+   }
+   const root=s=>inner(anchored(s),'rx-record-view')
+   const box=s=>inner(root(s),'textarea[aria-label="Read-only timestamped RX records"]')
+   const button=(s,label)=>`[...((${root(s)})?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()===${js(label)})`
+   const opener=s=>`[...((${anchored(s)})?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()==='RX time')`
+   const readable=async s=>cdp.eval(`(()=>{const e=${box(s)},r=${root(s)};return e?.readOnly&&r?{value:e.value,status:r.querySelector('[role=status]')?.textContent.trim()}:null})()`)
+   async function pointer(expr,label){
+    const hit=await wait('RX records actual pointer '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width&&r.height&&e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`))
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseMoved',button:'none',buttons:0})
+    const same=await cdp.eval(`(()=>{const e=${expr};if(!e)return false;const r=e.getBoundingClientRect();return Math.abs(r.x+r.width/2-${hit.x})<1&&Math.abs(r.y+r.height/2-${hit.y})<1&&e.contains(document.elementFromPoint(${hit.x},${hit.y}))})()`)
+    assert.ok(same,'RX records target moved before physical press '+label)
+    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e)return false;window.__wdRxPointer=null;e.addEventListener('mousedown',v=>window.__wdRxPointer={trusted:v.isTrusted,within:e.contains(v.target)},{capture:true,once:true});return true})()`),true)
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...hit,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    assert.deepEqual(await wait('trusted RX view mousedown '+label,()=>cdp.eval('window.__wdRxPointer')),{trusted:true,within:true})
+   }
+   const noTX=async(aExpected=baseA)=>{assert.deepEqual(await connections(),[...prior,a,b].sort());await exact(a,aExpected);await exact(b,baseB);for(const s of prior)await exact(s,priorTX[s])}
+   const clockLine=/^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} [+-]\d{2}:\d{2})\] /
+   const verifyStamp=(line,start)=>{const m=line.match(clockLine);assert.ok(m,'no bounded local offset timestamp: '+line);const t=Date.parse(m[1].replace(' ','T').replace(' ',''));assert.ok(Number.isFinite(t)&&t>=start-2000&&t<=Date.now()+2000)}
+   const show=async s=>{await pointer(opener(s),'open '+s);const state=await wait('RX records mounted '+s,()=>readable(s));assert.equal(state.value,'','pre-open bytes replayed');assert.match(state.status,/^0 retained records/)}
+   const refresh=async s=>{await pointer(button(s,'Refresh view'),'refresh '+s);return readable(s)}
+   await actualSelect('A',a);await show(a)
+   // The transport delivers the first byte of a Chinese scalar separately.
+   // Timestamp belongs to the LF completing the original received record.
+   const splitA=await feed(a,'split')
+   let v=await wait('RX exact CJK A record',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_split_中文🙂')?z:null})
+   assert.equal(v.value.split('\n').length,1);verifyStamp(v.value,splitA);assert.ok(!v.value.includes('\ufffd')&&!v.value.includes('WD_RX_')&&!v.value.includes('WD_REC_'+b))
+   await pointer(box(a),'readonly clipboard A');await wait('RX actual textarea focus A',()=>cdp.eval(`document.activeElement===${box(a)}`))
+   const localSentinel='WD_LOCAL_READER_'+nonce
+   await cdp.call('Input.insertText',{text:localSentinel})
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   const {stdout:clip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   assert.equal(Buffer.from(clip.trim(),'base64').toString('utf8').replace(/\r\n/g,'\n'),v.value)
+   assert.equal((await readable(a)).value,v.value);assert.ok(!v.value.includes(localSentinel));await noTX()
+   await actualSelect('B',b);await show(b);const splitB=await feed(b,'split')
+   const bv=await wait('RX exact isolated CJK B record',async()=>{const z=await readable(b);return z?.value.includes('WD_REC_'+b+'_split_中文🙂')?z:null})
+   verifyStamp(bv.value,splitB);assert.ok(!bv.value.includes('WD_REC_'+a));await actualSelect('A',a)
+   assert.equal((await readable(a)).value,v.value,'switch replaced pane-local RX record')
+   await pointer(button(a,'Pause capture'),'pause A')
+   await wait('actual resumed button in paused A',()=>cdp.eval(`!!(${button(a,'Resume capture')})`))
+   await feed(a,'paused')
+   const paused=await refresh(a);assert.equal(paused.value,v.value);assert.match(paused.status,/[1-9]\d* paused bytes skipped/)
+   await pointer(button(a,'Resume capture'),'resume A');const bulkStart=await feed(a,'bulk')
+   const bulk=await wait('actual bounded view contains latest bulk only',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_bulk_1099')?z:null},30000)
+   const lines=bulk.value.split('\n');assert.equal(lines.length,1024);assert.match(bulk.status,/^1024 retained records · [1-9]\d* older records evicted/)
+   assert.ok(!bulk.value.includes('_bulk_0000')&&!bulk.value.includes('_paused_')&&!bulk.value.includes('WD_REC_'+b))
+   lines.forEach((line,i)=>{verifyStamp(line,bulkStart);assert.ok(line.endsWith('WD_REC_'+a+'_bulk_'+String(i+76).padStart(4,'0')))})
+   await actualSelect('B',b);assert.equal((await readable(b)).value,bv.value,'A bulk changed B records')
+   await actualSelect('A',a);await noTX()
+   const close=button(a,'Close RX records');await pointer(box(a),'focus readonly A before cross-key')
+   // Real held Enter on readonly entry, then Escape, then repeat Enter after
+   // pointer attempts closing. Neither old release nor repeat may reach SSH.
+   const down=async(k,code,num,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num,autoRepeat:repeat})
+   const up=async(k,code,num)=>cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num})
+   await down('Enter','Enter',13);await down('Escape','Escape',27);await up('Escape','Escape',27)
+   assert.ok(await readable(a));await pointer(close,'held Enter must block Close button');assert.ok(await readable(a))
+   await down('Enter','Enter',13,true);await up('Enter','Enter',13);assert.ok(await readable(a));await noTX()
+   await key('Escape','Escape',27);await wait('actual fresh Escape closes RX view only A',()=>cdp.eval(`!(${root(a)})`))
+   await wait('same pane actual terminal focused after close',()=>cdp.eval(`document.activeElement===${inner(anchored(a),'.xterm-helper-textarea')}`));await keyLetter('q')
+   const positive=Buffer.concat([baseA,Buffer.from('q')]);await noTX(positive)
+   await show(a);const freshTime=await feed(a,'fresh')
+   const fresh=await wait('only fresh received CJK A after clear/reopen',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_fresh_中文🙂')?z:null})
+   verifyStamp(fresh.value,freshTime);assert.equal(fresh.value.split('\n').length,1);assert.ok(!fresh.value.includes('_bulk_')&&!fresh.value.includes('_split_'))
+   await shot('rc24-rx-records-exact-local-clock.png')
+   await pointer(button(a,'Close RX records'),'final close A')
+   await command('Close focused pane');await wait('RX A peer closed',async()=>(await status()).sessions[a].closed);await n(0,1);await exact(a,positive)
+   await actualSelect('B',b);await pointer(button(b,'Close RX records'),'close isolated B')
+   await command('Close focused pane');await wait('RX B peer closed',async()=>(await status()).sessions[b].closed);await n(0,0);await exact(b,baseB)
+   for(const s of [a,b])assert.ok((await readFile(join(recordingDir,names[s]))).equals(Buffer.concat([prefixes[s],...suffix[s]])),'RAW changed after viewer close '+s)
+   for(const s of prior)await exact(s,priorTX[s])
+   assert.ok((await readFile(configFile)).equals(configBefore),'view wrote configuration')
+   evidence.rc24RXRecords={actualClipboard:true,readonly:true,localOffsetTimestamp:true,splitCJK:true,preopenExcluded:true,paneIsolated:true,retained:lines.length,evicted:true,pausedSkipped:true,heldCrossKey:true,freshEscape:true,clearReopen:true,rawExact:true,unintendedTX:false,positiveHex:'71'}
+   evidence.checks.rc24NativeRxRecordsTimestampIsolationBoundedNoTX=true
+  }
+
+
+  // RC24 fresh native Ctrl+C and opt-in QuickBar keyboard gate. Every peer
+  // is this disposable SSH fixture, all older byte witnesses remain intact.
+  {
+   const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async k=>[k,await tx(k)])))
+   const newPeer=async(label,action)=>{const old=await connections();await action();const id=await wait('RC24 fresh '+label,async()=>{const xs=(await connections()).filter(k=>!old.includes(k));return xs.length===1&&xs[0].startsWith(label)?xs[0]:null});await ready(id);return id}
+   const a=await newPeer('A',()=>click(launch('A'),2))
+   const sibling=await newPeer('A',()=>click(q('.workspace-toolbar button[aria-label="Split to the right"]')))
+   const b=await newPeer('B',()=>click(launch('B'),2))
+   async function focusPeer(id){
+    for(let i=0;i<4&&(await focused())!==id;i++){await click(badge(id===b?'B':'A'));await delay(250)}
+    await focusS(id)
+   }
+   const live=[a,sibling,b],expected=Object.fromEntries(await Promise.all(live.map(async k=>[k,await tx(k)])))
+   const witness=async()=>{for(const k of live){assert.equal((await status()).sessions[k].closed,false);await exact(k,expected[k])}for(const k of prior)await exact(k,priorTx[k]);assert.deepEqual(await connections(),[...prior,...live].sort())}
+   const add=(keys,bytes)=>{for(const k of keys)expected[k]=Buffer.concat([expected[k],Buffer.from(bytes)])}
+   const dispatch=(type,k,code,num,modifiers=0,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type,key:k,code,windowsVirtualKeyCode:num,modifiers,autoRepeat:repeat})
+   const heldCopy=async()=>{await dispatch('rawKeyDown','c','KeyC',67,2);await delay(200);await dispatch('rawKeyDown','c','KeyC',67,2,true);await delay(150);await dispatch('keyUp','c','KeyC',67,2)}
+   const clipboardRead=async()=>{const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000});return Buffer.from(stdout.trim(),'base64').toString('utf8')}
+   const selection=()=>cdp.eval(`!!(${pane(a)})?.querySelector('.xterm-selection div')`)
+   await focusPeer(a);await focusTextarea(a)
+   await wait('RC24 actual visible RX rows',async()=>await rx(a)>=30)
+   // Scope the existing synthetic pause mechanism to this fresh peer. It
+   // never pauses TX or the other peer streams.
+   await writeFile(control,'PAUSE_UTF8_'+a)
+   await wait('RC24 synthetic marker stream paused',async()=>(await status()).sessions[a].searchPaused)
+   const at=await rx(a)
+   const geometry=()=>cdp.eval(`(()=>{const p=${pane(a)},screen=p?.querySelector('.xterm-screen'),vp=p?.querySelector('.xterm-viewport');if(!p||!screen||!vp)return null
+    const sr=screen.getBoundingClientRect(),vr=vp.getBoundingClientRect(),pr=p.getBoundingClientRect(),top=Math.max(sr.top,vr.top,pr.top),bottom=Math.min(sr.bottom,vr.bottom,pr.bottom),left=Math.max(sr.left,vr.left,pr.left),right=Math.min(sr.right,vr.right,pr.right),good=[]
+    for(const row of screen.querySelectorAll('.xterm-rows>div')){const m=row.textContent.match(new RegExp('WD_RX_'+${js(a)}+'_[0-9]{5}'));if(!m)continue
+     const w=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let total=0,n;while(n=w.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length}
+     const u=nodes.find(x=>x.from<=m.index&&x.to>m.index),v=nodes.find(x=>x.from<m.index+m[0].length&&x.to>=m.index+m[0].length);if(!u||!v)continue
+     const range=document.createRange();range.setStart(u.n,m.index-u.from);range.setEnd(v.n,m.index+m[0].length-v.from);const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x1=r.left+1,x2=r.right+1,y=r.top+r.height/2
+     if(r.width<=5||r.height<=2||rr.top<top+rr.height||rr.bottom>bottom-rr.height||x1<left||x2>right-2||!screen.contains(document.elementFromPoint(x1,y))||!screen.contains(document.elementFromPoint(x2,y)))continue
+     good.push({token:m[0],x1,x2,y,rowLeft:r.left,rowRight:r.right,cell:r.width/m[0].length})}
+    good.sort((a,b)=>Math.abs(a.y-(top+bottom)/2)-Math.abs(b.y-(top+bottom)/2));return good[0]??null})()`)
+   const selected=await wait('RC24 stable actual RX geometry',async()=>{const x=await geometry();if(!x)return null;await delay(200);const y=await geometry();return y&&JSON.stringify(x)===JSON.stringify(y)?y:null})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',buttons:0,x:selected.x1,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
+   for(let i=1;i<=10;i++){await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x1+(selected.x2-selected.x1)*i/10,y:selected.y});await delay(20)}
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+   await wait('RC24 actual selected cells overlay',()=>cdp.eval(`(()=>{const p=${pane(a)},s=${js(selected)};return [...p?.querySelectorAll('.xterm-selection div')??[]].some(e=>{const r=e.getBoundingClientRect();return r.top<=s.y&&r.bottom>=s.y&&Math.abs(r.left-s.rowLeft)<=s.cell&&Math.abs(r.right-s.rowRight)<=s.cell})})()`))
+   assert.equal(await rx(a),at)
+   await clipboard('RC24_CLIPBOARD_SENTINEL_'+nonce) // exclude copy-on-select as proof
+   await focusTextarea(a)
+   await key('I','KeyI',73,11)
+   const rootMode=()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`)
+   await wait('RC24 actual root broadcast',rootMode);assert.equal(await selection(),true,'broadcast shortcut disturbed selected text before copy')
+   // Observe the actual trusted repeated key, not programmatic selection.
+   await cdp.eval(`(()=>{window.__wdRC24Copy=[];const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');e.addEventListener('keydown',ev=>{if(ev.code==='KeyC')window.__wdRC24Copy.push({trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e})});return true})()`)
+   await heldCopy();await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))
+   assert.equal(await clipboardRead(),selected.token);await witness()
+   const observed=await cdp.eval('window.__wdRC24Copy')
+   assert.deepEqual(observed,[{trusted:true,repeat:false,ctrl:true,target:true},{trusted:true,repeat:true,ctrl:true,target:true}])
+   // Fresh deliberate stroke with no selection gets one per intended peer;
+   // held-repeat cannot become another interrupt.
+   await heldCopy();add(live,[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 broadcast off',async()=>!(await rootMode()))
+   await focusTextarea(a);await key('c','KeyC',67,2);add([a],[3]);await witness()
+   await focusTextarea(a);await key('I','KeyI',73,10)
+   await wait('RC24 split focus active',async()=>await focusedVisual(a)&&await focusedVisual(sibling))
+   await key('c','KeyC',67,2);add([a,sibling],[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 split focus cancelled',async()=>await focusedVisual(a)&&!await focusedVisual(sibling))
+   // Existing real read-only history lock excludes its peer in all-tab mode.
+   await focusPeer(sibling);await focusTextarea(sibling);await command('Browse logs with manual input locked')
+   await wait('RC24 sibling browse lock',()=>cdp.eval(`!!(${inner(pane(sibling),'.log-browse-resume')})`))
+   await focusPeer(a);await focusTextarea(a);await key('I','KeyI',73,11);await wait('RC24 root broadcast with locked sibling',rootMode)
+   await key('c','KeyC',67,2);add([a,b],[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 broadcast disabled again',async()=>!(await rootMode()))
+   await click(treeSearch);await cdp.call('Input.insertText',{text:'RC24_FORM'});await key('a','KeyA',65,2);await key('c','KeyC',67,2);assert.equal(await clipboardRead(),'RC24_FORM');await key('Backspace','Backspace',8);await wait('RC24 form cleared',()=>cdp.eval(`(${treeSearch})?.value===''`));await witness()
+   evidence.rc24IntelligentCtrlC={token:selected.token,actualTrusted:observed,selectedAllPeersZero:true,heldNoExtra:true,freshFocusedOnce:true,rootBroadcastOnce:true,splitBroadcastOnce:true,lockedSiblingZero:true,formZero:true}
+   evidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope=true
+
+   // Default opt-in: F6 still emits its ordinary native key before configuring
+   // the setting through the actual Hotkeys editor.
+   await focusPeer(a);await focusTextarea(a);await key('F6','F6',117);add([a],Buffer.from('1b5b31377e','hex'));await witness()
+   await command('Settings')
+   await wait('RC24 actual settings tab',()=>cdp.eval('!!document.querySelector("settings-tab")'))
+   await click(text('settings-tab .nav-pills a span','Hotkeys'))
+   const hotkeySearch=q('hotkey-settings-tab input[type=search]')
+   await wait('RC24 hotkey search',()=>cdp.eval(`!!(${hotkeySearch})`));await click(hotkeySearch);await cdp.call('Input.insertText',{text:'QuickBar: choose a saved command'})
+   const hotkeyRow=`[...document.querySelectorAll('hotkey-settings-tab .row')].find(e=>e.querySelector('.hotkey-name-cell')?.textContent.trim()==='QuickBar: choose a saved command')`
+   await wait('RC24 named picker default unbound',()=>cdp.eval(`!!(${hotkeyRow})?.querySelector('multi-hotkey-input .add')&&!(${hotkeyRow})?.querySelector('multi-hotkey-input .item')`))
+   await click(inner(hotkeyRow,'multi-hotkey-input .add'))
+   await wait('RC24 native hotkey recording modal',()=>cdp.eval('!!document.querySelector("hotkey-input-modal")'))
+   await key('F6','F6',117)
+   await wait('RC24 actual F6 binding saved without conflict',()=>cdp.eval(`(${hotkeyRow})?.querySelector('multi-hotkey-input .stroke')?.textContent.trim()==='F6'&&!(${hotkeyRow})?.querySelector('.duplicate')&&!document.querySelector('hotkey-input-modal')`))
+   await wait('RC24 actual persisted F6 config',async()=>/quickbar-picker:[\s\S]{0,80}F6/.test((await readFile(configFile,'utf8'))))
+   await command('Close tab')
+   await focusPeer(a);await focusTextarea(a);await witness()
+   const picker=q('selector-modal .terminal-picker-cancel'),pickerInput=q('selector-modal input[placeholder^="QuickBar:"]')
+   const opened=()=>wait('RC24 actual terminal-safe picker stable focus',()=>cdp.eval(`!!(${picker})&&document.activeElement===${pickerInput}`))
+   const open=async()=>{await focusTextarea(a);await key('F6','F6',117);await opened();await delay(350);await opened();await witness()}
+   await open()
+   await dispatch('rawKeyDown','Escape','Escape',27);await delay(180);await dispatch('rawKeyDown','Escape','Escape',27,0,true);await opened();await witness()
+   await dispatch('keyUp','Escape','Escape',27);await wait('RC24 picker closed after release',()=>cdp.eval(`!(${picker})`));await witness()
+   // Actual held cross-closing keys cannot close prematurely.
+   await open();await dispatch('rawKeyDown','Escape','Escape',27);await dispatch('rawKeyDown','Enter','Enter',13);await dispatch('keyUp','Enter','Enter',13);await dispatch('rawKeyDown','Escape','Escape',27,0,true);await opened();await witness();await dispatch('keyUp','Escape','Escape',27);await opened();await key('Escape','Escape',27);await wait('RC24 fresh Escape closes picker',()=>cdp.eval(`!(${picker})`));await witness()
+   const endpoint='127.0.0.1:'+(await status()).ports.A,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce
+   const native=async action=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc20-quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Marker',marker,'-Endpoint',endpoint,'-Mode','Escaped','-Action',action],{windowsHide:true,timeout:25000});const x=JSON.parse(stdout.trim());assert.ok(x.pass&&x.defaultCancel&&x.matchingCommandText&&x.matchingEndpoint);return x}
+   const prepareCommand=async()=>{await open();await cdp.call('Input.insertText',{text:'Imported control'});await wait('RC24 exact imported command selected',()=>cdp.eval(`document.querySelector('selector-modal a.active .title')?.textContent.trim()==='Imported control'`));await dispatch('rawKeyDown','Enter','Enter',13);await dispatch('rawKeyDown','Enter','Enter',13,0,true);await opened();await witness();await dispatch('keyUp','Enter','Enter',13)}
+   await prepareCommand();const cancelled=await native('Cancel');await witness()
+   await prepareCommand();const approved=await native('Send');add([a],Buffer.concat([Buffer.from(marker),Buffer.of(3)]));await witness()
+   evidence.rc24QuickBarPicker={binding:'F6',unboundNativeHex:'1b5b31377e',heldEscapeZeroTX:true,crossHeldKeysZeroTX:true,heldEnterNoEarlyConfirmation:true,nativeDefaultCancel:cancelled,explicitSend:approved,exactTargetTail:Buffer.concat([Buffer.from(marker),Buffer.of(3)]).toString('hex')}
+   evidence.checks.rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation=true
+   await shot('rc24-quickbar-keyboard-native.png')
+   for(const k of [a,sibling,b]){await focusPeer(k);await command('Close focused pane');await wait('RC24 exact peer closed '+k,async()=> (await status()).sessions[k].closed);await exact(k,expected[k])}
+   await n(0,0);for(const k of prior)await exact(k,priorTx[k])
+   await wait('RC24 all isolated peers closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+  }
+
+  // RC24 additive saved-layout gate runs after all previous native checks,
+  // on fresh disposable loopback peers. Never modify any former evidence.
+  evidence.rc24SavedLayout=await verifyRC24SavedLayout(cdp,{wait,click,key,keyLetter,command,status,connections,tx,rx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,password,nonce,progress:value=>{evidence.rc24SavedLayout=value}})
+  evidence.checks.rc24LayoutCredentialGuardAndLocalKeysZeroTX=true
+  evidence.checks.rc24LayoutSnapshotFolderAndExplicitRecoveryExact=true
 
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)

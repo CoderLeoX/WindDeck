@@ -1,7 +1,7 @@
-name: WindDeck RC23 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC24 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc23-workbench-parity-acceptance]
+    branches: [rc24-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '1b24fb9b8294eb426f185c5273f009df3fc77618fe67f564aeba8f95e4134156'
+  WD_BINDING_SHA256: '4391f8b418e29f9ffe0a9bc192636953fc048bb8dd4e6b773058e87f274002f4'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -46,7 +46,7 @@ jobs:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - name: Checkout exact independent CI branch
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
@@ -90,13 +90,14 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='9b204620d98be62da30c247a17b575004f70a4428195856393acb92deb3cd695'
+              'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
+              'interaction-peer.py'='614d4602d7abf202122ce9686dba23310381d72d9744bb1e296ca28a49dfef85'
+              'interaction-gui.mjs'='4e39e683829a2d0a93794749fc7644d9dfa1a36f1052eac7a132aa8fbe0f35d1'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='86f1e72a0454883a720beda8a517ccb779d701970755dc897951c43770ff31df'
+              'interaction-smoke.mjs'='d470487ce4b917ee8eef154de28179103af838d1124556a8ae9c66e921b9a15a'
               'rc20-quickbar-native-confirm.ps1'='cfe8ee8aff6664c5f1ded678ca68d1522b76abafbaa89139d2d49a0b17bcf398'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
@@ -124,6 +125,26 @@ jobs:
           foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar','searchSelectedHistoryLocalNoTX','searchStablePeerGeometry','searchA1ResumedBeforeLiveBrowse','explorerFocusAndExactCloseNativeDefaultCancel','focusHidesMountedPanelsAndKeyboardExit','focusLayoutPreferencesIndependentlyPersist','focusLiveRxRawPrefixNoTxNoReconnect','focusActualStopDrainsAndSSHStaysOpen','splitActualCdkDragCancelAndExactMove','splitDragClipRestoredAndNoWrongPeerTx','breadcrumbExactSameNameGroupsAndSplitLeaf','breadcrumbRealLocateExactSavedRowNoSaveOrTx','breadcrumbSearchFilterPreserved','breadcrumbDisabledFocusNarrowHiddenTree','navigationBroadcastAcrossTabsExactOnceLockedPaneZero','navigationFocusedOnlyExactOnceAfterCancel','navigationBroadcastWithinSplitExactOnceUnselectedZero','finderExactDuplicateAndSavedFilterPreserved','finderSidebarUniqueEnterReleaseExactSplit','finderFocusNarrowEscapeAndNoUnexpectedTx','finderClosedExactLeafNoLongerListed','dockTrustedLayoutFlipSearchScrollSameTreeNoTx','dockMirroredDragFocusAndNarrowWidthPersistence','dockRawPrefixExactSameThreePeers','dockRightAndWidthPersistActualProcessRestart','rc16MenuNoSessionGuard','rc16AltEnterFocusF11NativeFullscreenNoTX','rc16SessionMenuRenameExact','rc16PinAndPinnedCloseGuard','rc16DuplicateAndCloseExactPeer','rc16FourWaySplitActualGeometryNoUnexpectedTx','rc16AllNewPeersClosedAndNoRecovery','rc20TabPaneMenuGeometryPersistNoTX','rc20ActualMultiMarkNavigationNoTX','rc20NativeEscapeAndLiteralExactOnceCancelZeroTX','rc20NativeUtf8RotationRawTextExact','rc21NativePinColorsPersistenceAndFocusedControlsZeroTX','rc21NativeQuickBarGroupFilterAliasZeroWrongTX','rc21ActualLogPreviewClipboardNoTX','rc21ActualPreviewCurrentRotationUnicode','rc21DirectFinderArrowTraversalNoTX','rc22ExplorerInactiveLeafRenameCancelKeyupNoTX','rc22ExplorerLocateInactiveExactSavedNoLaunch','rc22ExplorerNativeFourItemsExact','rc23QuickBarDataOnlyExportDuplicateInvalidCancelNoWriteOrTX','rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX','rc23QuickBarPersistenceActualProcessRestartWithoutSession','rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX','rc23NativeInactiveRootOrderPinBoundaryExactZeroTX','rc23NativeOrderRecoveryTokensExactRestored'){
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
+          foreach($name in 'rc24LayoutCredentialGuardAndLocalKeysZeroTX','rc24LayoutSnapshotFolderAndExplicitRecoveryExact','rc24LayoutPersistenceActualProcessRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing native saved layout gate: $name"}}
+          $layout=$r.gui.rc24SavedLayout;$template=$layout.initial.saved
+          if(!$layout.negative.inlinePasswordRefused -or !$layout.negative.configUnchanged -or !$layout.negative.zeroTX -or $layout.negative.noticeContainsSecret -or !$layout.nativeBlur.trusted -or $layout.prompts -ne 6){throw 'RC24 credential rejection/prompt or native blur missing'}
+          $layoutKeys=@($layout.keys)
+          if(($layoutKeys.label -join '|') -cne 'Enter-blur-Escape|Space-Escape|held-Enter-outside-terminal|held-Escape-mouse-cancel'){throw 'RC24 expected native held key cases missing'}
+          foreach($case in $layoutKeys){if(@($case.events).Count -lt 4 -or @($case.events|Where-Object {!$_.trusted}).Count){throw 'RC24 trusted key witness incomplete'}}
+          if(!(@($layoutKeys[2].events|Where-Object {$_.target -ceq 'terminal' -and $_.repeat -and $_.key -ceq 'Enter'}).Count -eq 1)){throw 'RC24 actual xterm held repeat witness missing'}
+          if($template.type -cne 'split-layout' -or $template.group -cne 'wd-rc24-layout-folder' -or $template.hasInlinePassword -or $template.hasHistory -or $template.hasSecret -or $template.hash -notmatch '^[0-9a-f]{64}$' -or @($template.sourceProfiles).Count -ne 3 -or $template.shape.orientation -cne 'h' -or $template.shape.children[1].orientation -cne 'v'){throw 'RC24 exact saved template data/credential/history witness missing'}
+          foreach($p in $template.sourceProfiles){if($p.id -cne 'ssh:custom:wd-rc24-layout' -or $p.host -cne '127.0.0.1' -or $p.auth -cne 'password'){throw 'RC24 template used wrong session identity'}}
+          if(!$layout.initial.pinned -or !$layout.initial.snapshotIndependentAfterConfigSave -or !$layout.initial.rxContinued -or !$layout.initial.zeroTX -or !$layout.initial.noAutoConnections -or @($layout.initial.changedGeometry).Count -ne 3 -or !$layout.restored.actualNewPeers -or !$layout.restored.onlyExplicitLaunch -or !$layout.restored.noWrongTX -or !$layout.restored.sameSnapshot -or !$layout.restored.unpinnedFreshRoot -or $layout.restored.peerCount -ne 3 -or $layout.restored.positiveByte -cne '7a'){throw 'RC24 layout exact capture/relaunch/live resize evidence missing'}
+          if(!$layout.restart.actualNewProcess -or !$layout.restart.exactSnapshot -or !$layout.restart.noAutoSession -or $layout.restart.id -cne $template.id -or $layout.restart.type -cne 'split-layout'){throw 'RC24 native layout restart identity missing'}
+          $rx=$r.gui.rc24RXRecords
+          foreach($k in 'actualClipboard','readonly','localOffsetTimestamp','splitCJK','preopenExcluded','paneIsolated','evicted','pausedSkipped','heldCrossKey','freshEscape','clearReopen','rawExact'){if($rx.$k -ne $true){throw "missing RC24 RX record witness: $k"}}
+          if($rx.retained -ne 1024 -or $rx.unintendedTX -ne $false -or $rx.positiveHex -ne '71'){throw 'RC24 RX bounded record/peer wire witness failed'}
+          foreach($k in 'rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope','rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation','rc24NativeQuickBarPickerBindingPersistsActualRestart','rc24NativeRxRecordsTimestampIsolationBoundedNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC24 actual gate: $k"}}
+          $cc=$r.gui.rc24IntelligentCtrlC
+          foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
+          if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
+          $picker=$r.gui.rc24QuickBarPicker
+          if($picker.binding -cne 'F6' -or $picker.unboundNativeHex -cne '1b5b31377e' -or !$picker.heldEscapeZeroTX -or !$picker.crossHeldKeysZeroTX -or !$picker.heldEnterNoEarlyConfirmation -or !$picker.nativeDefaultCancel.pass -or !$picker.nativeDefaultCancel.defaultCancel -or !$picker.explicitSend.pass -or $picker.exactTargetTail -notmatch '03$' -or !$picker.restartBindingPersisted){throw 'RC24 QuickBar actual native confirmation/binding witness invalid'}
           $rc22menus=@($r.gui.rc22ExplorerMenus)
           $rc22MenuItemNames=@($rc22menus | ForEach-Object { $_.PSObject.Properties['item'].Value })
           if($rc22menus.Count -ne 8 -or ($rc22MenuItemNames -join '|') -cne 'Rename session...|Rename session...|Rename session...|Rename session...|Locate saved session|Focus session|Close session...|Close session...'){throw 'Exact RC22 native Explorer menu action witnesses missing'}
@@ -183,7 +204,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc23-workbench-parity-evidence
+          name: winddeck-rc24-workbench-parity-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7

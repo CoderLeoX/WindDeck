@@ -61,6 +61,20 @@ def serve(conn,s):
     payload='中文🙂\r\n'.encode('utf-8')
     ch.sendall(payload[:1]);time.sleep(.2);ch.sendall(payload[1:])
     add(s,'utf8-sent')
+   # RC24 native logical RX record view: deterministic bounded synthetic
+   # injection after that exact peer's normal stream has paused.
+   if command.startswith('RXVIEW_'+s+'_') and search_paused:
+    stage=command.rsplit('_',1)[-1]
+    event='rxview-'+stage+'-sent'
+    if stage in ('split','paused','bulk','fresh') and event not in sessions[s]['events']:
+     if stage=='bulk':
+      payload=''.join('WD_REC_%s_bulk_%04d\r\n'%(s,i) for i in range(1100)).encode('utf-8')
+      for offset in range(0,len(payload),8192):ch.sendall(payload[offset:offset+8192])
+     else:
+      prefix=('WD_REC_%s_%s_'%(s,stage)).encode('ascii')
+      payload='中文🙂\r\n'.encode('utf-8')
+      ch.sendall(prefix+payload[:1]);time.sleep(.2);ch.sendall(payload[1:])
+     add(s,event)
    if not search_paused and time.monotonic()>=next_rx:
     with lock:seq=sessions[s]['rx']+1
     ch.sendall(('WD_RX_%s_%05d\r\n'%(s,seq)).encode())

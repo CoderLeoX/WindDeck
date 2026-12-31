@@ -1,4 +1,5 @@
 import {verifyInteractionGui} from './interaction-gui.mjs'
+import {seedRC24LayoutProfile,verifyRC24SavedLayoutAfterRestart} from './rc24-saved-layout-gui.mjs'
 /* Windows GitHub Runner prototype. Use only a disposable runner and newly unpacked/test-installed EXE. */
 import assert from 'node:assert/strict'
 import {spawn,execFile} from 'node:child_process'
@@ -85,7 +86,8 @@ try{
  fixtureWatch=watchChild(fixture,'fixture')
  const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.ports?.A?r:null},15000)
  const profiles=['A','B'].map(s=>({id:'ssh:custom:wd-rc8-'+s,name:'WD-RC8-SAME',group:'wd-rc8-'+s,type:'ssh',disableDynamicTitle:true,options:{host:'127.0.0.1',port:info.ports[s],user,auth:'password',password,x11:false,agentForward:false,privateKeys:[],scripts:[],reuseSession:false,recording:{autoStart:true,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:1,recordProtocolRx:true}}}))
- await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups:['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s})),ssh:{verifyHostKeys:true,knownHosts:['A','B'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'Escape fixture',commands:[{title:'Control',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03',escaped:true},{title:'Literal',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03'}]},{title:'Alias fixture',commands:[{title:'Ctrl+C alias',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\c-c',escaped:true}]}],warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
+ const groups=['A','B'].map(s=>({id:'wd-rc8-'+s,name:'WD-RC8-GROUP-'+s}));seedRC24LayoutProfile(profiles,groups)
+ await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups,ssh:{verifyHostKeys:true,knownHosts:['A','B'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'Escape fixture',commands:[{title:'Control',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03',escaped:true},{title:'Literal',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\x03'}]},{title:'Alias fixture',commands:[{title:'Ctrl+C alias',text:'QUICKBAR_SMOKE_ESCAPE_'+nonce+'\\c-c',escaped:true}]}],warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='verify-scoped-firewall'
@@ -160,6 +162,15 @@ try{
  assert.ok(restoredQuickBarConfig.includes(quickBarGroup.importedName)&&restoredQuickBarConfig.includes(quickBarGroup.importedTitle))
  guiEvidence.rc23QuickBarTransfer.restart={...restoredQuickBar,actualNewProcess:true,isolatedPortableConfig:true}
  guiEvidence.checks.rc23QuickBarPersistenceActualProcessRestartWithoutSession=true
+
+ assert.equal(guiEvidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope,true)
+ assert.equal(guiEvidence.checks.rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation,true)
+ assert.match(restoredQuickBarConfig,/quickbar-picker:[\s\S]{0,80}F6/,'RC24 F6 binding lost across actual restart')
+ guiEvidence.rc24QuickBarPicker.restartBindingPersisted=true
+ guiEvidence.checks.rc24NativeQuickBarPickerBindingPersistsActualRestart=true
+
+ guiEvidence.rc24SavedLayout.restart=await verifyRC24SavedLayoutAfterRestart(cdp,{configFile:fixturePaths.configFile,password,evidence:guiEvidence.rc24SavedLayout,poll})
+ guiEvidence.checks.rc24LayoutPersistenceActualProcessRestartWithoutSession=true
 
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
