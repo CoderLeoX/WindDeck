@@ -1,7 +1,7 @@
-name: WindDeck RC24 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC25 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc24-workbench-parity-acceptance]
+    branches: [rc25-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
+  WD_BINDING_SHA256: 'RC25_EXACT_BINDING_PENDING_ROOT_GO'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -90,14 +90,16 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
+              'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
+              'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
-              'interaction-peer.py'='614d4602d7abf202122ce9686dba23310381d72d9744bb1e296ca28a49dfef85'
-              'interaction-gui.mjs'='328dbb15ffdf7385e2392675439b23949a34d1369d4ed8bda27402b9bb6579ad'
+              'interaction-peer.py'='b16d24f632503a30035b58a192a383b15d1b9d241308891168fadc882596cec3'
+              'interaction-gui.mjs'='abe70a7affb4f2652141078601ea40b539bbed2bbdfb9099f862073739757432'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='d470487ce4b917ee8eef154de28179103af838d1124556a8ae9c66e921b9a15a'
+              'interaction-smoke.mjs'='4334aeb77bbebda9891f1fa174e943c9828e3398b8d1f7984a20acfd67d3d718'
               'rc20-quickbar-native-confirm.ps1'='cfe8ee8aff6664c5f1ded678ca68d1522b76abafbaa89139d2d49a0b17bcf398'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
@@ -126,6 +128,20 @@ jobs:
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
           foreach($name in 'rc24LayoutCredentialGuardAndLocalKeysZeroTX','rc24LayoutSnapshotFolderAndExplicitRecoveryExact','rc24LayoutPersistenceActualProcessRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing native saved layout gate: $name"}}
+          foreach($name in 'rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX','rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget','rc25NativeQuickBarModifyPersistsActualRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing RC25 direct QuickBar native gate: $name"}}
+          $qb=$r.gui.rc25QuickBarModify
+          foreach($name in 'offlineCancelNoWrite','rightClickOnlyLocal','heldOpenerNoTX','outsideARepeatZeroTX','earlierPencilPrintableZeroTX','explicitSaveZeroTX','unrelatedItemExact','exportExact','otherPeerZero'){if($qb.$name -ne $true){throw "Missing RC25 direct Modify witness: $name"}}
+          $held=@($qb.heldWitness)
+          if($held.Count -ne 6 -or @($held|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($held.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($held.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($held.target -join ',') -cne 'pencil,pencil,terminal,terminal,terminal,terminal' -or $held[0].repeat -or $held[1].repeat -or !$held[2].repeat -or $held[3].repeat -or !$held[4].repeat -or $held[5].repeat){throw 'RC25 direct Modify trusted hold ownership incomplete'}
+          foreach($modal in @($qb.cancelled,$qb.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC25 direct Modify native exact target/default Cancel proof missing'}}
+          $expectedHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$qb.newMarker)).Replace('-','').ToLowerInvariant()+'03'
+          if(!$qb.newMarker -or $qb.exactTargetHex -cne $expectedHex -or $qb.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC25 direct Modify exact TX/config hash evidence missing'}
+          foreach($name in 'actualNewProcess','editableOffline','oldAbsent','otherRetained','noAutoSession'){if($qb.restart.$name -ne $true){throw "Missing RC25 direct Modify process restart witness: $name"}}
+          $nav=$r.gui.rc25Navigator
+          if($r.gui.checks.rc25AddressNavigatorNativeScopeAndZeroTX -ne $true -or !$nav.checks.noUnintendedTX -or !$nav.checks.noDuplicateConnections -or !$nav.checks.closed -or !$nav.checks.filterPreserved -or !$nav.checks.hiddenLocateDisabled){throw 'RC25 native navigator scope, exact target or cleanup gate missing'}
+          if(@($nav.scopeCounts.folder).Count -ne 3 -or $nav.scopeCounts.all.rendered -ne 200 -or $nav.scopeCounts.all.count -le 200 -or !$nav.scopeCounts.level -or !$nav.scopeCounts.protocol){throw 'RC25 native folder/protocol/200 cap evidence missing'}
+          if($nav.actions.catalog.id -cne 'ssh:custom:wd-rc25-navigator-204' -or $nav.actions.savedB.id -cne 'ssh:custom:wd-rc8-B' -or $nav.actions.serial.id -cne 'serial:custom:wd-rc25-navigator-serial' -or $nav.actions.serial.type -cne 'serial' -or $nav.actions.liveB -cnotmatch '^B[0-9]+$'){throw 'RC25 exact saved/live navigator identities missing'}
+          if(!$nav.keyboard.escape -or !$nav.keyboard.mouse -or !$nav.keyboard.launcher -or $nav.actions.deliberate.peer -cne $nav.actions.liveB -or $nav.actions.deliberate.hex -cne '76'){throw 'RC25 native held keys or positive deliberate target missing'}
           $layout=$r.gui.rc24SavedLayout;$template=$layout.initial.saved
           if(!$layout.negative.inlinePasswordRefused -or !$layout.negative.configUnchanged -or !$layout.negative.zeroTX -or $layout.negative.noticeContainsSecret -or !$layout.nativeBlur.trusted -or $layout.prompts -ne 6){throw 'RC24 credential rejection/prompt or native blur missing'}
           $layoutKeys=@($layout.keys)
@@ -140,6 +156,11 @@ jobs:
           foreach($k in 'actualClipboard','readonly','localOffsetTimestamp','splitCJK','preopenExcluded','paneIsolated','evicted','pausedSkipped','heldCrossKey','freshEscape','clearReopen','rawExact'){if($rx.$k -ne $true){throw "missing RC24 RX record witness: $k"}}
           if($rx.retained -ne 1024 -or $rx.unintendedTX -ne $false -or $rx.positiveHex -ne '71'){throw 'RC24 RX bounded record/peer wire witness failed'}
           foreach($k in 'rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope','rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation','rc24NativeQuickBarPickerBindingPersistsActualRestart','rc24NativeRxRecordsTimestampIsolationBoundedNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC24 actual gate: $k"}}
+          if($r.gui.checks.rc25NativeRxRecordFindExactSnapshotAndLocalNavigation -ne $true){throw 'Missing RC25 native RX Find gate'}
+          $rf=$r.gui.rc25RXFind
+          foreach($k in 'actualInput','exactRecordClipboard','wrapAndReveal','frozenRefresh','caseAndUnicodeLiteral','isolatedPane','caseKeyboardReleaseOnly','heldPrintableZeroTX','exactRawCheckedByPriorGate','zeroTX'){if($rf.$k -ne $true){throw "Missing RC25 RX Find witness: $k"}}
+          if($rf.boundedMatchingRecords -ne 1024 -or $rf.beforeRefreshMatches -ne 1024 -or $rf.afterRefreshMatches -ne 1023 -or @($rf.heldKeys).Count -ne 5 -or @($rf.heldKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys).Count -ne 10 -or @($rf.caseKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys|Where-Object {$_.repeat}).Count -ne 2){throw 'RC25 RX Find bounded or trusted keyboard evidence invalid'}
+          if(@($rf.printableKeys).Count -ne 3 -or @($rf.printableKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($rf.printableKeys.target -join ',') -cne 'query,terminal,terminal' -or !$rf.printableKeys[1].repeat){throw 'RC25 held printable terminal quarantine witness invalid'}
           $cc=$r.gui.rc24IntelligentCtrlC
           foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
           if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}

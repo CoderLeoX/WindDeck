@@ -1,3 +1,4 @@
+import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
 import {poll,delay} from './smoke-lib.mjs'
 import {writeFile,readFile,readdir} from 'node:fs/promises'
@@ -5,6 +6,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
+import {prepareRC25NavigatorCatalog,verifyRC25Navigator} from './rc25-navigator-gui.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -42,6 +44,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
  const keyLetter=letter=>key(letter,'Key'+letter.toUpperCase(),letter.toUpperCase().charCodeAt(0),0,letter)
  try{
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
+  await prepareRC25NavigatorCatalog(cdp,{wait,click,text})
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
   await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
@@ -1670,6 +1673,77 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    lines.forEach((line,i)=>{verifyStamp(line,bulkStart);assert.ok(line.endsWith('WD_REC_'+a+'_bulk_'+String(i+76).padStart(4,'0')))})
    await actualSelect('B',b);assert.equal((await readable(b)).value,bv.value,'A bulk changed B records')
    await actualSelect('A',a);await noTX()
+   // RC25 additive native Find gate: reuse the exact prior 1024-record
+   // retained snapshot. All actions target actual packaged UI controls.
+   const findPointer=async(expr,label)=>{assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e||!e.closest('rx-record-view'))return false;e.scrollIntoView({block:'nearest',inline:'nearest'});return true})()`),true);await pointer(expr,label)}
+   const findBox=s=>inner(root(s),'input[aria-label="Literal record query"]')
+   const findResult=s=>inner(root(s),'[aria-label="Find result"]')
+   const findCase=s=>inner(root(s),'.rx-record-find input[type="checkbox"]')
+   const findStatus=async(s,expected)=>wait('actual RC25 find count '+s+' '+expected,()=>cdp.eval(`(${findResult(s)})?.textContent.trim()===${js(expected)}`))
+   const setQuery=async(s,value)=>{await findPointer(findBox(s),'find literal '+s);await wait('RC25 exact find input focus '+s,()=>cdp.eval(`document.activeElement===${findBox(s)}`));await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value});await wait('actual RC25 query text '+s,()=>cdp.eval(`(${findBox(s)})?.value===${js(value)}`))}
+   const selectedRecord=async s=>cdp.eval(`(()=>{const e=${box(s)};return e===document.activeElement?{selected:e.value.slice(e.selectionStart,e.selectionEnd),start:e.selectionStart,end:e.selectionEnd,scrollTop:e.scrollTop}:null})()`)
+   const stableWire=await tx(a)
+   await findPointer(button(a,'Find records'),'open Find A');await wait('RC25 input automatically focused',()=>cdp.eval(`document.activeElement===${findBox(a)}`))
+   const findLiteral='WD_REC_'+a+'_bulk_'
+   await setQuery(a,findLiteral.toLowerCase());await findStatus(a,'0 / 1024 matching records')
+   await findPointer(findCase(a),'Match case A');await findStatus(a,'0 / 0 matching records')
+   assert.equal(await cdp.eval(`(()=>{const e=${findCase(a)};if(!e||e!==document.activeElement||!e.checked)return false;window.__wdFindCaseKeys=[];window.__wdFindCaseChanges=0;e.addEventListener('change',()=>window.__wdFindCaseChanges++);for(const type of ['keydown','keyup'])e.addEventListener(type,v=>{if([' ','Escape'].includes(v.key))window.__wdFindCaseKeys.push({type,key:v.key,trusted:v.isTrusted,repeat:v.repeat,exact:v.target===e})},{capture:true});return true})()`),true)
+   const caseDown=(k,num,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code:k===' '?'Space':k,windowsVirtualKeyCode:num,autoRepeat:repeat})
+   const caseUp=(k,num)=>cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code:k===' '?'Space':k,windowsVirtualKeyCode:num})
+   await caseDown(' ',32);await caseDown(' ',32,true);assert.equal(await cdp.eval(`(${findCase(a)})?.checked&&window.__wdFindCaseChanges===0`),true)
+   await caseUp(' ',32);await findStatus(a,'0 / 1024 matching records');assert.equal(await cdp.eval('window.__wdFindCaseChanges'),1)
+   await caseDown(' ',32);await caseDown('Escape',27);await caseUp('Escape',27);await caseDown(' ',32,true);await caseUp(' ',32)
+   await findStatus(a,'0 / 1024 matching records');assert.equal(await cdp.eval('window.__wdFindCaseChanges'),1)
+   await key(' ','Space',32);await findStatus(a,'0 / 0 matching records');assert.equal(await cdp.eval('window.__wdFindCaseChanges'),2)
+   const caseKeys=await cdp.eval('window.__wdFindCaseKeys');assert.equal(caseKeys.length,10);assert.ok(caseKeys.every(x=>x.trusted&&x.exact));assert.equal(caseKeys.filter(x=>x.repeat).length,2)
+   await findPointer(findCase(a),'remove Match case A by pointer');await findStatus(a,'0 / 1024 matching records');assert.equal(await cdp.eval('window.__wdFindCaseChanges'),3)
+   await findPointer(findBox(a),'held query A')
+   assert.equal(await cdp.eval(`(()=>{const e=${findBox(a)};if(!e||e!==document.activeElement)return false;window.__wdFindKeys=[];for(const type of ['keydown','keyup'])e.addEventListener(type,v=>{if(['Enter','Escape'].includes(v.key))window.__wdFindKeys.push({type,key:v.key,trusted:v.isTrusted,repeat:v.repeat,exact:v.target===e})},{capture:true});return true})()`),true)
+   await caseDown('Enter',13);await caseDown('Escape',27);await caseUp('Escape',27);await caseDown('Enter',13,true);await caseUp('Enter',13)
+   await findStatus(a,'0 / 1024 matching records')
+   const heldFind=await cdp.eval('window.__wdFindKeys')
+   assert.deepEqual(heldFind.map(x=>[x.type,x.key,x.repeat]),[['keydown','Enter',false],['keydown','Escape',false],['keyup','Escape',false],['keydown','Enter',true],['keyup','Enter',false]])
+   assert.ok(heldFind.every(x=>x.trusted&&x.exact))
+   await key('Enter','Enter',13);await findStatus(a,'1 / 1024 matching records')
+   const firstMatch=await wait('actual first full record in read-only selection',()=>selectedRecord(a));assert.equal(firstMatch.selected,lines[0]);assert.ok(firstMatch.end>firstMatch.start)
+   await findPointer(button(a,'Previous record'),'previous wraps to last');await findStatus(a,'1024 / 1024 matching records')
+   const lastMatch=await wait('actual last full record selected',()=>selectedRecord(a));assert.equal(lastMatch.selected,lines[1023]);assert.ok(lastMatch.scrollTop>0)
+   await key('c','KeyC',67,2)
+   const {stdout:findClip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   assert.equal(Buffer.from(findClip.trim(),'base64').toString('utf8'),lastMatch.selected)
+   await findPointer(button(a,'Next record'),'next wraps to first');await findStatus(a,'1 / 1024 matching records');assert.equal((await selectedRecord(a)).selected,firstMatch.selected)
+   // B's independently opened Find never inherits A's query or record list.
+   await actualSelect('B',b);await findPointer(button(b,'Find records'),'open isolated Find B');assert.equal(await cdp.eval(`(${findBox(b)})?.value`),'')
+   await setQuery(b,'中文🙂');await findStatus(b,'0 / 1 matching records')
+   await findPointer(button(b,'Next record'),'B exact CJK record');assert.equal((await selectedRecord(b)).selected,bv.value)
+   await findPointer(button(b,'Close find'),'close B Find only')
+   await actualSelect('A',a);assert.equal(await cdp.eval(`(${findBox(a)})?.value`),findLiteral.toLowerCase());await findStatus(a,'1 / 1024 matching records')
+   await feed(a,'find');await delay(700);assert.equal((await readable(a)).value,bulk.value);await findStatus(a,'1 / 1024 matching records')
+   await findPointer(button(a,'Refresh view'),'explicit refresh A find');await findStatus(a,'0 / 1023 matching records')
+   const latestFind=await wait('explicit Find refresh has fresh CJK record',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_find_中文🙂')?z:null})
+   assert.equal(latestFind.value.split('\n').length,1024);assert.ok(!latestFind.value.includes('WD_REC_'+a+'_bulk_0076'))
+   await setQuery(a,'中文🙂');await findStatus(a,'0 / 1 matching records')
+   await findPointer(button(a,'Next record'),'select fresh CJK record');assert.equal((await selectedRecord(a)).selected,latestFind.value.split('\n').at(-1))
+   await setQuery(a,'not-present-[.*]');await findStatus(a,'0 / 0 matching records');assert.equal(await cdp.eval(`!!(${button(a,'Next record')})?.disabled`),true)
+   await findPointer(button(a,'Close find'),'close A Find only');assert.equal(await cdp.eval(`!(${findBox(a)})`),true);assert.equal((await readable(a)).value,latestFind.value)
+   await exact(a,stableWire);await noTX();await shot('rc25-rx-find-bounded-refresh.png')
+   // P0 negative control: a held printable query key must not become
+   // terminal input following a trusted Escape closure.
+   await findPointer(button(a,'Find records'),'reopen Find for held printable')
+   await wait('actual query focused before printable hold',()=>cdp.eval(`document.activeElement===${findBox(a)}`))
+   assert.equal(await cdp.eval(`(()=>{const input=${findBox(a)},terminal=${inner(anchored(a),'.xterm-helper-textarea')};if(input!==document.activeElement||!terminal)return false;window.__wdFindPrintable=[];const capture=v=>{if(v.code==='KeyA')window.__wdFindPrintable.push({type:v.type,trusted:v.isTrusted,repeat:v.repeat,code:v.code,target:v.target===input?'query':v.target===terminal?'terminal':'other'})};window.__wdFindPrintableCleanup=()=>{document.removeEventListener('keydown',capture,true);document.removeEventListener('keyup',capture,true)};document.addEventListener('keydown',capture,true);document.addEventListener('keyup',capture,true);return true})()`),true)
+   const heldPrintable={type:'keyDown',key:'a',code:'KeyA',text:'a',windowsVirtualKeyCode:65,autoRepeat:false}
+   await cdp.call('Input.dispatchKeyEvent',heldPrintable);await key('Escape','Escape',27)
+   await wait('held printable closure restores actual terminal',()=>cdp.eval(`!(${root(a)})&&document.activeElement===${inner(anchored(a),'.xterm-helper-textarea')}`))
+   await cdp.call('Input.dispatchKeyEvent',{...heldPrintable,autoRepeat:true});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65})
+   const printableKeys=await cdp.eval('window.__wdFindPrintableCleanup();window.__wdFindPrintable')
+   assert.deepEqual(printableKeys.map(x=>[x.type,x.target,x.repeat]),[['keydown','query',false],['keydown','terminal',true],['keyup','terminal',false]])
+   assert.ok(printableKeys.every(x=>x.trusted&&x.code==='KeyA'));await noTX()
+   // Preserve the older close/release gate on a newly opened blank reader.
+   await show(a)
+   evidence.rc25RXFind={actualInput:true,exactRecordClipboard:true,wrapAndReveal:true,frozenRefresh:true,caseAndUnicodeLiteral:true,isolatedPane:true,heldKeys:heldFind,caseKeyboardReleaseOnly:true,caseKeys,heldPrintableZeroTX:true,printableKeys,boundedMatchingRecords:1024,beforeRefreshMatches:1024,afterRefreshMatches:1023,exactRawCheckedByPriorGate:true,zeroTX:true}
+   evidence.checks.rc25NativeRxRecordFindExactSnapshotAndLocalNavigation=true
+
    const close=button(a,'Close RX records');await pointer(box(a),'focus readonly A before cross-key')
    // Real held Enter on readonly entry, then Escape, then repeat Enter after
    // pointer attempts closing. Neither old release nor repeat may reach SSH.
@@ -1824,6 +1898,14 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc24LayoutCredentialGuardAndLocalKeysZeroTX=true
   evidence.checks.rc24LayoutSnapshotFolderAndExplicitRecoveryExact=true
 
+  // RC25 direct saved-command edit uses a nonce-isolated group and fresh
+  // real loopback peers after all RC24 gates. It does not touch old fixtures.
+  evidence.rc25QuickBarModify=await verifyRC25QuickBarModify(cdp,{wait,click,key,command,status,connections,tx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX=true
+  evidence.checks.rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget=true
+
+  evidence.rc25Navigator=await verifyRC25Navigator(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress:value=>{evidence.rc25Navigator=value}})
+  evidence.checks.rc25AddressNavigatorNativeScopeAndZeroTX=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

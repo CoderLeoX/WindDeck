@@ -66,7 +66,7 @@ def serve(conn,s):
    if command.startswith('RXVIEW_'+s+'_') and search_paused:
     stage=command.rsplit('_',1)[-1]
     event='rxview-'+stage+'-sent'
-    if stage in ('split','paused','bulk','fresh') and event not in sessions[s]['events']:
+    if stage in ('split','paused','bulk','fresh','find') and event not in sessions[s]['events']:
      if stage=='bulk':
       payload=''.join('WD_REC_%s_bulk_%04d\r\n'%(s,i) for i in range(1100)).encode('utf-8')
       for offset in range(0,len(payload),8192):ch.sendall(payload[offset:offset+8192])
