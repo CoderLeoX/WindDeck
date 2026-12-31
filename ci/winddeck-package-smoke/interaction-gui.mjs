@@ -700,8 +700,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // RC23 additive manager gate. Start after untouched RC21 Unpin/clear;
    // use the same paused RX stream and peer baselines, but a fresh pin set.
    // No direct Angular/terminal/clipboard write is used to drive the manager.
-   await focusTextarea('A1');await key('F','KeyF',70,10)
-   await wait('RC23 fresh Search focus',()=>cdp.eval(`document.activeElement===${searchInput}`))
+   // The previous Search path explicitly closed. Re-enter via a real pointer
+   // in A1, not a programmatic textarea focus that can leave the split-leaf
+   // command context elsewhere, then prove the full native shortcut chord.
+   await dockTrustedClick(inner(pane('A1'),'.xterm-screen'),'RC23 fresh Search real focused terminal')
+   const freshFocus=()=>cdp.eval(`(()=>{const a=${pane('A1')},b=${pane('A2')},el=document.activeElement;return {a:!!a?.closest('.child.focused'),b:!!b?.closest('.child.focused'),textarea:el===a?.querySelector('.xterm-helper-textarea'),panels:[...document.querySelectorAll('tab-body.active search-panel')].map(p=>({peer:p.closest('ssh-tab')?.querySelector('.xterm-rows')?.textContent.match(/WD_RX_([AB][0-9]+)_/)?.[1]??null,visible:!!p.getClientRects().length,focused:p.contains(el)}))}})()`)
+   const stableFresh=await wait('RC23 actual A1 split leaf and stable terminal focus',async()=>{const f=await freshFocus();if(!f.a||f.b||!f.textarea||f.panels.length)return null;await delay(150);const g=await freshFocus();return g.a&&!g.b&&g.textarea&&!g.panels.length?g:null})
+   evidence.rc23FreshSearch={before:stableFresh}
+   const setupWitness=await cdp.eval(`(()=>{const a=${pane('A1')};if(!a||document.activeElement!==a.querySelector('.xterm-helper-textarea')||!a.closest('.child.focused'))return false;window.__wdFreshSearch=[];window.__wdFreshSearchListener=e=>{const p=e.target?.closest?.('ssh-tab');window.__wdFreshSearch.push({type:e.type,key:e.key,code:e.code,trusted:e.isTrusted,repeat:e.repeat,ctrl:e.ctrlKey,shift:e.shiftKey,alt:e.altKey,meta:e.metaKey,a:p===a,textarea:e.target===a.querySelector('.xterm-helper-textarea'),search:!!e.target?.closest?.('search-panel')})};for(const name of ['keydown','keyup'])document.addEventListener(name,window.__wdFreshSearchListener,true);return true})()`)
+   assert.equal(setupWitness,true)
+   const freshKeys=[{type:'rawKeyDown',key:'Control',code:'ControlLeft',windowsVirtualKeyCode:17,modifiers:2},{type:'rawKeyDown',key:'Shift',code:'ShiftLeft',windowsVirtualKeyCode:16,modifiers:10},{type:'rawKeyDown',key:'F',code:'KeyF',windowsVirtualKeyCode:70,modifiers:10},{type:'keyUp',key:'F',code:'KeyF',windowsVirtualKeyCode:70,modifiers:10},{type:'keyUp',key:'Shift',code:'ShiftLeft',windowsVirtualKeyCode:16,modifiers:2},{type:'keyUp',key:'Control',code:'ControlLeft',windowsVirtualKeyCode:17,modifiers:0}]
+   try{for(const k of freshKeys){await cdp.call('Input.dispatchKeyEvent',k);await delay(30)}}finally{evidence.rc23FreshSearch.keys=await cdp.eval(`(()=>{for(const name of ['keydown','keyup'])document.removeEventListener(name,window.__wdFreshSearchListener,true);return window.__wdFreshSearch})()`)}
+   const sent=evidence.rc23FreshSearch.keys
+   assert.deepEqual(sent.map(e=>[e.key,e.type]),freshKeys.map(e=>[e.key,e.type==='rawKeyDown'?'keydown':'keyup']),'RC23 physical Search chord witness differs')
+   assert.ok(sent.every(e=>e.trusted&&!e.repeat&&!e.alt&&!e.meta&&e.a)&&sent.slice(0,3).every(e=>e.textarea),'RC23 fresh Search chord did not originate in actual A1')
+   assert.deepEqual(sent.map(e=>[e.ctrl,e.shift]),[[true,false],[true,true],[true,true],[true,true],[true,false],[false,false]])
+   await wait('RC23 fresh Search focus after actual chord',async()=>{const v=await freshFocus();evidence.rc23FreshSearch.after=v;return v.a&&!v.b&&v.panels.length===1&&v.panels[0].peer==='A1'&&v.panels[0].visible&&v.panels[0].focused&&await cdp.eval(`document.activeElement===${searchInput}`)})
+   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    const managerMark=text('tab-body.active search-panel button','Mark')
    if(await cdp.eval(`(${managerMark})?.getAttribute('aria-pressed')!=='true'`))await dockTrustedClick(managerMark,'RC23 enter fresh Mark mode')

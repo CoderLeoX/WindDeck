@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='3015be8a772da1d603df4f3812d5fd60922f684ce11ac4ec1256a960d1f53076'
+              'interaction-gui.mjs'='697819c840c40d0a31692e852b6177ab919ef4f0becd5669a1797655225a6d66'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='2f0aa6e81a6cf6738d9999cb0027411137c640a4c6082ea84da6e4a08e75b2d5'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
@@ -142,6 +142,9 @@ jobs:
           if(!$r.gui.rc21PinnedSelectionCleared -or $r.gui.rc21PinnedColors.preClose.Count -ne 2 -or $r.gui.rc21PinnedColors.colors.Count -ne 2 -or !$r.gui.rc21PinnedColors.afterClose -or !$r.gui.rc21PinnedColors.afterSwitch -or !$r.gui.rc21PinnedColors.cleared -or !$r.gui.rc21PinnedColors.otherPeerEmpty -or ($r.gui.rc21SearchLocalControls -join ',') -cne 'Mark,Pin,Unpin'){throw 'Missing actual pinned colors and protected focus witness'}
           if($r.gui.rc21QuickBar.aliasTail -cne '03' -or !$r.gui.rc21QuickBar.aliasApproval.pass){throw 'Missing actual alias raw byte witness'}
           if(!$r.gui.rc21LogPreview.focusBeforeCopy -or !$r.gui.rc21LogPreview.clipboardExact -or !$r.gui.rc21LogPreview.readonly -or $r.gui.rc21LogPreview.initialLength -le 0 -or $r.gui.rc21LogPreview.rotatedLength -le 0){throw 'Missing real preview clipboard/rotation witness'}
+          $fresh=$r.gui.rc23FreshSearch
+          if(!$fresh.before.a -or $fresh.before.b -or !$fresh.before.textarea -or @($fresh.before.panels).Count -ne 0 -or @($fresh.keys).Count -ne 6 -or ($fresh.keys.key -join ',') -cne 'Control,Shift,F,F,Shift,Control' -or ($fresh.keys.type -join ',') -cne 'keydown,keydown,keydown,keyup,keyup,keyup' -or !$fresh.after.a -or $fresh.after.b -or @($fresh.after.panels).Count -ne 1 -or $fresh.after.panels[0].peer -cne 'A1' -or !$fresh.after.panels[0].visible -or !$fresh.after.panels[0].focused){throw 'Missing exact RC23 fresh actual Search shortcut witness'}
+          foreach($k in $fresh.keys){if(!$k.trusted -or !$k.a -or $k.repeat -or $k.alt -or $k.meta){throw 'RC23 fresh Search shortcut wrong key target'}}
           $mark=$r.gui.rc23MarkManager
           $markHits=@($mark.clearPointerHits)
           if($markHits.Count -ne 2 -or ($markHits.label -join ',') -cne 'initial,recolored'){throw 'Missing exact RC23 trusted terminal deselection pointer witnesses'}
