@@ -1597,6 +1597,117 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // existing full-process restart gate, not in any live/user configuration.
   }
 
+
+  // RC24 fresh native Ctrl+C and opt-in QuickBar keyboard gate. Every peer
+  // is this disposable SSH fixture, all older byte witnesses remain intact.
+  {
+   const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async k=>[k,await tx(k)])))
+   const newPeer=async(label,action)=>{const old=await connections();await action();const id=await wait('RC24 fresh '+label,async()=>{const xs=(await connections()).filter(k=>!old.includes(k));return xs.length===1&&xs[0].startsWith(label)?xs[0]:null});await ready(id);return id}
+   const a=await newPeer('A',()=>click(launch('A'),2))
+   const sibling=await newPeer('A',()=>click(q('.workspace-toolbar button[aria-label="Split to the right"]')))
+   const b=await newPeer('B',()=>click(launch('B'),2))
+   async function focusPeer(id){
+    for(let i=0;i<4&&(await focused())!==id;i++){await click(badge(id===b?'B':'A'));await delay(250)}
+    await focusS(id)
+   }
+   const live=[a,sibling,b],expected=Object.fromEntries(await Promise.all(live.map(async k=>[k,await tx(k)])))
+   const witness=async()=>{for(const k of live){assert.equal((await status()).sessions[k].closed,false);await exact(k,expected[k])}for(const k of prior)await exact(k,priorTx[k]);assert.deepEqual(await connections(),[...prior,...live].sort())}
+   const add=(keys,bytes)=>{for(const k of keys)expected[k]=Buffer.concat([expected[k],Buffer.from(bytes)])}
+   const dispatch=(type,k,code,num,modifiers=0,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type,key:k,code,windowsVirtualKeyCode:num,modifiers,autoRepeat:repeat})
+   const heldCopy=async()=>{await dispatch('rawKeyDown','c','KeyC',67,2);await delay(200);await dispatch('rawKeyDown','c','KeyC',67,2,true);await delay(150);await dispatch('keyUp','c','KeyC',67,2)}
+   const clipboardRead=async()=>{const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000});return Buffer.from(stdout.trim(),'base64').toString('utf8')}
+   const selection=()=>cdp.eval(`!!(${pane(a)})?.querySelector('.xterm-selection div')`)
+   await focusPeer(a);await focusTextarea(a)
+   await wait('RC24 actual visible RX rows',async()=>await rx(a)>=30)
+   // Scope the existing synthetic pause mechanism to this fresh peer. It
+   // never pauses TX or the other peer streams.
+   await writeFile(control,'PAUSE_UTF8_'+a)
+   await wait('RC24 synthetic marker stream paused',async()=>(await status()).sessions[a].searchPaused)
+   const at=await rx(a)
+   const geometry=()=>cdp.eval(`(()=>{const p=${pane(a)},screen=p?.querySelector('.xterm-screen'),vp=p?.querySelector('.xterm-viewport');if(!p||!screen||!vp)return null
+    const sr=screen.getBoundingClientRect(),vr=vp.getBoundingClientRect(),pr=p.getBoundingClientRect(),top=Math.max(sr.top,vr.top,pr.top),bottom=Math.min(sr.bottom,vr.bottom,pr.bottom),left=Math.max(sr.left,vr.left,pr.left),right=Math.min(sr.right,vr.right,pr.right),good=[]
+    for(const row of screen.querySelectorAll('.xterm-rows>div')){const m=row.textContent.match(new RegExp('WD_RX_'+${js(a)}+'_[0-9]{5}'));if(!m)continue
+     const w=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let total=0,n;while(n=w.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length}
+     const u=nodes.find(x=>x.from<=m.index&&x.to>m.index),v=nodes.find(x=>x.from<m.index+m[0].length&&x.to>=m.index+m[0].length);if(!u||!v)continue
+     const range=document.createRange();range.setStart(u.n,m.index-u.from);range.setEnd(v.n,m.index+m[0].length-v.from);const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x1=r.left+1,x2=r.right+1,y=r.top+r.height/2
+     if(r.width<=5||r.height<=2||rr.top<top+rr.height||rr.bottom>bottom-rr.height||x1<left||x2>right-2||!screen.contains(document.elementFromPoint(x1,y))||!screen.contains(document.elementFromPoint(x2,y)))continue
+     good.push({token:m[0],x1,x2,y,rowLeft:r.left,rowRight:r.right,cell:r.width/m[0].length})}
+    good.sort((a,b)=>Math.abs(a.y-(top+bottom)/2)-Math.abs(b.y-(top+bottom)/2));return good[0]??null})()`)
+   const selected=await wait('RC24 stable actual RX geometry',async()=>{const x=await geometry();if(!x)return null;await delay(200);const y=await geometry();return y&&JSON.stringify(x)===JSON.stringify(y)?y:null})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',buttons:0,x:selected.x1,y:selected.y})
+   await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
+   for(let i=1;i<=10;i++){await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x1+(selected.x2-selected.x1)*i/10,y:selected.y});await delay(20)}
+   await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
+   await wait('RC24 actual selected cells overlay',()=>cdp.eval(`(()=>{const p=${pane(a)},s=${js(selected)};return [...p?.querySelectorAll('.xterm-selection div')??[]].some(e=>{const r=e.getBoundingClientRect();return r.top<=s.y&&r.bottom>=s.y&&Math.abs(r.left-s.rowLeft)<=s.cell&&Math.abs(r.right-s.rowRight)<=s.cell})})()`))
+   assert.equal(await rx(a),at)
+   await clipboard('RC24_CLIPBOARD_SENTINEL_'+nonce) // exclude copy-on-select as proof
+   await focusTextarea(a)
+   await key('I','KeyI',73,11)
+   const rootMode=()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`)
+   await wait('RC24 actual root broadcast',rootMode);assert.equal(await selection(),true,'broadcast shortcut disturbed selected text before copy')
+   // Observe the actual trusted repeated key, not programmatic selection.
+   await cdp.eval(`(()=>{window.__wdRC24Copy=[];const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');e.addEventListener('keydown',ev=>{if(ev.code==='KeyC')window.__wdRC24Copy.push({trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e})});return true})()`)
+   await heldCopy();await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))
+   assert.equal(await clipboardRead(),selected.token);await witness()
+   const observed=await cdp.eval('window.__wdRC24Copy')
+   assert.deepEqual(observed,[{trusted:true,repeat:false,ctrl:true,target:true},{trusted:true,repeat:true,ctrl:true,target:true}])
+   // Fresh deliberate stroke with no selection gets one per intended peer;
+   // held-repeat cannot become another interrupt.
+   await heldCopy();add(live,[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 broadcast off',async()=>!(await rootMode()))
+   await focusTextarea(a);await key('c','KeyC',67,2);add([a],[3]);await witness()
+   await focusTextarea(a);await key('I','KeyI',73,10)
+   await wait('RC24 split focus active',async()=>await focusedVisual(a)&&await focusedVisual(sibling))
+   await key('c','KeyC',67,2);add([a,sibling],[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 split focus cancelled',async()=>await focusedVisual(a)&&!await focusedVisual(sibling))
+   // Existing real read-only history lock excludes its peer in all-tab mode.
+   await focusPeer(sibling);await focusTextarea(sibling);await command('Browse logs with manual input locked')
+   await wait('RC24 sibling browse lock',()=>cdp.eval(`!!(${inner(pane(sibling),'.log-browse-resume')})`))
+   await focusPeer(a);await focusTextarea(a);await key('I','KeyI',73,11);await wait('RC24 root broadcast with locked sibling',rootMode)
+   await key('c','KeyC',67,2);add([a,b],[3]);await witness()
+   await cancelBroadcastOn(a);await wait('RC24 broadcast disabled again',async()=>!(await rootMode()))
+   await click(treeSearch);await cdp.call('Input.insertText',{text:'RC24_FORM'});await key('a','KeyA',65,2);await key('c','KeyC',67,2);assert.equal(await clipboardRead(),'RC24_FORM');await key('Backspace','Backspace',8);await wait('RC24 form cleared',()=>cdp.eval(`(${treeSearch})?.value===''`));await witness()
+   evidence.rc24IntelligentCtrlC={token:selected.token,actualTrusted:observed,selectedAllPeersZero:true,heldNoExtra:true,freshFocusedOnce:true,rootBroadcastOnce:true,splitBroadcastOnce:true,lockedSiblingZero:true,formZero:true}
+   evidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope=true
+
+   // Default opt-in: F6 still emits its ordinary native key before configuring
+   // the setting through the actual Hotkeys editor.
+   await focusPeer(a);await focusTextarea(a);await key('F6','F6',117);add([a],Buffer.from('1b5b31377e','hex'));await witness()
+   await command('Settings')
+   await wait('RC24 actual settings tab',()=>cdp.eval('!!document.querySelector("settings-tab")'))
+   await click(text('settings-tab .nav-pills a span','Hotkeys'))
+   const hotkeySearch=q('hotkey-settings-tab input[type=search]')
+   await wait('RC24 hotkey search',()=>cdp.eval(`!!(${hotkeySearch})`));await click(hotkeySearch);await cdp.call('Input.insertText',{text:'QuickBar: choose a saved command'})
+   const hotkeyRow=`[...document.querySelectorAll('hotkey-settings-tab .row')].find(e=>e.querySelector('.hotkey-name-cell')?.textContent.trim()==='QuickBar: choose a saved command')`
+   await wait('RC24 named picker default unbound',()=>cdp.eval(`!!(${hotkeyRow})?.querySelector('multi-hotkey-input .add')&&!(${hotkeyRow})?.querySelector('multi-hotkey-input .item')`))
+   await click(inner(hotkeyRow,'multi-hotkey-input .add'))
+   await wait('RC24 native hotkey recording modal',()=>cdp.eval('!!document.querySelector("hotkey-input-modal")'))
+   await key('F6','F6',117)
+   await wait('RC24 actual F6 binding saved without conflict',()=>cdp.eval(`(${hotkeyRow})?.querySelector('multi-hotkey-input .stroke')?.textContent.trim()==='F6'&&!(${hotkeyRow})?.querySelector('.duplicate')&&!document.querySelector('hotkey-input-modal')`))
+   await wait('RC24 actual persisted F6 config',async()=>/quickbar-picker:[\s\S]{0,80}F6/.test((await readFile(configFile,'utf8'))))
+   await command('Close tab')
+   await focusPeer(a);await focusTextarea(a);await witness()
+   const picker=q('selector-modal .terminal-picker-cancel'),pickerInput=q('selector-modal input[placeholder^="QuickBar:"]')
+   const opened=()=>wait('RC24 actual terminal-safe picker stable focus',()=>cdp.eval(`!!(${picker})&&document.activeElement===${pickerInput}`))
+   const open=async()=>{await focusTextarea(a);await key('F6','F6',117);await opened();await delay(350);await opened();await witness()}
+   await open()
+   await dispatch('rawKeyDown','Escape','Escape',27);await delay(180);await dispatch('rawKeyDown','Escape','Escape',27,0,true);await opened();await witness()
+   await dispatch('keyUp','Escape','Escape',27);await wait('RC24 picker closed after release',()=>cdp.eval(`!(${picker})`));await witness()
+   // Actual held cross-closing keys cannot close prematurely.
+   await open();await dispatch('rawKeyDown','Escape','Escape',27);await dispatch('rawKeyDown','Enter','Enter',13);await dispatch('keyUp','Enter','Enter',13);await dispatch('rawKeyDown','Escape','Escape',27,0,true);await opened();await witness();await dispatch('keyUp','Escape','Escape',27);await opened();await key('Escape','Escape',27);await wait('RC24 fresh Escape closes picker',()=>cdp.eval(`!(${picker})`));await witness()
+   const endpoint='127.0.0.1:'+(await status()).ports.A,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce
+   const native=async action=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc20-quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Marker',marker,'-Endpoint',endpoint,'-Mode','Escaped','-Action',action],{windowsHide:true,timeout:25000});const x=JSON.parse(stdout.trim());assert.ok(x.pass&&x.defaultCancel&&x.matchingCommandText&&x.matchingEndpoint);return x}
+   const prepareCommand=async()=>{await open();await cdp.call('Input.insertText',{text:'Imported control'});await wait('RC24 exact imported command selected',()=>cdp.eval(`document.querySelector('selector-modal a.active .title')?.textContent.trim()==='Imported control'`));await dispatch('rawKeyDown','Enter','Enter',13);await dispatch('rawKeyDown','Enter','Enter',13,0,true);await opened();await witness();await dispatch('keyUp','Enter','Enter',13)}
+   await prepareCommand();const cancelled=await native('Cancel');await witness()
+   await prepareCommand();const approved=await native('Send');add([a],Buffer.concat([Buffer.from(marker),Buffer.of(3)]));await witness()
+   evidence.rc24QuickBarPicker={binding:'F6',unboundNativeHex:'1b5b31377e',heldEscapeZeroTX:true,crossHeldKeysZeroTX:true,heldEnterNoEarlyConfirmation:true,nativeDefaultCancel:cancelled,explicitSend:approved,exactTargetTail:Buffer.concat([Buffer.from(marker),Buffer.of(3)]).toString('hex')}
+   evidence.checks.rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation=true
+   await shot('rc24-quickbar-keyboard-native.png')
+   for(const k of [a,sibling,b]){await focusPeer(k);await command('Close focused pane');await wait('RC24 exact peer closed '+k,async()=> (await status()).sessions[k].closed);await exact(k,expected[k])}
+   await n(0,0);for(const k of prior)await exact(k,priorTx[k])
+   await wait('RC24 all isolated peers closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+  }
+
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

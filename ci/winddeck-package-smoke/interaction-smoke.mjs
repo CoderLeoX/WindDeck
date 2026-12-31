@@ -161,6 +161,12 @@ try{
  guiEvidence.rc23QuickBarTransfer.restart={...restoredQuickBar,actualNewProcess:true,isolatedPortableConfig:true}
  guiEvidence.checks.rc23QuickBarPersistenceActualProcessRestartWithoutSession=true
 
+ assert.equal(guiEvidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope,true)
+ assert.equal(guiEvidence.checks.rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation,true)
+ assert.match(restoredQuickBarConfig,/quickbar-picker:[\s\S]{0,80}F6/,'RC24 F6 binding lost across actual restart')
+ guiEvidence.rc24QuickBarPicker.restartBindingPersisted=true
+ guiEvidence.checks.rc24NativeQuickBarPickerBindingPersistsActualRestart=true
+
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
  guiEvidence.checks.dockRightAndWidthPersistActualProcessRestart=true
