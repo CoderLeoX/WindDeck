@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.20",
+  "version": "0.1.0-rc.21",
   "source": {
-    "commit": "c1974b05712f1f8980474edc7b7d8b6dae3f71c1",
-    "tree": "423eb06acaf6f14fb663d0bee97dfc3416ea96b8",
-    "projection": "d71e0b1bc3fa6944ab1c50e1279db454a44d007bd4d06358028d8375cddf555a"
+    "commit": "b49089672e180eda08130dc337f1fabd88298207",
+    "tree": "1a98c68f3ca6db6806c36d4e681058ffe1895e93",
+    "projection": "d6fb5a0325a2ef0f006bc45538abd5022bb3b23740affb3df0ad11371109894f"
   },
   "build": {
-    "run_id": 52987246184,
-    "ci_commit": "864953c9540798e256b2ad68c489ad69b6c36fd5"
+    "run_id": 52993719578,
+    "ci_commit": "bbaee925951edcac07f263547bc4a4fe5d30bdbf"
   },
   "artifacts": {
     "candidate": {
-      "id": 18340210893,
-      "sha256": "fb8d99793eff09675b59a76b508d4e502e429444da0a503aab07dcbeec8666a4",
-      "bytes": 355560362,
-      "name": "winddeck-windows-v0.1-rc20-windterm-parity-candidate-unverified"
+      "id": 18342487012,
+      "sha256": "74a0f51023657bfdf6944837a5fdf0276b8c9ea14561978c0dea62d6c0fbfd60",
+      "bytes": 355654893,
+      "name": "winddeck-windows-v0.1-rc21-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18338684054,
-      "sha256": "579290508d1744c3ad36f2be59b5044b9535b7852f6fa345cd07328bfa671e58",
-      "bytes": 75011,
-      "name": "winddeck-rc20-windterm-parity-source-build-evidence"
+      "id": 18342936504,
+      "sha256": "9d4b794948124b6208b74109181d19f8409932667de3ee26dd708c768e567b21",
+      "bytes": 76334,
+      "name": "winddeck-rc21-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
     "candidate-tests.log": 171,
-    "next-enhancements.log": 95,
+    "next-enhancements.log": 107,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -37,12 +37,12 @@
     "rc9-recording-entry-tests.log": 16,
     "rc10-log-format-tests.log": 13,
     "rc10-session-management-tests.log": 15,
-    "rc11-explorer-and-search-tests.log": 12,
+    "rc11-explorer-and-search-tests.log": 14,
     "rc12-focus-layout-tests.log": 6,
     "rc13-session-address-tests.log": 15,
     "rc13-form-focus-tests.log": 1,
     "rc13-navigation-tests.log": 3,
-    "rc14-workflow-tests.log": 10,
+    "rc14-workflow-tests.log": 11,
     "independent-identity.log": 12
   },
   "scripts": {
