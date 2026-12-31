@@ -36,6 +36,12 @@ const start=appPug.findIndex(x=>x.includes("nav.workspace-menubar"))
 const end=appPug.findIndex((x,i)=>i>start+1&&x.startsWith('    .workspace-menu('))
 assert.ok(start>=0&&end>start)
 const menuTemplate=pug.render(appPug.slice(start,end).join('\n'))
+const tabStart=appPug.findIndex(x=>x.includes('button.btn.btn-secondary.btn-tab-bar.workspace-tab-finder'))
+const tabIndent=appPug[tabStart].match(/^\s*/)[0].length
+const tabEnd=appPug.findIndex((x,i)=>i>tabStart&&x.startsWith(' '.repeat(tabIndent)+'button.btn')&&!x.includes('workspace-tab-finder'))
+assert.ok(tabStart>=0&&tabEnd>tabStart)
+const tabFinderButton=pug.render(appPug.slice(tabStart,tabEnd).map(x=>x.slice(tabIndent)).join('\n'))
+
 const treePug=read('profileTree.component.pug').split('\n')
 const findIndex=treePug.findIndex(x=>x.includes('button.btn.btn-sm.btn-link.open-session-finder'))
 const indent=treePug[findIndex].match(/^\s*/)[0].length
@@ -108,6 +114,11 @@ class Fixture extends Entry{
         window.removeC=()=>zone.run(()=>{const replace=t('new','Board','Board','serial',{port:'com47'});split.tabs=[a,replace]})
         window.restoreC=()=>zone.run(()=>{split.tabs=[a,c]})
         window.resetTX=()=>Object.values(tx).forEach(x=>x.splice(0))
+        const originalTabs=[...app.tabs]
+        window.setFinderGuard=mode=>zone.run(()=>{
+            app.tabs=mode==='empty'?[]:[...originalTabs]
+            config.store.commandBlacklist=mode==='blacklisted'?['core:find-open-sessions']:[]
+        })
     }
     hasProtocol(){return true}
     canCreateWorkspaceProtocol(){return true}
@@ -117,7 +128,7 @@ class Fixture extends Entry{
 }
 Component({selector:'test-finder',standalone:true,imports:[CommonModule,FormsModule,Translate,NgbModule,NgbDropdownModule],
     template:
-    ${JSON.stringify(menuTemplate)}+'<aside *ngIf="sidebar">'+${JSON.stringify(treeButton)}+'</aside><textarea id="term" aria-label="Terminal"></textarea>'})(Fixture)
+    ${JSON.stringify(menuTemplate)}+${JSON.stringify(tabFinderButton)}+'<aside *ngIf="sidebar">'+${JSON.stringify(treeButton)}+'</aside><textarea id="term" class="xterm-helper-textarea" aria-label="Terminal"></textarea>'})(Fixture)
 bootstrapApplication(Fixture,{providers:[{provide:AppService,useValue:app},{provide:TranslateService,useValue:translate}]}).then(()=>{window.ready=true}).catch(e=>{window.fixtureError=String(e.stack??e);console.error(e)})
 `
 const bundle=await build({stdin:{contents:entry,resolveDir:fileURLToPath(base),sourcefile:'open-session-finder-fixture.js'},bundle:true,
@@ -139,6 +150,25 @@ try{
     const rows=page.locator('.open-finder-row'), input=page.locator('open-session-finder-modal input')
     const menu=async()=>{await page.getByRole('button',{name:'Session',exact:true}).click();await page.locator('nav').getByRole('button',{name:'Find open sessions',exact:true}).click();await input.waitFor();await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search open sessions')}
     const closed=async()=>{await input.waitFor({state:'detached'});await page.waitForFunction(()=>!window.snapshot().open&&window.snapshot().hotkeys)}
+    const tabFinder=page.locator('.workspace-tab-finder')
+    assert.equal(await tabFinder.isEnabled(),true)
+    await page.evaluate(()=>window.setFinderGuard('empty'));assert.equal(await tabFinder.isDisabled(),true)
+    await page.evaluate(()=>window.setFinderGuard('blacklisted'));assert.equal(await tabFinder.isDisabled(),true)
+    await page.evaluate(()=>window.setFinderGuard(''));assert.equal(await tabFinder.isEnabled(),true)
+    await tabFinder.focus();await page.keyboard.press('Home',{delay:90});await page.keyboard.press('End',{delay:90})
+    assert.deepEqual((await snap()).tx,{a:[],b:[],c:[],d:[]})
+    await page.keyboard.press('Enter');await input.waitFor();await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search open sessions')
+    await page.keyboard.press('ArrowDown');assert.equal(await rows.first().evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('ArrowDown');assert.equal(await rows.nth(1).evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('ArrowUp');assert.equal(await rows.first().evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('ArrowUp');assert.equal(await input.evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('ArrowUp');assert.equal(await rows.last().evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.press('ArrowDown');assert.equal(await input.evaluate(el=>el===document.activeElement),true)
+    await input.fill('Same');await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown')
+    assert.equal(await rows.nth(1).evaluate(el=>el===document.activeElement),true)
+    await page.keyboard.down('Enter');assert.equal((await snap()).open,true)
+    await page.keyboard.up('Enter');await closed();assert.equal((await snap()).active,'b')
+    assert.deepEqual((await snap()).tx,{a:[],b:[],c:[],d:[]})
     await menu()
     assert.equal(await rows.count(),4);assert.equal((await snap()).hotkeys,false)
     assert.equal(await page.locator('open-session-finder-modal').innerText().then(x=>x.includes('secret')),false)
@@ -159,7 +189,7 @@ try{
     await page.keyboard.up('Enter');await closed();assert.equal((await snap()).active,'b')
     await page.evaluate(()=>window.toggleFocus());await page.setViewportSize({width:420,height:320})
     assert.equal(await page.locator('.open-session-finder').count(),0)
-    await menu();await input.fill('COM47')
+    await tabFinder.click();await input.waitFor();await input.fill('COM47')
     const geom=await page.locator('open-session-finder-modal').boundingBox();assert.ok(geom.width<=420)
     await page.waitForTimeout(350)
     await rows.first().focus()

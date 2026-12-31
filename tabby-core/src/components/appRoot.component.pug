@@ -244,6 +244,17 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
                 )
 
             .btn-group.background
+                button.btn.btn-secondary.btn-tab-bar.workspace-tab-finder(
+                    *ngIf='showWorkbench',
+                    type='button',
+                    [disabled]='!app.tabs.length || config.store.commandBlacklist.includes("core:find-open-sessions")',
+                    [attr.aria-label]='"Find open sessions"|translate',
+                    [ngbTooltip]='"Find open sessions"|translate',
+                    (keydown)='$event.stopPropagation()',
+                    (keyup)='$event.stopPropagation()',
+                    (click)='runWorkspaceAction("core:find-open-sessions")'
+                )
+                    i.fas.fa-search(aria-hidden='true')
                 button.btn.btn-secondary.btn-tab-bar(
                     *ngIf='showWindowsProfileControls && !showWorkbench',
                     type='button',
