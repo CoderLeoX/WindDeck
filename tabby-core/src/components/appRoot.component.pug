@@ -321,7 +321,15 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
         ng-template(#quickBarNoTarget)
             span(translate) No eligible active terminal
     .quickbar-groups
-        .quickbar-group(*ngFor='let group of quickBarProvider.groups; trackBy: trackQuickBarIndex')
+        select.form-select.form-select-sm.quickbar-group-filter(
+            *ngIf='quickBarProvider.groups.length > 1',
+            #quickBarGroupSelect='',
+            [attr.aria-label]='"Show command group"|translate',
+            (change)='quickBarProvider.selectGroup(quickBarGroupSelect.value)'
+        )
+            option(value='', [selected]='!quickBarProvider.selectedGroup', translate) All groups
+            option(*ngFor='let group of quickBarProvider.groups', [value]='group.title', [selected]='quickBarProvider.selectedGroup === group.title') {{group.title}}
+        .quickbar-group(*ngFor='let group of quickBarProvider.visibleGroups; trackBy: trackQuickBarIndex')
             span.quickbar-group-name {{group.title}}
             button.btn.workspace-action.quickbar-command(
                 *ngFor='let item of group.commands; trackBy: trackQuickBarIndex',

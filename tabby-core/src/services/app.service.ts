@@ -135,10 +135,11 @@ export class AppService {
         })
 
         hostWindow.windowFocused$.subscribe(() => {
-            // The address form owns its focused controls after a native
-            // confirmation dialog. Do not override that explicit DOM focus.
-            const addressForm = document.activeElement?.closest('.workspace-address-form')
-            if (!addressForm?.getClientRects().length) {
+            // Workspace address editing and QuickBar group selection own their
+            // visible controls. Preserve this explicit DOM focus.
+            const active = document.activeElement
+            const workspaceControl = active?.closest('.workspace-address-form') ?? active?.closest('.quickbar-group-filter')
+            if (!workspaceControl?.getClientRects().length) {
                 this._activeTab?.emitFocused()
             }
         })

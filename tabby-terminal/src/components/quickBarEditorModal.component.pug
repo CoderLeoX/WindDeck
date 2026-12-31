@@ -26,10 +26,11 @@
                 label.form-check.mt-2
                     input.form-check-input(type='checkbox', [(ngModel)]='command.escaped')
                     span.form-check-label(translate) Interpret escape sequences
-                small.text-muted.d-block(*ngIf='command.escaped') Use \r, \n, \t, \e, \x00–\x7F or \\ for a backslash. Confirm the decoded input before sending.
+                small.text-muted.d-block(*ngIf='command.escaped') Use ASCII escapes such as \r, \n, \t, \0, \003, \x03, \u0003, \cc, \c-c, \e or \\. Confirm the decoded input before sending.
                 label.form-check.mt-2
                     input.form-check-input(type='checkbox', [(ngModel)]='command.appendCR')
                     span.form-check-label(translate) Append Enter
+                code.text-break.d-block(*ngIf='command.escaped') {{preview(command) || ("Invalid escape sequence"|translate)}}
             button.btn.btn-outline-secondary(type='button', (click)='addCommand(group)', [disabled]='group.commands.length >= 64', translate) Add command
     button.btn.btn-outline-secondary(type='button', (click)='addGroup()', [disabled]='groups.length >= 32', translate) Add group
     p.text-danger.mt-2(*ngIf='!valid', translate) Each name and command must be non-empty single-line text; escaped commands must use valid ASCII escapes.

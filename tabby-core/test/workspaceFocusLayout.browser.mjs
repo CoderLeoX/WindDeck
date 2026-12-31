@@ -68,7 +68,7 @@ class Fixture extends ActualRoot{
  this.commands={getActiveContexts:()=>[{tab:this.app.activeTab}],getCommandsWithContexts:async contexts=>contexts[0].tab?['duplicate-tab','rename-tab','pin-tab','close-tab','split-l','split-t'].map(name=>({id:'core:'+name,run:async()=>{this.lastAction='core:'+name;this.actions++}})):[]};
  this.config={store:{commandBlacklist:[],showProfileTree:true,showSessionStatusBar:true,appearance:{frame:'full'},terminal:{showQuickBarPanel:true}},save:async()=>{this.saves++}};
  this.session={id:'unchanged',recording:true};this.tick=0;this.sessionStatus={open:true,title:'Synthetic SSH',protocol:'SSH',serialDetails:''};this.workspaceConnection={phase:'Connected',canReconnect:true,canDisconnect:true};
- this.quickBarProvider={groups:[{title:'Test',commands:[{title:'Sample'}]}],available:true,target:'Synthetic'};
+ this.quickBarProvider={groups:[{title:'Test',commands:[{title:'Sample'}]}],get visibleGroups(){return this.groups},available:true,target:'Synthetic'};
  this.canSplitWorkspace=true;this.canCreateSavedSession=false;
  setInterval(()=>this.tick++,25);window.addEventListener('resize',()=>this.viewportWidth=window.innerWidth);
  window.fixture=this;window.snapshot=()=>({saves:this.saves,config:structuredClone(this.config.store),focus:this.workspaceFocusLayout,

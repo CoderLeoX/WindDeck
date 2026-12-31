@@ -24,6 +24,16 @@ function classBody(path,name){
 }
 const editor=classBody('tabby-terminal/src/components/quickBarEditorModal.component.ts','QuickBarEditorModalComponent')
 const toolbar=classBody('tabby-terminal/src/components/terminalToolbar.component.ts','TerminalToolbarComponent')
+const appSrc=ts.createSourceFile('app.service.ts',read('tabby-core/src/services/app.service.ts'),ts.ScriptTarget.Latest,true)
+const appCls=appSrc.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='AppService')
+const focusHook=appCls.members.find(ts.isConstructorDeclaration).body.statements.find(x=>x.getText(appSrc).startsWith('hostWindow.windowFocused$.subscribe')).getText(appSrc)
+const frontendSrc=ts.createSourceFile('xtermFrontend.ts',read('tabby-terminal/src/frontends/xtermFrontend.ts'),ts.ScriptTarget.Latest,true)
+const frontendCls=frontendSrc.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='XTermFrontend')
+const focusMethod=frontendCls.members.find(x=>x.name?.getText(frontendSrc)==='focus').getText(frontendSrc)
+const frontendFocus=ts.transpileModule('class ActualFrontend{'+focusMethod+'}',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText
+const provider=classBody('tabby-terminal/src/services/workspaceQuickBar.service.ts','TerminalWorkspaceQuickBar')
+const workbenchPug=read('tabby-core/src/components/appRoot.component.pug')
+const groupPanel=pug.render(workbenchPug.slice(workbenchPug.indexOf('.workspace-quickbar-panel('),workbenchPug.indexOf('footer.workspace-session-status')),{doctype:'html'})
 const template=pug.render(read('tabby-terminal/src/components/quickBarEditorModal.component.pug'))
 const temp=mkdtempSync(join(tmpdir(),'winddeck-quickbar-'))
 const entry=join(temp,'entry.mjs'),out=join(temp,'out.js')
@@ -31,7 +41,7 @@ writeFileSync(entry,`
 import 'zone.js';import '@angular/compiler';
 import {Component,Pipe} from '@angular/core';import {CommonModule} from '@angular/common';
 import {FormsModule} from '@angular/forms';import {bootstrapApplication} from '@angular/platform-browser';
-import {parseEditableQuickCommandGroups,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
+import {parseEditableQuickCommandGroups,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
 const Input=()=>()=>{};const HostListener=()=>()=>{};
 ${editor}
 ${toolbar}
@@ -42,22 +52,34 @@ class BaseTerminalTabComponent{
  sendInput(s){this.sent.push(...new TextEncoder().encode(s))}
 }
 class SplitTabComponent{}
+class WorkspaceQuickBarProvider{}
+${provider}
+${frontendFocus}
 class Fixture extends QuickBarEditorModalComponent{
  constructor(){
-   super({close:groups=>{this.saved=groups;this.config.store.terminal.quickCommands=groups},dismiss:()=>{this.cancelled++}});
+   super({close:groups=>{this.saved=groups;this.config.store.terminal.quickCommands=groups;this.config.changed$.emit()},dismiss:()=>{this.cancelled++}});
    this.cancelled=0;this.saved=[];this.events=[];this.confirmations=[];this.notices=[];
    this.a=new BaseTerminalTabComponent('ssh');this.b=new BaseTerminalTabComponent('serial');this.app={activeTab:this.a,tabs:[this.a,this.b],activeTabChange$:new Event()};
-   this.config={store:{terminal:{quickCommands:[]}}};
+   this.config={changed$:new Event(),store:{commandBlacklist:[],terminal:{quickCommands:[],showQuickBarPanel:true}}};this.showWorkbench=true;this.workspaceFocusLayout=false;
    this.tool=new TerminalToolbarComponent(this.app,this.config,{active:false},
      {showMessageBox:async options=>{this.confirmations.push(options);const answer=window.confirm(options.message+'\\n'+options.detail);if(this.invalidate){this.a.session={open:true};this.a.sessionChanged$.emit();this.invalidate=false}return {response:answer?1:0}}},
      {instant:x=>x},{notice:x=>this.notices.push(x),error:x=>this.notices.push(x)});
-   this.tool.tab=this.a;this.groups=[{title:'Group 1',commands:[{title:'Control',text:'\\\\x03',appendCR:false},{title:'Literal',text:'\\\\x03',appendCR:false}]},{title:'Group 2',commands:[]}];
-   document.addEventListener('click',e=>this.events.push(e.isTrusted));
+   this.tool.tab=this.a;this.tool.ngOnInit();this.quickBarProvider=new TerminalWorkspaceQuickBar(this.app,this.config);this.groups=[{title:'Group 1',commands:[{title:'Control',text:'\\\\x03',appendCR:false},{title:'Literal',text:'\\\\x03',appendCR:false}]},{title:'Group 2',commands:[{title:'Other',text:'echo OTHER',appendCR:false}]}];
+   document.addEventListener('click',e=>this.events.push(e.isTrusted));this.changes=[];document.addEventListener('change',e=>{if(e.target.matches('.quickbar-group-filter'))this.changes.push(e.isTrusted)});
+   this.focusEmits=0;this.terminalFocuses=0;this.keyTx=[];
+   this.frontend=new ActualFrontend();
+   this.frontend.xterm={get textarea(){return document.querySelector('.xterm-helper-textarea')},focus:()=>{this.terminalFocuses++;document.querySelector('.xterm-helper-textarea').focus()}};
+   this._activeTab={emitFocused:()=>{this.focusEmits++;this.frontend.focus()}};
+   const hostWindow={windowFocused$:{subscribe:fn=>{this.windowFocus=fn}}};
+   ${focusHook}
    window.fixture=this;
  }
+ onTerminalKey(e){this.keyTx.push(e.key)}
+ trackQuickBarIndex(i){return i}
+ activateQuickBarItem(item){return this.quickBarProvider.activate(item)}
  send(i){return this.tool.openQuickBar(this.tool.quickCommands[i])}
 }
-Component({selector:'quickbar-fixture',standalone:true,imports:[CommonModule,FormsModule,Translate],template:${JSON.stringify(template)}+'<button id="send0" (click)="send(0)">Activate first</button><button id="send1" (click)="send(1)">Activate second</button>'})(Fixture)
+Component({selector:'quickbar-fixture',standalone:true,imports:[CommonModule,FormsModule,Translate],template:${JSON.stringify(template+groupPanel)}+'<textarea class="xterm-helper-textarea" aria-label="Terminal sink" (keydown)="onTerminalKey($event)"></textarea><button id="send0" (click)="send(0)">Activate first</button><button id="send1" (click)="send(1)">Activate second</button>'})(Fixture)
 bootstrapApplication(Fixture).catch(console.error)
 `)
 let browser,server
@@ -66,10 +88,11 @@ try{
  server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(out))}else{res.setHeader('Content-Type','text/html');res.end('<!DOCTYPE html><meta charset="utf-8"><quickbar-fixture></quickbar-fixture><script src="/app.js"></script>')}})
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
  browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']})
- const page=await browser.newPage({viewport:{width:1000,height:800}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
+ const page=await browser.newPage({viewport:{width:1000,height:800}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',e=>{if(e.type()==='error')errors.push(e.text())})
  await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.fixture)
- const snap=()=>page.evaluate(()=>({saved:window.fixture.saved,a:window.fixture.a.sent,b:window.fixture.b.sent,c:window.fixture.confirmations,events:window.fixture.events,notices:window.fixture.notices}))
+ const snap=()=>page.evaluate(()=>({saved:window.fixture.saved,a:window.fixture.a.sent,b:window.fixture.b.sent,c:window.fixture.confirmations,events:window.fixture.events,notices:window.fixture.notices,changes:window.fixture.changes,keyTx:window.fixture.keyTx,focusEmits:window.fixture.focusEmits,terminalFocuses:window.fixture.terminalFocuses}))
  await page.getByLabel('Interpret escape sequences').first().check()
+ assert.match(await page.locator('code').first().innerText(),/\\u0003/)
  await page.getByRole('button',{name:'Move group down'}).first().click()
  await page.getByRole('button',{name:'Move group up'}).last().click()
  await page.getByRole('button',{name:'Save',exact:true}).click()
@@ -82,8 +105,31 @@ try{
  await page.evaluate(()=>window.fixture.invalidate=true)
  page.once('dialog',d=>d.accept());await page.locator('#send0').click();const final=await snap()
  assert.deepEqual(final.a,[3,92,120,48,51]);assert.deepEqual(final.b,[]);assert.equal(final.notices.length,1)
+ const group=page.getByLabel('Show command group')
+ assert.equal(await group.inputValue(),'')
+ await group.focus()
+ await page.evaluate(()=>{window.fixture.frontend.focus();window.fixture.windowFocus()})
+ await page.waitForTimeout(35)
+ assert.equal(await group.evaluate(e=>document.activeElement===e),true)
+ assert.equal((await snap()).focusEmits,0);assert.equal((await snap()).terminalFocuses,0)
+ await group.press('End');await group.press('Enter')
+ await page.waitForFunction(()=>window.fixture.quickBarProvider.selectedGroup==='Group 2')
+ assert.equal(await page.getByRole('button',{name:'Group 1: Control'}).count(),0)
+ assert.equal(await page.getByRole('button',{name:'Group 2: Other'}).count(),1)
+ assert.deepEqual((await snap()).a,[3,92,120,48,51]);assert.deepEqual((await snap()).b,[])
+ await group.focus();await group.press('Home');await group.press('Enter')
+ await page.waitForFunction(()=>window.fixture.quickBarProvider.selectedGroup===null)
+ assert.equal(await page.getByRole('button',{name:'Group 1: Control'}).count(),1)
+ assert.ok((await snap()).changes.length>=2&&(await snap()).changes.every(Boolean))
+ assert.deepEqual((await snap()).keyTx,[])
+ await page.getByLabel('Terminal sink').click()
+ await page.evaluate(()=>window.fixture.windowFocus())
+ await page.waitForFunction(()=>window.fixture.terminalFocuses===1)
+ await page.keyboard.press('Escape')
+ assert.deepEqual((await snap()).keyTx,['Escape'])
+ assert.deepEqual((await snap()).a,[3,92,120,48,51]);assert.deepEqual((await snap()).b,[])
  assert.ok(final.events.length>=8&&final.events.every(Boolean));assert.deepEqual(errors,[])
- console.log('QuickBar Angular Chromium trusted editor+reorder+native browser confirmation: exact literal/escape, Cancel/reconnect zero extra TX',final.events.length)
+ console.log('QuickBar Angular Chromium trusted editor/reorder/native confirm/group keys, zero unintended TX', {clicks:final.events.length, groupChanges:(await snap()).changes.length, focusPreserved:true})
 }finally{
  await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})
 }
