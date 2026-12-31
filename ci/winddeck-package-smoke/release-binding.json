@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.19",
+  "version": "0.1.0-rc.24",
   "source": {
-    "commit": "ae305022be6b93c57afe81ad4dc6079d74914661",
-    "tree": "0ce346bb9c407202bd545616e6e3fdc32b0c8b50",
-    "projection": "880b85fb19a81d36081e8a56f80d35ba8880ed3ff4a086aa6dd38da03398aa9b"
+    "commit": "fd73dc162d43dd06e206df83a3cd458fd1e93459",
+    "tree": "af0169c00491c6c5df0f33d9d6d5a02cd1abc778",
+    "projection": "0e04decfe8de61c4bbd5fc012c3b6a83b44748c7b011054d308768437389c444"
   },
   "build": {
-    "run_id": 52823634258,
-    "ci_commit": "a57fe307ddaa7715c024d63d492a16b6286cdd5d"
+    "run_id": 53032306576,
+    "ci_commit": "8f2593a756431d4fb6ad409ac5a97e0e6c1b3caf"
   },
   "artifacts": {
     "candidate": {
-      "id": 18272061074,
-      "sha256": "b5ec48784c09ff12156c1bc5f639b97ee569801ca3959b912ab5befeb8ae5dd1",
-      "bytes": 355526672,
-      "name": "winddeck-windows-v0.1-rc19-windterm-parity-candidate-unverified"
+      "id": 18359280291,
+      "sha256": "2ed8638c7269e145e7f28abeda483367a971a7f470c802c3d5af98b81f28d732",
+      "bytes": 355881227,
+      "name": "winddeck-windows-v0.1-rc24-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18271409135,
-      "sha256": "80d5e36286a904a4cb1ca509e645b517267bf0fc672ca9f579e8975d975537f3",
-      "bytes": 74339,
-      "name": "winddeck-rc19-windterm-parity-source-build-evidence"
+      "id": 18358114118,
+      "sha256": "b9f596f307f2f9ef24ea1a3574bf1a8d0eaf9a98e733d5881299863a5176ad09",
+      "bytes": 93417,
+      "name": "winddeck-rc24-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
-    "candidate-tests.log": 171,
-    "next-enhancements.log": 89,
+    "candidate-tests.log": 194,
+    "next-enhancements.log": 112,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -37,13 +37,18 @@
     "rc9-recording-entry-tests.log": 16,
     "rc10-log-format-tests.log": 13,
     "rc10-session-management-tests.log": 15,
-    "rc11-explorer-and-search-tests.log": 9,
+    "rc11-explorer-and-search-tests.log": 17,
     "rc12-focus-layout-tests.log": 6,
     "rc13-session-address-tests.log": 15,
     "rc13-form-focus-tests.log": 1,
     "rc13-navigation-tests.log": 3,
-    "rc14-workflow-tests.log": 10,
-    "independent-identity.log": 12
+    "rc14-workflow-tests.log": 11,
+    "independent-identity.log": 12,
+    "rc22-native-receive-tests.log": 23,
+    "rc23-ymodem-protocol-tests.log": 11,
+    "rc23-tab-order-tests.log": 6,
+    "rc24-layout-rx-source-tests.log": 25,
+    "rc24-selector-startup-di-test.log": 2
   },
   "scripts": {
     "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",

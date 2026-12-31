@@ -47,10 +47,11 @@ class Server(paramiko.ServerInterface):
 def send(ch,s,post=False):
  with lock:seq=sessions[s]['rx']+1
  header=('WD_SOAK_%s_%06d_%s_'%(s,seq,args.nonce)).encode('ascii')
- # Fixed 512-byte ASCII frames divide the 1MiB RAW cap exactly.
- data=header+b'.'*(512-len(header)-2)+b'\r\n'
+ # Fixed 512-byte UTF-8 frames divide the 1MiB RAW cap exactly.
+ scalar="中文🙂é".encode("utf-8")
+ data=header+scalar+b'.'*(512-len(header)-len(scalar)-2)+b'\r\n'
  assert len(data)==512
- t0=time.monotonic();ch.sendall(data);sendall=time.monotonic()-t0;t0=time.monotonic()
+ t0=time.monotonic();split=len(header)+1;ch.sendall(data[:split]);time.sleep(.002);ch.sendall(data[split:]);sendall=time.monotonic()-t0;t0=time.monotonic()
  with lock:
   waited=time.monotonic()-t0;v=sessions[s];v['maxSendallSeconds']=max(v['maxSendallSeconds'],sendall);v['maxLockWaitSeconds']=max(v['maxLockWaitSeconds'],waited);v['rx']=seq;v['sentBytes']+=len(data);v['digest'].update(data);t=now();v['maxSendGapSeconds']=max(v['maxSendGapSeconds'],t-v['lastSent']) if v['lastSent'] and not post else v['maxSendGapSeconds'];v['lastSent']=t;v['firstSent']=v['firstSent'] or v['lastSent'];v['postStopSent']=v['postStopSent'] or post;report()
 def serve(conn,s):

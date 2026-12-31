@@ -1,4 +1,4 @@
-name: WindDeck RC19 immutable Windows sustained-throughput soak
+name: WindDeck RC24 immutable Windows live-midnight throughput soak
 on:
   push:
     branches: [rc19-throughput-loopback-soak]
@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '5cb788e2dffe78d6bdeec451f03cc49be0a330e6eec1cb61259ccdf8148ebda0'
+  WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -38,7 +38,7 @@ jobs:
   soak:
     needs: binding-preflight
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 110
     env:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
@@ -72,43 +72,40 @@ jobs:
           $ErrorActionPreference='Stop'
           $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
           $hashes=[ordered]@{
-            'run-soak.ps1'='d6fcb94a87b474acdadd41c090025d53b5333dd9fae8ea4f4d2b8308406ae772'
-            'soak-peer.py'='15aef2d715529033e3f15ef83db4af0e3f899f7b30437edeae400f12216a4fb8'
-            'soak-gui.mjs'='f66d8b6345ed287aea6e679771bf00b0b06bf7a014bfe72716e6a8c4a0891e9b'
+            'run-soak.ps1'='fbc3d22f2ca88bf1245067cda50eeecf849cfcaef378d58e9927ba8a9ff8453e'
+            'soak-peer.py'='b0f1443600d4d884c139a723b66621904525c3c335ab07ce29ba42051f73c699'
+            'soak-gui.mjs'='4f6b50dbbafbfdaea2fe4dabb3ab5c991db4b6de156d154886c3fc42484b08cf'
             'soak-smoke.mjs'='f1f6098ecf90162846ea14f7aceecfad8e9e050f54f5afa98778a24eb1698de5'
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
             'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
             'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-            'throughput-scan.mjs'='e1a1e606d607896239fa5c7c59e8a80c868355e671285522b96300ac44da9218'
-            'throughput-scan.test.mjs'='71bde6cf4c62ce37b076f17f0ad2da7845aefdc70993045dc3697620534f0bf3'
+            'throughput-scan.mjs'='7132a30871a14414c481256e63656722e22c0ce8ed2464b17f5e4d83033dd3f1'
+            'throughput-scan.test.mjs'='1e998e52e1e554a3661d80ef0a60848d6629be7670e805d1dc12360336d9efac'
           }
           foreach($n in $hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $m $n) -Algorithm SHA256).Hash -ne $hashes[$n]){throw "Fixture hash mismatch $n"}}
           & node.exe --test --test-reporter=tap (Join-Path $m 'throughput-scan.test.mjs') | Tee-Object (Join-Path $env:RUNNER_TEMP 'windterm-build-evidence\throughput-scanner-unit.log')
           if($LASTEXITCODE -ne 0){throw 'Independent RAW/text rotation scanner self-test failed'}
           $tap=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windterm-build-evidence\throughput-scanner-unit.log') -Raw
-          foreach($line in '# tests 3','# pass 3','# fail 0','# skipped 0'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw 'Scanner self-test summary mismatch'}}
+          foreach($line in '# tests 4','# pass 4','# fail 0','# skipped 0'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw 'Scanner self-test summary mismatch'}}
           $venv=Join-Path $env:RUNNER_TEMP 'wallclock-venv'
           & python.exe -m venv $venv
           if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
           & (Join-Path $venv 'Scripts\python.exe') -m pip install --disable-pip-version-check paramiko==3.5.1
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
-      - name: 90s actual package preflight, includes planned reconnect and post-Stop freeze
+      - name: Single 75min actual RC24 package, genuine local midnight and 1MiB rotations
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
           $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
-          & $script -DurationMs 90000 -Label preflight
-      - name: 60 minute actual RC19 package sustained throughput and 1MiB rotations
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
-          & $script -DurationMs 3600000 -Label throughput-60min
+          $tokens=$null;$parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count -ne 0){throw 'Soak PowerShell syntax check failed'}
+          & $script -DurationMs 4500000 -Label throughput-75min-midnight
       - name: Preserve source-bound actual evidence, including failures
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc19-actual-windows-throughput-soak
+          name: winddeck-rc24-actual-windows-midnight-throughput-soak
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
