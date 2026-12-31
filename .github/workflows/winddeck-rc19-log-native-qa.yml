@@ -1,7 +1,7 @@
-name: WindDeck RC20 exact package native Log menu and Pause Resume acceptance
+name: WindDeck RC24 exact native Log, serial Ctrl+C, XMODEM/YMODEM acceptance
 on:
   push:
-    branches: [rc23-log-native-exact-qa]
+    branches: [rc24-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '1b24fb9b8294eb426f185c5273f009df3fc77618fe67f564aeba8f95e4134156'
+  WD_BINDING_SHA256: '4391f8b418e29f9ffe0a9bc192636953fc048bb8dd4e6b773058e87f274002f4'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -101,7 +101,8 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='ec88be4166cfbbada93e650c4f2c4876f50dc1f455454b0c148a91c066ca0c50'
+              'intelligent-ctrlc-native-gui.mjs'='020c96d50c761a55f727c36a81ef2e0ca6d84c4fbafc9407b28ab908d0d7f940'
+              'xmodem-1k-gui.mjs'='6c723c4f108e2fdbd73b0d16b45025561ca8ac0e3d2f545e5d4933834c9ea123'
               'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
               'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
@@ -141,6 +142,12 @@ jobs:
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
           $x=$r.gui.xmodem1k
+          $cc=$x.intelligentCtrlC
+          foreach($k in 'pass','trustedMouse','selectedHeldZeroTX','noSelectionHeldExactlyOnce','freshAfterReleaseExactlyOnce','localDraftZeroTX'){if($cc.$k -ne $true){throw "RC24 actual native serial Ctrl+C witness missing: $k"}}
+          $frames=$cc.manualPhase.actual
+          if($cc.syntheticCOM -cne 'COM293' -or $cc.physicalSerial -ne $false -or $frames.Count -ne 2 -or $frames[0] -isnot [array] -or $frames[1] -isnot [array] -or $frames[0].Count -ne 1 -or $frames[1].Count -ne 1 -or $frames[0][0] -ne 3 -or $frames[1][0] -ne 3 -or !$cc.manualPhase.complete -or $cc.manualPhase.name -cne 'intelligent-ctrlc'){throw 'RC24 synthetic serial exact ordinary interrupt evidence failed'}
+          if(!(Test-Path (Join-Path $evidence 'rc24-intelligent-ctrlc-native-gui.json'))){throw 'Missing independent native Ctrl+C evidence'}
+
           $menu=$x.nativeLogMenu; $cancel=$x.nativeLogCancel
           if(!$menu.pass -or !$menu.zeroTX -or $menu.witness.Count -ne 9 -or $menu.rawBytes -le 0 -or $menu.excludedBytes -le 0 -or $menu.stoppedBytesIgnored -le 0 -or !$menu.reveal.nativeExplorer -or !$menu.reveal.singleSelection){throw 'Missing actual native Log menu lifecycle proof'}
           foreach($item in $menu.witness){
@@ -196,7 +203,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc23-native-log-real-serial-evidence
+          name: winddeck-rc24-native-log-real-serial-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -309,7 +316,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc23-native-log-real-ssh-evidence
+          name: winddeck-rc24-native-log-real-ssh-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
