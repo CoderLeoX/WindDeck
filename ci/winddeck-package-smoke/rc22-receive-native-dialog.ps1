@@ -46,6 +46,27 @@ public static class WdReceiveOwned {
  public static bool Owned(IntPtr h,uint pid){for(int i=0;h!=IntPtr.Zero&&i<12;i++,h=GetWindow(h,4))if(Pid(h)==pid)return true;return false;}
 }
 "@
+# The product prints the canonical absolute path in a distinct Destination field.
+# Match the complete field, not any substring or basename. Only permit visual
+# line-wrap whitespace inside a field when its following Mode line is present.
+function Get-DestinationFields([object[]]$Names){
+ $fields=@()
+ foreach($datum in $Names){
+  if($null -eq $datum){continue}
+  $s=[string]$datum
+  $complete=[regex]::Matches($s,'(?s)(?:\A|\r?\n)Destination:[ \t]*(?<value>.*?)(?=\r?\nMode: crc(?:\r?\n|\z))')
+  if($complete.Count -gt 0){
+   foreach($m in $complete){
+    $value=$m.Groups['value'].Value
+    $fields+=@([regex]::Replace($value,'[ \t]*\r?\n[ \t]*',''))
+   }
+  }else{
+   $single=[regex]::Matches($s,'(?m)^Destination:[ \t]*(?<value>[^\r\n]+)\r?$')
+   foreach($m in $single){$fields+=@($m.Groups['value'].Value)}
+  }
+ }
+ return @($fields | Select-Object -Unique)
+}
 $deadline=(Get-Date).AddSeconds(15)
 $dialog=$null;$last=@()
 do{
@@ -67,9 +88,18 @@ do{
   $all=$names -join "`n"
   $isSave=$all.Contains('Choose a new local XMODEM destination') -and $all.Contains('never overwrite')
   $endpoint=$all.Contains('COM294')
-  $target=$all.IndexOf($full,[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $fields=@(Get-DestinationFields $names)
+  $target=$fields.Count -gt 0
+  foreach($field in $fields){if(![string]::Equals($field,$full,[StringComparison]::OrdinalIgnoreCase)){$target=$false}}
   $prompt=$all.Contains('Receive a file over XMODEM?') -and $all.Contains('Mode: crc') -and $all.Contains('Existing files are never overwritten.')
-  $last+=@([ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt})
+  $row=[ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt}
+  if($Action.StartsWith('Confirm') -and $endpoint -and $prompt -and !$target){
+   # Disposable CI + exact owner/prompt only, report the actual synthetic path witness.
+   $row['expectedDestination']=$full
+   $row['observedDestination']=$fields
+   $row['destinationText']=@($names|Where-Object {$_ -and ([string]$_).Contains('Destination:')}|Select-Object -Unique -First 4)
+  }
+  $last+=@($row)
   if(($Action.StartsWith('Save') -and $isSave) -or ($Action.StartsWith('Confirm') -and $endpoint -and $target -and $prompt)){
    $matches+=@([pscustomobject]@{Handle=$h;Automation=$w;ExactEndpoint=$endpoint;ExactTarget=$target;ExactPrompt=$prompt})
   }

@@ -3,7 +3,7 @@
 // never open or list a physical COM device. No product code is injected.
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFile, writeFile, readdir, mkdir, rm, rmdir, lstat } from 'node:fs/promises'
+import { readFile, writeFile, readdir, mkdir, rm, rmdir, lstat, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { poll, delay, samePath } from './smoke-lib.mjs'
@@ -183,8 +183,13 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     assert.match(dirname(configFile),/[\\/]data-winddeck$/i)
     const initial=await readFile(configFile,'utf8')
     assert.ok(initial.includes(profile)&&!initial.includes(port),'Exact existing Ask profile and unused synthetic port required')
-    const destinationRoot=join(dirname(configFile),'WD-RC22-RECEIVE-'+randomBytes(8).toString('hex'))
-    await mkdir(destinationRoot)
+    // Match the product's fs.realpath of the chosen parent, including Windows junction ancestors.
+    const parent=await realpath(dirname(configFile))
+    const leaf='WD-RC22-RECEIVE-'+randomBytes(8).toString('hex')
+    const created=join(parent,leaf)
+    await mkdir(created)
+    const destinationRoot=await realpath(created)
+    assert.ok(samePath(destinationRoot,created)&&samePath(dirname(destinationRoot),parent),'Synthetic canonical root must retain exact leaf and parent')
     const paths=Object.fromEntries(['chooser-cancel','confirm-cancel','success','race','cancel-button','cancel-ctrlc'].map(n=>[n,join(destinationRoot,n+'.bin')]))
     const vectors=await independentFrames(run,python)
     const evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,independentPythonCrc:true,nativeDialogs:[],checks:{}}
