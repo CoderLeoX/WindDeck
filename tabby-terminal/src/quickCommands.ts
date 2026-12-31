@@ -22,6 +22,9 @@ export function quickCommandPayload (command: Pick<QuickCommand, 'text'|'appendC
     }
     let payload = command.text
     if (command.escaped) {
+        // An unpaired UTF-16 surrogate would be silently replaced by the
+        // UTF-8 transport, making the decoded confirmation diverge from TX.
+        if (/[\ud800-\udfff]/u.test(command.text)) { return null }
         payload = ''
         for (let i = 0; i < command.text.length; i++) {
             const char = command.text[i]

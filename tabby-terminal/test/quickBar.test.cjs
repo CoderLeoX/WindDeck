@@ -581,3 +581,28 @@ test('group single/all filter is presentation only, stale hidden click rejects a
     assert.equal(panel.selectedGroup,null);assert.equal(panel.visibleGroups.length,2)
     panel.selectGroup('missing');assert.equal(panel.selectedGroup,null)
 })
+
+test('escaped preview and UTF8 transport agree; reject isolated surrogates without reinterpreting legacy literals',async()=>{
+    for(const text of ['a\ud800','\udc00a','\ud800\ud800','x\udc00\ud800','\ud800x\udc00']){
+        const item={group:'G',title:'C',text,appendCR:false,escaped:true}
+        const cfg=[{title:'G',commands:[{title:'C',text,escaped:true}]}]
+        assert.equal(api.quickCommandPayload(item),null)
+        assert.deepEqual(normalizeQuickCommands(cfg),[])
+        assert.equal(api.parseEditableQuickCommandGroups(cfg),null)
+        const tab=new Tab('A'),target=captureQuickCommandTarget(tab,()=>tab)
+        assert.equal(target.send(item,true),false);assert.deepEqual(tab.sent,[])
+        const {escaped,...literal}=item
+        assert.equal(api.quickCommandPayload(literal),text,'legacy literal behavior stays unchanged')
+    }
+    const text='命令😀'+String.raw`\c-c\0\r`+'é'
+    const item={group:'G',title:'C',text,appendCR:true,escaped:true}
+    const preview=api.quickCommandPreview(item)
+    const decoded=JSON.parse(preview.slice(preview.indexOf('"')))
+    const expected=Buffer.concat([Buffer.from('命令😀'),Buffer.from([3,0,13]),Buffer.from('é'),Buffer.from([13])])
+    assert.deepEqual(Buffer.from(decoded,'utf8'),expected)
+    assert.deepEqual(Buffer.from(api.quickCommandPayload(item),'utf8'),expected)
+    const x=setup();x.config.store.terminal.quickCommands=[{title:'G',commands:[{title:'C',text,escaped:true,appendCR:true}]}]
+    x.platform.showMessageBox=async opts=>{assert.ok(opts.detail.includes(preview));assert.equal(opts.detail.includes('\x03'),false);return {response:1}}
+    await x.toolbar.openQuickBar(x.toolbar.quickCommands[0])
+    assert.deepEqual(Buffer.from(x.a.sent[0],'utf8'),expected);assert.deepEqual(x.b.sent,[])
+})
