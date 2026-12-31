@@ -247,7 +247,8 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     try{
         assert.ok(await cdp.eval('('+installReceivePeer.toString()+')('+[key,port].map(js).join(',')+')'))
         await guiClick('.workspace-toolbar button.workspace-action','Serial')
-        await guiClick('selector-modal a.list-group-item .title',profile)
+        // Explicitly choose the saved serial profile, not its Recent alias (fa-history).
+        await guiClick('selector-modal a.list-group-item:has(profile-icon i.fa-microchip):not(:has(profile-icon i.fa-history)) .title',profile)
         await wait('deny-only synthetic list',async()=>(await stats(cdp)).listCalls>0)
         await wait('sole-port baud selector',()=>cdp.eval(`[...document.querySelectorAll('selector-modal input')].some(e=>e.getClientRects().length&&e.getAttribute('placeholder')==='Baud rate')`))
         await guiClick('selector-modal a.list-group-item .title','115200')

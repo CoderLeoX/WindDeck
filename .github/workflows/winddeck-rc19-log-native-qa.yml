@@ -102,7 +102,7 @@ jobs:
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'xmodem-1k-gui.mjs'='cc6d1956fcb3c8eb5551c2cf821af76bfd28af4995eaa48a7b10b71ac13e1d8d'
-              'xmodem-receive-gui.mjs'='f9bf88630cf3d32010a2d70e7c5aff615f0b7e8d78c4bc0ccce42cb6e6ac1f6e'
+              'xmodem-receive-gui.mjs'='682d7cb7271434f6c748fd2aebe7ebecc5fb347e2deef14378d3b82612b53e20'
               'rc22-receive-native-dialog.ps1'='f647db36089c854e42294858d9df45866e4c76ca559ff98d9551a120af5cd726'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
               'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
