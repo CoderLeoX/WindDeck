@@ -1,7 +1,7 @@
 name: WindDeck RC24 immutable Windows serial logging soak
 on:
   push:
-    branches: [rc24-log-native-exact-qa]
+    branches: [rc24-native-serial-long-soak-form-order]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
