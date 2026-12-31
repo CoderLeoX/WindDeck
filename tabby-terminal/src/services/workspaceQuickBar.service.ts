@@ -1,14 +1,17 @@
-import { Injectable } from '@angular/core'
-import { AppService, ConfigService, SplitTabComponent, WorkspaceQuickBarGroup, WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from 'tabby-core'
+import { Injectable, Injector } from '@angular/core'
+import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
+import { AppService, ConfigService, NotificationsService, SplitTabComponent, WorkspaceQuickBarGroup, WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from 'tabby-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
-import { normalizeQuickCommands, quickCommandTargetLabel } from '../quickCommands'
+import { normalizeQuickCommands, parseEditableQuickCommandGroups, quickCommandTargetLabel } from '../quickCommands'
+import { QuickBarCommandEditorModalComponent } from '../components/quickBarCommandEditorModal.component'
 
 @Injectable({ providedIn: 'root' })
 export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
     private groupSelection: string|null = null
     private cachedGroups: readonly WorkspaceQuickBarGroup[]|null = null
+    private modifying = false
 
-    constructor (private app: AppService, private config: ConfigService) {
+    constructor (private app: AppService, private config: ConfigService, private injector: Injector) {
         super()
         this.config.changed$.subscribe(() => {
             this.cachedGroups = null
@@ -59,6 +62,57 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
         const position = this.app.tabs.indexOf(root) + 1
         const pane = root instanceof SplitTabComponent ? root.getAllTabs().indexOf(tab) + 1 : 0
         return `${pane ? `Tab ${position}, pane ${pane}` : `Tab ${position}`} — ${quickCommandTargetLabel(tab.profile.type, tab.profile.name, tab.displayTitle, tab.quickCommandEndpoint)}`
+    }
+
+    async modify (item: WorkspaceQuickBarItem, heldOpeningKey?: string): Promise<void> {
+        if (this.modifying || this.config.store.commandBlacklist?.includes('terminal:manage-quickbar') ||
+            (this.selectedGroup !== null && item.group !== this.selectedGroup)) { return }
+        const original = this.config.store.terminal.quickCommands
+        const groups = parseEditableQuickCommandGroups(original)
+        const notifications = this.injector.get(NotificationsService)
+        const name = (s: string) => s.trim().toLowerCase()
+        const matches = groups?.filter(group => name(group.title) === name(item.group))
+        const group = matches?.length === 1 ? matches[0] : undefined
+        const commands = group?.commands.filter(command => name(command.title) === name(item.title))
+        const command = commands?.length === 1 ? commands[0] : undefined
+        if (!groups || !group || !command || group.title !== item.group || command.title !== item.title ||
+            command.text !== item.text || command.appendCR !== item.appendCR || (command.escaped === true) !== (item.escaped === true)) {
+            notifications.notice('Saved command changed or its name is ambiguous. Open Edit QuickBar to review.')
+            return
+        }
+        const snapshot = JSON.stringify(original)
+        const groupIndex = groups.indexOf(group), commandIndex = group.commands.indexOf(command)
+        this.modifying = true
+        try {
+            let dialog: QuickBarCommandEditorModalComponent|undefined
+            const modal = this.injector.get(NgbModal).open(QuickBarCommandEditorModalComponent, {
+                keyboard: false, backdrop: 'static', beforeDismiss: () => dialog?.canDismiss() ?? true,
+            })
+            const editor: QuickBarCommandEditorModalComponent = modal.componentInstance
+            dialog = editor
+            editor.groupTitle = group.title
+            editor.command = { ...command }
+            if (heldOpeningKey) editor.retainOpeningKey(heldOpeningKey)
+            const result = await modal.result.catch(() => null)
+            if (!result) { return }
+            const approved = parseEditableQuickCommandGroups([{ title: group.title, commands: [result] }])?.[0]?.commands[0]
+            if (!approved || /[\ud800-\udfff]/u.test(approved.title) || /[\ud800-\udfff]/u.test(approved.text) || this.config.store.commandBlacklist?.includes('terminal:manage-quickbar') ||
+                JSON.stringify(this.config.store.terminal.quickCommands) !== snapshot) {
+                notifications.notice('Saved command changed while editing. Reopen the editor before saving.')
+                return
+            }
+            if (group.commands.some(other => other !== command && name(other.title) === name(approved.title))) {
+                notifications.notice('Another command in this group already uses that name. No change saved.')
+                return
+            }
+            // Preserve exact unrelated raw config entries and field presence.
+            const next = JSON.parse(snapshot)
+            next[groupIndex].commands[commandIndex] = approved
+            this.config.store.terminal.quickCommands = next
+            await this.config.save()
+        } finally {
+            this.modifying = false
+        }
     }
 
     async activate (item: WorkspaceQuickBarItem): Promise<void> {

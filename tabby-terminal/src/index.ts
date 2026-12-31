@@ -17,6 +17,7 @@ import { SearchPanelComponent } from './components/searchPanel.component'
 import { StreamProcessingSettingsComponent } from './components/streamProcessingSettings.component'
 import { LoginScriptsSettingsComponent } from './components/loginScriptsSettings.component'
 import { QuickBarEditorModalComponent } from './components/quickBarEditorModal.component'
+import { QuickBarCommandEditorModalComponent } from './components/quickBarCommandEditorModal.component'
 import { TerminalWorkspaceQuickBar } from './services/workspaceQuickBar.service'
 import { LogTailPreviewComponent } from './components/logTailPreview.component'
 import { RxRecordViewComponent } from './components/rxRecordView.component'
@@ -81,6 +82,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         LogTailPreviewComponent,
         RxRecordViewComponent,
         QuickBarEditorModalComponent,
+        QuickBarCommandEditorModalComponent,
         InputProcessingSettingsComponent,
         ColorSchemeSettingsForModeComponent,
     ],

@@ -357,6 +357,29 @@ export class AppRootComponent {
         }
     }
 
+    async modifyQuickBarItem (item: WorkspaceQuickBarItem, event: MouseEvent|KeyboardEvent): Promise<void> {
+        event.preventDefault()
+        event.stopPropagation()
+        let heldOpeningKey: string|undefined
+        if (event instanceof KeyboardEvent) {
+            if (!event.isTrusted || event.repeat || event.isComposing || event.ctrlKey || event.altKey ||
+                event.metaKey || event.shiftKey || event.target !== document.activeElement) { return }
+            heldOpeningKey = event.code && event.code !== 'Unidentified' ? event.code : event.key
+        } else if (event.type === 'contextmenu' && event.button !== 2) { return }
+        if (!this.config.store.commandBlacklist.includes('terminal:manage-quickbar')) {
+            await this.quickBarProvider?.modify?.(item, heldOpeningKey)
+        }
+    }
+
+    async onQuickBarModifyKeyDown (item: WorkspaceQuickBarItem, event: KeyboardEvent): Promise<void> {
+        event.stopPropagation()
+        if (event.key === 'Enter' || event.key === ' ') {
+            // Consume the opening key before native button activation. The
+            // dialog retains that physical key until its actual release.
+            await this.modifyQuickBarItem(item, event)
+        }
+    }
+
     get canNavigateWorkspaceTabs (): boolean {
         return this.app.tabs.length > 1 && !!this.app.activeTab
     }

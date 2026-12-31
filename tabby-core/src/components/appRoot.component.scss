@@ -452,6 +452,15 @@ hotkey-hint {
     .quickbar-group-name {
         font-weight: 600;
     }
+    .quickbar-item {
+        display: inline-flex;
+        align-items: center;
+    }
+    .quickbar-modify {
+        height: 25px;
+        padding: 0 4px;
+        border-color: var(--theme-secondary);
+    }
     .quickbar-command {
         height: 25px;
         border-color: var(--theme-secondary);

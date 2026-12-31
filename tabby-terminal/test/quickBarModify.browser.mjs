@@ -1,0 +1,117 @@
+// Actual Angular JIT, NgbModal and xterm with synthetic SSH/serial byte sinks.
+import assert from 'node:assert/strict'
+import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {resolve,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {createServer} from 'node:http'
+import ts from 'typescript'
+import pug from 'pug'
+import {build} from 'esbuild'
+import {chromium} from 'playwright-core'
+const root=fileURLToPath(new URL('../../',import.meta.url))
+const read=p=>readFileSync(resolve(root,p),'utf8')
+const transpile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,experimentalDecorators:true}}).outputText
+function cls(p,n){const a=ts.createSourceFile(p,read(p),ts.ScriptTarget.Latest,true);return [a,a.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text===n)]}
+function body(p,n){const[a,c]=cls(p,n);return c.getText(a).slice(c.getText(a).indexOf('export class')).replace(/^export /,'')}
+function methods(p,n,names){const[a,c]=cls(p,n);return names.map(k=>c.members.find(m=>m.name?.getText(a)===k).getText(a)).join('\n')}
+const editorPath='tabby-terminal/src/components/quickBarCommandEditorModal.component.ts'
+const orphan=read(editorPath).slice(read(editorPath).indexOf('const orphanedEditKeys'),read(editorPath).indexOf('@Component('))
+const editor=transpile(orphan+body(editorPath,'QuickBarCommandEditorModalComponent').replace(/@HostListener\([^\n]+?\)\s*/g,''))
+const provider=transpile(body('tabby-terminal/src/services/workspaceQuickBar.service.ts','TerminalWorkspaceQuickBar'))
+const toolbar=transpile(body('tabby-terminal/src/components/terminalToolbar.component.ts','TerminalToolbarComponent'))
+const frontend=transpile('class ActualFrontend{'+methods('tabby-terminal/src/frontends/xtermFrontend.ts','XTermFrontend',['focus'])+'}')
+const app=transpile('class ActualPanel{'+methods('tabby-core/src/components/appRoot.component.ts','AppRootComponent',['trackQuickBarIndex','activateQuickBarItem','modifyQuickBarItem','onQuickBarModifyKeyDown'])+'}')
+const template=pug.render(read('tabby-terminal/src/components/quickBarCommandEditorModal.component.pug'))
+const appPug=read('tabby-core/src/components/appRoot.component.pug')
+const panel=pug.render(appPug.slice(appPug.indexOf('.workspace-quickbar-panel('),appPug.indexOf('footer.workspace-session-status')),{doctype:'html'})
+const temp=mkdtempSync(join(tmpdir(),'winddeck-quickbar-modify-')),entry=join(temp,'entry.mjs'),out=join(temp,'out.js')
+writeFileSync(entry,`
+import 'zone.js';import '@angular/localize/init';import '@angular/compiler';
+import {Component,Directive,ElementRef,Input,CUSTOM_ELEMENTS_SCHEMA,HostListener,inject,NgZone,Pipe} from '@angular/core';
+import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms';import {bootstrapApplication} from '@angular/platform-browser';
+import {NgbModal,NgbActiveModal,NgbModule} from '@ng-bootstrap/ng-bootstrap';import {Terminal} from '@xterm/xterm';
+import {parseEditableQuickCommandGroups,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
+const NotificationsService=class{};
+class Event{listeners=new Set();subscribe(fn){this.listeners.add(fn);return{unsubscribe:()=>this.listeners.delete(fn)}}emit(){this.listeners.forEach(fn=>fn())}}
+class BaseTerminalTabComponent{constructor(type,name){this.profile={type,name};this.displayTitle=name;this.session={open:true,supportsWorkingDirectory:()=>false};this.canSendQuickCommand=true;this.quickCommandEndpoint=type==='ssh'?'SSH configured destination at shell creation: a.invalid:22':'Serial open port: COMTEST';this.sent=[];this.blurred$=new Event();this.sessionChanged$=new Event();this.destroyed$=new Event()}sendInput(s){this.sent.push(...new TextEncoder().encode(s))}}
+class SplitTabComponent{}
+class WorkspaceQuickBarProvider{}
+${editor}
+${provider}
+${toolbar}
+${frontend}
+${app}
+class Translate{transform(x){return x}};Pipe({name:'translate',standalone:true})(Translate)
+class Editor extends QuickBarCommandEditorModalComponent{constructor(){super(inject(NgbActiveModal),inject(ElementRef))}}
+Component({selector:'quickbar-command-editor',standalone:true,imports:[CommonModule,FormsModule,Translate],host:{'(keydown)':'onKeyDown($event)','(keyup)':'onKeyUp($event)','(focusout)':'onFocusOut()','(window:blur)':'onWindowBlur()'},template:${JSON.stringify(template)}})(Editor)
+class Fixture extends ActualPanel{
+ constructor(){
+  super();this.showWorkbench=true;this.workspaceFocusLayout=false;this.a=new BaseTerminalTabComponent('ssh','A');this.b=new BaseTerminalTabComponent('serial','B');this.app={activeTab:this.a,tabs:[this.a,this.b],activeTabChange$:new Event()};this.notices=[];this.confirms=[];this.saves=0;this.trusted=[];
+  const initial=[{title:'Storage',commands:[{title:'Read',text:'echo OLD'},{title:'Other',text:'echo OTHER',appendCR:false}]},{title:'Inspect',commands:[{title:'Status',text:'show state'}]}];
+  this.config={changed$:new Event(),store:{commandBlacklist:[],terminal:{showQuickBarPanel:true,quickCommands:JSON.parse(localStorage.getItem('qb-modify')||JSON.stringify(initial))}},save:async()=>{this.saves++;localStorage.setItem('qb-modify',JSON.stringify(this.config.store.terminal.quickCommands));this.config.changed$.emit()}};
+  const native=inject(NgbModal),zone=inject(NgZone),notify={notice:m=>this.notices.push(m),error:m=>this.notices.push(m)};
+  this.quickBarProvider=new TerminalWorkspaceQuickBar(this.app,this.config,{get:token=>token===NgbModal?{open:(_c,o)=>{this.ref=zone.run(()=>native.open(Editor,o));return this.ref}}:notify});
+  for(const tab of [this.a,this.b]){const tool=new TerminalToolbarComponent(this.app,this.config,{active:false},{showMessageBox:async o=>{this.confirms.push(o);return{response:window.confirm(o.message+'\\n'+o.detail)?1:0}}},{instant:x=>x},notify);tool.tab=tab;tool.ngOnInit()}
+  document.addEventListener('keydown',e=>this.trusted.push({type:e.type,key:e.key,repeat:e.repeat,trusted:e.isTrusted}),true);document.addEventListener('keyup',e=>this.trusted.push({type:e.type,key:e.key,repeat:e.repeat,trusted:e.isTrusted}),true);
+  window.fixture=this
+ }
+ ngAfterViewInit(){for(const [name,tab] of [['a',this.a],['b',this.b]]){const term=new Terminal({cols:80,rows:8});term.open(document.querySelector('#term-'+name));term.onData(s=>tab.sendInput(s));tab.term=term;tab.frontend=Object.assign(new ActualFrontend(),{xterm:term,element:term.element,closed:false})}this.a.term.focus();window.ready=true}
+ select(tab){this.app.activeTab=tab;this.app.activeTabChange$.emit();if(tab)tab.term.focus()}
+ snap(){return{a:[...this.a.sent],b:[...this.b.sent],config:this.config.store.terminal.quickCommands,saves:this.saves,notices:[...this.notices],confirms:[...this.confirms],keys:[...this.trusted]}}
+}
+Component({selector:'fixture-app',standalone:true,imports:[CommonModule,FormsModule,NgbModule,Editor,Translate],schemas:[CUSTOM_ELEMENTS_SCHEMA],template:${JSON.stringify(panel)}+'<button id="a" (click)="select(a)">A</button><button id="b" (click)="select(b)">B</button><button id="offline" (click)="select(null)">Offline</button><div id="term-a" style="width:800px;height:160px"></div><div id="term-b" style="width:800px;height:160px"></div>'})(Fixture)
+bootstrapApplication(Fixture).catch(console.error)
+`)
+let browser,server
+try{
+ await build({entryPoints:[entry],outfile:out,bundle:true,format:'iife',nodePaths:[resolve(root,'node_modules')],logLevel:'warning'})
+ const css=readFileSync(resolve(root,'node_modules/bootstrap/dist/css/bootstrap.min.css'))
+ server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(out))}else if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');res.end(css)}else{res.setHeader('Content-Type','text/html');res.end('<!DOCTYPE html><meta charset=utf-8><link rel=stylesheet href=/style.css><fixture-app></fixture-app><script src=/app.js></script>')}})
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']})
+ const p=await browser.newPage({viewport:{width:1000,height:850}});const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto('http://127.0.0.1:'+server.address().port);await p.waitForFunction(()=>window.ready)
+ const snap=()=>p.evaluate(()=>window.fixture.snap()),initial=await snap()
+ const modal=p.locator('quickbar-command-editor'),closed=()=>modal.waitFor({state:'detached'})
+ const edit=()=>p.getByRole('button',{name:'Modify saved command: Storage: Read',exact:true}).click()
+ const title=modal.getByLabel('Command name'),command=modal.getByLabel('Command text (single line)')
+ const zero=async()=>{const s=await snap();assert.deepEqual(s.a,[]);assert.deepEqual(s.b,[])}
+ const same=async()=>{await zero();const s=await snap();assert.deepEqual(s.config,initial.config);assert.equal(s.saves,0)}
+ const open=async()=>{await edit();await modal.waitFor({state:'visible'});await title.focus();assert.equal(await command.inputValue(),'echo OLD')}
+ // Offline pencil works and only opens exact local draft.
+ await p.locator('#offline').click();await open();await command.fill('echo DRAFT');await command.press('Enter');await same();await modal.getByRole('button',{name:'Cancel'}).click();await closed();await same()
+ // Trusted keyboard activation remains local; the opener's physical Enter
+ // is retained until release, so even an immediate mouse Save cannot close.
+ await p.getByRole('button',{name:'Modify saved command: Storage: Read',exact:true}).focus();await p.keyboard.down('Enter');await modal.waitFor({state:'visible'});await modal.getByRole('button',{name:'Save'}).click();await modal.waitFor({state:'visible'});await p.keyboard.down('Enter');await p.keyboard.up('Enter');await modal.waitFor({state:'visible'});await same();await modal.getByRole('button',{name:'Cancel'}).click();await closed();await same()
+ // Keyboard opener survives focus escape and external teardown, and its
+ // pending repeat is quarantined until release. Space opener is local too.
+ const pencil=p.getByRole('button',{name:'Modify saved command: Storage: Read',exact:true})
+ await pencil.focus();await p.keyboard.down('Enter');await modal.waitFor({state:'visible'});await p.evaluate(()=>window.fixture.a.term.focus());await p.keyboard.down('Enter');await p.evaluate(()=>window.fixture.ref.close(null));await closed();await p.evaluate(()=>window.fixture.a.term.focus());await p.keyboard.down('Enter');await p.keyboard.up('Enter');await same()
+ await pencil.focus();await p.keyboard.down('Space');await modal.waitFor({state:'visible'});await modal.getByRole('button',{name:'Cancel'}).click();await modal.waitFor({state:'visible'});await p.keyboard.down('Space');await p.keyboard.up('Space');await modal.waitFor({state:'visible'});await command.fill('echo');await command.press('Space');await command.press('N');assert.equal(await command.inputValue(),'echo N');await modal.getByRole('button',{name:'Cancel'}).click();await closed();await same()
+ // Actual contextmenu at the original send button, never a send confirmation.
+ await p.locator('#a').click();await p.getByRole('button',{name:'Storage: Read',exact:true}).click({button:'right'});await modal.waitFor({state:'visible'});assert.equal(await command.inputValue(),'echo OLD');assert.equal((await snap()).confirms.length,0)
+ await title.focus();await title.press('Control+a');await title.press('Control+c');await same();await modal.getByRole('button',{name:'Cancel'}).focus();await p.evaluate(()=>window.fixture.a.frontend.focus());await p.waitForTimeout(40);assert.equal(await modal.getByRole('button',{name:'Cancel'}).evaluate(e=>document.activeElement===e),true);await title.focus();await p.keyboard.down('Escape');await p.keyboard.down('Escape');await modal.getByRole('button',{name:'Cancel'}).click();await modal.waitFor({state:'visible'});await p.keyboard.up('Escape');await modal.waitFor({state:'visible'});await same();await p.keyboard.press('Escape');await closed();await same()
+ // Held local letter cannot be converted into TX or close while clicking Save.
+ await open();await command.focus();await p.keyboard.down('x');await modal.getByRole('button',{name:'Save'}).click();await modal.waitFor({state:'visible'});await p.keyboard.down('x');await p.keyboard.up('x');await same();await modal.getByRole('button',{name:'Cancel'}).click();await closed()
+ // Held cross-key + window blur/outside actual xterm focus, then release.
+ for(const [first,second] of [['Escape','Enter'],['Enter','Escape'],['Space','Escape'],['Escape','Space']]){
+  await open();if(first==='Space'||first==='Enter')await modal.getByRole('button',{name:'Cancel'}).focus()
+  await p.keyboard.down(first);await p.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.fixture.a.term.focus()});await p.keyboard.down(second);await p.keyboard.up(second);await p.keyboard.down(first);await modal.waitFor({state:'visible'});await p.keyboard.up(first);await title.focus();await p.keyboard.press('Escape');await closed();await same()
+ }
+ // Lost same-key release can be re-armed only by a fresh same physical stroke.
+ await open();await p.keyboard.down('Escape');await p.evaluate(()=>window.dispatchEvent(new Event('blur')));const cdp=await p.context().newCDPSession(p)
+ await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,autoRepeat:false});await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await p.keyboard.up('Escape');await closed();await same()
+ // Forced close cannot expose the held editing key to restored xterm.
+ await open();await p.keyboard.down('Escape');await p.evaluate(()=>window.fixture.ref.close(null));await closed();await p.evaluate(()=>window.fixture.a.term.focus());await p.keyboard.down('Escape');await p.keyboard.up('Escape');await same()
+ await open();await command.focus();await p.keyboard.down('x');await p.evaluate(()=>window.fixture.ref.close(null));await closed();await p.evaluate(()=>window.fixture.a.term.focus());await p.keyboard.down('x');await p.keyboard.up('x');await same()
+ // Fresh terminal Escape is not globally suppressed after release.
+ await p.keyboard.press('Escape');assert.deepEqual((await snap()).a,[27]);await p.evaluate(()=>{window.fixture.a.sent=[]});await same()
+ // Actual open editor sees concurrent raw config change, refuses overwrite.
+ await open();await command.fill('not saved');await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[1].commands[0].text='concurrent');await modal.getByRole('button',{name:'Save'}).click();await closed();await zero();const stale=await snap();assert.equal(stale.saves,0);assert.equal(stale.config[0].commands[0].text,'echo OLD');assert.equal(stale.config[1].commands[0].text,'concurrent');assert.match(stale.notices.at(-1),/changed while editing/);await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[1].commands[0].text='show state');await same()
+ // Explicit approved draft, preserving untouched raw config entries and target isolation.
+ await open();await title.fill('Updated');await command.fill('echo NEW');await modal.getByLabel('Append Enter').check();await same();await modal.getByRole('button',{name:'Save'}).click();await closed();await zero();const saved=await snap();assert.equal(saved.saves,1);assert.deepEqual(saved.config[0].commands[0],{title:'Updated',text:'echo NEW',appendCR:true});assert.deepEqual(saved.config[0].commands[1],initial.config[0].commands[1]);assert.deepEqual(saved.config[1],initial.config[1]);assert.ok(saved.keys.every(k=>k.trusted));assert.ok(saved.keys.some(k=>k.type==='keydown'&&k.repeat&&k.key==='Enter'));assert.ok(saved.keys.some(k=>k.type==='keydown'&&k.repeat&&k.key==='Escape'));assert.ok(saved.keys.some(k=>k.type==='keyup'&&k.key==='Enter'))
+ await p.reload();await p.waitForFunction(()=>window.ready);await zero();assert.equal((await snap()).config[0].commands[0].title,'Updated')
+ const send=p.getByRole('button',{name:'Storage: Updated',exact:true});p.once('dialog',d=>d.dismiss());await send.click();await zero();assert.equal((await snap()).confirms[0].defaultId,0)
+ p.once('dialog',d=>d.accept());await send.click();const final=await snap();assert.deepEqual(final.a,[...new TextEncoder().encode('echo NEW\r')]);assert.deepEqual(final.b,[]);assert.equal(final.confirms.length,2)
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({pass:true,heldCopyZero:true,offlineEdit:true,heldMouseCancel:true,crossBlurOutside:true,sameKeyRecovery:true,forcedCloseGuard:true,seededOpenerGuard:true,trustedEvents:saved.keys.length,persisted:true,explicitBytes:final.a,otherPeer:final.b}))
+}finally{if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));rmSync(temp,{recursive:true,force:true})}
