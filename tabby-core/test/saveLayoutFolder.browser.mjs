@@ -26,9 +26,12 @@ const baseClass=cls(baseAST,'BaseTerminalTabComponent')
 const baseHook=baseClass.members.find(ts.isConstructorDeclaration).body.statements.find(x=>x.getText(baseAST).includes("case 'ctrl-c'")).getText(baseAST)
 const nav=baseClass.members.find(x=>x.name?.getText(baseAST)==='sendNavigationHotkey').getText(baseAST)
 const template=pug.render(read('components/saveLayoutModal.component.pug'))
+const cfgAst=ast('services/config.service.ts')
+const cfgHelpers=cfgAst.statements.filter(n=>ts.isFunctionDeclaration(n)&&['isStructuralMember','isNonStructuralObjectMember'].includes(n.name?.text)).map(n=>n.getText(cfgAst)).join('\n')
+const configProxy=plain(cfgHelpers+'\n'+cls(cfgAst,'ConfigProxy').getText(cfgAst).replace(/^export /,''))
 const methods=[
- ['SplitContainer','components/splitTab.component.ts','SplitContainer',['getAllTabs','normalize','serialize']],
- ['ActualSplit','components/splitTab.component.ts','SplitTabComponent',['getAllTabs','getRecoveryToken','recoverContainer','getFocusedTab']],
+ ['SplitContainer','components/splitTab.component.ts','SplitContainer',['getAllTabs','normalize','serialize','snapshotLayout']],
+ ['ActualSplit','components/splitTab.component.ts','SplitTabComponent',['getAllTabs','getRecoveryToken','getLayoutRecoveryToken','recoverContainer','getFocusedTab']],
  ['ActualRecovery','services/tabRecovery.service.ts','TabRecoveryService',['getFullRecoveryToken','recoverTab']],
  ['ActualSplitProvider','components/splitTab.component.ts','SplitTabRecoveryProvider',['applicableTo','recover']],
  ['ActualLayout','profiles.ts','SplitLayoutProfilesService',['createProfile','getNewTabParameters']],
@@ -44,25 +47,26 @@ import {Component,Pipe,Input,Output,ViewChild,HostListener,Inject,NgZone,EventEm
 import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms'
 import {bootstrapApplication} from '@angular/platform-browser';import {NgbModule,NgbModal,NgbActiveModal} from '@ng-bootstrap/ng-bootstrap'
 import {Subject,filter} from 'rxjs'
-import deepClone from 'clone-deep';import slugify from 'slugify';import {v4 as uuidv4} from 'uuid'
+import deepClone from 'clone-deep';import deepEqual from 'deep-equal';import slugify from 'slugify';import {v4 as uuidv4} from 'uuid';import {detachLayoutRecoveryToken} from './layoutRecoverySnapshot.ts'
 const process={platform:'win32'},deprecate=f=>f,HotkeyProvider=class{},Platform={Windows:'windows',Web:'web'}
 const WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 const CommandLocation={TabHeaderMenu:'header',TabBodyMenu:'body',StartPage:'start',LeftToolbar:'left'},TAB_COLORS=[],require=()=>''
 ${plain(read('services/hotkeys.util.ts').replace(/export /g,'')+hotkeys)}
 ${plain('class SerialAdapter{'+nav+' init(){'+hook+';'+baseHook+'}}')}
 ${plain(methods)}
+${configProxy}
 class Translate{transform(v){return v}};Pipe({name:'translate',standalone:true})(Translate)
 ${plain(dialog)}
 SaveLayoutModalComponent.ctorParameters=()=>[{type:NgbActiveModal}]
 Component({selector:'save-layout-modal',standalone:true,imports:[CommonModule,FormsModule,Translate],template:${JSON.stringify(template)}})(SaveLayoutModalComponent)
 const folders=()=>[{id:'parent',name:'Servers'},{id:'dest',name:'Lab',parentGroupId:'parent'},{id:'other',name:'QA'}]
-let saved=Number(localStorage.layoutSaves||0),created=0,tx=[],notices=[],history=0,waitCapture=null,releaseCapture=null,captureStarted=false
+let saved=Number(localStorage.layoutSaves||0),created=0,tx=[],notices=[],history=0,waitCapture=null,releaseCapture=null,captureStarted=false,tokenReads=[],restoreOrderAfterSecond=false
 const config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s??[],store:{groups:folders(),profiles:JSON.parse(localStorage.savedLayouts||'[]'),hotkeys:{home:['Home'],end:['End'],'ctrl-c':['Ctrl-C']},commandBlacklist:[]},save:async()=>{saved++;localStorage.layoutSaves=String(saved);localStorage.savedLayouts=JSON.stringify(config.store.profiles)}}
 const profileService=Object.assign(new ActualProfiles(),{config,getRecentProfiles:()=>[]})
 const hotkeys=new HotkeysService({run:f=>f()},config,[{provide:()=>[]}],{platform:'windows'})
 class Leaf extends ActualLeaf{
- constructor(id,parent,profile){super();this.id=id;this.title=id;this.displayTitle=id;this.parent=parent;this.profile=profile??{id:'saved-'+id,name:'Saved '+id,type:'ssh',options:{host:'synthetic-'+id}};this.frontend={saveState(){history++;throw Error('terminal history captured')}};this.customTitle='';this.customTitleVisible=true;this.disableDynamicTitle=false;this.pinned=false}
- async getRecoveryToken(opts){if(waitCapture){captureStarted=true;await waitCapture}return this.unrecoverable?null:super.getRecoveryToken(opts)}
+ constructor(id,parent,profile){super();this.id=id;this.title=id;this.displayTitle=id;this.parent=parent;this.profile=profile??new ConfigProxy({id:'saved-'+id,name:'Saved '+id,type:'ssh',options:{host:'synthetic-'+id,input:{mode:'text'}}},{id:'',name:'',type:'ssh',options:{host:'default',port:22,password:null,input:{mode:'text',echo:false}}});this.frontend={saveState(){history++;throw Error('terminal history captured')}};this.customTitle='';this.customTitleVisible=true;this.disableDynamicTitle=false;this.pinned=false}
+ async getRecoveryToken(opts){tokenReads.push(this.id);if(waitCapture){captureStarted=true;await waitCapture}if(restoreOrderAfterSecond&&tokenReads.length===2){a.root.children.splice(0,2,a.leaves[0],inner);a.root.ratios=[.35,.65];restoreOrderAfterSecond=false}return this.unrecoverable?null:super.getRecoveryToken(opts)}
 }
 class SplitTabComponent extends ActualSplit{
  constructor(id,ids){super();this.id=id;this.displayTitle='Same';this.pinned=false;this.root=new SplitContainer();this.parent=null;this.leaves=ids.map(x=>new Leaf(x,this));this.focusedTab=this.leaves.at(-1);this.root.orientation='h';this.root.children=this.leaves.slice();this.root.ratios=ids.map(()=>1/ids.length);this.attachTabView=()=>{};this.tabRecovery=recovery;this.tabsService={create(params){created++;return new Leaf(params.inputs.profile.id.slice(6),null,params.inputs.profile)}}}
@@ -82,12 +86,12 @@ class Fixture{
  this.open=async()=>{await this.capture();return zone.run(()=>command.run())}
  window.capture=()=>this.capture();window.runCaptured=()=>zone.run(()=>command.run())
  window.queuedFocus=()=>queuedFront.focus()
- window.reset=()=>zone.run(()=>{app.tabs=[a,b];a.root.children=[a.leaves[0],inner];a.root.ratios=initialRatios.slice();inner.ratios=initialInner.slice();inner.children=a.leaves.slice(1);for(const leaf of a.leaves){leaf.parent=a;leaf.unrecoverable=false}config.store.groups=folders();waitCapture=null;releaseCapture=null;captureStarted=false})
- window.mutate=kind=>zone.run(()=>{if(kind==='root')app.tabs=[b];if(kind==='ratio')a.root.ratios[0]=.2;if(kind==='leaf'){inner.children=[a.leaves[2],a.leaves[1]]}if(kind==='folder'){config.store.groups[1]={...config.store.groups[1]}}if(kind==='ancestor')config.store.groups[0].name='Changed';if(kind==='deleteFolder')config.store.groups.splice(1,1);if(kind==='cycle')config.store.groups[0].parentGroupId='dest';if(kind==='duplicateFolder')config.store.groups.push({...config.store.groups[1]});if(kind==='profile')a.leaves[0].profile={...a.leaves[0].profile};if(kind==='unrecoverable')a.leaves[1].unrecoverable=true})
- window.holdCapture=()=>{waitCapture=new Promise(r=>releaseCapture=r);captureStarted=false}
+ window.reset=()=>zone.run(()=>{app.tabs=[a,b];a.root.children=[a.leaves[0],inner];a.root.ratios=initialRatios.slice();inner.ratios=initialInner.slice();inner.children=a.leaves.slice(1);for(const leaf of a.leaves){leaf.parent=a;leaf.unrecoverable=false}config.store.groups=folders();waitCapture=null;releaseCapture=null;captureStarted=false;tokenReads=[];restoreOrderAfterSecond=false;for(const leaf of a.leaves){leaf.profile.options.password=null;leaf.profile.options.port=22}})
+ window.mutate=kind=>zone.run(()=>{if(kind==='root')app.tabs=[b];if(kind==='ratio')a.root.ratios[0]=.2;if(kind==='leaf'){inner.children=[a.leaves[2],a.leaves[1]]}if(kind==='folder'){config.store.groups[1]={...config.store.groups[1]}}if(kind==='ancestor')config.store.groups[0].name='Changed';if(kind==='deleteFolder')config.store.groups.splice(1,1);if(kind==='cycle')config.store.groups[0].parentGroupId='dest';if(kind==='duplicateFolder')config.store.groups.push({...config.store.groups[1]});if(kind==='profile')a.leaves[0].profile=new ConfigProxy({id:'saved-A1',type:'ssh',options:{host:'synthetic-A1',input:{mode:'text'}}},{id:'',type:'ssh',options:{host:'default',port:22,password:null,input:{mode:'text',echo:false}}});if(kind==='unrecoverable')a.leaves[1].unrecoverable=true;if(kind==='profileEdit'){a.leaves[0].profile.options.host='live-edited';a.leaves[0].profile.options.input.mode='binary'};if(kind==='transientOrder'){a.root.children.splice(0,2,inner,a.leaves[0]);a.root.ratios=[.2,.8];restoreOrderAfterSecond=true};if(kind==='inlinePassword')a.leaves[0].profile.options.password='synthetic-legacy-password';if(kind==='nonfinite')a.leaves[0].profile.options.port=Infinity})
+ window.holdCapture=()=>{waitCapture=new Promise(r=>releaseCapture=r);captureStarted=false;tokenReads=[]}
  window.releaseCapture=()=>{const release=releaseCapture;waitCapture=null;releaseCapture=null;release?.()}
- window.snapshot=()=>({saved,created,tx:tx.slice(),notices:notices.slice(),history,active:app.activeTab.id,focused:app.activeTab.focusedTab.id,roots:app.tabs.map(t=>t.id),profiles:deepClone(config.store.profiles),captureStarted,modal:!!document.querySelector('save-layout-modal')})
- window.restoreSaved=async()=>{const profile=config.store.profiles[0],before=JSON.stringify(profile);const params=await layouts.getNewTabParameters(profile);const result=new params.type('restored',[]);await result.recoverContainer(result.root,params.inputs._recoveredState);const restored={orientation:result.root.orientation,ratios:result.root.ratios.slice(),inner:{orientation:result.root.children[1].orientation,ratios:result.root.children[1].ratios.slice()},ids:result.getAllTabs().map(t=>t.id)};result.root.ratios[0]=.1;assertUnused=JSON.stringify(profile)===before;return {restored,independent:assertUnused,created}}
+ window.snapshot=()=>({saved,created,tx:tx.slice(),notices:notices.slice(),history,active:app.activeTab.id,focused:app.activeTab.focusedTab.id,roots:app.tabs.map(t=>t.id),profiles:deepClone(config.store.profiles),captureStarted,tokenReads:tokenReads.slice(),modal:!!document.querySelector('save-layout-modal')})
+ window.restoreSaved=async()=>{const profile=config.store.profiles[0],before=JSON.stringify(profile);const params=await layouts.getNewTabParameters(profile);const result=new params.type('restored',[]);await result.recoverContainer(result.root,params.inputs._recoveredState);const restored={orientation:result.root.orientation,ratios:result.root.ratios.slice(),inner:{orientation:result.root.children[1].orientation,ratios:result.root.children[1].ratios.slice()},ids:result.getAllTabs().map(t=>t.id)};result.root.ratios[0]=.1;const restoredProfile=new ConfigProxy(result.getAllTabs()[0].profile,{id:'',name:'',type:'ssh',options:{host:'default',port:22,password:null,input:{mode:'text',echo:false}}});restoredProfile.options.host='restored-edited';restoredProfile.options.input.mode='hex';assertUnused=JSON.stringify(profile)===before;return {restored,independent:assertUnused,created}}
  }
  ngAfterViewInit(){const area=document.querySelector('#term');queuedFront=Object.assign(new ActualFrontend(),{element:area,xterm:{textarea:area,focus:()=>area.focus()}})}
 }
@@ -120,7 +124,7 @@ try{
  assert.equal(profile.name,'Lab console layout');assert.equal(profile.group,'dest');assert.equal(profile.type,'split-layout')
  assert.equal(profile.options.recoveryToken.type,'app:split-tab');assert.deepEqual(profile.options.recoveryToken.ratios,[.35,.65]);assert.deepEqual(profile.options.recoveryToken.children[1].ratios,[.4,.6])
  assert.equal(profile.options.recoveryToken.children[0].savedState,false)
- await page.evaluate(()=>window.mutate('ratio'));assert.deepEqual((await snap()).profiles[0],profile);await page.evaluate(()=>window.reset())
+ await page.evaluate(()=>{window.mutate('ratio');window.mutate('profileEdit')});assert.deepEqual((await snap()).profiles[0],profile);await page.evaluate(()=>window.reset())
  // Blank/Cancel and stale root/structure/folder identity are nonmutating.
  await open();await name.fill('Cancel');await page.keyboard.down('Escape');assert.equal((await snap()).modal,true);await page.keyboard.up('Escape');await closed();await noChange(1)
  for(const kind of ['root','ratio','leaf','profile','folder','ancestor','deleteFolder','duplicateFolder']){
@@ -133,14 +137,21 @@ try{
   await open();await name.fill('Async '+kind);await folder.selectOption('dest');await page.evaluate(()=>window.holdCapture());await save.click();await closed();await page.waitForFunction(()=>window.snapshot().captureStarted)
   await page.evaluate(k=>{window.mutate(k);window.releaseCapture()},kind);await page.waitForTimeout(150);await noChange(1);await page.evaluate(()=>window.reset())
  }
- await open();await name.fill('Incomplete layout');await folder.selectOption('dest');await page.evaluate(()=>window.mutate('unrecoverable'));await save.click();await closed();await noChange(1);assert.deepEqual((await snap()).notices,['This layout contains panes that cannot be restored. No profile was saved.']);await page.evaluate(()=>window.reset())
- await open();await name.fill('Ungrouped layout');await save.click();await closed();await noChange(2);assert.equal('group' in (await snap()).profiles[1],false)
+ await open();await name.fill('Transient order');await folder.selectOption('dest');await page.evaluate(()=>window.holdCapture());await save.click();await closed();await page.waitForFunction(()=>window.snapshot().captureStarted)
+ await page.evaluate(()=>{window.mutate('transientOrder');window.releaseCapture()});await page.waitForFunction(()=>window.snapshot().saved===2);await noChange(2);assert.deepEqual((await snap()).tokenReads,['A1','A2','A3'])
+ const transient=(await snap()).profiles[1].options.recoveryToken;assert.deepEqual(transient.ratios,[.35,.65]);assert.deepEqual([transient.children[0].profile.id,...transient.children[1].children.map(t=>t.profile.id)],['saved-A1','saved-A2','saved-A3']);await page.evaluate(()=>window.reset())
+ for(const kind of ['inlinePassword','nonfinite']){
+  await open();await name.fill('Rejected '+kind);await folder.selectOption('dest');await page.evaluate(k=>window.mutate(k),kind);await save.click();await closed();await noChange(2);await page.evaluate(()=>window.reset())
+ }
+ assert.deepEqual((await snap()).notices,['This layout contains an inline SSH password. Use the credential store before saving a new layout.','This layout could not be safely serialized. No profile was saved.'])
+ await open();await name.fill('Incomplete layout');await folder.selectOption('dest');await page.evaluate(()=>window.mutate('unrecoverable'));await save.click();await closed();await noChange(2);assert.equal((await snap()).notices.at(-1),'This layout contains panes that cannot be restored. No profile was saved.');await page.evaluate(()=>window.reset())
+ await open();await name.fill('Ungrouped layout');await save.click();await closed();await noChange(3);assert.equal('group' in (await snap()).profiles[2],false)
  // Fresh browser renderer reload reads persisted config, then explicit
  // recovery through actual provider reconstructs the normalized layout.
- await page.reload();await page.waitForFunction(()=>window.ready);await noChange(2)
+ await page.reload();await page.waitForFunction(()=>window.ready);await noChange(3)
  const loaded=await page.evaluate(()=>window.restoreSaved());assert.deepEqual(loaded.restored,{orientation:'h',ratios:[.35,.65],inner:{orientation:'v',ratios:[.4,.6]},ids:['A1','A2','A3']});assert.equal(loaded.independent,true);assert.equal(loaded.created,3)
  assert.deepEqual((await snap()).profiles[0],JSON.parse(JSON.stringify(profile)))
  assert.deepEqual((await snap()).tx,[]);await page.locator('#term').focus();await page.keyboard.press('Home',{delay:90});await page.keyboard.press('End',{delay:90});await page.keyboard.press('Control+c',{delay:90})
  assert.deepEqual((await snap()).tx,[27,91,72,27,91,70,3]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({pass:true,folder:'dest',staleRootLayoutFolderRejected:true,asyncCaptureRejected:true,legacyUngrouped:true,persistedReload:true,restored:loaded.restored,noHistory:true,unrecoverableRejected:true,positive:(await snap()).tx}))
+ console.log(JSON.stringify({pass:true,folder:'dest',staleRootLayoutFolderRejected:true,asyncCaptureRejected:true,legacyUngrouped:true,persistedReload:true,restored:loaded.restored,noHistory:true,unrecoverableRejected:true,actualConfigProxyDetached:true,transientTopologyCapturedExactly:true,inlinePasswordRejected:true,unsafeTokenRejected:true,positive:(await snap()).tx}))
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
