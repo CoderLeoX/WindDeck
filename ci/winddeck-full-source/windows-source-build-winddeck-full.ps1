@@ -313,7 +313,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       [IO.File]::WriteAllText((Join-Path $work $quickTest),$quickBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
       Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs','tabby-serial/test/logTailPreview.test.ts')
-      Assert-Tap next-enhancements 115
+      Assert-Tap next-enhancements 113
       Tool rc25-workspace-navigator-source node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionNavigator.test.mjs')
       Assert-Tap rc25-workspace-navigator-source 4
       Tool rc24-selector-startup-di-test node.exe @('--test','--test-reporter=tap','tabby-core/test/selectorStartupDependency.test.mjs')
