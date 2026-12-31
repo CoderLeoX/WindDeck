@@ -180,8 +180,10 @@ export class CoreCommandProvider extends CommandProvider {
                     chain.every(check => check())
             }}]
         })
-        const modal = this.ngbModal.open(SaveLayoutModalComponent, { keyboard: false })
-        modal.componentInstance.folders = folders.map(({id, name}) => ({id, name}))
+        let dialog: SaveLayoutModalComponent|undefined
+        const modal = this.ngbModal.open(SaveLayoutModalComponent, { keyboard: false, beforeDismiss: () => dialog?.canDismiss() ?? true })
+        dialog = modal.componentInstance as SaveLayoutModalComponent
+        dialog.folders = folders.map(({id, name}) => ({id, name}))
         const result: SaveLayoutSelection|null = await modal.result.catch(() => null)
         if (!result || typeof result.name !== 'string' || typeof result.group !== 'string') { return }
         const name = result.name.trim()

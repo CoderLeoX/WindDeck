@@ -49,7 +49,7 @@ const f=()=>{
  const layouts=Object.assign(new Layout(),{id:'split-layout',config,notifications:{error:t=>config.errors.push(t)},translate:{instant:x=>x},splitTabRecoveryProvider:{recover:t=>{recovered=t;return Promise.resolve(t)}}})
  let modal,resolve
  const app={tabs:[root],activeTab:{id:'unrelated'},selectTab(){assert.fail('save selected tab')}}
- const core=Object.assign(new Core(),{app,profilesService:profileService,splitLayoutProfilesService:layouts,ngbModal:{open(component,options){assert.equal(component,SaveLayoutModalComponent);assert.deepEqual(options,{keyboard:false});return modal={componentInstance:{},result:new Promise(r=>resolve=r)}}}})
+ const core=Object.assign(new Core(),{app,profilesService:profileService,splitLayoutProfilesService:layouts,ngbModal:{open(component,options){assert.equal(component,SaveLayoutModalComponent);assert.equal(options.keyboard,false);assert.equal(typeof options.beforeDismiss,'function');return modal={componentInstance:{canDismiss:()=>true},result:new Promise(r=>resolve=r)}}}})
  return {core,root,nested,leaves,app,config,groups,layouts,open:()=>core.saveSplitLayout(root,core.layoutSaveGuard(root)),answer:r=>resolve(r),get modal(){return modal},get recovered(){return recovered}}
 }
 test('save exact named split layout to selected existing nested folder; snapshot independent of later edits and relaunch',async()=>{
