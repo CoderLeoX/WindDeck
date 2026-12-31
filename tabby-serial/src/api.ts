@@ -153,7 +153,7 @@ export class SerialSession extends BaseSession {
             ordinary,
             this.rxHexDumpEnabled,
             copy => this.zone.run(() => this.receiveBytes.next(copy)),
-            original => this.emitOutput(original),
+            original => this.emitOutput(original, receivedAt.getTime()),
         )
     }
 

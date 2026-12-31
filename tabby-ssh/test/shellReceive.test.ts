@@ -17,12 +17,13 @@ test('synthetic authenticated channel captures first shell bytes before request 
     const controller = new SerialRecordingController((() => {}), (options, notify) => new DailySessionLog({ ...options, maxSegmentBytes: 3 }, notify, { now: () => new Date(2026, 11, 27, 23, 59) }))
     const config = { directory: dir, autoStart: true, timestampText: true }
     const displayed: Buffer[] = []
+    const receiptTimes: number[] = []
     const captureAt = (day: number) => new Date(2026, 11, day, day === 27 ? 23 : 0, day === 27 ? 59 : 0)
     await controller.prepareConnection(config, 'synthetic', 'example.invalid:22')
     const first = new Uint8Array([0, 255, 1, 2])
     await openShellChannelForProfile({
         async openShellChannel (_options, ready) {
-            const channel = { receive: (data: Uint8Array) => receiveSSHShellData(data, bytes => displayed.push(bytes), controller, captureAt(27)) }
+            const channel = { receive: (data: Uint8Array) => receiveSSHShellData(data, (bytes, at) => {displayed.push(bytes); receiptTimes.push(at.getTime())}, controller, captureAt(27)) }
             ready?.(channel)
             channel.receive(first)
             first.fill(0x77)
@@ -32,11 +33,12 @@ test('synthetic authenticated channel captures first shell bytes before request 
     await controller.flush()
     // A reconnect retains the same recorder; day rotation uses capture time.
     await controller.prepareConnection(config, 'synthetic', 'example.invalid:22')
-    receiveSSHShellData(Uint8Array.from([3, 128]), bytes => displayed.push(bytes), controller, captureAt(28))
+    receiveSSHShellData(Uint8Array.from([3, 128]), (bytes, at) => {displayed.push(bytes); receiptTimes.push(at.getTime())}, controller, captureAt(28))
     const result = await controller.stop()
     assert.equal(result.state, 'closed')
     assert.equal(result.writtenRawBytes, 6)
     assert.deepEqual(Buffer.concat(displayed), Buffer.from([0, 255, 1, 2, 3, 128]))
+    assert.deepEqual(receiptTimes, [captureAt(27).getTime(), captureAt(28).getTime()])
     const files = (await readdir(dir)).filter(name => name.endsWith('.raw')).sort()
     assert.equal(files.length, 3)
     assert.deepEqual(Buffer.concat(await Promise.all(files.map(name => readFile(join(dir, name))))), Buffer.from([0, 255, 1, 2, 3, 128]))

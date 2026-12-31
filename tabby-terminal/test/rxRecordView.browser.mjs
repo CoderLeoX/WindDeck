@@ -37,7 +37,7 @@ const entry=`
 import 'zone.js';import '@angular/localize/init';import '@angular/compiler'
 import {Component,Input,Output,EventEmitter,NgZone,inject,Inject,HostListener,ViewChild,ElementRef} from '@angular/core'
 import {CommonModule} from '@angular/common';import {bootstrapApplication} from '@angular/platform-browser'
-import {Subject,Subscription,filter} from 'rxjs';import {Terminal} from '@xterm/xterm';import {RxRecordTimeline} from '../recording/rxRecordTimeline.ts'
+import {Subject,Subscription,filter} from 'rxjs';import {Terminal} from '@xterm/xterm';import {RxRecordCapture} from '../recording/rxRecordTimeline.ts'
 const process={platform:'win32'},deprecate=f=>f,Platform={Windows:'windows',Web:'web'},HotkeyProvider=class{},WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 ${plain(read('../../../tabby-core/src/services/hotkeys.util.ts').replace(/export /g,'')+hotkeys)}
 const config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s,store:{hotkeys:{home:['Home'],end:['End'],'ctrl-c':['Ctrl-C']}}}
@@ -48,10 +48,11 @@ ${plain(componentClass)}
 RxRecordViewComponent.ctorParameters=()=>[{type:NgZone},{type:ElementRef}]
 Component({selector:'rx-record-view',standalone:true,imports:[CommonModule],template:${JSON.stringify(template)},styles:[${JSON.stringify(styles)}]})(RxRecordViewComponent)
 class Pane {
- constructor(){this.showRxRecordView=false;this.output$=new Subject();this.sessionChanged$=new Subject();this.profile={type:'serial'};this.hasFocus=true;this.multifocus={cancel:()=>window.broadcastCancelled=(window.broadcastCancelled??0)+1};this.zone=inject(NgZone);this.element=inject(ElementRef)}
+ constructor(){this.showRxRecordView=false;this.output$=new Subject();this.sessionChanged$=new Subject();this.session={receivedOutput$:new Subject()};this.profile={type:'serial'};this.hasFocus=true;this.multifocus={cancel:()=>window.broadcastCancelled=(window.broadcastCancelled??0)+1};this.zone=inject(NgZone);this.element=inject(ElementRef)}
  ngAfterViewInit(){this.xterm=new Terminal({cols:40,rows:12,scrollback:80,allowProposedApi:true});this.xterm.open(this.term.nativeElement);this.frontend={element:this.term.nativeElement,xterm:this.xterm,focus:(${plain('class Proto{'+focus+'}').match(/focus\(\)\s*\{[\s\S]*\n    \}/)[0].replace(/^focus\(\)/,'function()')})};this.xterm.onData(s=>terminalTX.push({id:this.id,bytes:[...new TextEncoder().encode(s)]}));window[this.id]=this;window.ready=!!window.A&&!!window.B}
- rx(s){this.output$.next(s);return new Promise(r=>this.xterm.write(s,r))}
- reconnect(){this.sessionChanged$.next(null);this.sessionChanged$.next({})}
+ rx(s){const bytes=typeof s==='string'?new TextEncoder().encode(s):s;const at=Date.now();this.session?.receivedOutput$.next({data:bytes,receivedAt:at,omittedPrefixBytes:0});return new Promise(r=>this.xterm.write(bytes,r))}
+ local(s){this.output$.next(s);return new Promise(r=>this.xterm.write(s,r))}
+ reconnect(){this.oldSession=this.session;this.session=null;this.sessionChanged$.next(null);this.session={receivedOutput$:new Subject()};this.sessionChanged$.next(this.session)}
  ${plain('class Proto{'+paneMethods+'}').replace(/^class Proto\s*\{/, '').trim().replace(/\}\s*$/, '')}
 }
 Input()(Pane.prototype,'id');ViewChild('term',{static:true})(Pane.prototype,'term')
@@ -72,13 +73,13 @@ try{
  await page.context().grantPermissions(['clipboard-read','clipboard-write'])
  const noTX=async()=>assert.deepEqual(await page.evaluate(()=>({peer:peerTX,term:terminalTX})),{peer:[],term:[]})
  const active=()=>page.locator('fixture-pane:visible'),view=()=>active().locator('rx-record-view'),box=()=>view().getByRole('textbox',{name:'Read-only timestamped RX records'}),btn=name=>view().getByRole('button',{name,exact:true})
- assert.equal(await view().count(),0);await page.evaluate(()=>A.rx('before open\r\n'));const beforeOpen=await page.evaluate(()=>({cols:A.xterm.cols,rows:A.xterm.rows,viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}))
+ assert.equal(await view().count(),0);assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,B.session.receivedOutput$.observers.length]),[0,0]);await page.evaluate(()=>A.rx('before open\r\n'));const beforeOpen=await page.evaluate(()=>({cols:A.xterm.cols,rows:A.xterm.rows,viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}))
  await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor();assert.equal(await btn('Pause capture').evaluate(e=>e===document.activeElement),true);assert.equal(await page.evaluate(()=>broadcastCancelled),1);assert.deepEqual(await page.evaluate(()=>({cols:A.xterm.cols,rows:A.xterm.rows,viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()})),beforeOpen)
  for(const width of [1280,800,640]){await page.setViewportSize({width,height:720});const bounds=await view().evaluate(e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,scroll:e.scrollWidth,client:e.clientWidth}});assert.ok(bounds.left>=0&&bounds.right<=width&&bounds.bottom<=720&&bounds.scroll<=bounds.client+1,JSON.stringify({width,bounds}))}
  await page.setViewportSize({width:1280,height:720})
- await page.evaluate(async()=>{await A.rx('中文\ud83d');await A.rx('\ude42\r');await A.rx('\nrepeat\r\nrepeat\r\n\x1b[31mred\x1b[0m\r\n');await B.rx('PRIVATE B\r\n')})
+ await page.evaluate(async()=>{const bytes=new TextEncoder().encode('中文🙂\r\nrepeat\r\nrepeat\r\n\x1b[31mred\x1b[0m\r\n');for(let i=0;i<bytes.length;i++)await A.rx(bytes.subarray(i,i+1));await A.local('LOCAL_SYNTHETIC_ECHO\r\n');await B.rx('PRIVATE B\r\n')})
  await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('\\x1b[31mred\\x1b[0m'))
- const initial=await box().inputValue();assert.match(initial,/中文🙂/);assert.equal(initial.match(/repeat/g).length,2);assert.ok(!initial.includes('before open')&&!initial.includes('PRIVATE B'))
+ const initial=await box().inputValue();assert.match(initial,/中文🙂/);assert.equal(initial.match(/repeat/g).length,2);assert.ok(!initial.includes('before open')&&!initial.includes('PRIVATE B')&&!initial.includes('LOCAL_SYNTHETIC_ECHO'))
  // Actual textarea focus freezes snapshot and trusted clipboard/keys stay local.
  await box().click();await box().press('Control+a');await box().press('Control+c');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),initial)
  await box().press('Home');await box().press('End');await page.evaluate(()=>A.frontend.focus());await page.waitForTimeout(600);assert.equal(await box().evaluate(e=>e===document.activeElement),true)
@@ -90,7 +91,7 @@ try{
  assert.ok((await box().inputValue()).includes(initial),'reflow/reset altered prior immutable RX records')
  await noTX()
  const beforePause=await box().inputValue();await page.keyboard.down('Enter');assert.equal(await btn('Pause capture').isVisible(),true);await page.keyboard.down('Enter');await page.keyboard.up('Enter');await btn('Resume capture').waitFor()
- await page.evaluate(()=>A.rx('PAUSED HIDDEN\r\n'));await page.waitForTimeout(600);assert.equal(await box().inputValue(),beforePause);assert.match(await view().getByRole('status').textContent(),/15 paused UTF-16 units skipped/)
+ await page.evaluate(()=>A.rx('PAUSED HIDDEN\r\n'));await page.waitForTimeout(600);assert.equal(await box().inputValue(),beforePause);assert.match(await view().getByRole('status').textContent(),/15 paused bytes skipped/)
  await page.keyboard.press('Space');await btn('Pause capture').waitFor();await page.evaluate(()=>A.rx('resumed\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('resumed'))
  await page.evaluate(()=>switchPane('B'));assert.equal(await view().count(),0);await active().getByRole('button',{name:'RX time',exact:true}).click();await page.evaluate(()=>B.rx('B only\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('B only'));assert.ok(!(await box().inputValue()).includes('resumed'))
  await page.evaluate(()=>switchPane('A'));await view().waitFor();assert.ok((await box().inputValue()).includes('resumed'));assert.ok(!(await box().inputValue()).includes('B only'))
@@ -101,16 +102,16 @@ try{
  assert.ok(!(await box().inputValue()).includes('BONLY'));assert.match(await view().getByRole('status').textContent(),/1024 retained records/)
  await box().click();await page.keyboard.down('Escape');assert.equal(await view().isVisible(),true);await page.evaluate(()=>switchPane('B'));await page.keyboard.up('Escape');await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('BONLY 99'));assert.ok(!(await box().inputValue()).includes('AONLY'));assert.match(await view().getByRole('status').textContent(),/1024 retained records/)
  // Closing this pane's reader must not dispose A's subscriber or record set.
- await btn('Close RX records').click();await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.output$.observers.length,B.output$.observers.length,B.sessionChanged$.observers.length]),[1,0,0]);await page.evaluate(()=>switchPane('A'));await view().waitFor();assert.ok((await box().inputValue()).includes('AONLY 99'));await noTX()
- await page.evaluate(()=>A.reconnect());await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value==='');await page.evaluate(()=>A.rx('new generation\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('new generation'))
- const afterReconnect=await box().inputValue();assert.ok(!afterReconnect.includes('resumed')&&!afterReconnect.includes('AONLY'))
+ await btn('Close RX records').click();await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,B.session.receivedOutput$.observers.length,B.sessionChanged$.observers.length]),[1,0,0]);await page.evaluate(()=>switchPane('A'));await view().waitFor();assert.ok((await box().inputValue()).includes('AONLY 99'));await noTX()
+ await page.evaluate(()=>{A.reconnect();A.oldSession.receivedOutput$.next({data:new TextEncoder().encode('STALE_OLD_SESSION\n'),receivedAt:Date.now(),omittedPrefixBytes:0})});assert.equal(await page.evaluate(()=>A.oldSession.receivedOutput$.observers.length),0);await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value==='');await page.evaluate(()=>A.rx('new generation\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('new generation'))
+ const afterReconnect=await box().inputValue();assert.ok(!afterReconnect.includes('resumed')&&!afterReconnect.includes('AONLY')&&!afterReconnect.includes('STALE_OLD_SESSION'))
  // Actual xterm alternate screen/scrollback trim must not change logical record history or input focus.
  await page.evaluate(async()=>{await A.rx('\x1b[?1049hALT\r\n\x1b[?1049l');await A.rx('tail\r\n'.repeat(140))});await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('\\x1b[?1049hALT'))
  const beforeLocal=await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}));await box().click();await box().press('Home');await box().press('End');assert.deepEqual(await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()})),beforeLocal)
- const perf=await page.evaluate(async()=>{const start=performance.now();let total=0;for(let i=0;i<150;i++){const s=('IPC '+i+' 中文🙂\r\n').repeat(10);total+=s.length;A.output$.next(s)}return {ms:performance.now()-start,units:total}})
+ const perf=await page.evaluate(async()=>{const start=performance.now();let total=0;for(let i=0;i<150;i++){const s=('IPC '+i+' 中文🙂\r\n').repeat(10);total+=s.length;A.session.receivedOutput$.next({data:new TextEncoder().encode(s),receivedAt:Date.now(),omittedPrefixBytes:0})}return {ms:performance.now()-start,units:total}})
  await page.keyboard.press('Tab');await page.waitForTimeout(700);assert.match(await view().getByRole('status').textContent(),/1024 retained records/);assert.ok((await box().inputValue()).length<400000);await noTX()
  // Actual local Escape release closes and unsubscribes; reopen starts clean.
- await page.keyboard.down('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.up('Escape');await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.output$.observers.length,A.sessionChanged$.observers.length]),[0,0]);await noTX()
+ await page.keyboard.down('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.up('Escape');await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0]);await noTX()
  await page.evaluate(()=>A.rx('closed hidden\r\n'));await active().getByRole('button',{name:'RX time',exact:true}).focus();await page.keyboard.down('Enter');await view().waitFor();await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await btn('Pause capture').isVisible(),true);assert.equal(await box().inputValue(),'');await btn('Close RX records').click();await view().waitFor({state:'detached'});await page.evaluate(()=>A.xterm.focus());await page.keyboard.press('q');assert.deepEqual(await page.evaluate(()=>terminalTX),[{id:'A',bytes:[113]}]);assert.deepEqual(errors,[])
  // DECSET 1004 intentionally requests terminal focus notifications. Viewer
  // does not change that existing VT contract; ensure only focus reports and

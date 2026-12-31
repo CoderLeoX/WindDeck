@@ -1,4 +1,4 @@
-/** Bounded text RX records, NOT physical terminal rows or a binary wire log. */
+/** Bounded decoded RX records, NOT physical terminal rows or a binary wire log. */
 export interface RxRecord {
     completedAt: number
     text: string
@@ -62,6 +62,10 @@ export class RxRecordTimeline {
     setPaused (paused: boolean): void {
         if (paused === this.paused) return
         this.paused = paused
+        this.breakBoundary()
+    }
+
+    breakBoundary (): void {
         this.omittedInputUnits += this.partialUnits
         this.clearPartial()
         this.partialStart = true
@@ -97,7 +101,9 @@ export class RxRecordTimeline {
         if (end <= start) return
         this.partialUnits += end-start
         this.lastChar = data[end-1]
-        this.partial += data.slice(start, Math.min(end, start+Math.max(0, MAX_RECORD_UNITS-this.partial.length)))
+        // V8 substring/rope nodes can retain the original multi-megabyte
+        // event. Detach the bounded retained segment before concatenation.
+        this.partial += data.slice(start, Math.min(end, start+Math.max(0, MAX_RECORD_UNITS-this.partial.length))).split('').join('')
     }
 
     private clearPartial (): void {
@@ -142,5 +148,73 @@ export class RxRecordTimeline {
             omittedInputUnits: this.omittedInputUnits,
             pausedUnits: this.pausedUnits,
         }
+    }
+}
+
+/** Retain at most three trailing bytes of a possible incomplete UTF-8 code point. */
+function incompleteUTF8Suffix (data: Uint8Array): number {
+    let start = data.length-1
+    while (start >= Math.max(0, data.length-4) && (data[start] & 0xc0) === 0x80) start--
+    if (start < 0 || start < data.length-4) return 0
+    const lead = data[start]
+    const width = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : lead >= 0xf0 && lead <= 0xf4 ? 4 : 0
+    const length = data.length-start
+    return width > length ? length : 0
+}
+
+/** Per-view transport decoder; bounded bytes before UTF-8 conversion. */
+export class RxRecordCapture {
+    private readonly timeline = new RxRecordTimeline()
+    private readonly decoder = new TextDecoder('utf-8', {ignoreBOM: true})
+    private pending = new Uint8Array(0)
+    omittedReceiveBytes = 0
+    pausedReceiveBytes = 0
+    revision = 0
+
+    receive (data: Uint8Array, receivedAt: number, omittedPrefixBytes = 0): void {
+        if (this.timeline.paused) {
+            this.pausedReceiveBytes += data.length+omittedPrefixBytes
+            this.revision++
+            return
+        }
+        const dropped = Math.max(0, data.length-MAX_EVENT_UNITS)
+        if (dropped || omittedPrefixBytes) {
+            this.omittedReceiveBytes += dropped+omittedPrefixBytes+this.pending.length
+            this.pending = new Uint8Array(0)
+            this.timeline.breakBoundary()
+            data = data.subarray(dropped)
+        }
+        if (this.pending.length) {
+            const combined = new Uint8Array(this.pending.length+data.length)
+            combined.set(this.pending)
+            combined.set(data, this.pending.length)
+            data = combined
+        }
+        const suffix = incompleteUTF8Suffix(data)
+        const end = data.length-suffix
+        // Copy only the tiny pending prefix; never retain a transport buffer.
+        this.pending = suffix ? new Uint8Array(data.subarray(end)) : new Uint8Array(0)
+        this.timeline.receive(this.decoder.decode(data.subarray(0, end)), receivedAt)
+        this.revision++
+    }
+
+    setPaused (paused: boolean): void {
+        if (paused === this.timeline.paused) return
+        this.omittedReceiveBytes += this.pending.length
+        this.pending = new Uint8Array(0)
+        this.timeline.setPaused(paused)
+        this.revision++
+    }
+
+    reset (): void {
+        this.pending = new Uint8Array(0)
+        this.omittedReceiveBytes = 0
+        this.pausedReceiveBytes = 0
+        this.timeline.reset()
+        this.revision++
+    }
+
+    snapshot (): ReturnType<RxRecordTimeline['snapshot']> & {omittedReceiveBytes: number, pausedReceiveBytes: number, pendingUTF8Bytes: number} {
+        return {...this.timeline.snapshot(), omittedReceiveBytes: this.omittedReceiveBytes, pausedReceiveBytes: this.pausedReceiveBytes, pendingUTF8Bytes: this.pending.length}
     }
 }

@@ -6,7 +6,7 @@ const ts=require('typescript'), {SerialPortStream}=require('@serialport/stream')
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 const tick=()=>new Promise(r=>setImmediate(r)),sleep=ms=>new Promise(r=>setTimeout(r,ms))
 class Subject{constructor(){this.data=[];this.listeners=new Set;this.completed=false}next(v){if(!this.completed){this.data.push(v);for(const fn of [...this.listeners])fn(v)}}subscribe(fn){this.listeners.add(fn);return{unsubscribe:()=>this.listeners.delete(fn)}}complete(){this.completed=true;this.listeners.clear()}}
-class BaseSession{constructor(logger){this.logger=logger;this.middleware=[];this.loginCalls=0;this.loginScriptProcessor={executeUnconditionalScripts:()=>this.loginCalls++};this.received=[];this.closed=new Subject;this.destroyed=new Subject;this.destroyed$=this.destroyed}setLoginScriptsOptions(){}feedFromTerminal(data){this.write(data)}releaseInitialDataBuffer(){}emitOutput(data){this.received.push(data)}async destroy(){if(this.open){this.open=false;this.closed.next();this.destroyed.next();await this.gracefullyKillProcess()}this.middlewareClosed=true}}
+class BaseSession{constructor(logger){this.logger=logger;this.middleware=[];this.loginCalls=0;this.loginScriptProcessor={executeUnconditionalScripts:()=>this.loginCalls++};this.received=[];this.receivedIngress=[];this.closed=new Subject;this.destroyed=new Subject;this.destroyed$=this.destroyed}setLoginScriptsOptions(){}feedFromTerminal(data){this.write(data)}releaseInitialDataBuffer(){}emitOutput(data,receivedAt){this.received.push(data);if(receivedAt!==undefined)this.receivedIngress.push({data:Buffer.from(data),receivedAt})}async destroy(){if(this.open){this.open=false;this.closed.next();this.destroyed.next();await this.gracefullyKillProcess()}this.middlewareClosed=true}}
 class Processor{start(){this.started=true}resize(){}}
 class Dummy{} class SerialService{} class NotificationsService{} class LogService{} class NgZone{} class ProfilesService{}
 const stubs={'strip-ansi':x=>x,'@angular/core':{Injector:Dummy,NgZone},rxjs:{Subject},'@serialport/stream':{SerialPortStream},'tabby-core':{NotificationsService,LogService},'tabby-terminal':{BaseSession,TerminalStreamProcessor:Processor,InputProcessor:Dummy,UTF8SplitterMiddleware:Dummy,SessionMiddleware:Dummy},'./services/serial.service':{SerialService}}
@@ -140,6 +140,7 @@ test('actual ingress logger preserves mixed XMODEM prefix and ordinary prompt',a
   assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from('before\n'),Buffer.from([CRC_REQUEST,ACK,ACK,62,32])]))
   assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'before\n> ')
   assert.equal(Buffer.concat(s.received).toString(),'before\n> ')
+  assert.equal(Buffer.concat(s.receivedIngress.map(x=>x.data)).toString(),'before\n> ');assert.ok(s.receivedIngress.every(x=>Number.isFinite(x.receivedAt)&&x.receivedAt>0))
  }finally{await s.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
 })
 test('late native close RX remains raw and never reaches display',async()=>{
@@ -502,6 +503,7 @@ test('Serial receive actual UI action exclusively receives CRC128, preserves log
         assert.deepEqual(await readFile(destination),Buffer.from(frame.subarray(3,131)))
         assert.equal(t.xmodemSent,128);assert.match(t.xmodemStatus,/saved.*padding/i);assert.equal(t.xmodemBusy,false)
         await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+        assert.deepEqual(Buffer.concat(s.receivedIngress.map(x=>x.data)),Buffer.from('> '));assert.ok(s.receivedIngress.every(x=>Number.isFinite(x.receivedAt)&&x.receivedAt>0))
         const ended=await c.stop()
         assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from(frame),Buffer.from([EOT,62,32])]))
         assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'> ')
@@ -716,7 +718,7 @@ test('YMODEM active cancel during native metadata drain quarantines late protoco
         const s=t.session,native=s.serial.port;setupYmodem(t,yFile('source.bin',Buffer.of(1,0x1a)))
         const transfer=t.startYmodemUpload();await until(()=>s.isTransferActive);native.emitData(Buffer.of(CRC_REQUEST));await until(()=>drains===2)
         assert.equal(native.recording.length,133);t.cancelXmodem();native.emitData(Buffer.of(ACK,CRC_REQUEST,SOH,0xff,0x80));s.feedFromTerminal(Buffer.from('unexpected'));assert.equal(s.queuePayload(Buffer.from('unexpected')).accepted,false)
-        await sleep(5);assert.equal(s.received.length,0);gate.resolve();await transfer;await until(()=>!s.open);assert.equal(native.recording.length,133);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
+        await sleep(5);assert.equal(s.received.length,0);assert.equal(s.receivedIngress.length,0);gate.resolve();await transfer;await until(()=>!s.open);assert.equal(native.recording.length,133);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
     }finally{gate.resolve();await t.destroy()}
 })
 test('YMODEM current snapshot cannot be substituted after native file confirmation',async()=>{

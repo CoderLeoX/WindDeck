@@ -1,7 +1,8 @@
 import { AfterViewInit, Component, ElementRef, EventEmitter, HostListener, Input, NgZone, OnDestroy, OnInit, Output, ViewChild } from '@angular/core'
 import { Subscription } from 'rxjs'
 import type { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
-import { RxRecordTimeline } from '../recording/rxRecordTimeline'
+import type { BaseSession } from '../session'
+import { RxRecordCapture } from '../recording/rxRecordTimeline'
 
 /** User-opened, pane-local live record view. No terminal writes or screen mapping. */
 @Component({
@@ -14,7 +15,8 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @Output() close = new EventEmitter<void>()
     @ViewChild('records', { static: true }) records: ElementRef<HTMLTextAreaElement>
     @ViewChild('pauseButton', { static: true }) pauseButton: ElementRef<HTMLButtonElement>
-    private timeline = new RxRecordTimeline()
+    private timeline = new RxRecordCapture()
+    private receiveSubscription?: Subscription
     private readonly subscriptions = new Subscription()
     private timer?: ReturnType<typeof setInterval>
     private lastRevision = -1
@@ -28,11 +30,11 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     constructor (private zone: NgZone, private element: ElementRef<HTMLElement>) { }
 
     ngOnInit (): void {
-        // Capture processed incoming text at display-stream admission, not a
-        // terminal snapshot, disk file, outgoing key or inferred device clock.
+        // Explicit non-replayed transport ingress, not mixed display output.
         this.zone.runOutsideAngular(() => {
-            this.subscriptions.add(this.tab.output$.subscribe(data => this.zone.runOutsideAngular(() => this.timeline.receive(data))))
-            this.subscriptions.add(this.tab.sessionChanged$.subscribe(() => this.zone.run(() => {
+            this.bindSession(this.tab.session)
+            this.subscriptions.add(this.tab.sessionChanged$.subscribe(session => this.zone.run(() => {
+                this.bindSession(session)
                 this.timeline.reset()
                 this.generation++
                 this.refresh(true)
@@ -41,6 +43,13 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 if (this.destroyed || !this.element.nativeElement.getClientRects().length || document.activeElement === this.records?.nativeElement || this.lastRevision === this.timeline.revision) return
                 this.zone.run(() => this.refresh())
             }, 500)
+        })
+    }
+
+    private bindSession (session: BaseSession|null): void {
+        this.receiveSubscription?.unsubscribe()
+        this.receiveSubscription = session?.receivedOutput$.subscribe(chunk => {
+            if (!this.destroyed && this.tab.session === session) this.zone.runOutsideAngular(() => this.timeline.receive(chunk.data, chunk.receivedAt, chunk.omittedPrefixBytes))
         })
     }
 
@@ -108,6 +117,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     ngOnDestroy (): void {
         this.destroyed = true
         this.subscriptions.unsubscribe()
+        this.receiveSubscription?.unsubscribe()
         if (this.timer !== undefined) clearInterval(this.timer)
         this.timeline.reset()
     }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 import { readFileSync } from 'node:fs'
 const source = readFileSync(new URL('../src/recording/rxRecordTimeline.ts', import.meta.url), 'utf8')
-const { RxRecordTimeline, escapeRxRecord } = await import('data:text/javascript;base64,'+Buffer.from(ts.transpile(source, {target:ts.ScriptTarget.ES2016, module:ts.ModuleKind.ESNext})).toString('base64'))
+const { RxRecordTimeline, RxRecordCapture, escapeRxRecord } = await import('data:text/javascript;base64,'+Buffer.from(ts.transpile(source, {target:ts.ScriptTarget.ES2016, module:ts.ModuleKind.ESNext})).toString('base64'))
 const at = Date.UTC(2027,0,1,0,0,1,250)
 const withoutTime = text => text.split('\n').map(line=>line.replace(/^\[[^\]]+\] /,''))
 
@@ -60,4 +60,15 @@ test('actual SSH/serial UTF8 splitter protects fragmented wire text before recor
     const splitter=new exports.UTF8Splitter(),t=new RxRecordTimeline(),raw=Buffer.from('甲🙂乙\r\n丙\r\n')
     for(let i=0;i<raw.length;i++)t.receive(splitter.write(raw.subarray(i,i+1)).toString(),at+i)
     assert.deepEqual(withoutTime(t.snapshot().text),['[capture boundary] 甲🙂乙','丙']);assert.equal(splitter.flush().length,0)
+})
+
+
+test('receive decoder handles every UTF-8 fragment, exact LF timestamp, pauses, prefix omission and stale reset',()=>{
+    const cap=new RxRecordCapture(),raw=Buffer.from('甲🙂乙\r\n重复\r\n')
+    for(let i=0;i<raw.length;i++)cap.receive(raw.subarray(i,i+1),at+i)
+    let s=cap.snapshot();assert.deepEqual(withoutTime(s.text),['[capture boundary] 甲🙂乙','重复']);assert.equal(s.pendingUTF8Bytes,0)
+    cap.receive(Buffer.from([0xe4]),at);assert.equal(cap.snapshot().pendingUTF8Bytes,1)
+    cap.setPaused(true);cap.receive(Buffer.from('NOT CAPTURED\n'),at,100);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,1);assert.equal(s.pausedReceiveBytes,113);assert.equal(s.pendingUTF8Bytes,0);assert.ok(!s.text.includes('NOT CAPTURED'))
+    cap.setPaused(false);cap.receive(Buffer.from('uncertain boundary\n'),at,500);s=cap.snapshot();assert.equal(s.omittedReceiveBytes,501);assert.match(s.text,/\[capture boundary\] uncertain boundary$/)
+    cap.reset();cap.receive(Buffer.from([0xff,0x0a]),at);s=cap.snapshot();assert.equal(s.records,1);assert.match(s.text,/�$/);assert.equal(s.omittedReceiveBytes,0);assert.equal(s.pausedReceiveBytes,0)
 })
