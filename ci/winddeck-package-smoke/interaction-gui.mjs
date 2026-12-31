@@ -717,15 +717,37 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const managerState=async(label,want)=>wait('RC23 '+label,async()=>{const s=await managerSnapshot();return s&&JSON.stringify(s.rows)===JSON.stringify(want)?s:null})
    const managerRow=(i,enabled=true,count=enabled?1:0,color=palette[i],choice=['Red','Blue'][i])=>({text:markers[i],readonly:true,enabled,count,color,choice})
    const baseRows=[managerRow(0),managerRow(1)]
+   // Reacquire current unmarked A1 token geometry after Search/pane changes.
+   // The old RC21 coordinate is only valid for its own selection witness.
+   const clearPointerHits=[]
+   function managerClearHit(previous){
+    return cdp.eval(`(()=>{const p=${pane('A1')},screen=p?.querySelector('.xterm-screen');if(!screen)return null;const bounds=screen.getBoundingClientRect(),pr=p.getBoundingClientRect(),prev=${js(previous??null)};for(const row of [...screen.querySelectorAll('.xterm-rows>div')].slice(3,-3)){const match=row.textContent.match(/WD_RX_A1_[0-9]{5}/),token=match?.[0];if(!token||${js(markers)}.includes(token)||(prev&&prev.token!==token))continue;
+      const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let offset=0,n;while(n=walker.nextNode()){nodes.push({n,from:offset,to:offset+n.length});offset+=n.length}
+      const a=nodes.find(v=>v.from<=match.index&&v.to>match.index),end=match.index+token.length,b=nodes.find(v=>v.from<end&&v.to>=end);if(!a||!b)continue;
+      const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,end-b.from);const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(r.width<=5||r.height<=2||rr.top<Math.max(bounds.top,pr.top)||rr.bottom>Math.min(bounds.bottom,pr.bottom)||x<=Math.max(bounds.left,pr.left)||x>=Math.min(bounds.right,pr.right)||!screen.contains(document.elementFromPoint(x,y)))continue;
+      if(prev){if(Math.abs(x-prev.x)>.5||Math.abs(y-prev.y)>.5)continue;window.__wdMarkClear=null;screen.addEventListener('mousedown',ev=>{window.__wdMarkClear={trusted:ev.isTrusted,within:screen.contains(ev.target),button:ev.button,x:ev.clientX,y:ev.clientY}},{capture:true,once:true})}
+      return {x,y,token}}return null})()`)
+   }
+   async function clearManagerSelection(label){
+    // Retry only before any press. Hover could expose a tooltip or cause a
+    // layout change: require a second actual hit on the same token center.
+    const hit=await wait('RC23 stable current unmarked terminal token '+label,async()=>{const before=await managerClearHit();if(!before)return null;await cdp.call('Input.dispatchMouseEvent',{x:before.x,y:before.y,type:'mouseMoved',button:'none',buttons:0});await delay(150);const after=await managerClearHit(before);return after?{before,after}:null})
+    const {x,y,token}=hit.after
+    await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    const witness=await wait('RC23 trusted current terminal pointer '+label,()=>cdp.eval('window.__wdMarkClear'))
+    assert.equal(witness.trusted,true);assert.equal(witness.within,true);assert.equal(witness.button,0);assert.ok(Math.abs(witness.x-x)<=1&&Math.abs(witness.y-y)<=1,'RC23 actual pointer coordinate differs')
+    assert.equal(hit.before.token,token);assert.ok(Math.abs(hit.before.x-x)<=.5&&Math.abs(hit.before.y-y)<=.5)
+    await wait('RC23 actual transient selection cleared '+label,async()=>(await selectionState()).length===0)
+    clearPointerHits.push({label,...hit,witness})
+   }
    const observedColors=peer=>cdp.eval(`(()=>{const r=(${pane(peer)})?.querySelector('.xterm-rows');return [...r?.children??[]].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js([palette[0],palette[1],'rgb(0, 111, 119)'])}.includes(c)))]}))})()`)
    // Clear transient search and its selection before measuring the actual
    // persistent decorations; the independent drawer must not require a query.
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC23 fresh transient query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
-   await wait('RC23 fresh transient selection cleared',async()=>(await selectionState()).length===0)
+   await clearManagerSelection('initial')
    await dockTrustedClick(searchInput,'RC23 fresh manager search focus')
    const initialPainted=await wait('RC23 fresh visible persistent colors',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
    await dockTrustedClick(managerButton,'RC23 open manager drawer')
@@ -766,10 +788,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC23 clear transient query before visual pin check',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
    // Remove only transient selection using the same ordinary pointer method.
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
-   await wait('RC23 transient selection removed',async()=>(await selectionState()).length===0)
+   await clearManagerSelection('recolored')
    const managerPainted=await wait('RC23 actual recolored terminal cells',async()=>{const r=await observedColors('A1');return recoloredRows.every(v=>r.some(x=>x.marker===v.text&&x.colors.includes(v.color)))?r:null})
    await dockTrustedClick(searchInput,'RC23 return to Search')
    await dockTrustedClick(managerButton,'RC23 reopen preserved drawer');await managerState('drawer retained exact settings',recoloredRows)
@@ -798,7 +817,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await key('Escape','Escape',27)
    await wait('RC23 clear all leaves no pinned colors after Search closes',async()=>!await cdp.eval(`!!(${searchInput})`)&&(await pinnedColors('A1')).length===0&&(await observedColors('A1')).every(r=>!r.colors.length))
    await focusS('A1');await managerPeers()
-   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
+   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,clearPointerHits,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
    evidence.checks.rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX=true
 
    evidence.checks.searchSelectedHistoryLocalNoTX=true
