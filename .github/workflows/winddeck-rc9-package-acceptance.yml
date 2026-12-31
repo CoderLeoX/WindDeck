@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '4391f8b418e29f9ffe0a9bc192636953fc048bb8dd4e6b773058e87f274002f4'
+  WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -470,7 +470,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   sftp:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -555,7 +555,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   session-tree:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -884,7 +884,7 @@ jobs:
           retention-days: 7
 
   rsa:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     strategy:
       fail-fast: false
       matrix:
@@ -971,7 +971,7 @@ jobs:
 
 
   sftp-completion:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1065,7 +1065,7 @@ jobs:
           retention-days: 7
 
   paste:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1148,7 +1148,7 @@ jobs:
           retention-days: 7
 
   xmodem-gui:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1269,7 +1269,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   interaction:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -1352,7 +1352,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   recording:
-    needs: binding-preflight
+    needs: [binding-preflight, gui, installation]
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
