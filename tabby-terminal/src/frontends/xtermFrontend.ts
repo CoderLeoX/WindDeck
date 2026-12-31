@@ -656,6 +656,9 @@ export class XTermFrontend extends Frontend {
             if (active instanceof HTMLElement && active.closest('.workspace-address-form')?.getClientRects().length) {
                 return
             }
+            if (active instanceof HTMLElement && active.closest('search-panel')?.getClientRects().length) {
+                return
+            }
             const tabHost = this.element?.parentElement
             if (
                 active instanceof HTMLElement

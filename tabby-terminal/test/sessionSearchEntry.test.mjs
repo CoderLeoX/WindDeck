@@ -22,7 +22,7 @@ function methodClass(text, name) {
     return loadClass('export class Methods {' + methods[0].getText(ast) + '}', 'Methods')
 }
 function suite(panelText, baseText, xtermText) {
-    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, EventEmitter: class {} }
+    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, HostListener: () => () => {}, EventEmitter: class {} }
     const wholeWordMarkPattern=loadClass(source('frontends/literalMarkPattern.ts'),'wholeWordMarkPattern')
     const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}, '../frontends/literalMarkPattern': {wholeWordMarkPattern}})
     const Show = methodClass(baseText, 'showSearch')

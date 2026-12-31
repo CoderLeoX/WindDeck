@@ -9,9 +9,10 @@
         (keydown.enter)='onKeyDown($event)',
         (keyup.enter)='onKeyUp($event)',
         (blur)='onBlur()',
-        (keyup.up)='findPrevious()',
-        (keyup.down)='findNext()',
-        (keyup.esc)='close.emit()',
+        (keyup.arrowup)='findPrevious()',
+        (keyup.arrowdown)='findNext()',
+        (keydown.escape)='onSearchEscape($event)',
+        (keyup.escape)='onSearchEscape($event)',
         [placeholder]='multiMark ? "Mark: WARN|ERROR" : ("Search"|translate)',
         [attr.aria-invalid]='invalidMark',
         [attr.title]='invalidMark ? "Mark limit: 16 terms, 128 characters each, 1024 total" : null'

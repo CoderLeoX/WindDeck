@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges } from '@angular/core'
+import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges, HostListener } from '@angular/core'
 import { Subject, Subscription, debounceTime } from 'rxjs'
 import { Frontend, SearchOptions, SearchState } from '../frontends/frontend'
 import { wholeWordMarkPattern } from '../frontends/literalMarkPattern'
@@ -30,6 +30,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private resultsSubscription?: Subscription
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
+    private pendingButton: { target: HTMLButtonElement, key: string }|null = null
 
     private readonly HOLD_DELAY = 400
     private readonly REPEAT_INTERVAL = 100
@@ -143,6 +144,50 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.queryChanged.next(this.query)
     }
 
+    @HostListener('keydown', ['$event']) onButtonKeyDown (event: KeyboardEvent): void {
+        // Search controls are local UI, not terminal/multifocus input.
+        const target = event.target
+        if (!(target instanceof HTMLButtonElement)) { return }
+        event.stopPropagation()
+        if (!['Enter', ' '].includes(event.key)) { return }
+        if (event.defaultPrevented || event.isComposing) {
+            this.pendingButton = null
+            return
+        }
+        // In particular, Close must not activate on keydown and expose the
+        // terminal to a held/repeated Enter after the search panel disappears.
+        event.preventDefault()
+        if (event.repeat) { return }
+        this.pendingButton = event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            target !== document.activeElement || target.disabled ? null : { target, key: event.key }
+    }
+
+    @HostListener('keyup', ['$event']) onButtonKeyUp (event: KeyboardEvent): void {
+        const target = event.target
+        if (!(target instanceof HTMLButtonElement)) { return }
+        event.stopPropagation()
+        if (!['Enter', ' '].includes(event.key)) { return }
+        const pending = this.pendingButton
+        this.pendingButton = null
+        if (event.defaultPrevented || event.isComposing) { return }
+        event.preventDefault()
+        if (pending?.target === target && pending.key === event.key && target === document.activeElement &&
+            target.isConnected && !target.disabled && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+            target.click()
+        }
+    }
+
+    @HostListener('focusout') onPanelFocusOut (): void {
+        this.pendingButton = null
+    }
+
+    onSearchEscape (event: KeyboardEvent): void {
+        event.stopPropagation()
+        if (event.isComposing) { return }
+        event.preventDefault()
+        if (event.type === 'keyup') { this.close.emit() }
+    }
+
     onKeyDown (event: KeyboardEvent): void {
         if (event.key !== 'Enter' || event.repeat) { return }
         if (this.holdTimer ?? this.repeatTimer) { return }
@@ -212,6 +257,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
 
     ngOnDestroy (): void {
         this.destroyed = true
+        this.pendingButton = null
         this.resultsSubscription?.unsubscribe()
         this.queryChanged.complete()
         this.stopRepeat()
