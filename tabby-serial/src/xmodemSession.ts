@@ -1,17 +1,35 @@
 import type { XModemOptions, XModemResult } from './xmodemSender'
 import { XModemSender } from './xmodemSender'
 import { XModemReceiver, type XModemReceiveOptions, type XModemReceiveResult } from './xmodemReceiver'
+import { YModemUpload, ymodemMetadata, type YModemUploadOptions, type YModemUploadResult } from './ymodemUpload'
 
 /** Per-session transfer owner. A poisoned or disconnected native stream stays blocked. */
 export class SerialXModemController {
-    private current: XModemSender | XModemReceiver | undefined
+    private current: XModemSender | XModemReceiver | YModemUpload | undefined
+    private reservation?: { token: symbol, name: string, size: number }
+    private ymodemCancelRequested = false
     private quarantined = false
     private receiveCancelRequested = false
     get active (): boolean { return !!this.current }
-    get blocksOrdinaryInput (): boolean { return this.active || this.quarantined }
+    get blocksOrdinaryInput (): boolean { return this.active || !!this.reservation || this.quarantined }
+    // A pending explicit file confirmation blocks TX, but remains ordinary RX.
+    get protocolOwnsReceive (): boolean { return this.active || this.quarantined }
+    reserveYmodem (name: string, size: number): symbol {
+        if (this.blocksOrdinaryInput) throw new Error('Serial transfer already active or closed')
+        ymodemMetadata(name, size)
+        const token = Symbol('YMODEM upload preparation')
+        this.reservation = { token, name, size }
+        return token
+    }
+    ownsYmodemReservation (token: symbol): boolean {
+        return this.reservation?.token === token && !this.active && !this.quarantined
+    }
+    releaseYmodemReservation (token: symbol): void {
+        if (this.reservation?.token === token) this.reservation = undefined
+    }
     splitReceive<T extends Uint8Array> (data: T): { protocol: T, ordinary: T } {
         const count = this.quarantined ? data.length : this.current?.receive(data) ?? 0
-        if (this.current instanceof XModemReceiver && this.current.receiveQuarantined) {
+        if ((this.current instanceof XModemReceiver || this.current instanceof YModemUpload) && this.current.receiveQuarantined) {
             this.quarantined = true
             return { protocol: data, ordinary: data.subarray(data.length) as T }
         }
@@ -26,6 +44,25 @@ export class SerialXModemController {
             if (result.requiresClose) this.quarantined = true
             return result
         } finally { this.current = undefined }
+    }
+    async startYmodem (token: symbol, bytes: Uint8Array, options: YModemUploadOptions): Promise<YModemUploadResult> {
+        if (!this.ownsYmodemReservation(token) || !this.reservation || this.reservation.size !== bytes.length) throw new Error('YMODEM file or preparation is no longer current')
+        const { name } = this.reservation
+        this.reservation = undefined
+        const sender = new YModemUpload(options)
+        this.current = sender
+        this.ymodemCancelRequested = false
+        try {
+            const result = await sender.send(name, bytes)
+            if (result.requiresClose) this.quarantined = true
+            if (this.quarantined && result.status === 'success') {
+                return { status: this.ymodemCancelRequested ? 'cancelled' : 'failed', acknowledged: result.acknowledged, requiresClose: true, error: 'Upload ownership ended before finalization' }
+            }
+            return this.quarantined ? { ...result, requiresClose: true } : result
+        } finally {
+            this.current = undefined
+            this.ymodemCancelRequested = false
+        }
     }
     async receiveFile (options: XModemReceiveOptions): Promise<XModemReceiveResult> {
         if (this.blocksOrdinaryInput) throw new Error('Serial transfer already active or closed')
@@ -48,6 +85,15 @@ export class SerialXModemController {
         }
     }
     cancel (): void {
+        // Before confirmation, cancellation releases the pending lease only.
+        if (this.reservation) {
+            this.reservation = undefined
+            return
+        }
+        if (this.current instanceof YModemUpload) {
+            this.ymodemCancelRequested = true
+            this.quarantined = true
+        }
         // Local receive cancellation requires closing this native session.
         // Quarantine synchronously before any late RX callback can arrive.
         if (this.current instanceof XModemReceiver) {
@@ -57,6 +103,7 @@ export class SerialXModemController {
         this.current?.cancel()
     }
     disconnected (): void {
+        this.reservation = undefined
         this.quarantined = true
         this.current?.disconnected()
     }

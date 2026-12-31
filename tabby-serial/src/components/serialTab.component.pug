@@ -100,6 +100,10 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             button.btn.btn-sm.btn-primary((click)='startXmodem()', [disabled]='!session?.open || !xmodemFile || xmodemBusy || logBrowseMode') Start
             button.btn.btn-sm.btn-outline-danger((click)='cancelXmodem()', [disabled]='!xmodemBusy || xmodemSaving') Cancel
         .text-muted(*ngIf='xmodemBlockSize === 1024') Select 1K only for a compatible receiver. Checksum handshake and final partial 1K use 128-byte blocks; no automatic fallback after frame errors.
+        .serial-payload-controls
+            strong YMODEM upload (single file, CRC)
+            button.btn.btn-sm.btn-outline-primary((click)='startYmodemUpload()', [disabled]='!ymodemUploadAvailable') Upload with YMODEM
+        .text-muted YMODEM uses the selected file above and sends its basename and exact length. Start a compatible receiver manually. Explicit confirmation required.
         .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
             select.form-select.form-select-sm([(ngModel)]='xmodemReceiveMode', [disabled]='xmodemBusy', aria-label='XMODEM receive mode')
                 option([ngValue]="'crc'") CRC (128 / 1K)

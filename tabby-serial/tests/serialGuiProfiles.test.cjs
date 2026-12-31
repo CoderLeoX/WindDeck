@@ -26,7 +26,7 @@ class BaseSession {
     async destroy () { this.open = false }
 }
 class Processor { start () {} resize () {} }
-class SerialXModemController { disconnected () {} }
+class SerialXModemController { protocolOwnsReceive = false; disconnected () {} }
 class SerialPayloadQueueGate { onClose () {} onDrain () {} }
 class LogService {}
 class NotificationsService {}
