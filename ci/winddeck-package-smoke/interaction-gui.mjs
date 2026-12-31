@@ -1167,6 +1167,117 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('RC20 fresh peers all closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
   }
 
+  // RC23 data-only QuickBar portability: run after all earlier peer and
+  // preview/Mark assertions; fresh disposable loopback peers only.
+  {
+   const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async k=>[k,await tx(k)])))
+   await click(launch('A'),2);const a=await wait('RC23 fresh A',async()=>{const x=(await connections()).filter(k=>!prior.includes(k));return x.length===1&&x[0].startsWith('A')?x[0]:null});await ready(a)
+   await click(launch('B'),2);const b=await wait('RC23 fresh B',async()=>{const x=(await connections()).filter(k=>!prior.includes(k)&&k!==a);return x.length===1&&x[0].startsWith('B')?x[0]:null});await ready(b)
+   await select('A',a)
+   const beforeA=await tx(a),beforeB=await tx(b),beforeConfig=await readFile(configFile)
+   const endpoint='127.0.0.1:'+(await status()).ports.A,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce
+   const importedName='Imported fixture '+nonce,importedTitle='Imported control'
+   const originalButton=q('button.quickbar-command[aria-label="Escape fixture: Control"]')
+   const groupSelector=q('select.quickbar-group-filter')
+   const importedButton=q('button.quickbar-command[aria-label="'+importedName+': '+importedTitle+'"]')
+   const modal='ngb-modal-window'
+   const button=label=>text(modal+' button',label)
+   const group=title=>`[...document.querySelectorAll(${js(modal+' .card')})].find(e=>e.querySelector('input[type="text"]')?.value===${js(title)})`
+   const exportButton=`[...(${group('Escape fixture')})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Export group')`
+   const textarea=label=>`[...document.querySelectorAll(${js(modal+' label')})].find(e=>e.querySelector('span')?.textContent.trim()===${js(label)})?.querySelector('textarea')`
+   const exportBox=textarea('Exported group JSON (copy manually)'),importBox=textarea('QuickBar group JSON')
+   const clipboardRead=async()=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+    return Buffer.from(stdout.trim(),'base64').toString('utf8').replace(/\r\n/g,'\n')
+   }
+   async function modalClick(expr,label){
+    await wait('RC23 modal control scrolled '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});return !!e.getClientRects().length})()`))
+    // The scroll can settle before the standard actual owned pointer check.
+    await delay(150);await dockTrustedClick(expr,'RC23 '+label)
+   }
+   async function openEditor(){
+    await command('Edit QuickBar')
+    await wait('actual QuickBar edit modal',()=>cdp.eval(`!!(${text(modal+' .modal-title','Edit QuickBar')})`))
+   }
+   async function fillImport(value){
+    await modalClick(importBox,'focus import text')
+    await key('a','KeyA',65,2)
+    await cdp.call('Input.insertText',{text:value})
+    await wait('exact imported draft textbox',()=>cdp.eval(`(${importBox})?.value===${js(value)}`))
+    await key('Home','Home',36);await key('End','End',35)
+   }
+   async function addImport(value){
+    await fillImport(value);await modalClick(button('Add to draft'),'add group to draft')
+   }
+   const noTransfer=async()=>{assert.deepEqual(await connections(),[...prior,a,b].sort());await exact(a,beforeA);await exact(b,beforeB)}
+   await openEditor()
+   const clipboardSentinel='WD_QB_CLIPBOARD_SENTINEL_'+nonce
+   await clipboard(clipboardSentinel)
+   await modalClick(exportButton,'Export one selected group')
+   const exported=await wait('read-only versioned export JSON',()=>cdp.eval(`(()=>{const e=${exportBox};return e?.readOnly&&e.value?e.value:null})()`))
+   assert.equal(await clipboardRead(),clipboardSentinel,'Export unexpectedly overwrote clipboard')
+   const parsed=JSON.parse(exported)
+   assert.deepEqual(Object.keys(parsed).sort(),['group','kind','version'])
+   assert.equal(parsed.kind,'winddeck.quickbar.group');assert.equal(parsed.version,1)
+   assert.deepEqual(parsed.group,{title:'Escape fixture',commands:[{title:'Control',text:marker+'\\x03',appendCR:false,escaped:true},{title:'Literal',text:marker+'\\x03',appendCR:false}]})
+   await modalClick(exportBox,'focus read-only export')
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   assert.equal(await clipboardRead(),exported.replace(/\r\n/g,'\n'),'manual copy differs from exported JSON')
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig))
+   await modalClick(button('Hide export'),'hide export')
+   await modalClick(button('Import group'),'open import')
+   await addImport(exported)
+   await wait('duplicate name rejected visibly',()=>cdp.eval(`document.querySelector(${js(modal+' .text-danger')})?.textContent.includes('already exists')`))
+   assert.equal(await cdp.eval(`document.querySelectorAll(${js(modal+' .card')}).length`),2)
+   await addImport('{"kind":"winddeck.quickbar.group","version":2,"group":{"title":"Bad","commands":[]}}')
+   await wait('invalid version rejected visibly',()=>cdp.eval(`document.querySelector(${js(modal+' .text-danger')})?.textContent.includes('Invalid QuickBar group JSON')`))
+   assert.equal(await cdp.eval(`document.querySelectorAll(${js(modal+' .card')}).length`),2)
+   const valid={kind:parsed.kind,version:parsed.version,group:{title:importedName,commands:[{...parsed.group.commands[0],title:importedTitle}]}}
+   const encoded=JSON.stringify(valid)
+   await addImport(encoded)
+   await wait('new group exists only in editor draft',()=>cdp.eval(`!!(${group(importedName)})&&!(${importedButton})`))
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig))
+   await modalClick(button('Cancel'),'cancel imported draft')
+   await wait('editor closed without save',()=>cdp.eval(`!document.querySelector(${js(modal)})`))
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig));assert.equal(await cdp.eval(`!!(${importedButton})`),false)
+   evidence.checks.rc23QuickBarDataOnlyExportDuplicateInvalidCancelNoWriteOrTX=true
+   await openEditor();await modalClick(button('Import group'),'reopen import')
+   await addImport(encoded)
+   await wait('new group exists in second draft',()=>cdp.eval(`!!(${group(importedName)})`))
+   await modalClick(button('Save'),'explicit Save new imported group')
+   await wait('saved group appears with original group retained',()=>cdp.eval(`!!(${importedButton})&&!!(${originalButton})&&!document.querySelector(${js(modal)})`))
+   await wait('persistent group config committed',async()=>{const v=await readFile(configFile);return !v.equals(beforeConfig)&&v.toString().includes(importedName)&&v.toString().includes(importedTitle)})
+   const savedConfig=await readFile(configFile)
+   await noTransfer()
+   const native=async action=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc20-quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Marker',marker,'-Endpoint',endpoint,'-Mode','Escaped','-Action',action],{windowsHide:true,timeout:25000})
+    const x=JSON.parse(stdout.trim());assert.ok(x.pass&&x.defaultCancel&&x.matchingCommandText&&x.matchingEndpoint);return x
+   }
+   await select('A',a);await wait('RC23 exact imported command target',()=>cdp.eval(`document.querySelector('.quickbar-target')?.innerText.includes(${js(endpoint)})`))
+   await modalClick(groupSelector,'select imported group filter');await key('End','End',35);await key('Enter','Enter',13)
+   await wait('isolated imported group visible',()=>cdp.eval(`(${groupSelector})?.value===${js(importedName)}&&!!(${importedButton})&&!(${originalButton})`))
+   await noTransfer()
+   await modalClick(importedButton,'imported command native Cancel')
+   const cancelled=await native('Cancel');await noTransfer()
+   await select('A',a);await modalClick(importedButton,'imported command native Send')
+   const approved=await native('Send'),afterA=Buffer.concat([beforeA,Buffer.from(marker),Buffer.of(3)])
+   await exact(a,afterA);await exact(b,beforeB)
+   await modalClick(groupSelector,'restore All groups');await key('Home','Home',36);await key('Enter','Enter',13)
+   await wait('all groups visible after explicit send',()=>cdp.eval(`(${groupSelector})?.value===''&&!!(${importedButton})&&!!(${originalButton})`))
+   await exact(a,afterA);await exact(b,beforeB)
+   assert.ok((await readFile(configFile)).equals(savedConfig),'sending imported command modified configuration')
+   for(const k of prior)await exact(k,priorTx[k])
+   await shot('rc23-quickbar-imported-group.png')
+   evidence.rc23QuickBarTransfer={kind:parsed.kind,version:parsed.version,importedName,importedTitle,exportReadonly:true,clipboardUnchangedUntilManualCopy:true,duplicateAndInvalidRejected:true,cancelConfigUnchanged:true,explicitSave:true,cancelled,approved,exactByteTail:afterA.subarray(-1).toString('hex'),otherPeerBytes:beforeB.length,configSha256:createHash('sha256').update(savedConfig).digest('hex')}
+   evidence.checks.rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX=true
+   await command('Close focused pane');await wait('RC23 A closed',async()=>(await status()).sessions[a].closed);await n(0,1);await exact(a,afterA)
+   await select('B',b);await command('Close focused pane');await wait('RC23 B closed',async()=>(await status()).sessions[b].closed);await n(0,0);await exact(b,beforeB)
+   assert.deepEqual(await connections(),[...prior,a,b].sort())
+   await wait('RC23 all synthetic peers closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+   // Keep this saved fixture in the disposable portable config for the
+   // existing full-process restart gate, not in any live/user configuration.
+  }
+
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

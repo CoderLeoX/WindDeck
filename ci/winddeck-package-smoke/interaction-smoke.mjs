@@ -149,6 +149,18 @@ try{
  await delay(500)
  assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab,serial-tab").length'),0)
  assert.equal(await cdp.eval(`JSON.parse(localStorage.tabsRecovery??'[]').length`),0,'isolated restart recovery state must stay empty')
+ // RC23 import phase is required, not an optional extra. Full-process restart
+ // must display the saved portable group and the original fixture controls.
+ assert.equal(guiEvidence.checks.rc23QuickBarDataOnlyExportDuplicateInvalidCancelNoWriteOrTX,true)
+ assert.equal(guiEvidence.checks.rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX,true)
+ const quickBarGroup=guiEvidence.rc23QuickBarTransfer
+ assert.equal(quickBarGroup?.kind,'winddeck.quickbar.group');assert.equal(quickBarGroup?.version,1)
+ const restoredQuickBar=await poll(()=>cdp.eval(`(()=>{const buttons=[...document.querySelectorAll('.workspace-quickbar-panel button.quickbar-command')];const imported=buttons.find(e=>e.getAttribute('aria-label')===${JSON.stringify(quickBarGroup.importedName+': '+quickBarGroup.importedTitle)}),original=buttons.find(e=>e.getAttribute('aria-label')==='Escape fixture: Control');return imported&&original&&imported.disabled&&original.disabled?{imported:imported.getAttribute('aria-label'),original:original.getAttribute('aria-label'),noActiveTarget:true}:null})()`),20000)
+ const restoredQuickBarConfig=await readFile(fixturePaths.configFile,'utf8')
+ assert.ok(restoredQuickBarConfig.includes(quickBarGroup.importedName)&&restoredQuickBarConfig.includes(quickBarGroup.importedTitle))
+ guiEvidence.rc23QuickBarTransfer.restart={...restoredQuickBar,actualNewProcess:true,isolatedPortableConfig:true}
+ guiEvidence.checks.rc23QuickBarPersistenceActualProcessRestartWithoutSession=true
+
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
  guiEvidence.checks.dockRightAndWidthPersistActualProcessRestart=true
