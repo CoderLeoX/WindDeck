@@ -115,7 +115,23 @@ try{
  await open();await rows.first().focus();await page.keyboard.down('Space');await page.keyboard.down('Escape');await page.keyboard.up('Escape');await page.keyboard.down('Space');await page.keyboard.up('Space');assert.equal((await snap()).modal,true);await cancel.click();await closed();await noTX()
  await open();await search.focus();await page.keyboard.down('Enter');await page.evaluate(()=>window.forceTerminal());assert.equal(await page.evaluate(()=>document.activeElement.matches('.xterm-helper-textarea')),true);await page.keyboard.down('Enter');await page.keyboard.up('Enter');await page.keyboard.press('z');assert.equal((await snap()).modal,true);await search.focus();await page.keyboard.press('Escape');await closed();await noTX()
  await open();await search.focus();await page.keyboard.down('Enter');await cancel.click();assert.equal((await snap()).modal,true);await page.keyboard.down('Enter');await page.keyboard.up('Enter');await page.keyboard.press('Escape');await closed();await noTX()
+ // Held printable text must not leak through Escape or mouse cancel.
+ for(const close of ['escape','mouse']){
+  await open();await search.focus();await page.keyboard.down('x');assert.equal(await search.inputValue(),'x')
+  if(close==='escape')await page.keyboard.press('Escape');else await cancel.click()
+  assert.equal((await snap()).modal,true);await page.keyboard.down('x');await page.keyboard.up('x');assert.equal((await snap()).modal,true);await search.focus();await search.fill('');await search.press('a');await search.press('Space');await search.press('b');assert.equal(await search.inputValue(),'a b')
+  await page.keyboard.press('Escape');await closed();await noTX()
+ }
+ // Blur with lost physical release cannot be retired by a different key or
+ // synthetic release; a fresh same-code stroke is a safe recovery.
+ await open();await search.focus();await page.keyboard.down('x');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.press('Escape');assert.equal((await snap()).modal,true)
+ await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keyup',{key:'x',code:'KeyX',bubbles:true,cancelable:true})));await cancel.click();assert.equal((await snap()).modal,true)
+ await search.focus();const cdp=await page.context().newCDPSession(page)
+ await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'x',code:'KeyX',windowsVirtualKeyCode:88,autoRepeat:false});await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'x',code:'KeyX',windowsVirtualKeyCode:88});await page.keyboard.up('x')
+ await page.keyboard.press('Escape');await closed();await noTX()
+ // A forced close of a held printable key also quarantines just that code.
+ await open();await search.focus();await page.keyboard.down('x');await page.evaluate(()=>window.forceClose());await closed();await page.evaluate(()=>window.forceTerminal());await page.keyboard.down('x');await page.keyboard.up('x');await noTX()
  await open();await search.focus();await page.keyboard.down('Escape');await page.keyboard.down('Enter');await page.evaluate(()=>window.forceClose());await closed();await page.evaluate(()=>window.forceTerminal());await page.keyboard.down('Escape');await page.keyboard.up('Escape');await page.keyboard.down('Enter');await page.keyboard.up('Enter');await noTX()
  await page.evaluate(()=>window.forceTerminal());await page.keyboard.press('z');assert.deepEqual((await snap()).tx,{A1:[122],A2:[],B1:[],Q1:[]});assert.deepEqual(errors,[])
- console.log(JSON.stringify({pass:true,scopeCounts:[3,5,5,7],mixedProtocol:true,staleIdentityRejected:true,hiddenFilterLocateDisabled:true,liveExactSelection:true,savedLocateNoFocusChange:true,heldKeysNoTX:true,launcherCrossKeysNoTX:true,forcedCloseNoTX:true,renderedBound200:true,positiveHex:'7a'}))
+ console.log(JSON.stringify({pass:true,scopeCounts:[3,5,5,7],mixedProtocol:true,staleIdentityRejected:true,hiddenFilterLocateDisabled:true,liveExactSelection:true,savedLocateNoFocusChange:true,heldKeysNoTX:true,launcherCrossKeysNoTX:true,heldPrintableNoTX:true,sameCodeRecovery:true,forcedCloseNoTX:true,renderedBound200:true,positiveHex:'7a'}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -18,8 +18,7 @@ This is an independent interaction design; no WindTerm code, binary or assets ar
 - At most 200 matching rows are rendered. Further entries remain searchable.
 - Native buttons and keyboard release handlers preserve form focus, including
   overlapping Escape/Enter/Space, lost focus, forced teardown, and deferred
-  terminal focus. Only held closing-key names can survive destruction, retired
-  by a trusted release or fresh same-key stroke.
+  terminal focus. All trusted physically held editing keys are tracked by code, including printable input; only held key identities (no component references) survive destruction until trusted release or a fresh same-code stroke.
 
 Independent source and Chromium Angular/NgbModal/xterm regression covers scoped
 counts, mixed protocol, same-name targets, exact focus and Locate, stale rows,
