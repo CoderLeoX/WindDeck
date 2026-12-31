@@ -93,3 +93,53 @@ test('pending selection/search does not act after pane/frontend change or destro
     await s.settle()
     assert.equal(s.calls.length,0)
 })
+
+test('multi-mark escapes literal terms, navigates, and preserves normal regex settings',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    s.panel.toggleMultiMark()
+    s.panel.query='WARN|中文|WARN|w.ar'
+    s.panel.onQueryChange()
+    await s.settle()
+    assert.equal(s.panel.state.resultCount,4)
+    const call=s.calls.filter(x=>x[0]==='find').at(-1)
+    assert.equal(call[2].regex,true)
+    assert.equal(s.panel.options.regex,false)
+    s.panel.query=String.raw`a\|b|c\\d|[x]`
+    s.panel.findNext()
+    const re=new RegExp(s.calls.filter(x=>x[0]==='find').at(-1)[1],'g')
+    assert.deepEqual('a|b c\\d [x] axb'.match(re),['a|b','c\\d','[x]'])
+    s.panel.toggleMultiMark()
+    s.panel.query='WARN|warn';s.panel.findPrevious()
+    assert.equal(s.calls.filter(x=>x[0]==='find').at(-1)[2].regex,false)
+    assert.equal(s.focus(),0)
+    s.panel.ngOnDestroy()
+})
+test('multi-mark rejects oversized input before searching and clears decoration safely',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    s.panel.toggleMultiMark()
+    for(const query of ['a'.repeat(129),Array.from({length:17},(_,i)=>'q'+i).join('|'),'a'.repeat(1025)]) {
+        s.panel.query=query;s.panel.onQueryChange();s.panel.findNext()
+        assert.equal(s.panel.invalidMark,true)
+    }
+    await s.settle()
+    assert.equal(s.calls.filter(x=>x[0]==='find').length,0)
+    assert.equal(s.focus(),0)
+    assert.equal(s.decorations(),5) // toggle and empty draft, then 3 invalid drafts
+    s.panel.query='WARN';s.panel.onQueryChange();await s.settle()
+    assert.equal(s.panel.invalidMark,false);assert.equal(s.panel.state.resultCount,3)
+    s.panel.ngOnDestroy()
+})
+test('live result updates are pane-local, ignored while editing, and unsubscribed on destroy',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    const a=new (require('rxjs').Subject)(),b=new (require('rxjs').Subject)()
+    s.frontend.searchResults$=a;s.panel.ngOnChanges({frontend:{firstChange:true}})
+    s.panel.query='WARN';s.panel.onQueryChange()
+    a.next({resultCount:100});assert.equal(s.panel.state.resultCount,0)
+    await s.settle();assert.equal(s.panel.state.resultCount,3)
+    a.next({resultCount:4});assert.equal(s.panel.state.resultCount,4)
+    s.panel.frontend={...s.frontend,searchResults$:b};s.panel.ngOnChanges({frontend:{firstChange:false}})
+    a.next({resultCount:100});assert.equal(s.panel.state.resultCount,0)
+    s.panel.query='中文';s.panel.onQueryChange();await s.settle()
+    b.next({resultCount:2});assert.equal(s.panel.state.resultCount,2)
+    s.panel.ngOnDestroy();b.next({resultCount:3});assert.equal(s.panel.state.resultCount,2)
+})
