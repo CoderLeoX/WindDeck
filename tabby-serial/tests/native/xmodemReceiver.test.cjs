@@ -85,12 +85,14 @@ test('size bound refuses a frame before acknowledging it',async()=>{
     f.rx.receive(makeFrame(1,Uint8Array.of(1),'crc',1024));const r=await f.result
     assert.equal(r.status,'failed');assert.match(r.error,/size limit/);assert.deepEqual(f.controls,[CRC_REQUEST])
 })
-test('partial frame timeout NAK then complete replay succeeds',async()=>{
+test('partial frame timeout quarantines late binary CAN/EOT, never ACKs or returns data',async()=>{
     const f=fixture({responseTimeoutMs:20});await f.next(CRC_REQUEST,0)
-    const frame=makeFrame(1,Uint8Array.of(5),'crc')
-    f.rx.receive(frame.subarray(0,11));await f.next(NAK,1)
-    f.rx.receive(frame);await f.next(ACK,2);f.rx.receive(Uint8Array.of(EOT))
-    const r=await f.result;assert.equal(r.status,'success');assert.equal(r.bytes.length,128)
+    const frame=makeFrame(1,Uint8Array.of(5, CAN, CAN, EOT),'crc')
+    f.rx.receive(frame.subarray(0,4))
+    const r=await f.result;assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+    assert.match(r.error,/Incomplete XMODEM frame timed out/)
+    assert.equal(f.rx.receive(frame.subarray(4)),0)
+    assert.deepEqual(f.controls,[CRC_REQUEST]);assert.equal('bytes' in r,false)
 })
 test('retry budget and transport timeout terminate without data',async()=>{
     const f=fixture({responseTimeoutMs:5,maxRetries:1});const r=await f.result

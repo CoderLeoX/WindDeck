@@ -15,7 +15,7 @@ Coverage: CRC128 crossing sequence wrap, CRC1K crossing sequence wrap with mixed
 
 ## Experimental receiver core (not wired to the app)
 
-The independent receiver accepts CRC128, CRC1K and explicit checksum mode. It intentionally retains SUB padding because XMODEM cannot infer the exact original file size. The prototype does not save to disk, emit a boot command, or expose any UI. Failure/cancellation returns no bytes; local cancellation and uncertain transport require session closure. No overwrite workflow or Windows/physical UART claim is made.
+The independent receiver accepts CRC128, CRC1K and explicit checksum mode. It intentionally retains SUB padding because XMODEM cannot infer the exact original file size. The prototype does not save to disk, emit a boot command, or expose any UI. Incomplete-frame timeout fails closed rather than interpreting late binary tail as protocol controls. Failure/cancellation returns no bytes; local cancellation and uncertain transport require session closure. No overwrite workflow or Windows/physical UART claim is made.
 
 Optional receiver tests (use the same synthetic PTY environment):
 

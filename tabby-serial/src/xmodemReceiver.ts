@@ -203,12 +203,11 @@ export class XModemReceiver {
                         continue
                     }
                 }
-                if (event?.kind === 'frame' || this.frame) needsRetry = true
+                // Without a complete frame delimiter, late binary payload bytes
+                // may be mistaken for CAN/EOT. Do not resynchronize by guessing.
+                if (!event && this.frame) throw new Error('Incomplete XMODEM frame timed out; reconnect before retrying')
+                if (event?.kind === 'frame') needsRetry = true
                 if (++retries > (this.options.maxRetries ?? 10)) throw new Error('XMODEM receive retries exhausted')
-                // A partial frame that timed out must never be interpreted as
-                // a complete prior block when new bytes arrive.
-                this.frame = undefined
-                this.frameLength = 0
                 await this.control(this.peerSeen ? NAK : initial, true)
             }
         } catch (error) {
