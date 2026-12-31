@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '24d2fcc93a388f1b5edce9a4d6bc5ad1043fe718'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'fd73dc162d43dd06e206df83a3cd458fd1e93459'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'fa694a19f6cc7bd55210506a7c1c361e9eb1fe3c'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'af0169c00491c6c5df0f33d9d6d5a02cd1abc778'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '4170932a3a6f757fa3bb8d2dde2b5b1e5d5503d2d25d2a03922f93fc2ee139cb'
+    Pin $manifest '0e04decfe8de61c4bbd5fc012c3b6a83b44748c7b011054d308768437389c444'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -98,10 +98,12 @@ try {
     Pin (Join-Path $work 'tabby-core/test/saveLayoutFolder.browser.mjs') 'b56c69a6913009d86b5436c4de4a54c5636105eb2cecfa953cda45a4744b383e'
     Pin (Join-Path $work 'tabby-terminal/test/rxRecordView.browser.mjs') 'f9d35bb504cb1f66cc3884b8b54e74ca0af036d9ce65b16ceb37904e634e37f9'
     Pin (Join-Path $work 'tabby-terminal/test/quickBarPickerHotkey.browser.mjs') '5957b9791cec6320f7e47f9c306343aacb86335b485c3a5afa675dda9e111299'
-    Pin (Join-Path $work 'tabby-terminal/test/quickBarPickerNativeModal.browser.mjs') 'fbbc37e91038dd55f95ba24741d3bd58510f2602aab77a7348f603122a7bd0fb'
+    Pin (Join-Path $work 'tabby-terminal/test/quickBarPickerNativeModal.browser.mjs') 'e7669d789984c218221dcf1a16ab9b215a471711f787dc681deba010ae1f328e'
     Pin (Join-Path $work 'tabby-terminal/test/intelligentCtrlC.browser.mjs') 'b4f262fe2dab82a5f1851dbf8be59d8bfd5ec038d1be2106d7d212be551c8a1d'
+    Pin (Join-Path $work 'tabby-core/test/selectorStartupDependency.test.mjs') 'fbfab8466e3dc91eef8c1e634222d010ab8d49143d2edf37f8b8cda2146acb61'
+    Pin (Join-Path $work 'tabby-core/src/services/selector.service.ts') 'e332a5366a851ff633a528eedb6069613939b6d061652e52032ae31c5824adc7'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=4170932a3a6f757fa3bb8d2dde2b5b1e5d5503d2d25d2a03922f93fc2ee139cb" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=0e04decfe8de61c4bbd5fc012c3b6a83b44748c7b011054d308768437389c444" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -300,7 +302,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       # harness has the same Windows drive-qualified import issue as identity:
       # normalize ONLY its module URL on the runner, preserve every assertion.
       $quickTest='tabby-terminal/test/quickBar.test.cjs'
-      Pin (Join-Path $work $quickTest) 'f72924c2bb9b409bbaafc247e4fb0c16527637a430645fb25d10cff91d6981ad'
+      Pin (Join-Path $work $quickTest) '2674b39b6143a38b92fd0fd89418306a497ff999c9ca039e02a189e6a3e078b7'
       $quickBefore=[IO.File]::ReadAllText((Join-Path $work $quickTest),[Text.UTF8Encoding]::new($false))
       $quickOld="await import(require.resolve('@angular/compiler'))"
       $quickNew="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
@@ -309,6 +311,8 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
       Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs','tabby-serial/test/logTailPreview.test.ts')
       Assert-Tap next-enhancements 112
+      Tool rc24-selector-startup-di-test node.exe @('--test','--test-reporter=tap','tabby-core/test/selectorStartupDependency.test.mjs')
+      Assert-Tap rc24-selector-startup-di-test 2
       Tool split-layout-lifecycle node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/splitTabDropZoneLifecycle.test.mjs')
       Assert-Tap split-layout-lifecycle 4
 
@@ -599,6 +603,17 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         foreach($entry in @($zip.Entries | Where-Object FullName -eq $dll)){$entry.Delete()}
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $crt.FullName $dll),$dll) | Out-Null
       }
+      # The earlier source/JIT-only pass missed a true packaged decorator
+      # temporal-dead-zone. Inspect the exact bundled module inside this ZIP.
+      $coreEntry=$zip.GetEntry('resources/builtin-plugins/tabby-core/dist/index.js')
+      if(!$coreEntry){throw 'Missing exact packaged tabby-core module'}
+      $coreReader=[IO.StreamReader]::new($coreEntry.Open(),[Text.Encoding]::UTF8)
+      try{$coreBundle=$coreReader.ReadToEnd()}finally{$coreReader.Dispose()}
+      $coreMeta=[regex]::Match($coreBundle,'(?s)SelectorService\.ctorParameters\s*=\s*\(\)\s*=>\s*\[(?<params>.*?)\];\s*SelectorService\s*=\s*__decorate\(\[(?<metadata>.*?)\],\s*SelectorService\);')
+      if(!$coreMeta.Success){throw 'Missing exact bundled SelectorService constructor metadata'}
+      $params=$coreMeta.Groups['params'].Value;$metadata=$coreMeta.Groups['metadata'].Value
+      if($params -match '\bHotkeysService\b' -or $metadata -match '\bHotkeysService\b' -or $params -notmatch '\bInjector\b' -or $metadata -notmatch '\bInjector\b' -or $params -notmatch '\bNgbModal\b' -or $metadata -notmatch '\bNgbModal\b'){throw 'Unexpected eager bundled SelectorService HotkeysService dependency'}
+      ('PACKAGED_SELECTOR_METADATA_PASS'+[Environment]::NewLine+$coreMeta.Value) | Set-Content -LiteralPath "$logs\rc24-packaged-selector-metadata.log" -Encoding UTF8
     }finally{$zip.Dispose()}
     # Preserve the exact upstream copyright/license and bundled Clink notices
     # alongside the unsigned package. Do not rewrite the package binaries.
