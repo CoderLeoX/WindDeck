@@ -43,6 +43,7 @@ with socket.socket() as listener:
    if not data:break
    buf+=data
    if args.nonce.encode() in buf:
+    if buf!=args.nonce.encode():raise RuntimeError('unexpected TX before explicit nonce')
     add('nonce-received');channel.sendall(('ECHO:'+args.nonce+'\r\n').encode());add('echo-sent');break
   if args.quickbar_nonce:
    if not args.tx_only:raise RuntimeError('extended fixture needs outbound-only marker')
@@ -53,11 +54,15 @@ with socket.socket() as listener:
     buf+=data
     if not tx_seen and args.tx_only.encode() in buf:
      tx_seen=True;add('tx-only-received')
+     if buf!=args.tx_only.encode():raise RuntimeError('unexpected TX before unarmed probe')
      channel.sendall(b'WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n')
+     marker=bytes.fromhex('2a2a184230303030303030303030303030300d0a11')
+     for part in (marker[:3],marker[3:],b'C',marker,b'WD_ZMODEM_UNARMED_END\r\n'):
+      channel.sendall(part);time.sleep(.15)
      add('rx-proof-sent')
     if args.quickbar_nonce.encode() in buf:
      if not tx_seen:raise RuntimeError('quickbar before outbound-only marker')
-     if buf.count(args.quickbar_nonce.encode())!=1:raise RuntimeError('duplicate QuickBar sends')
+     if buf!=args.tx_only.encode()+args.quickbar_nonce.encode():raise RuntimeError('unexpected or duplicate TX during unarmed probe')
      add('quickbar-nonce-received');channel.sendall(('ECHO:'+args.quickbar_nonce+'\r\n').encode());add('quickbar-echo-sent');break
    channel.settimeout(.2);deadline=time.monotonic()+1;extra=b''
    while time.monotonic()<deadline:
@@ -66,10 +71,11 @@ with socket.socket() as listener:
      if not more:break
      extra+=more
     except socket.timeout:pass
-   if args.quickbar_nonce.encode() in extra:raise RuntimeError('duplicate QuickBar sends after echo')
+   if extra:raise RuntimeError('unexpected or duplicate TX after echo')
    add('quickbar-no-duplicate')
    time.sleep(30)
   else:
    # Keep the terminal live long enough to confirm renderer state.
    time.sleep(10)
  finally:transport.close()
+

@@ -47,8 +47,13 @@ export function installReceivePeer (key,path) {
     const restore=()=>{for(const k of ['list','open']){if(descriptors[k])Object.defineProperty(binding,k,descriptors[k]);else delete binding[k]}}
     const check=(cond,message)=>{if(!cond)throw Error(message)}
     const state={
-        listCalls:0,opens:[],active:null,scenarios:[],faults:[],unexpectedTx:[],
-        snapshot(){return {listCalls:this.listCalls,opens:this.opens,active:!!this.active,scenarios:this.scenarios.map(t=>({name:t.name,controls:t.controls,framesSent:t.framesSent,acknowledged:t.acknowledged,eotSent:t.eotSent,finalAck:t.finalAck,heldEot:t.heldEot,heldDrain:t.heldDrain,releasedDrain:t.releasedDrain,closed:t.closed,lateBytes:t.lateBytes??0,lateDelivered:t.lateDelivered??0})),faults:this.faults,unexpectedTx:this.unexpectedTx}},
+        listCalls:0,opens:[],active:null,scenarios:[],faults:[],unexpectedTx:[],unarmedBytes:0,unarmedDelivered:0,unarmedActive:false,
+        snapshot(){return {listCalls:this.listCalls,opens:this.opens,active:!!this.active,scenarios:this.scenarios.map(t=>({name:t.name,controls:t.controls,framesSent:t.framesSent,acknowledged:t.acknowledged,eotSent:t.eotSent,finalAck:t.finalAck,heldEot:t.heldEot,heldDrain:t.heldDrain,releasedDrain:t.releasedDrain,closed:t.closed,lateBytes:t.lateBytes??0,lateDelivered:t.lateDelivered??0})),faults:this.faults,unexpectedTx:this.unexpectedTx,unarmedBytes:this.unarmedBytes,unarmedDelivered:this.unarmedDelivered}},
+        injectUnarmed(bytes){
+            check(this.active&&!this.active.transfer&&this.unarmedBytes+bytes.length<=256,'No bounded unarmed synthetic receive session')
+            this.unarmedActive=true;this.unarmedBytes+=bytes.length;this.active.inject(bytes)
+        },
+        unarmedComplete(){check(this.unarmedActive&&this.unarmedDelivered===this.unarmedBytes,'Unarmed probe not completely delivered');this.unarmedActive=false},
         arm(name,frames,holdEot=false,holdDrain=false){
             check(this.active&&!this.active.transfer,'No free synthetic receive session')
             check(!this.scenarios.some(t=>t.name===name)&&['success','race','cancel-button','cancel-ctrlc'].includes(name),'Invalid scenario')
@@ -89,7 +94,7 @@ export function installReceivePeer (key,path) {
         const pump=()=>{
             if(!pending||!queue.length)return
             const {buffer,offset,length,resolve}=pending;pending=null
-            const chunk=queue.splice(0,length);buffer.set(chunk,offset);if(p.transfer?.lateBytes)p.transfer.lateDelivered+=chunk.length;resolve({bytesRead:chunk.length,buffer})
+            const chunk=queue.splice(0,length);buffer.set(chunk,offset);if(p.transfer?.lateBytes)p.transfer.lateDelivered+=chunk.length;if(state.unarmedActive)state.unarmedDelivered+=chunk.length;resolve({bytesRead:chunk.length,buffer})
         }
         const p={
             isOpen:true,transfer:null,
@@ -212,6 +217,16 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await click(cdp,'selector-modal a.list-group-item .title','115200')
         await wait('synthetic port opened',async()=>(await stats(cdp)).opens.length===1)
         assert.deepEqual((await stats(cdp)).opens,[{path:port,baudRate:115200}])
+        // A real unarmed serial session must treat a remote protocol-shaped
+        // sequence as ordinary input, not as an invitation to transfer.
+        const marker=Buffer.from('2a2a184230303030303030303030303030300d0a11','hex')
+        const parts=[marker.subarray(0,3),marker.subarray(3),Buffer.from('C'),marker,Buffer.from('WD_ZMODEM_UNARMED_END\r\n')]
+        for(const part of parts){await fixture(cdp,`(f.injectUnarmed(${js([...part])}),true)`);await delay(150)}
+        const probeBytes=parts.reduce((n,x)=>n+x.length,0)
+        await wait('unarmed serial bytes delivered',async()=>{const v=await stats(cdp);return v.unarmedBytes===probeBytes&&v.unarmedDelivered===probeBytes})
+        await wait('unarmed serial ordinary end marker',()=>cdp.eval(`document.querySelector('serial-tab .xterm-rows')?.textContent.includes('WD_ZMODEM_UNARMED_END')??false`))
+        await delay(500);await clean();await fixture(cdp,'(f.unarmedComplete(),true)')
+        evidence.checks.unarmedZmodemSerialZeroTX=true;evidence.unarmedSerial={bytes:probeBytes,unexpectedTX:0}
         await openPanel()
 
         await click(cdp,receiveButtons,'Receive file');await native('SaveCancel',paths['chooser-cancel'])
