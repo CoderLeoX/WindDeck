@@ -91,9 +91,9 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='697819c840c40d0a31692e852b6177ab919ef4f0becd5669a1797655225a6d66'
+              'interaction-gui.mjs'='634f08de4b3c63e1f618a965072be597b523f9281f1a3badfa36ddc889294858'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
-              'tab-order-native-menu.ps1'='2f0aa6e81a6cf6738d9999cb0027411137c640a4c6082ea84da6e4a08e75b2d5'
+              'tab-order-native-menu.ps1'='c3e60e29f27841f89f7204bee32f1dad1797b6b558c56c0e7ed3bfce05d39bd3'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='86f1e72a0454883a720beda8a517ccb779d701970755dc897951c43770ff31df'
@@ -159,6 +159,12 @@ jobs:
           if($rc23keys.Count -ne 2){throw 'RC23 exact native keyboard action witnesses missing'}
           foreach($w in $rc23keys){if(($w.native.keyEvents -join ',') -cne 'keydown,keyup' -or $w.native.focusProof -cnotin @('FocusedElement','HasKeyboardFocus','SelectionItem')){throw 'RC23 missing actual native Enter release'}}
           if(@($rc23actions|Where-Object {$_.orderMenu -ceq 'Absent' -and !$_.native.orderMenuPresent}).Count -ne 2){throw 'RC23 singleton pin-section guards missing'}
+          foreach($w in $rc23actions|Where-Object {$_.item -ceq 'Pin tab'}) {
+            if($w.native.pinControlType -cnotin @('ControlType.MenuItem','ControlType.CheckBox') -or $w.native.pinAction -cnotin @('InvokePattern','TogglePattern') -or $w.expectedPinned -cnotin @('Pinned','Unpinned')){throw 'RC23 exact native Pin checkbox action missing'}
+            $expect=if($w.expectedPinned -ceq 'Pinned'){'On'}else{'Off'}
+            if($w.native.pinState -cnotin @($expect,'Unavailable')){throw 'RC23 native Pin checked state disagrees with exact pre-action DOM'}
+          }
+          foreach($w in $rc23actions){$expect=if($w.orderMenu -ceq 'Absent'){'Rename tab|Duplicate tab'}else{'Move tab within pin section'};if($w.native.rootProof -cne $expect){throw 'RC23 exact native root-menu proof missing'}}
           foreach($w in $rc23actions|Where-Object {$_.item -cne 'Pin tab'}){if(($w.native.labels.label -join '|') -cne 'Move earlier|Move later|Move to first in section|Move to last in section' -or @($w.native.labels|Where-Object {$_.enabled}).Count -notin @(2,4)){throw 'RC23 exact enabled/disabled submenu boundaries missing'}}
           foreach($w in $rc23actions){if(!$w.clickWitness.trusted -or !$w.clickWitness.within -or !$w.clickWitness.defaultPrevented -or $w.clickWitness.button -ne 2 -or !$w.native.ownedNativeMenu -or $w.activeLeaf -ne 'B1' -or $w.peerCount -ne 5 -or ($w.clickWitness.inactive -ne ($w.root -cne 'B'))){throw 'RC23 exact native tab-order identity witness missing'}}
           $quick=$r.gui.rc23QuickBarTransfer
