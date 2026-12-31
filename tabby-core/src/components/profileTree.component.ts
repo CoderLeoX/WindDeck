@@ -529,6 +529,12 @@ export class ProfileTreeComponent extends BaseComponent {
         event.stopPropagation()
         const current = this.currentOpenSession(entry)
         if (!current) { return }
+        const visibleSavedProfile = (): PartialProfile<Profile>|undefined => {
+            const live = this.currentOpenSession(entry)
+            const profile = (live?.tab as (BaseTabComponent & { profile?: PartialProfile<Profile> })|undefined)?.profile
+            return profile && this.canRevealSavedProfile(profile) ? profile : undefined
+        }
+        const profileKey = savedProfileKey(visibleSavedProfile())
         this.platform.popupContextMenu([
             {
                 type: 'normal',
@@ -540,9 +546,31 @@ export class ProfileTreeComponent extends BaseComponent {
             },
             {
                 type: 'normal',
+                label: this.translate.instant('Rename session...'),
+                enabled: !this.config.store.commandBlacklist.includes(current.tab === current.root ? 'core:rename-tab' : 'core:rename-pane'),
+                click: () => {
+                    const fresh = this.currentOpenSession(entry)
+                    const allowed = () => !!this.currentOpenSession(entry) &&
+                        !this.config.store.commandBlacklist.includes(entry.tab === entry.root ? 'core:rename-tab' : 'core:rename-pane')
+                    if (fresh && allowed()) { this.app.renameTab(fresh.tab, allowed) }
+                },
+            },
+            {
+                type: 'normal',
                 label: this.translate.instant('Close session...'),
                 enabled: !current.tab.effectivelyPinned && !this.closingOpenSession,
                 click: () => { void this.closeOpenSession(entry) },
+            },
+            {
+                type: 'normal',
+                label: this.translate.instant('Locate saved session'),
+                enabled: profileKey !== undefined,
+                click: () => {
+                    const fresh = visibleSavedProfile()
+                    if (fresh && profileKey !== undefined && savedProfileKey(fresh) === profileKey) {
+                        this.revealSavedProfile(fresh, () => savedProfileKey(visibleSavedProfile()) === profileKey)
+                    }
+                },
             },
         ], event)
     }
