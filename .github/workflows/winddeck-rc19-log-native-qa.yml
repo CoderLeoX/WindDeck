@@ -84,7 +84,7 @@ jobs:
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'xmodem-package-smoke.mjs'='5f6c8f0622fc08c36e9abb5f7a90933fecd73dbbaecba5bc1dd25a147d738058'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='cef6bf579c493ca96ee31e985d8c4b3cddada9d54b73651f43723c28be9ff101'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
