@@ -75,7 +75,7 @@ jobs:
             'run-soak.ps1'='7928a9d3d60318f5ae69a05c6a55c521ac8c773767a57d427299fb68a0d580f6'
             'soak-peer.py'='b0f1443600d4d884c139a723b66621904525c3c335ab07ce29ba42051f73c699'
             'soak-gui.mjs'='da2cc38da39f60423bbf9153cd7763f9033a06b4b66729a47d74edcbd7ab6061'
-            'soak-smoke.mjs'='f1f6098ecf90162846ea14f7aceecfad8e9e050f54f5afa98778a24eb1698de5'
+            'soak-smoke.mjs'='1ac73d26518150deb39508733110effc720dd267d268a2d5d164390300e156e0'
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
             'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
             'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'

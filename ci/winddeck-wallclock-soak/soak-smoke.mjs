@@ -88,11 +88,19 @@ try{
  await writeFile(fixturePaths.configFile,JSON.stringify({version:8,profiles,groups:['A','B','C'].map(s=>({id:'wd-soak-'+s,name:'WD-SOAK-GROUP-'+s})),ssh:{verifyHostKeys:true,knownHosts:['A','B','C'].map(s=>({host:'127.0.0.1',port:info.ports[s],type:info.keyType,digest:info.digest})),warnOnClose:false},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',warnOnMultilinePaste:true,bracketedPaste:true,rightClick:'clipboard',trimWhitespaceOnPaste:true,replaceNewlinesWithSpacesOnPaste:false}}))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
- phase='verify-scoped-firewall'
+ phase='isolation-discover-programs'
  artifactPrograms=await discoverPrograms(exe)
- assert.deepEqual(await artifactProcesses(artifactPrograms),[],'Selected test artifact already running')
+ assert.ok(artifactPrograms.length>=1)
+ console.log('SOAK_ISOLATION_DISCOVERY '+JSON.stringify({programCount:artifactPrograms.length}))
+ phase='isolation-prelaunch-process-absence'
+ const prelaunchProcesses=await artifactProcesses(artifactPrograms)
+ console.log('SOAK_ISOLATION_PROCESS_INVENTORY '+JSON.stringify({count:prelaunchProcesses.length}))
+ assert.deepEqual(prelaunchProcesses,[],'Selected test artifact already running')
  artifactExclusive=true
+ phase='isolation-install-verified-outbound-gate'
  await installOutboundGate(artifactPrograms,firewallRules)
+ console.log('SOAK_ISOLATION_GATE '+JSON.stringify({programCount:artifactPrograms.length,verifiedRuleCount:firewallRules.length}))
+ phase='isolation-reserve-loopback-cdp'
  const debug=await reservePort()
  phase='launch-packaged-gui'
  app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+debug],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
@@ -126,6 +134,12 @@ try{
  report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:false,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
   if(a.evidence)await writeFile(join(a.evidence,'wallclock-package-evidence.json'),JSON.stringify(report,null,2))
  }catch(err){
+ if(phase.startsWith('isolation-')){
+  // Only before any app launch. Bound and redact this synthetic fixture's
+  // own credentials; never dump runtime logs or whole environment.
+  const redact=value=>String(value??'').replaceAll(password,'[redacted]').replaceAll(user,'[redacted]').replaceAll(nonce,'[redacted]').slice(0,800)
+  console.error('SOAK_ISOLATION_FAILURE '+JSON.stringify({phase,name:redact(err?.name),code:redact(err?.code),errno:redact(err?.errno),syscall:redact(err?.syscall),killed:err?.killed===true,signal:redact(err?.signal),message:redact(err?.message),stderr:redact(err?.stderr),programCount:artifactPrograms.length,ownedRuleCount:firewallRules.length}))
+ }
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
  throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
  }finally{
