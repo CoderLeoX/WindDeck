@@ -1,9 +1,11 @@
 #requires -Version 5.1
+[CmdletBinding(DefaultParameterSetName='Click')]
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Exe,
- [Parameter(Mandatory=$true)][int]$X,
- [Parameter(Mandatory=$true)][int]$Y
+ [Parameter(Mandatory=$true,ParameterSetName='Click')][int]$X,
+ [Parameter(Mandatory=$true,ParameterSetName='Click')][int]$Y,
+ [Parameter(Mandatory=$true,ParameterSetName='Probe')][switch]$Probe
 )
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -and $env:ALLOW_DISPOSABLE_SMOKE -ne 'yes'){throw 'Require disposable runner'}
@@ -22,6 +24,18 @@ using System;
 using System.Runtime.InteropServices;
 public static class WindDeckMouse {
  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public uint cbSize; public RECT monitor,work; public uint flags; }
+ [DllImport("user32.dll")] public static extern bool GetClipCursor(out RECT rect);
+ [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+ [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h,uint flags);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr h,ref MONITORINFO info);
+ public static MONITORINFO Info(IntPtr window) {
+  var i=new MONITORINFO();i.cbSize=(uint)Marshal.SizeOf(typeof(MONITORINFO));
+  if(!GetMonitorInfo(MonitorFromWindow(window,2),ref i)) throw new InvalidOperationException("GetMonitorInfo failed");
+  return i;
+ }
+
  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx,dy; public uint mouseData,dwFlags,time; public UIntPtr dwExtraInfo; }
  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public MOUSEINPUT mi; }
  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
@@ -39,6 +53,27 @@ public static class WindDeckMouse {
  }
 }
 '@
+function Rect-Data($r){return [ordered]@{left=$r.Left;top=$r.Top;right=$r.Right;bottom=$r.Bottom}}
+function Physical-Display($window){
+ $clip=New-Object WindDeckMouse+RECT
+ if(![WindDeckMouse]::GetClipCursor([ref]$clip)){throw 'GetClipCursor failed'}
+ $info=[WindDeckMouse]::Info($window)
+ $vx=[WindDeckMouse]::GetSystemMetrics(76);$vy=[WindDeckMouse]::GetSystemMetrics(77)
+ $vw=[WindDeckMouse]::GetSystemMetrics(78);$vh=[WindDeckMouse]::GetSystemMetrics(79)
+ if($vw -le 0 -or $vh -le 0){throw 'Invalid virtual desktop bounds'}
+ return [ordered]@{
+  monitor=(Rect-Data $info.monitor);work=(Rect-Data $info.work);clip=(Rect-Data $clip)
+  virtual=[ordered]@{left=$vx;top=$vy;right=($vx+$vw);bottom=($vy+$vh)}
+ }
+}
+if($Probe){
+ $fg=[WindDeckMouse]::GetAncestor([WindDeckMouse]::GetForegroundWindow(),2)
+ if($fg -eq [IntPtr]::Zero -or !$owned.Contains([int][WindDeckMouse]::Owner($fg))){throw 'Exact WindDeck probe target not foreground'}
+ $cursor=New-Object WindDeckMouse+POINT
+ if(![WindDeckMouse]::GetCursorPos([ref]$cursor)){throw 'GetCursorPos failed'}
+ [ordered]@{pass=$true;probe=$true;ownerPid=[WindDeckMouse]::Owner($fg);targetHwnd=$fg.ToInt64();cursor=[ordered]@{x=$cursor.X;y=$cursor.Y};display=(Physical-Display $fg)}|ConvertTo-Json -Depth 5 -Compress
+ exit 0
+}
 $pt=New-Object WindDeckMouse+POINT
 $pt.X=$X;$pt.Y=$Y
 function RootAtPoint {
@@ -55,7 +90,10 @@ if([WindDeckMouse]::GetAncestor([WindDeckMouse]::GetForegroundWindow(),2) -ne $t
 if(![WindDeckMouse]::SetCursorPos($X,$Y)){throw 'SetCursorPos failed'}
 Start-Sleep -Milliseconds 180
 $actual=New-Object WindDeckMouse+POINT
-if(![WindDeckMouse]::GetCursorPos([ref]$actual) -or $actual.X -ne $X -or $actual.Y -ne $Y){throw 'Native cursor differs; no click'}
+if(![WindDeckMouse]::GetCursorPos([ref]$actual) -or $actual.X -ne $X -or $actual.Y -ne $Y){
+ $detail=[ordered]@{expected=[ordered]@{x=$X;y=$Y};actual=[ordered]@{x=$actual.X;y=$actual.Y};display=(Physical-Display $target)}|ConvertTo-Json -Depth 5 -Compress
+ throw ('Native cursor differs; no click; '+$detail)
+}
 if((RootAtPoint) -ne $target -or [WindDeckMouse]::GetAncestor([WindDeckMouse]::GetForegroundWindow(),2) -ne $target){throw 'Native pointer target changed; no click'}
 $foregroundBefore=[WindDeckMouse]::GetForegroundWindow()
 if([WindDeckMouse]::RightClick() -ne 2){throw 'Native SendInput incomplete'}

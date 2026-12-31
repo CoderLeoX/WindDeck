@@ -91,10 +91,10 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='634f08de4b3c63e1f618a965072be597b523f9281f1a3badfa36ddc889294858'
+              'interaction-gui.mjs'='465ed10948219fde37ffb08ecc731d7650806b8f75a36e37d34d19994291f7bf'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='c3e60e29f27841f89f7204bee32f1dad1797b6b558c56c0e7ed3bfce05d39bd3'
-              'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
+              'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='86f1e72a0454883a720beda8a517ccb779d701970755dc897951c43770ff31df'
               'rc20-quickbar-native-confirm.ps1'='cfe8ee8aff6664c5f1ded678ca68d1522b76abafbaa89139d2d49a0b17bcf398'
@@ -152,7 +152,13 @@ jobs:
           if(!$mark.closedByDefault -or !$mark.clipboardExact -or !$mark.zeroTX -or !$mark.otherPaneIndependent -or !$mark.viewportStable -or !$mark.cleared -or $mark.positiveLinkedTo -cne 'resumeOneExplicitTX'){throw 'Missing exact RC23 manager scope, focus, clipboard, viewport, and clear evidence'}
           if($mark.initial.rows.Count -ne 2 -or $mark.disabled.rows.Count -ne 2 -or $mark.enabled.rows.Count -ne 2 -or $mark.recolored.rows.Count -ne 2 -or $mark.returned.rows.Count -ne 2 -or $mark.added.rows.Count -ne 3 -or $mark.removed.rows.Count -ne 2){throw 'Missing exact RC23 per-pattern lifecycle rows'}
           if(($mark.initial.rows.text -join '|') -cne ($r.gui.rc20Mark.markers -join '|') -or $mark.initial.rows[0].color -cne 'rgb(163, 49, 49)' -or $mark.initial.rows[1].color -cne 'rgb(37, 92, 158)' -or $mark.disabled.rows[0].enabled -or $mark.disabled.rows[0].count -ne 0 -or !$mark.disabled.rows[1].enabled -or !$mark.enabled.rows[0].enabled -or $mark.enabled.rows[0].count -ne 1 -or $mark.recolored.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.recolored.rows[1].choice -cne 'Teal' -or $mark.returned.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.added.rows[2].choice -cne 'Blue' -or $mark.removed.rows[0].text -cne $mark.initial.rows[1].text -or $mark.removed.rows[1].text -cne $mark.added.rows[2].text -or $mark.painted.Count -ne 2 -or $mark.initialPainted.Count -ne 2 -or $mark.disabledPainted.Count -ne 2 -or $mark.enabledPainted.Count -ne 2){throw 'Incorrect exact RC23 mark color or lifecycle evidence'}
+          $rc23display=$r.gui.rc23DisplayFit
+          if(!$rc23display.initialProbe.probe -or !$rc23display.fitted -or !$rc23display.restored -or !$rc23display.after){throw 'RC23 disposable physical-display fit/restore witness missing'}
           $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
+          $rc23attempts=@($rc23order.attempts)
+          if($rc23attempts.Count -ne $rc23actions.Count){throw 'RC23 native pointer failed or duplicated before completed action'}
+          foreach($a in $rc23attempts){if(!$a.screenProbe.probe -or !$a.mouse.exactForeground -or !$a.mouse.exactWindowFromPoint -or $a.nativeWindow.point.x -lt $a.safe.left -or $a.nativeWindow.point.x -ge $a.safe.right -or $a.nativeWindow.point.y -lt $a.safe.top -or $a.nativeWindow.point.y -ge $a.safe.bottom -or $a.mouse.x -ne $a.nativeWindow.point.x -or $a.mouse.y -ne $a.nativeWindow.point.y){throw 'RC23 exact visible owned physical header point missing'}}
+
           if(!$rc23order.actualRecoveryTokens -or $rc23order.nativeLiveProcessRestart -ne $false -or $rc23order.activeLeaf -ne 'B1' -or $rc23order.peerCount -ne 5 -or $rc23actions.Count -lt 10 -or $rc23actions.Count -gt 24){throw 'RC23 exact native tab order evidence missing'}
           if(@($rc23order.initial).Count -ne 5 -or @($rc23order.stored).Count -ne 4 -or ($rc23order.initial.id -join ',') -cne ($rc23order.final.id -join ',') -or @($rc23order.final|Where-Object {$_.pinned}).Count -ne 0){throw 'RC23 original root order/pins not restored'}
           $rc23keys=@($rc23actions|Where-Object {$_.method -ceq 'Keyboard'})

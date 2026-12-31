@@ -1024,6 +1024,32 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   // RC23: native tab-header context menu acts on the clicked *root* even
   // while another split leaf is active. Keep every old session/peer alive and
   // restore initial order/pin state before continuing the original gates.
+  // The renderer may extend beyond the runner's physical monitor even
+  // though the DOM has all five tab headers. Native cursor clamping is not
+  // a product failure. Fit only this disposable window to its actual
+  // monitor/clip/work-area intersection, restore its exact bounds afterward.
+  async function rc23NativeScreen(){
+   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Probe'],{windowsHide:true,timeout:15000})
+   const probe=JSON.parse(stdout.trim());assert.equal(probe.pass,true);assert.equal(probe.probe,true);assert.ok(probe.ownerPid>0&&probe.targetHwnd)
+   return probe
+  }
+  const rc23SafePhysical=probe=>{
+   const bounds=[probe.display.monitor,probe.display.work,probe.display.virtual,probe.display.clip]
+   const rect={left:Math.max(...bounds.map(r=>r.left))+8,top:Math.max(...bounds.map(r=>r.top))+8,right:Math.min(...bounds.map(r=>r.right))-8,bottom:Math.min(...bounds.map(r=>r.bottom))-8}
+   assert.ok(Object.values(rect).every(Number.isInteger)&&rect.right-rect.left>=640&&rect.bottom-rect.top>=360,'physical owned display/clip too small for five-root native probe')
+   return rect
+  }
+  const rc23WindowState=()=>cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow();return {bounds:w.getBounds(),content:w.getContentBounds(),maximized:w.isMaximized(),fullscreen:w.isFullScreen(),width:innerWidth,height:innerHeight}})()`)
+  const rc23BoundsEqual=(a,b)=>['x','y','width','height'].every(k=>Math.abs(a[k]-b[k])<=2)
+  const rc23OriginalWindow=await rc23WindowState()
+  assert.equal(rc23OriginalWindow.maximized,false);assert.equal(rc23OriginalWindow.fullscreen,false)
+  const rc23InitialProbe=await rc23NativeScreen(),rc23FitPhysical=rc23SafePhysical(rc23InitialProbe)
+  const rc23Fit=await cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow(),safe=${js(rc23FitPhysical)};const a=r.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=r.screen.screenToDipPoint({x:safe.right,y:safe.bottom}),o=w.getBounds();const width=Math.min(o.width,b.x-a.x),height=Math.min(o.height,b.y-a.y);if(width<640||height<360)return null;const target={x:Math.max(a.x,Math.min(o.x,b.x-width)),y:Math.max(a.y,Math.min(o.y,b.y-height)),width,height};const changed=['x','y','width','height'].some(k=>target[k]!==o[k]);if(changed)w.setBounds(target);return {target,changed,dip:{left:a.x,top:a.y,right:b.x,bottom:b.y}}})()`)
+  assert.ok(rc23Fit,'could not safely fit disposable five-root window')
+  evidence.rc23DisplayFit={initialProbe:rc23InitialProbe,original:rc23OriginalWindow,physical:rc23FitPhysical,fit:rc23Fit,restored:false}
+  try{
+   const fitted=await wait('RC23 physical window fit settled',async()=>{const w=await rc23WindowState();return rc23BoundsEqual(w.bounds,rc23Fit.target)&&Math.abs(w.width-w.content.width)<=3&&Math.abs(w.height-w.content.height)<=3?w:false})
+   evidence.rc23DisplayFit.fitted=fitted
   // RC22 exact packaged evidence has five headers: Welcome, A1/A2 split,
   // B1, and independent A3/B2 launched by the old gesture gate. Anchor every
   // DOM identity; same-title roots and the non-session Welcome must survive.
@@ -1054,22 +1080,25 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,activeLeaf:'B1',peerCount:rc22Peers.length}
   async function rc23NativeOrder(root,item,orderMenu,method,enabled,expectedOrder,pins){
    const expr=`window.__wdRc23OrderRoots[${js(root)}]?.querySelector('.name')`
-   const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+   const screenProbe=await rc23NativeScreen(),safe=rc23SafePhysical(screenProbe)
+   const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const remote=require('@electron/remote'),w=remote.getCurrentWindow(),content=w.getContentBounds(),rect=e.getBoundingClientRect(),safe=${js(safe)};const a=remote.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=remote.screen.screenToDipPoint({x:safe.right,y:safe.bottom});const l=Math.max(rect.left,a.x-content.x+1),r=Math.min(rect.right,b.x-content.x-1),t=Math.max(rect.top,a.y-content.y+1),bot=Math.min(rect.bottom,b.y-content.y-1);if(r-l<3||bot-t<3)return null;const x=(l+r)/2,y=(t+bot)/2,physical=remote.screen.dipToScreenPoint({x:content.x+Math.round(x),y:content.y+Math.round(y)});return physical.x>=safe.left&&physical.x<safe.right&&physical.y>=safe.top&&physical.y<safe.bottom&&e.contains(document.elementFromPoint(x,y))?{x,y,physical,visibleRect:{left:l,right:r,top:t,bottom:bot}}:null})()`)
    const p=await wait('RC23 exact anchored header hit',hit)
-   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(180)
+   await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none',buttons:0});await delay(180)
    const stable=await wait('RC23 unchanged pointer hit before native menu',hit)
    assert.ok(Math.abs(p.x-stable.x)<1&&Math.abs(p.y-stable.y)<1,'RC23 header moved during hover')
    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected)return false;window.__wdRc23OrderClick=null;e.addEventListener('contextmenu',event=>{const v={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),root:${js(root)},inactive:!e.closest('tab-header').classList.contains('active')};window.__wdRc23OrderClick=v;setTimeout(()=>{v.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
    const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001)return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${stable.x}),y:b.y+Math.round(${stable.y})}),windowFocused:w.isFocused(),windowVisible:w.isVisible(),documentFocused:document.hasFocus()}})()`)
    const point=nativeWindow?.point
    assert.ok(point&&Number.isInteger(point.x)&&Number.isInteger(point.y)&&nativeWindow.windowFocused&&nativeWindow.windowVisible&&nativeWindow.documentFocused)
-   const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
-   const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
-   const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
-   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',defaultPrevented:true})
+   assert.deepEqual(point,stable.physical)
+   assert.ok(point.x>=safe.left&&point.x<safe.right&&point.y>=safe.top&&point.y<safe.bottom)
    const expectedPinned=item==='Pin tab'?((await rc23Order()).find(x=>x.id===root)?.pinned?'Pinned':'Unpinned'):'NotApplicable'
-   const attempt={root,item,orderMenu,method,expectedPinned,clickWitness,mouse,nativeWindow,stable}
-   rc23Attempts.push(attempt)
+   const attempt={root,item,orderMenu,method,expectedPinned,nativeWindow,stable,screenProbe,safe}
+   rc23Attempts.push(attempt) // record even if the physical helper safely refuses a click
+   const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
+   const mouse=JSON.parse(mouseOut.trim());attempt.mouse=mouse;assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
+   const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
+   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',defaultPrevented:true});attempt.clickWitness=clickWitness
    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method,'-ExpectedPinned',expectedPinned],{windowsHide:true,timeout:50000})
    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
    attempt.native=native
@@ -1136,6 +1165,11 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
   evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
   await shot('rc23-native-tab-order-restored.png')
+  }finally{
+   if(rc23Fit.changed)await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setBounds(${js(rc23OriginalWindow.bounds)});return true})()`)
+   const restored=await wait('RC23 exact original disposable window geometry restored',async()=>{const w=await rc23WindowState();return rc23BoundsEqual(w.bounds,rc23OriginalWindow.bounds)&&Math.abs(w.width-rc23OriginalWindow.width)<=3&&Math.abs(w.height-rc23OriginalWindow.height)<=3?w:false})
+   evidence.rc23DisplayFit.restored=true;evidence.rc23DisplayFit.after=restored
+  }
   await cycleTo('B','B1');await menuAction('Focus session');await focusS('A2')
   const connBefore=await connections(),allTX=Object.fromEntries(await Promise.all(connBefore.map(async s=>[s,await tx(s)])))
   await menuAction('Close session...');await confirmClose('Cancel');await n(3,2)
