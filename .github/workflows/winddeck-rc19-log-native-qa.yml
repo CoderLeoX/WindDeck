@@ -101,7 +101,7 @@ jobs:
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
               'serial-soak-package-smoke.mjs'='308b8f3c698d688bfb7f84ab6c027d3aa10afaa8125d79b94995af98108904f7'
-              'serial-soak-gui.mjs'='decc563ea525f0fcb2f428ac98cac6d19e2076be425de8a2564f5c8d6be3ea6f'
+              'serial-soak-gui.mjs'='53e337353dfc927d4a496ce197e4b1ef0ad9936c44aaa48b7e58e93f163d3251'
               'serial-soak-scan.mjs'='79ac7a14d83470162713577fb114b271f236548c612b0d69b82765ccdf6372c6'
               'serial-soak-scan.test.mjs'='30f5d198cb14033be680630c27b303385eada04a225869f904c554d1eef64f8c'
               'run-serial-soak.ps1'='29ceb9ea9aaacecfd226a65235503f1bae128ae90f944e6ce36aba9254a1212b'

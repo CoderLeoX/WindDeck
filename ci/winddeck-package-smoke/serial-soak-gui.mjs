@@ -79,10 +79,12 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await wait('actual exact COM293 open',async()=> (await peer()).opens.length===1&&(await peer()).active);await cleanPeer()
   await button(toolbar,'Logs (idle)')
   const pattern='WD-SOAK-A-{port}-{date}-{session}',stamp='[%Y-%m-%d %H:%M:%S.%e %z] %v'
-  for(const [label,value] of [['Log directory',recordingDir],['Log file name pattern',pattern],['Maximum raw log size in MiB','1'],['Maximum text log size in MiB','1']])await setField(label,value)
+  for(const [label,value] of [['Log directory',recordingDir],['Log file name pattern',pattern],['Maximum raw log size in MiB','1']])await setField(label,value)
   const checkbox="[...document.querySelectorAll('serial-recording-panel .form-line')].filter(e=>e.querySelector('.title')?.textContent.includes('Timestamped text alongside raw')).map(e=>e.querySelector('input[type=checkbox]')).filter(Boolean)"
   if(!await cdp.eval(`(${checkbox})[0]?.checked`))await click(checkbox,'Timestamped text alongside raw')
-  await wait('timestamp selected',()=>cdp.eval(`(${checkbox})[0]?.checked===true`));await setField('Log timestamp format',stamp)
+  await wait('timestamp selected and exact text controls rendered',()=>cdp.eval(`(${checkbox})[0]?.checked===true&&!!document.querySelector('serial-recording-panel input[aria-label="Maximum text log size in MiB"]')&&!!document.querySelector('serial-recording-panel input[aria-label="Log timestamp format"]')`));await setField('Maximum text log size in MiB','1');await setField('Log timestamp format',stamp)
+  const fields=[['Log directory',recordingDir],['Log file name pattern',pattern],['Maximum raw log size in MiB','1'],['Maximum text log size in MiB','1'],['Log timestamp format',stamp]]
+  const readback=await cdp.eval(`(${js(fields.map(x=>x[0]))}).map(label=>[label,document.querySelector('serial-recording-panel input[aria-label="'+label+'"]')?.value])`);assert.deepEqual(readback,fields,'actual final log config readback after conditional render');assert.ok(await cdp.eval(`(${checkbox})[0]?.checked===true`))
   evidence.formConfig={filenamePattern:pattern,timestampFormat:stamp,rawCapBytes:CAP_BYTES,textCapBytes:CAP_BYTES,actualControls:true}
   evidence.startedAt=new Date().toISOString();evidence.startedLocalDate=localDate(new Date());evidence.startedOffset=offset(new Date())
   const renderer=await cdp.eval("(()=>{const d=new Date();return {utc:d.toISOString(),year:d.getFullYear(),month:d.getMonth()+1,day:d.getDate(),offsetMinutes:d.getTimezoneOffset()}})()")
