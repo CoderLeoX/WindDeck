@@ -93,7 +93,7 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'xmodem-package-smoke.mjs'='5f6c8f0622fc08c36e9abb5f7a90933fecd73dbbaecba5bc1dd25a147d738058'
+              'xmodem-package-smoke.mjs'='7a8e7afbb3ef53dd4cd2ab3ab6d6c77c10c02f0aadb11aa70367f746b575a3b3'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -105,6 +105,9 @@ jobs:
               'xmodem-1k-gui.mjs'='6c723c4f108e2fdbd73b0d16b45025561ca8ac0e3d2f545e5d4933834c9ea123'
               'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
+              'ymodem-receive-gui.mjs'='42941a35608fcb18e09cce5705f5a3146ab4bff1c2f5e65f5c2d0919e6ee050d'
+              'ymodem-receive-gui.test.mjs'='ce87a76c8dfe18f515af3f14942fed7d5caadf6f9d7666f344bdf8b6b8509a31'
+              'rc27-ymodem-receive-native-dialog.ps1'='5c9e7fa7d85d4bfb1aec2b593b81296f70724b0edcd6cbcdb80474555175827a'
               'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
               'rc22-receive-native-dialog.ps1'='d04da3dd0658ccf201dcb95a6244a5704a22b80f3a097a0e2d87246c7f264db2'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
@@ -125,6 +128,15 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc23-ymodem-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
           if($parseErrors.Count -ne 0){throw 'Native YMODEM confirmation PowerShell syntax check failed'}
 
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc27-ymodem-receive-native-dialog.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count -ne 0){throw 'Native YMODEM receive dialog PowerShell syntax check failed'}
+          $env:WD_FIXTURE_PYTHON=$python
+          & node.exe --test --test-reporter=tap "$m3\ymodem-receive-gui.test.mjs" 2>&1 | Tee-Object "$evidence\ymodem-receive-fixture-tests.log"
+          if($LASTEXITCODE -ne 0){throw 'Independent YMODEM receive fixture plan tests failed'}
+          $ytap=Get-Content -LiteralPath "$evidence\ymodem-receive-fixture-tests.log" -Raw
+          foreach($line in '# tests 9','# pass 9','# fail 0','# skipped 0'){
+              if($ytap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact YMODEM receive fixture TAP summary: $line"}
+          }
           & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
           if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
           $tap=Get-Content -LiteralPath "$evidence\connectivity-helpers.log" -Raw
@@ -195,6 +207,29 @@ jobs:
           if($ys.name -cne 'success' -or ($ys.tx -join ',') -cne '133,1029,133,1,1,133' -or ($ys.controls -join ',') -cne '67,6,67,6,6,21,6,67,6' -or !$ys.finalAck){throw 'Wrong actual YMODEM metadata/data/EOT/final wire witness'}
           foreach($case in ($y.peer.scenarios|Select-Object -Skip 1)){if(($case.tx -join ',') -cne '133,1029,133,1,1,133' -or !$case.closed -or !$case.released -or $case.lateBytes -le 0 -or $case.lateDelivered -ne $case.lateBytes){throw 'Missing actual YMODEM held control drain cancel quarantine proof'}}
           if(!(Test-Path (Join-Path $evidence 'rc23-ymodem-upload-gui.json'))){throw 'Missing independent YMODEM actual GUI JSON evidence'}
+          $yr=$r.gui.ymodemReceive
+          if(!$yr.pass -or !$yr.syntheticNativeBoundary -or !$yr.independentPythonCrc -or $yr.physicalSerialOpenTested -ne $false -or $yr.physicalSerialRxTxTested -ne $false){throw 'Missing exact native YMODEM receive proof'}
+          foreach($n in 'unarmedZeroTX','heldLocalKeysZeroTXAndReleaseOnly','confirmCancelZeroTX','independentCrcRetryExactFile','destinationRaceNoOverwrite','overcapNoFile','cancel-button','cancel-ctrlc','drain-failure','late','protocolExcludedRawAndTextExact','cleanupNativeFilesAndDenyBoundary'){
+            if($yr.checks.$n -ne $true){throw "Missing actual RC27 YMODEM receiver check $n"}
+          }
+          if($yr.success.bytes -ne 1025 -or $yr.success.sha256 -cne '6f3ffe215809bd9f15d621207f962185c1f3a44eafe9114e1ebb4bdd45d6c18b' -or ($yr.success.controls -join ',') -cne '67,6,67,21,6,6,21,6,67,6'){throw 'Actual YMODEM exact payload/CRC retry proof missing'}
+          if($yr.peer.opens.Count -ne 5 -or $yr.peer.active -ne $false -or $yr.peer.scenarios.Count -ne 7 -or @($yr.peer.faults).Count -ne 0 -or @($yr.peer.unexpectedTx).Count -ne 0 -or $yr.peer.unarmedDelivered -ne $yr.unarmedBytes -or $yr.peer.ordinaryTx.Count -ne 1 -or ($yr.peer.ordinaryTx[0] -join ',') -cne '13'){throw 'Actual YMODEM serial deny/repeat/ordinary TX proof missing'}
+          foreach($opened in $yr.peer.opens){if($opened.path -cne 'COM296' -or $opened.baudRate -ne 115200){throw 'Wrong exact synthetic YMODEM port'}}
+          if($yr.nativeDialogs.Count -ne 17){throw 'Missing actual owned native dialog sequence'}
+          foreach($dialog in $yr.nativeDialogs){
+            if(!$dialog.pass -or !$dialog.owned){throw 'Native YMODEM receive dialog owner proof missing'}
+            if($dialog.action -eq 'SaveCancel'){if(!$dialog.cancelled){throw 'Native chooser cancel missing'}}
+            elseif($dialog.action -eq 'SaveSelect'){if(!$dialog.exactDestination -or !$dialog.ownedFocusedEdit -or !$dialog.nativePointerFocus -or !$dialog.keyboardInput -or !$dialog.singleEnter){throw 'Native YMODEM selected path proof missing'}}
+            elseif(!$dialog.exactDestination -or !$dialog.exactEndpoint -or !$dialog.exactPrompt -or !$dialog.defaultCancel){throw 'Native YMODEM exact path/endpoint/cap/default Cancel proof missing'}
+          }
+          if($yr.logging.rawBytes -ne 31 -or $yr.logging.rawSHA256 -cne 'fb71ebb970b1e62dbf85a87bc59f4e6baf5996d1040fc681dd5c421be10019b4' -or $yr.logging.protocolExcludedBytes -ne 534 -or !$yr.logging.exactOrdinary -or $yr.logging.textSHA256 -notmatch '^[0-9a-f]{64}$'){throw 'YMODEM final-drain protocol exclusion/ordinary log exact proof missing'}
+          foreach($case in $yr.peer.scenarios){
+            $expectedControls=if($case.name -eq 'success'){'67,6,67,21,6,6,21,6,67,6'}elseif($case.name -eq 'overcap'){'67'}else{'67,6,67,6,21,6,67,6'}
+            if(($case.controls -join ',') -cne $expectedControls){throw 'Wrong actual YMODEM receive control sequence'}
+            if($case.name -in @('cancel-button','cancel-ctrlc','late','drain-failure') -and (!$case.closed -or !$case.heldDrain -or !$case.releasedDrain -or !$case.finalAck -or $case.lateBytes -ne $case.lateDelivered)){throw 'YMODEM held native final ACK failure/cancel/quarantine proof missing'}
+          }
+          if(!(Test-Path (Join-Path $evidence 'rc27-ymodem-receive-gui.json'))){throw 'Missing independent YMODEM receive actual GUI JSON evidence'}
+
 
 
           'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
