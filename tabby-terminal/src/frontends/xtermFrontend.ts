@@ -655,7 +655,8 @@ export class XTermFrontend extends Frontend {
             // restored focus. Preserve explicit visible address/QuickBar focus.
             if (active instanceof HTMLElement && (active.closest('.workspace-address-form')?.getClientRects().length ||
                 active.closest('.quickbar-group-filter')?.getClientRects().length ||
-                active.closest('.log-tail-preview')?.getClientRects().length)) {
+                active.closest('.log-tail-preview')?.getClientRects().length ||
+                active.closest('.rx-record-view')?.getClientRects().length)) {
                 return
             }
             if (active instanceof HTMLElement && active.closest('search-panel')?.getClientRects().length) {

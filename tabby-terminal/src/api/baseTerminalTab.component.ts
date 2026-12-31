@@ -110,6 +110,28 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
     @Input() showSearchPanel = false
 
+    showRxRecordView = false
+
+    get canShowRxRecordView (): boolean {
+        return this.showRxRecordView || (!!this.frontend && (this.profile?.type === 'ssh' || this.profile?.type === 'serial'))
+    }
+
+    toggleRxRecordView (): void {
+        if (!this.canShowRxRecordView) return
+        if (this.showRxRecordView) this.closeRxRecordView()
+        else {
+            // Opening local reader controls must not leave the previous
+            // multi-pane input lease active while focus moves off xterm.
+            this.multifocus.cancel()
+            this.showRxRecordView = true
+        }
+    }
+
+    closeRxRecordView (): void {
+        this.showRxRecordView = false
+        if (this.hasFocus) this.frontend?.focus()
+    }
+
     /** @hidden */
     @ViewChild('content') content
 
