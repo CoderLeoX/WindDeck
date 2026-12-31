@@ -53,6 +53,12 @@ def serve(conn,s):
    if command=='PAUSE_UTF8_'+s and not search_paused:
     search_paused=True
     with lock:sessions[s]['searchPaused']=True;report()
+   # RC26 explicit bounded persisted-tail Find data, only the paused
+   # synthetic peer. Preserve the original boundary test below.
+   if command=='LOG_FIND_'+s and search_paused and 'log-find-sent' not in sessions[s]['events']:
+    payload=b'A'*73728+('\r\nWD_LOG_FIND_中文🙂\r\n').encode('utf-8')
+    for offset in range(0,len(payload),8192):ch.sendall(payload[offset:offset+8192])
+    add(s,'log-find-sent')
    if command.startswith('WRITE_UTF8_'+s+'_') and search_paused and 'utf8-sent' not in sessions[s]['events']:
     n=int(command.rsplit('_',1)[-1])
     if not 0<=n<1048576:raise RuntimeError('invalid isolated padding')

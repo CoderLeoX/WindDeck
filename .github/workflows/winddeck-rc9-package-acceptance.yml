@@ -93,8 +93,8 @@ jobs:
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
-              'interaction-peer.py'='b16d24f632503a30035b58a192a383b15d1b9d241308891168fadc882596cec3'
-              'interaction-gui.mjs'='abe70a7affb4f2652141078601ea40b539bbed2bbdfb9099f862073739757432'
+              'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
+              'interaction-gui.mjs'='7cdcba4a2bc1509e1e374ac581bbc38342d622af284fe924ec228309beb3f733'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -161,6 +161,10 @@ jobs:
           foreach($k in 'actualInput','exactRecordClipboard','wrapAndReveal','frozenRefresh','caseAndUnicodeLiteral','isolatedPane','caseKeyboardReleaseOnly','heldPrintableZeroTX','exactRawCheckedByPriorGate','zeroTX'){if($rf.$k -ne $true){throw "Missing RC25 RX Find witness: $k"}}
           if($rf.boundedMatchingRecords -ne 1024 -or $rf.beforeRefreshMatches -ne 1024 -or $rf.afterRefreshMatches -ne 1023 -or @($rf.heldKeys).Count -ne 5 -or @($rf.heldKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys).Count -ne 10 -or @($rf.caseKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys|Where-Object {$_.repeat}).Count -ne 2){throw 'RC25 RX Find bounded or trusted keyboard evidence invalid'}
           if(@($rf.printableKeys).Count -ne 3 -or @($rf.printableKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($rf.printableKeys.target -join ',') -cne 'query,terminal,terminal' -or !$rf.printableKeys[1].repeat){throw 'RC25 held printable terminal quarantine witness invalid'}
+          if($r.gui.checks.rc26NativePersistedLogTailFindBoundedLocalNoTX -ne $true){throw 'Missing RC26 persisted log-tail Find native gate'}
+          $lf=$r.gui.rc26LogFind
+          foreach($k in 'literalCase','exactClipboard','wrap','noAdditionalTX','omittedPrefix','unicodeClipboard','refreshClears','exactRaw','zeroTX','rotationClears'){if($lf.$k -ne $true){throw "Missing RC26 persisted log Find proof: $k"}}
+          if($lf.cap -ne 4096 -or $lf.boundedBytes -le 65000 -or $lf.boundedBytes -gt 65536 -or @($lf.heldLogKeys).Count -ne 3 -or @($lf.heldLogKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($lf.heldLogKeys.target -join ',') -cne 'query,terminal,terminal' -or !$lf.heldLogKeys[1].repeat){throw 'RC26 log Find bounded or held-key native witness invalid'}
           $cc=$r.gui.rc24IntelligentCtrlC
           foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
           if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
