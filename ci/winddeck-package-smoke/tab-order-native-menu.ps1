@@ -4,7 +4,8 @@ param(
  [Parameter(Mandatory=$true)][string]$Exe,
  [Parameter(Mandatory=$true)][ValidateSet('Pin tab','Move earlier','Move later','Move to first in section','Move to last in section')][string]$Item,
  [ValidateSet('Any','Absent','Present')][string]$OrderMenu='Any',
- [ValidateSet('Invoke','Keyboard')][string]$Method='Invoke'
+ [ValidateSet('Invoke','Keyboard')][string]$Method='Invoke',
+ [ValidateSet('Pinned','Unpinned','NotApplicable')][string]$ExpectedPinned='NotApplicable'
 )
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -ne 'true' -and $env:ALLOW_DISPOSABLE_SMOKE -ne 'yes'){throw 'Require disposable runner'}
@@ -22,7 +23,9 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class WDTabMenu {
  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X,Y; }
  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx,dy; public uint mouseData,dwFlags,time; public UIntPtr extra; }
@@ -35,6 +38,25 @@ public static class WDTabMenu {
  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
  [DllImport("user32.dll",SetLastError=true)] public static extern uint SendInput(uint n,INPUT[] p,int cb);
  public static uint Owner(IntPtr h){uint p; GetWindowThreadProcessId(h,out p);return p;}
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left,Top,Right,Bottom; }
+ public delegate bool EnumProc(IntPtr h,IntPtr l);
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr l);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT r);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h,StringBuilder b,int max);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint flag);
+ public static string[] OwnedNativeMenus(int[] owned) {
+  var rows=new List<string>();var pids=new HashSet<int>(owned);
+  EnumWindows((h,l)=>{
+   var owner=GetWindow(h,4);var pid=Owner(h);var ownerPid=owner==IntPtr.Zero?0u:Owner(owner);
+   if(!pids.Contains((int)pid)&&!pids.Contains((int)ownerPid))return true;
+   var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);
+   if(b.ToString()=="#32768"){RECT r;GetWindowRect(h,out r);rows.Add("hwnd="+h.ToInt64()+" owner="+owner.ToInt64()+" pid="+pid+" ownerPid="+ownerPid+" visible="+IsWindowVisible(h)+" bounds="+r.Left+","+r.Top+","+r.Right+","+r.Bottom);}
+   return true;
+  },IntPtr.Zero);
+  return rows.ToArray();
+ }
+
  public static uint Enter(bool release){INPUT i=new INPUT();i.type=1;i.data.ki.vk=13;i.data.ki.flags=release?2u:0u;return SendInput(1,new INPUT[]{i},Marshal.SizeOf(typeof(INPUT)));}
 }
 '@
@@ -44,22 +66,44 @@ $itemType=[System.Windows.Automation.ControlType]::MenuItem
 $conditionItem=[System.Windows.Automation.PropertyCondition]::new($itemProperty,$itemType)
 function Find-OwnedItem([string]$Name){
  $found=@()
+ $types=@($itemType)
+ # Electron checkable menu items can be exposed as MenuItem or CheckBox.
+ # This broader *control type* is allowed only for the exact Pin tab name.
+ if($Name -ceq 'Pin tab'){$types+=@([System.Windows.Automation.ControlType]::CheckBox)}
  foreach($pidValue in $owned){
-  $conditions=[System.Windows.Automation.Condition[]]@(
-   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$pidValue),
-   $conditionItem,
-   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$Name))
-  foreach($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($conditions))){
-   try{if(!$el.Current.IsOffscreen -and $el.Current.Name -ceq $Name -and $owned.Contains([int]$el.Current.ProcessId)){$found+=@($el)}}catch{}
+  foreach($ct in $types){
+   $conditions=[System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$pidValue),
+    [System.Windows.Automation.PropertyCondition]::new($itemProperty,$ct),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$Name))
+   foreach($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($conditions))){
+    try{if(!$el.Current.IsOffscreen -and $el.Current.Name -ceq $Name -and $owned.Contains([int]$el.Current.ProcessId)){$found+=@($el)}}catch{}
+   }
   }
  }
  if($found.Count -gt 1){throw ('Ambiguous owned visible menu item '+$Name)}
  if($found.Count -eq 1){return $found[0]}
 }
+function Get-OwnedDiagnostics {
+ $entries=@()
+ foreach($pidValue in $owned){
+  foreach($ct in @([System.Windows.Automation.ControlType]::Menu,$itemType,[System.Windows.Automation.ControlType]::CheckBox)){
+   $conditions=[System.Windows.Automation.Condition[]]@(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$pidValue),
+    [System.Windows.Automation.PropertyCondition]::new($itemProperty,$ct))
+   foreach($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.AndCondition]::new($conditions))){
+    try{if(!$el.Current.IsOffscreen -and $owned.Contains([int]$el.Current.ProcessId) -and $entries.Count -lt 60){
+     $entries+=@([ordered]@{name=$el.Current.Name;type=$ct.ProgrammaticName;pid=$el.Current.ProcessId;enabled=$el.Current.IsEnabled;bounds=$el.Current.BoundingRectangle.ToString()})
+    }}catch{}
+   }
+  }
+ }
+ return ([ordered]@{ownedNativeMenuWindows=@([WDTabMenu]::OwnedNativeMenus([int[]]@($owned)));ownedVisibleUia=$entries}|ConvertTo-Json -Depth 5 -Compress)
+}
 function Wait-Item([string]$Name) {
  $deadline=(Get-Date).AddSeconds(10)
  do{$el=Find-OwnedItem $Name;if($el){return $el};Start-Sleep -Milliseconds 100}while((Get-Date) -lt $deadline)
- throw ('Exact visible owned menu item not found '+$Name)
+ throw ('Exact visible owned menu item not found '+$Name+'; '+(Get-OwnedDiagnostics))
 }
 function Assert-Foreground(){
  if(!$owned.Contains([int][WDTabMenu]::Owner([WDTabMenu]::GetForegroundWindow()))){throw 'Owned WindDeck is not foreground; no native menu input'}
@@ -80,22 +124,53 @@ function Invoke-Item($el){
  if(!$el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){throw 'Owned native menu no InvokePattern; no unsafe fallback'}
  $pattern.Invoke()
 }
-# Pin tab is the existing native root-menu action and independently proves
-# the exact root popup is present even when both pin sections are singletons.
-$pin=Wait-Item 'Pin tab'
-$parent=Find-OwnedItem 'Move tab within pin section'
+# Positive order actions prove the actual owned submenu parent itself,
+# not an unrelated checkbox accessibility implementation.
+$parent=$null;$rootProof=$null;$pinState='NotApplicable';$pinControlType=$null;$pinAction=$null
+if($OrderMenu -eq 'Present'){
+ $parent=Wait-Item 'Move tab within pin section'
+ $rootProof='Move tab within pin section'
+}elseif($OrderMenu -eq 'Absent'){
+ # Singleton section: verify an existing exact root-menu item before testing
+ # stable absence. No claim of absence based on an invisible/missing menu.
+ $rename=Wait-Item 'Rename tab'
+ $duplicate=Wait-Item 'Duplicate tab'
+ $rootProof='Rename tab|Duplicate tab'
+ $parent=Find-OwnedItem 'Move tab within pin section'
+ Start-Sleep -Milliseconds 250
+ if($parent -or (Find-OwnedItem 'Move tab within pin section')){throw 'Order submenu exposed for singleton pin section'}
+}else{$parent=Find-OwnedItem 'Move tab within pin section'}
 $present=($null -ne $parent)
-if($OrderMenu -eq 'Absent' -and $present){throw 'Order submenu exposed for singleton pin section'}
-if($OrderMenu -eq 'Present' -and !$present){throw 'Order submenu missing'}
 $labels=@();$keys=@();$focusProof=$null
 if($Item -eq 'Pin tab'){
- if($Method -ne 'Invoke'){throw 'Pin state changes only through existing exact invoke route'}
- Invoke-Item $pin
+ if($Method -ne 'Invoke' -or $ExpectedPinned -eq 'NotApplicable'){throw 'Pin state requires exact expected checked state and owned action'}
+ $pin=Wait-Item 'Pin tab'
+ $pinControlType=$pin.Current.ControlType.ProgrammaticName
+ if(!$pin.Current.IsEnabled){throw 'Pin checkbox disabled'}
+ $toggle=$null
+ $hasToggle=$pin.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)
+ if($hasToggle){
+  $pinState=[string]$toggle.Current.ToggleState
+  $expect=if($ExpectedPinned -eq 'Pinned'){'On'}else{'Off'}
+  if($pinState -cne $expect){throw ('Native Pin tab checked state differs: '+$pinState+' expected '+$expect)}
+ }else{$pinState='Unavailable'}
+ Assert-Foreground
+ $invoke=$null
+ if($pin.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){
+  $pinAction='InvokePattern';$invoke.Invoke()
+ }elseif($hasToggle){
+  $pinAction='TogglePattern';$toggle.Toggle()
+ }else{throw ('Exact enabled Pin tab has no native Invoke/TogglePattern; '+(Get-OwnedDiagnostics))}
 }else{
- if(!$present -or !$parent.Current.IsEnabled){throw 'Order submenu not usable'}
+ if(!$present -or !$parent.Current.IsEnabled){throw ('Order submenu not usable; '+(Get-OwnedDiagnostics))}
  # Mouse hover is the normal Windows submenu expansion gesture; neither a
  # synthetic renderer click nor an unverified desktop key is used.
  Hover-Item $parent
+ Start-Sleep -Milliseconds 300
+ if(!(Find-OwnedItem 'Move earlier')){
+  $expand=$null
+  if($parent.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand)){Assert-Foreground;$expand.Expand()}
+ }
  $names=@('Move earlier','Move later','Move to first in section','Move to last in section')
  $items=@()
  foreach($name in $names){
@@ -143,4 +218,4 @@ if($Item -eq 'Pin tab'){
   }
  }else{Invoke-Item $target.el}
 }
-[ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true;orderMenuPresent=$present;labels=$labels;method=$Method;keyEvents=$keys;focusProof=$focusProof}|ConvertTo-Json -Depth 4 -Compress
+[ordered]@{pass=$true;item=$Item;ownedNativeMenu=$true;orderMenuPresent=$present;labels=$labels;method=$Method;keyEvents=$keys;focusProof=$focusProof;rootProof=$rootProof;pinState=$pinState;pinControlType=$pinControlType;pinAction=$pinAction}|ConvertTo-Json -Depth 4 -Compress

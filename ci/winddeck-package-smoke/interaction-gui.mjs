@@ -1050,7 +1050,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    return {observed,stored,activeLeaf:await focused(),peerCount:rc22Peers.length}
   }
   const rc23OriginalOrder=rc23Before.map(x=>x.id)
-  const rc23Actions=[]
+  const rc23Actions=[],rc23Attempts=[]
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,activeLeaf:'B1',peerCount:rc22Peers.length}
   async function rc23NativeOrder(root,item,orderMenu,method,enabled,expectedOrder,pins){
    const expr=`window.__wdRc23OrderRoots[${js(root)}]?.querySelector('.name')`
    const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
@@ -1066,14 +1067,24 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
    const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
    assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',defaultPrevented:true})
-   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method],{windowsHide:true,timeout:40000})
+   const expectedPinned=item==='Pin tab'?((await rc23Order()).find(x=>x.id===root)?.pinned?'Pinned':'Unpinned'):'NotApplicable'
+   const attempt={root,item,orderMenu,method,expectedPinned,clickWitness,mouse,nativeWindow,stable}
+   rc23Attempts.push(attempt)
+   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method,'-ExpectedPinned',expectedPinned],{windowsHide:true,timeout:50000})
    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
+   attempt.native=native
    if(orderMenu!=='Any')assert.equal(native.orderMenuPresent,orderMenu==='Present')
+   assert.equal(native.rootProof,orderMenu==='Absent'?'Rename tab|Duplicate tab':'Move tab within pin section')
+   if(item==='Pin tab'){
+    assert.ok(['ControlType.MenuItem','ControlType.CheckBox'].includes(native.pinControlType))
+    assert.ok(['InvokePattern','TogglePattern'].includes(native.pinAction))
+    assert.ok([expectedPinned==='Pinned'?'On':'Off','Unavailable'].includes(native.pinState))
+   }
    if(enabled){assert.deepEqual(native.labels,[...['Move earlier','Move later','Move to first in section','Move to last in section'].map((label,i)=>({label,enabled:enabled[i]}))])}
    if(method==='Keyboard')assert.deepEqual(native.keyEvents,['keydown','keyup'])
    else assert.deepEqual(native.keyEvents,[])
    const checked=await rc23Check(expectedOrder,pins)
-   rc23Actions.push({root,item,method,orderMenu,clickWitness,mouse,native,...checked})
+   rc23Actions.push({root,item,method,orderMenu,expectedPinned,clickWitness,mouse,native,...checked})
   }
   let rc23LiveOrder=[...rc23OriginalOrder],rc23LivePins=[]
   await rc23Check(rc23LiveOrder,rc23LivePins)
@@ -1121,7 +1132,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    while(rc23LiveOrder.indexOf(root)>i)await rc23Do(root,'Move earlier')
   }
   await rc23Check(rc23OriginalOrder,[])
-  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
   evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
   evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
   await shot('rc23-native-tab-order-restored.png')
