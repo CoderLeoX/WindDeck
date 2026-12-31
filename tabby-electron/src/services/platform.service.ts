@@ -5,14 +5,14 @@ import * as os from 'os'
 import promiseIpc, { RendererProcessType } from 'electron-promise-ipc'
 import { execFile } from 'mz/child_process'
 import { Injectable, NgZone } from '@angular/core'
-import { PlatformService, ClipboardContent, Platform, MenuItemOptions, MessageBoxOptions, MessageBoxResult, DirectoryUpload, FileUpload, FileDownload, DirectoryDownload, FileUploadOptions, wrapPromise, TranslateService, FileTransfer, PlatformTheme, LocalDirectoryListing } from 'tabby-core'
+import { PlatformService, ClipboardContent, Platform, MenuItemOptions, MessageBoxOptions, MessageBoxResult, DirectoryUpload, FileUpload, FileDownload, DirectoryDownload, FileUploadOptions, wrapPromise, TranslateService, FileTransfer, PlatformTheme, LocalDirectoryListing, LocalAtomicDestination } from 'tabby-core'
 import { ElectronService } from '../services/electron.service'
 import { ElectronHostWindow } from './hostWindow.service'
 import { ShellIntegrationService } from './shellIntegration.service'
 import { ElectronHostAppService } from './hostApp.service'
 import { configPath } from '../../../app/lib/config'
 import { readLocalIdentityFile, validateLocalIdentityLimit } from './localIdentityFile'
-import { readLocalDirectory, resolveLocalUpload, resolveLocalDownload, localFileIdentity, verifyLocalDownload } from './localFileBrowser'
+import { readLocalDirectory, resolveLocalUpload, resolveLocalDownload, localFileIdentity, verifyLocalDownload, prepareLocalAtomicDestination, saveLocalAtomicFile } from './localFileBrowser'
 const fontManager = require('fontmanager-redux') // eslint-disable-line
 
 /* eslint-disable block-scoped-var */
@@ -273,6 +273,19 @@ export class ElectronPlatformService extends PlatformService {
             if (!isCurrent()) return null
             throw new Error('Could not read the selected SSH identity')
         }
+    }
+
+    async pickLocalAtomicDestination (defaultName: string): Promise<LocalAtomicDestination|null> {
+        const result = await this.electron.dialog.showSaveDialog(this.hostWindow.getWindow(), {
+            defaultPath: defaultName,
+            title: this.translate.instant('Choose a new local XMODEM destination (never overwrite)'),
+        })
+        if (result.canceled || !result.filePath) return null
+        return prepareLocalAtomicDestination(result.filePath)
+    }
+
+    async saveLocalAtomicFile (destination: LocalAtomicDestination, bytes: Uint8Array, isCurrent: () => boolean): Promise<void> {
+        await saveLocalAtomicFile(destination, bytes, isCurrent)
     }
 
     async startLocalFileUpload (filePath: string, fileIdentity: string, directoryIdentity: string): Promise<FileUpload> {

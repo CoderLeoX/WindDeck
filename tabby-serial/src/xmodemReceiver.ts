@@ -25,7 +25,7 @@ const MAX_EVENTS = 4
  */
 export class XModemReceiver {
     private state: 'idle' | 'receiving' | 'terminal' = 'idle'
-    private stop?: 'cancelled' | 'remote-cancelled' | 'disconnected' | 'overflow'
+    private stop?: 'cancelled' | 'remote-cancelled' | 'disconnected' | 'overflow' | 'protocol-error'
     private pending?: (event?: Event) => void
     private events: Event[] = []
     private frame?: Uint8Array
@@ -34,9 +34,13 @@ export class XModemReceiver {
     private started = false
     private transportFailed = false
     private peerSeen = false
+    private waitingForAck = false
+    private retryRequired = false
     private readonly mode: XModemMode
     private readonly maxBytes: number
-    constructor (private readonly options: XModemReceiveOptions) {
+    private readonly options: XModemReceiveOptions
+    constructor (options: XModemReceiveOptions) {
+        this.options = options
         this.mode = options.mode ?? 'crc'
         this.maxBytes = options.maxBytes ?? MAX_BYTES
         if (!Number.isSafeInteger(options.maxRetries ?? 10) || (options.maxRetries ?? 10) < 0 || (options.maxRetries ?? 10) > 100) throw new Error('Invalid receive retry limit')
@@ -45,6 +49,7 @@ export class XModemReceiver {
     }
 
     get ownsReceive (): boolean { return this.state === 'receiving' }
+    get receiveQuarantined (): boolean { return this.transportFailed || (!!this.stop && this.stop !== 'remote-cancelled') }
 
     /** Parse arbitrary native chunks; only bytes through the terminal event are protocol-owned. */
     receive (data: Uint8Array): number {
@@ -71,6 +76,10 @@ export class XModemReceiver {
             }
             this.cans = 0
             if (b === EOT) {
+                if (this.waitingForAck || this.retryRequired) {
+                    this.end('protocol-error')
+                    return data.length
+                }
                 // End the receive ownership immediately: an ordinary terminal
                 // prompt may share the same native chunk as the final EOT.
                 this.peerSeen = true
@@ -79,6 +88,13 @@ export class XModemReceiver {
                 return i + 1
             }
             if (b === SOH || b === STX) {
+                // XMODEM is stop-and-wait: a second frame before our control
+                // response is invalid. Quarantine rather than guessing.
+                if (this.waitingForAck) {
+                    this.end('protocol-error')
+                    return data.length
+                }
+                this.waitingForAck = true
                 this.peerSeen = true
                 const blockSize = b === SOH ? 128 : 1024
                 this.frame = new Uint8Array(3 + blockSize + (this.mode === 'crc' ? 2 : 1))
@@ -162,7 +178,6 @@ export class XModemReceiver {
         let total = 0
         let seq = 1
         let retries = 0
-        let needsRetry = false
         let last: Uint8Array | undefined
         const chunks: Uint8Array[] = []
         const initial = this.mode === 'crc' ? CRC_REQUEST : NAK
@@ -172,7 +187,7 @@ export class XModemReceiver {
                 const event = await this.next()
                 if (this.stop) throw new Error(this.stop)
                 if (event?.kind === 'eot') {
-                    if (needsRetry) throw new Error('EOT after an unresolved bad frame')
+                    if (this.retryRequired) throw new Error('EOT after an unresolved bad frame')
                     const bytes = new Uint8Array(total)
                     let offset = 0
                     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
@@ -180,6 +195,9 @@ export class XModemReceiver {
                     if (this.stop) throw new Error(this.stop)
                     return { status: 'success', bytes }
                 }
+                // EOT before we have acknowledged this frame is out of order.
+                // Never emit an ACK/NAK after an already observed terminal event.
+                if (event?.kind === 'frame' && !this.ownsReceive) throw new Error('EOT arrived before frame acknowledgment')
                 if (event?.kind === 'frame' && this.valid(event.bytes)) {
                     const frame = event.bytes
                     if (frame[1] === seq) {
@@ -189,16 +207,18 @@ export class XModemReceiver {
                         total += payload.length
                         last = frame
                         seq = (seq + 1) & 0xff
+                        this.waitingForAck = false
+                        this.retryRequired = false
                         await this.control(ACK, true)
                         this.options.onProgress?.(total)
                         retries = 0
-                        needsRetry = false
                         continue
                     }
                     // An ACK lost in transit may cause retransmission. Only
                     // ACK an exact duplicate of the immediately prior frame.
                     if (last && frame.length === last.length && frame.every((b, i) => b === last?.[i])) {
                         if (++retries > (this.options.maxRetries ?? 10)) throw new Error('XMODEM duplicate retry limit')
+                        this.waitingForAck = false
                         await this.control(ACK, true)
                         continue
                     }
@@ -206,7 +226,8 @@ export class XModemReceiver {
                 // Without a complete frame delimiter, late binary payload bytes
                 // may be mistaken for CAN/EOT. Do not resynchronize by guessing.
                 if (!event && this.frame) throw new Error('Incomplete XMODEM frame timed out; reconnect before retrying')
-                if (event?.kind === 'frame') needsRetry = true
+                if (event?.kind === 'frame') this.retryRequired = true
+                this.waitingForAck = false
                 if (++retries > (this.options.maxRetries ?? 10)) throw new Error('XMODEM receive retries exhausted')
                 await this.control(this.peerSeen ? NAK : initial, true)
             }
@@ -214,6 +235,7 @@ export class XModemReceiver {
             // Do not write CAN into a restored terminal, especially after
             // disconnect or a transport deadline. Quarantine the stream if
             // we have seen a peer or attempted the handshake.
+            if (!this.stop) this.transportFailed = true
             const status = this.stop === 'cancelled' ? 'cancelled' : this.stop === 'remote-cancelled' ? 'remote-cancelled' : 'failed'
             return { status, error: String(error instanceof Error ? error.message : error), requiresClose: this.transportFailed || status !== 'remote-cancelled' }
         } finally {

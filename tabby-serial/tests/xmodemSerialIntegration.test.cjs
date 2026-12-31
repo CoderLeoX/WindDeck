@@ -13,7 +13,7 @@ const stubs={'strip-ansi':x=>x,'@angular/core':{Injector:Dummy,NgZone},rxjs:{Sub
 function load(relative,custom={}){const file=resolve(__dirname,'../src',relative);const {outputText}=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}});const mod={exports:{}};const local=createRequire(file);new Function('require','module','exports',outputText)(n=>custom[n]??stubs[n]??local(n),mod,mod.exports);return mod.exports}
 const windows=load('services/windowsBinding.ts'), payload=load('serialPayload.ts'), recovery=load('services/ch340Recovery.ts',{'./windowsBinding':windows}),deadline=load('../../tabby-terminal/src/recording/serialDeadline.ts')
 const {guardWindowsBinding,normalizeWindowsPort,pendingWindowsClose}=windows,{recoverCH340}=recovery
-const sender=load('xmodemSender.ts'), controller=load('xmodemSession.ts',{'./xmodemSender':sender})
+const sender=load('xmodemSender.ts'), receiver=load('xmodemReceiver.ts',{'./xmodemSender':sender}), controller=load('xmodemSession.ts',{'./xmodemSender':sender,'./xmodemReceiver':receiver})
 const {SerialSession}=load('api.ts',{'./services/windowsBinding':windows,'./serialPayload':payload,'./xmodemSession':controller})
 function fake({close=()=>Promise.resolve(),open=()=>Promise.resolve(),vendor='1a86',product='7523',path='COM1',listGate}={}){const log=[];const binding=guardWindowsBinding({async list(){if(listGate)await listGate.promise;return [{path,vendorId:vendor,productId:product}]},async open(opts){log.push(['open',opts]);await open();return {isOpen:true,id:opts.path,async close(){log.push(['close']);this.isOpen=false;await close()},getId(){return this.id}}}});return {binding,log}}
 function fixture(name,{openGate,closeGate,closeError,noPort,updateGate,updateError,drainGate,drainHook,writeHook}={}){MockBinding.createPort(name,{echo:false,record:true,vendorId:'1a86',productId:'7523'});const events=[],messages=[];const raw={list:()=>MockBinding.list(),async open(options){events.push('native open start');if(openGate)await openGate.promise;const port=await MockBinding.open(options);events.push('native open done');const write=port.write.bind(port);port.write=async bytes=>{await write(bytes);if(writeHook)await writeHook(bytes)};const drain=port.drain.bind(port);port.drain=async()=>{if(drainGate)await drainGate.promise;if(drainHook)await drainHook();return drain()};const update=port.update.bind(port);port.update=async opts=>{if(updateGate)await updateGate.promise;if(updateError)throw updateError;return update(opts)};const original=port.close.bind(port);port.close=async()=>{events.push('native close start');if(closeGate)await closeGate.promise;if(closeError)throw closeError;await original();events.push('native close done')};return port}};const binding=guardWindowsBinding(raw),services=new Map([[LogService,{create:()=>({info(){}})}],[NgZone,{run:cb=>cb()}],[NotificationsService,{error:msg=>messages.push(msg)}],[SerialService,{detectBinding:()=>binding,listPorts:async()=>[]}]]);const profile={options:{port:noPort?'':name,baudrate:115200,databits:8,stopbits:1,parity:'none',rtscts:false,xon:false,xoff:false,xany:false,input:{}}};const injector={get:x=>services.get(x)};return {session:()=>new SerialSession(injector,{options:{...profile.options}}),events,messages,injector,profile}}
@@ -455,4 +455,175 @@ test('Serial UI defaults to 128, snapshots explicit 1K before file read, and res
     assert.equal(t.xmodemSent,1024)
     assert.equal(t.xmodemBlockSize,128);assert.equal(t.xmodemBusy,false)
  }finally{await t.destroy()}
+})
+
+// Explicit GUI entrypoint and real create-only local finalization on the native
+// host filesystem. Synthetic MockBinding only; never access a physical COM.
+const localDownload=load('../../tabby-electron/src/services/localFileBrowser.ts')
+const setupReceive=(t,destination,show=async()=>({response:1}))=>{
+    const questions=[]
+    Object.assign(t.session.profile.options,{inputMode:null,inputNewlines:null,outputMode:null,scripts:[]})
+    t.platform={...t.platform,supportsLocalFileBrowser:true,
+        pickLocalAtomicDestination:async()=>localDownload.prepareLocalAtomicDestination(destination),
+        showMessageBox:async question=>{questions.push(question);return show(question)},
+        saveLocalAtomicFile:localDownload.saveLocalAtomicFile}
+    return questions
+}
+test('Serial receive native chooser and Cancel-default confirmation send zero bytes on Cancel',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM801'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session
+        const destination=join(dir,'received.bin')
+        const questions=setupReceive(t,destination,async()=>({response:0}))
+        await t.startXmodemReceive()
+        assert.equal(questions.length,1);assert.equal(questions[0].defaultId,0);assert.equal(questions[0].cancelId,0)
+        assert.match(questions[0].detail,/COM801/i);assert.ok(questions[0].detail.includes((await localDownload.prepareLocalAtomicDestination(destination)).path))
+        assert.equal(s.serial.port.recording.length,0);assert.equal(t.xmodemBusy,false)
+        await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Serial receive actual UI action exclusively receives CRC128, preserves log classes and saves padded bytes',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM802'),t=f.tab,c=new recordingCore.SerialRecordingController()
+    const destination=join(dir,'received.bin')
+    try{
+        await t.initializeSession();const s=t.session
+        s.profile.name='fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx:true};s.setRecordingController(c)
+        // Explicit setup of this same existing recording controller for the live session.
+        assert.equal(c.start(s.profile.options.recording,'fixture','COM802'),true)
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        assert.equal(s.serial.port.recording[0],CRC_REQUEST);assert.equal(s.isTransferActive,true)
+        s.feedFromTerminal(Buffer.from('no TX'));s.write(Buffer.from('no TX'));assert.equal(s.queuePayload(Buffer.from('no TX')).accepted,false)
+        await assert.rejects(s.updateBaudRate(9600))
+        const frame=sender.makeFrame(1,Uint8Array.of(0,255,0x1a),'crc')
+        s.serial.port.emitData(Buffer.from(frame));await until(()=>s.serial.port.recording.length===2)
+        s.serial.port.emitData(Buffer.from([EOT,62,32]));await transfer
+        assert.deepEqual(s.serial.port.recording,Buffer.from([CRC_REQUEST,ACK,ACK]))
+        assert.deepEqual(await readFile(destination),Buffer.from(frame.subarray(3,131)))
+        assert.equal(t.xmodemSent,128);assert.match(t.xmodemStatus,/saved.*padding/i);assert.equal(t.xmodemBusy,false)
+        await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+        const ended=await c.stop()
+        assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from(frame),Buffer.from([EOT,62,32])]))
+        assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'> ')
+    }finally{await t.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive destination race preserves existing file and reports save failure',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM803'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        s.serial.port.emitData(Buffer.from(sender.makeFrame(1,Uint8Array.of(9),'crc')));await until(()=>s.serial.port.recording.length===2)
+        await require('node:fs/promises').writeFile(destination,'keep me')
+        s.serial.port.emitData(Buffer.from([EOT]));await transfer
+        assert.equal((await readFile(destination,'utf8')),'keep me')
+        assert.match(t.xmodemStatus,/already exists/i)
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive local cancel safely closes session, discards late payload and creates no file',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM804'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        const native=s.serial.port,frame=sender.makeFrame(1,Uint8Array.of(CAN,CAN,EOT),'crc')
+        native.emitData(Buffer.from(frame.subarray(0,4)));await sleep(2)
+        t.cancelXmodem();native.emitData(Buffer.from(frame.subarray(4)));await transfer
+        await until(()=>!s.open);assert.equal(native.recording.length,1)
+        assert.equal(s.received.length,0);await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive stale confirmation cannot start on another operation or send bytes',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM805'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin'),gate=deferred()
+        const questions=setupReceive(t,destination,()=>gate.promise)
+        const transfer=t.startXmodemReceive();await until(()=>questions.length===1)
+        t.cancelXmodem();gate.resolve({response:1});await transfer
+        assert.equal(s.serial.port.recording.length,0);assert.equal(t.xmodemBusy,false)
+        await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Linux actual native PTY SerialTab receive from Python 1K sender finalizes binary on filesystem', {
+    skip:process.platform!=='linux'||!process.env.XMODEM_PEER_PATH, timeout:20000,
+},async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-native-ui-receive-'))
+    const {spawn}=require('node:child_process'),{once}=require('node:events'),{createInterface}=require('node:readline')
+    const {autoDetect}=require('@serialport/bindings-cpp')
+    const destination=join(dir,'received.bin'),sourcePath=join(dir,'source.bin')
+    const source=Buffer.from(Array.from({length:263111},(_,i)=>(i*33+7)%256))
+    source[source.length-1]=0x1a
+    await require('node:fs/promises').writeFile(sourcePath,source)
+    const child=spawn('python3',[resolve(__dirname,'native/xmodemPeer.py'),sourcePath,'1','send'],{env:{...process.env,PYTHONPATH:process.env.XMODEM_PEER_PATH}})
+    const done=once(child,'exit'),lines=createInterface({input:child.stdout})[Symbol.asyncIterator]()
+    child.stderr.pipe(process.stderr)
+    let t
+    try{
+        const path=(await lines.next()).value;assert.match(path,/^\/dev\/pts\/\d+$/)
+        const f=fixture(path),injector={get:key=>key===SerialService?{detectBinding:()=>autoDetect(),listPorts:async()=>[]}:key===ProfilesService?{refreshConfigProxyForProfile:x=>x}:f.injector.get(key)}
+        t=new SerialTabComponent(injector,{show:async()=>9600});t.profile=f.profile
+        await t.initializeSession();assert.equal(t.session.open,true)
+        const s=t.session;setupReceive(t,destination)
+        child.stdin.write('GO\n')
+        await t.startXmodemReceive()
+        assert.match(t.xmodemStatus,/saved.*padding/i)
+        const got=await readFile(destination);assert.deepEqual(got.subarray(0,source.length),source)
+        assert.ok(got.subarray(source.length).every(b=>b===0x1a))
+        assert.equal(got.length,Math.ceil(source.length/1024)*1024)
+        assert.equal(s.txQueuedBytes,259)
+        assert.match((await lines.next()).value,/^PEER 263111 /)
+        await t.destroy()
+        assert.equal((await done)[0],0)
+    }finally{await t?.destroy();child.kill();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive remote CAN preserves prompt and open port, creates no destination',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM806'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        s.serial.port.emitData(Buffer.from([CAN,CAN,62,32]));await transfer
+        assert.equal(s.open,true);assert.deepEqual(s.serial.port.recording,Buffer.from([CRC_REQUEST]))
+        assert.match(t.xmodemStatus,/remote-cancelled/)
+        await until(()=>s.received.length);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+        await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive source disconnect before EOT saves no partial local file',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM807'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        s.serial.port.emitData(Buffer.from(sender.makeFrame(1,Uint8Array.of(2),'crc')));await until(()=>s.serial.port.recording.length===2)
+        await s.destroy();await transfer
+        await assert.rejects(readFile(destination),{code:'ENOENT'})
+        assert.match(t.xmodemStatus,/interrupted|failed/)
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive final native ACK drain failure saves no file',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-'));let drains=0
+    const f=tabFixture('COM808',{drainHook:()=>++drains===3?Promise.reject(Error('drain failed')):Promise.resolve()}),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        s.serial.port.emitData(Buffer.from(sender.makeFrame(1,Uint8Array.of(2),'crc')));await until(()=>s.serial.port.recording.length===2)
+        s.serial.port.emitData(Buffer.from([EOT]));await transfer
+        await until(()=>!s.open);await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
+})
+test('Receive malformed frame and premature EOT in one native chunk quarantines binary tail, no ACK or file',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-recv-')),f=tabFixture('COM809'),t=f.tab
+    try{
+        await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+        setupReceive(t,destination)
+        const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+        const native=s.serial.port,frame=sender.makeFrame(1,Uint8Array.of(1,2,3),'crc')
+        frame[4]^=1
+        native.emitData(Buffer.concat([Buffer.from(frame),Buffer.from([EOT,0,255,SOH])]))
+        await transfer;await until(()=>!s.open)
+        assert.deepEqual(native.recording,Buffer.from([CRC_REQUEST]));assert.equal(s.received.length,0)
+        await assert.rejects(readFile(destination),{code:'ENOENT'})
+    }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
 })

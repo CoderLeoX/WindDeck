@@ -29,5 +29,5 @@ else:
     assert n is not None
     with open(sys.argv[1],'rb') as f: print('PEER '+str(n)+' '+hashlib.sha256(f.read()).hexdigest(),flush=True)
 # permit last ACK to drain before closing pty
-time.sleep(0.2)
+time.sleep(1)
 os.close(master);os.close(slave)

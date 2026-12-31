@@ -107,3 +107,12 @@ test('remote CAN during stuck control write still requires stream closure',async
     assert.equal(rx.receive(Uint8Array.of(CAN,CAN,62)),2)
     const r=await result;assert.equal(r.status,'remote-cancelled');assert.equal(r.requiresClose,true)
 })
+
+test('out-of-order EOT in same native chunk never writes ACK/NAK into restored shell',async()=>{
+    const f=fixture();await f.next(CRC_REQUEST,0)
+    const frame=makeFrame(1,Uint8Array.of(9),'crc')
+    const chunk=Buffer.concat([Buffer.from(frame),Buffer.from([EOT,62,32])])
+    assert.equal(f.rx.receive(chunk),chunk.length)
+    const r=await f.result;assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+    assert.deepEqual(f.controls,[CRC_REQUEST]);assert.equal('bytes' in r,false)
+})

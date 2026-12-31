@@ -7,7 +7,8 @@ import { BaseSession, ConnectableTerminalProfile, InputProcessingOptions, InputP
 import { SerialService } from './services/serial.service'
 import type { SerialRecordingController, SerialRecordingSettings } from './serialRecording'
 import { SerialXModemController } from './xmodemSession'
-import type { XModemBlockSize, XModemResult } from './xmodemSender'
+import type { XModemBlockSize, XModemMode, XModemResult } from './xmodemSender'
+import type { XModemReceiveResult } from './xmodemReceiver'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
 
@@ -270,8 +271,7 @@ export class SerialSession extends BaseSession {
         })
     }
 
-    /** Transfer frames bypass terminal encodings and share the port exclusively. */
-    async sendXmodem (data: Uint8Array, onProgress: (ack: number, total: number) => void, blockSize: XModemBlockSize = 128): Promise<XModemResult> {
+    private xmodemPort (): SerialPortStream {
         const serial = this.serial
         if (!this.open || this.closingRequested || !serial?.isOpen || this.baudRateChanging || this.xmodem.blocksOrdinaryInput) {
             throw new Error('The serial port is not available for transfer.')
@@ -280,10 +280,11 @@ export class SerialSession extends BaseSession {
             this.xmodemUnsafeTerminalMode || this.profile.options.inputMode?.startsWith('readline')) {
             throw new Error('XMODEM requires 8 data bits, software flow control off, and no readline mode or login scripts.')
         }
-        if (blockSize === 1024 && serial.baudRate < 1200) {
-            throw new Error('XMODEM-1K requires at least 1200 baud with the serial write deadline. Select 128-byte blocks at lower rates.')
-        }
-        const raw = (bytes: Uint8Array) => new Promise<void>((resolve, reject) => {
+        return serial
+    }
+
+    private xmodemRaw (serial: SerialPortStream): (bytes: Uint8Array) => Promise<void> {
+        return (bytes: Uint8Array) => new Promise<void>((resolve, reject) => {
             if (this.closingRequested || this.serial !== serial || !serial.isOpen) {
                 reject(new Error('Serial port closed during transfer'))
                 return
@@ -300,6 +301,15 @@ export class SerialSession extends BaseSession {
             this.txQueuedBytes += bytes.length
             this.scheduleTrafficRefresh()
         })
+    }
+
+    /** Transfer frames bypass terminal encodings and share the port exclusively. */
+    async sendXmodem (data: Uint8Array, onProgress: (ack: number, total: number) => void, blockSize: XModemBlockSize = 128): Promise<XModemResult> {
+        const serial = this.xmodemPort()
+        if (blockSize === 1024 && serial.baudRate < 1200) {
+            throw new Error('XMODEM-1K requires at least 1200 baud with the serial write deadline. Select 128-byte blocks at lower rates.')
+        }
+        const raw = this.xmodemRaw(serial)
         const result = await this.xmodem.start(data, {
             // Empty write callback is ordered behind previously queued normal writes.
             beforeFirstFrame: () => raw(new Uint8Array(0)),
@@ -308,6 +318,22 @@ export class SerialSession extends BaseSession {
             onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),
         })
         if (result.requiresClose) {
+            void this.destroy().catch(() => undefined)
+        }
+        return result
+    }
+
+    async receiveXmodem (mode: XModemMode, onProgress: (paddedBytes: number) => void): Promise<XModemReceiveResult> {
+        const serial = this.xmodemPort()
+        if (!Number.isFinite(serial.baudRate) || serial.baudRate <= 0) throw new Error('Invalid live serial baud rate for receive')
+        const result = await this.xmodem.receiveFile({
+            write: this.xmodemRaw(serial),
+            mode,
+            // A 1K frame at a low baud rate must be allowed to arrive in full.
+            responseTimeoutMs: Math.max(10000, Math.ceil(1030 * 12 * 1000 / serial.baudRate) + 5000),
+            onProgress: bytes => this.zone.run(() => onProgress(bytes)),
+        })
+        if (result.status !== 'success' && result.requiresClose) {
             void this.destroy().catch(() => undefined)
         }
         return result

@@ -172,6 +172,13 @@ export interface LocalDirectoryListing {
     entries: LocalFileEntry[]
 }
 
+export interface LocalAtomicDestination {
+    directory: string
+    name: string
+    identity: string
+    path: string
+}
+
 export abstract class PlatformService {
     // Native desktop only; never expose local filesystem listing to Web.
     supportsLocalFileBrowser = false
@@ -193,6 +200,14 @@ export abstract class PlatformService {
 
     async startLocalFileDownload (_directory: string, _name: string, _mode: number, _size: number, _directoryIdentity: string): Promise<FileDownload> {
         throw new Error('Local file browser is unavailable')
+    }
+
+    async pickLocalAtomicDestination (_defaultName: string): Promise<LocalAtomicDestination|null> {
+        return null
+    }
+
+    async saveLocalAtomicFile (_destination: LocalAtomicDestination, _bytes: Uint8Array, _isCurrent: () => boolean): Promise<void> {
+        throw new Error('Atomic local file save is unavailable')
     }
 
     supportsWindowControls = false

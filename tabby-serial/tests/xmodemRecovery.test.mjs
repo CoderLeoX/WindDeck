@@ -1,5 +1,5 @@
 import { registerHooks } from 'node:module'
-registerHooks({resolve(specifier, context, nextResolve) {return nextResolve(specifier === './xmodemSender' ? './xmodemSender.ts' : specifier, context)}})
+registerHooks({resolve(specifier, context, nextResolve) {return nextResolve(['./xmodemSender','./xmodemReceiver'].includes(specifier) ? specifier+'.ts' : specifier, context)}})
 import test from 'node:test'
 import assert from 'node:assert/strict'
 const { XModemSender, makeFrame, crc16, SOH, STX, EOT, ACK, NAK, CAN, CRC_REQUEST, SUB } = await import('../src/xmodemSender.ts')
