@@ -1,12 +1,38 @@
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { EditableQuickCommand, EditableQuickCommandGroup, parseEditableQuickCommandGroups, quickCommandPayload, quickCommandPreview } from '../quickCommands'
+import { EditableQuickCommand, EditableQuickCommandGroup, parseEditableQuickCommandGroups, parseQuickBarGroupTransfer, quickCommandPayload, quickCommandPreview, QUICKBAR_GROUP_TRANSFER_LIMIT, serializeQuickBarGroupTransfer } from '../quickCommands'
 
 @Component({
     templateUrl: './quickBarEditorModal.component.pug',
 })
 export class QuickBarEditorModalComponent {
     groups: EditableQuickCommandGroup[] = []
+    exportText = ''
+    importText = ''
+    importVisible = false
+    transferError = ''
+    readonly transferLimit = QUICKBAR_GROUP_TRANSFER_LIMIT
+
+    exportGroup (group: EditableQuickCommandGroup): void {
+        if (!this.groups.includes(group)) { return }
+        this.exportText = serializeQuickBarGroupTransfer(group) ?? ''
+        this.transferError = this.exportText ? '' : 'This group cannot be exported. Check the names and command text.'
+    }
+
+    importGroup (): void {
+        const group = parseQuickBarGroupTransfer(this.importText)
+        const name = (value: string) => value.trim().toLowerCase()
+        if (!group) {
+            this.transferError = 'Invalid QuickBar group JSON. Expected WindDeck group format version 1.'
+        } else if (this.groups.length >= 32 || this.groups.some(item => name(item.title) === name(group.title))) {
+            this.transferError = 'Group limit reached or group name already exists. No group was imported.'
+        } else {
+            this.groups.push(group)
+            this.importText = ''
+            this.importVisible = false
+            this.transferError = ''
+        }
+    }
 
     constructor (public modalInstance: NgbActiveModal) { }
 

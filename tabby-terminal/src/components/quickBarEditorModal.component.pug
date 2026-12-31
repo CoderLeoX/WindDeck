@@ -3,6 +3,7 @@
     button.btn-close(type='button', [attr.aria-label]='"Cancel"|translate', (click)='modalInstance.dismiss()')
 .modal-body
     p(translate) Saved text is sent only to the active SSH or serial session after confirmation. Do not store passwords.
+    p.text-muted(translate) Group transfer is plain text. Review imported commands before saving; no commands are run by importing.
     .card.mb-3(*ngFor='let group of groups; let gi = index')
         .card-body
             .d-flex.align-items-end.gap-2.mb-2
@@ -11,6 +12,7 @@
                     input.form-control(type='text', [(ngModel)]='group.title', maxlength='80')
                 button.btn.btn-outline-secondary(type='button', [disabled]='gi === 0', (click)='moveGroup(gi, -1)', [attr.aria-label]='"Move group up"|translate') ↑
                 button.btn.btn-outline-secondary(type='button', [disabled]='gi === groups.length - 1', (click)='moveGroup(gi, 1)', [attr.aria-label]='"Move group down"|translate') ↓
+                button.btn.btn-outline-secondary(type='button', (click)='exportGroup(group)', translate) Export group
                 button.btn.btn-outline-danger(type='button', (click)='removeGroup(gi)', translate) Remove group
             .border-top.pt-2.mb-2(*ngFor='let command of group.commands; let ci = index')
                 .d-flex.align-items-end.gap-2
@@ -33,6 +35,18 @@
                 code.text-break.d-block(*ngIf='command.escaped') {{preview(command) || ("Invalid escape sequence"|translate)}}
             button.btn.btn-outline-secondary(type='button', (click)='addCommand(group)', [disabled]='group.commands.length >= 64', translate) Add command
     button.btn.btn-outline-secondary(type='button', (click)='addGroup()', [disabled]='groups.length >= 32', translate) Add group
+    button.btn.btn-outline-secondary.ms-2(type='button', (click)='importVisible = !importVisible', translate) Import group
+    .mt-2(*ngIf='exportText')
+        label.w-100
+            span(translate) Exported group JSON (copy manually)
+            textarea.form-control(rows='5', readonly, [value]='exportText', spellcheck='false')
+        button.btn.btn-outline-secondary.mt-1(type='button', (click)='exportText = ""', translate) Hide export
+    .mt-2(*ngIf='importVisible')
+        label.w-100
+            span(translate) QuickBar group JSON
+            textarea.form-control(rows='5', [(ngModel)]='importText', [attr.maxlength]='transferLimit', autocomplete='off', spellcheck='false')
+        button.btn.btn-outline-secondary.mt-1(type='button', (click)='importGroup()', [disabled]='!importText || importText.length > transferLimit', translate) Add to draft
+    p.text-danger.mt-2(*ngIf='transferError') {{transferError|translate}}
     p.text-danger.mt-2(*ngIf='!valid', translate) Each name and command must be non-empty single-line text; escaped commands must use valid ASCII escapes.
 .modal-footer
     button.btn.btn-secondary(type='button', (click)='modalInstance.dismiss()', translate) Cancel
