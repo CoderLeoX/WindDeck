@@ -1744,12 +1744,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('I','KeyI',73,11)
    const rootMode=()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`)
    await wait('RC24 actual root broadcast',rootMode);assert.equal(await selection(),true,'broadcast shortcut disturbed selected text before copy')
-   // Observe the actual trusted repeated key, not programmatic selection.
-   await cdp.eval(`(()=>{window.__wdRC24Copy=[];const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');e.addEventListener('keydown',ev=>{if(ev.code==='KeyC')window.__wdRC24Copy.push({trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e})});return true})()`)
-   await heldCopy();await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))
-   assert.equal(await clipboardRead(),selected.token);await witness()
-   const observed=await cdp.eval('window.__wdRC24Copy')
-   assert.deepEqual(observed,[{trusted:true,repeat:false,ctrl:true,target:true},{trusted:true,repeat:true,ctrl:true,target:true}])
+   // Xterm's target-capture hotkey handler intentionally stops propagation;
+   // measure the real event in document capture before it is consumed, while
+   // checking the exact selected peer's textarea and active focus.
+   const stopCopyObserver=()=>cdp.eval(`(()=>{const w=window.__wdRC24Copy;if(w){for(const t of w.types)document.removeEventListener(t,w.observe,true);delete window.__wdRC24Copy}return true})()`)
+   await stopCopyObserver()
+   assert.equal(await cdp.eval(`(()=>{const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;const w={rows:[],types:['keydown','keyup']};w.observe=ev=>{if(ev.code==='KeyC')w.rows.push({type:ev.type,trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e&&document.activeElement===e})};window.__wdRC24Copy=w;for(const t of w.types)document.addEventListener(t,w.observe,true);return true})()`),true)
+   let observed,releaseObserved
+   try{
+    await heldCopy();await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))
+    assert.equal(await clipboardRead(),selected.token);await witness()
+    const rows=await cdp.eval('window.__wdRC24Copy.rows')
+    assert.deepEqual(rows.map(x=>x.type),['keydown','keydown','keyup'])
+    observed=rows.slice(0,2).map(({type,...x})=>x)
+    releaseObserved=rows[2]
+    assert.deepEqual(observed,[{trusted:true,repeat:false,ctrl:true,target:true},{trusted:true,repeat:true,ctrl:true,target:true}])
+    assert.deepEqual(releaseObserved,{type:'keyup',trusted:true,repeat:false,ctrl:true,target:true})
+   }finally{await stopCopyObserver()}
    // Fresh deliberate stroke with no selection gets one per intended peer;
    // held-repeat cannot become another interrupt.
    await heldCopy();add(live,[3]);await witness()
@@ -1766,7 +1777,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('c','KeyC',67,2);add([a,b],[3]);await witness()
    await cancelBroadcastOn(a);await wait('RC24 broadcast disabled again',async()=>!(await rootMode()))
    await click(treeSearch);await cdp.call('Input.insertText',{text:'RC24_FORM'});await key('a','KeyA',65,2);await key('c','KeyC',67,2);assert.equal(await clipboardRead(),'RC24_FORM');await key('Backspace','Backspace',8);await wait('RC24 form cleared',()=>cdp.eval(`(${treeSearch})?.value===''`));await witness()
-   evidence.rc24IntelligentCtrlC={token:selected.token,actualTrusted:observed,selectedAllPeersZero:true,heldNoExtra:true,freshFocusedOnce:true,rootBroadcastOnce:true,splitBroadcastOnce:true,lockedSiblingZero:true,formZero:true}
+   evidence.rc24IntelligentCtrlC={token:selected.token,actualTrusted:observed,actualRelease:releaseObserved,selectedAllPeersZero:true,heldNoExtra:true,freshFocusedOnce:true,rootBroadcastOnce:true,splitBroadcastOnce:true,lockedSiblingZero:true,formZero:true}
    evidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope=true
 
    // Default opt-in: F6 still emits its ordinary native key before configuring
