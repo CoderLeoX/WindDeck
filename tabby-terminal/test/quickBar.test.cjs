@@ -491,3 +491,54 @@ test('QuickBar captured command refuses stale lock/unlock generation',()=>{
     tab.inputSafetyGeneration++;tab.canSendQuickCommand=true
     assert.equal(target.send(q[0],true),false);assert.deepEqual(tab.sent,[])
 })
+
+test('opt-in escape decoding preserves legacy literals, restricts ASCII escapes, and previews controls without raw bytes', () => {
+    const text = String.raw`abc\r\n\t\e\x03\x00\x7f\\z`
+    const literal = normalizeQuickCommands([{title:'G',commands:[{title:'C',text}]}])[0]
+    assert.equal(api.quickCommandPayload(literal),text)
+    const escaped = normalizeQuickCommands([{title:'G',commands:[{title:'C',text,escaped:true,appendCR:true}]}])[0]
+    assert.deepEqual(Buffer.from(api.quickCommandPayload(escaped)),Buffer.from([97,98,99,13,10,9,27,3,0,127,92,122,13]))
+    assert.match(api.quickCommandPreview(escaped),/Escaped input/)
+    assert.equal(/[\x00-\x1f\x7f]/.test(api.quickCommandPreview(escaped)),false)
+    assert.equal(api.matchingQuickCommand([literal],escaped),undefined)
+    for(const invalid of [String.raw`\x80`,String.raw`\xff`,String.raw`\x1`,String.raw`\q`,'a'+String.fromCharCode(92)]) {
+        const cfg=[{title:'G',commands:[{title:'C',text:invalid,escaped:true}]}]
+        assert.deepEqual(normalizeQuickCommands(cfg),[])
+        assert.equal(api.parseEditableQuickCommandGroups(cfg),null)
+    }
+})
+
+test('actual toolbar and panel confirm explicit control bytes, stale mode cannot reinterpret, and default Cancel sends nothing',async()=>{
+    const x=setup()
+    x.config.store.terminal.quickCommands=[{title:'G',commands:[{title:'Stop',text:String.raw`\x03`,escaped:true}]}]
+    const cmd=x.toolbar.quickCommands[0]
+    x.platform.showMessageBox=async opts=>{
+        assert.equal(opts.defaultId,0);assert.equal(opts.cancelId,0)
+        assert.match(opts.message,/escape sequence/)
+        assert.match(opts.detail,/a.invalid:22/)
+        assert.match(opts.detail,/\\u0003/)
+        assert.equal(opts.detail.includes(String.fromCharCode(3)),false)
+        return {response:0}
+    }
+    await x.toolbar.openQuickBar(cmd);assert.deepEqual(x.a.sent,[])
+    x.platform.showMessageBox=async()=>{x.config.store.terminal.quickCommands[0].commands[0].escaped=false;return {response:1}}
+    await x.toolbar.openQuickBar(cmd);assert.deepEqual(x.a.sent,[])
+    x.config.store.terminal.quickCommands[0].commands[0].escaped=true
+    x.platform.showMessageBox=async()=>({response:1})
+    await x.toolbar.openQuickBar(cmd);assert.deepEqual(x.a.sent,[String.fromCharCode(3)]);assert.deepEqual(x.b.sent,[])
+})
+
+test('editor reorders detached command and group objects using bounded up/down controls',()=>{
+    const { QuickBarEditorModalComponent }=loadTS('../src/components/quickBarEditorModal.component.ts',{
+        '@angular/core':{Component:decorator}, '../quickCommands':api
+    })
+    const saved=[]
+    const editor=new QuickBarEditorModalComponent({close:x=>saved.push(x)})
+    editor.groups=api.parseEditableQuickCommandGroups(groups)
+    editor.moveGroup(0,-1);editor.moveGroup(-1,1);editor.moveGroup(0,1)
+    assert.equal(editor.groups[0].title,'Storage')
+    editor.moveCommand(editor.groups[1],0,1);editor.moveCommand(editor.groups[1],1,1)
+    assert.equal(editor.groups[1].commands[0].title,'Second')
+    editor.save();assert.equal(saved[0][1].commands[0].title,'Second')
+    assert.equal(groups[0].commands[0].title,'First')
+})

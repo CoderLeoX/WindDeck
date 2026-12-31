@@ -4,6 +4,7 @@ export interface WorkspaceQuickBarItem {
     readonly title: string
     readonly text: string
     readonly appendCR: boolean
+    readonly escaped?: true
 }
 
 export interface WorkspaceQuickBarGroup {
