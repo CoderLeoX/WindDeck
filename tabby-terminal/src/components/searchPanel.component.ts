@@ -1,6 +1,7 @@
 import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges } from '@angular/core'
 import { Subject, Subscription, debounceTime } from 'rxjs'
 import { Frontend, SearchOptions, SearchState } from '../frontends/frontend'
+import { wholeWordMarkPattern } from '../frontends/literalMarkPattern'
 import { ConfigService, NotificationsService, TranslateService } from 'tabby-core'
 
 @Component({
@@ -116,8 +117,10 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private searchTerm (): string | null {
         if (!this.multiMark) { return this.query }
         const terms = this.markTerms()
-        return terms?.sort((a, b) => b.length - a.length)
-            .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') ?? null
+        if (terms === null) { return null }
+        const pattern = terms.sort((a, b) => b.length - a.length)
+            .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+        return pattern && this.options.wholeWord ? wholeWordMarkPattern(pattern) : pattern
     }
 
     togglePinnedMarks (): void {

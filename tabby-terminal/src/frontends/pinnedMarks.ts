@@ -1,4 +1,5 @@
 import type { Terminal, IMarker, IDecoration, IDisposable, IBuffer } from '@xterm/xterm'
+import { wholeWordMarkPattern } from './literalMarkPattern'
 
 export interface PinnedMarkOptions {
     terms: string[]
@@ -17,16 +18,6 @@ const MAX_ROWS = 2048
 const MAX_CELLS = 250000
 const REFRESH_MS = 250
 const escapeLiteral = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const word = (value: string): boolean => !!value && /[\p{L}\p{N}_]/u.test(value)
-const charBefore = (text: string, offset: number): string => {
-    const last = text.charCodeAt(offset - 1)
-    return text.slice(Math.max(0, offset - (last >= 0xdc00 && last <= 0xdfff ? 2 : 1)), offset)
-}
-const charAt = (text: string, offset: number): string => {
-    const value = text.codePointAt(offset)
-    return value === undefined ? '' : String.fromCodePoint(value)
-}
-
 /** Own decorations only. Never call select(), focus(), scroll(), paste() or write(). */
 export class PinnedMarks {
     private marks: Mark[] = []
@@ -44,14 +35,12 @@ export class PinnedMarks {
         }
         const indexed = terms.map((term, i) => ({ term, color: COLORS[i] })).sort((a, b) => b.term.length - a.term.length)
         this.colors = indexed.map(x => x.color)
-        this.pattern = new RegExp(indexed.map(x => `(${escapeLiteral(x.term)})`).join('|'), options.caseSensitive ? 'gu' : 'giu')
-        this.wholeWord = options.wholeWord
+        const pattern = indexed.map(x => `(${escapeLiteral(x.term)})`).join('|')
+        this.pattern = new RegExp(options.wholeWord ? wholeWordMarkPattern(pattern) : pattern, options.caseSensitive ? 'g' : 'gi')
         const reset = (): void => { this.clearMarks(); this.schedule() }
         this.subscriptions = [terminal.onWriteParsed(() => this.schedule()), terminal.onScroll(() => this.schedule()), terminal.onResize(reset), terminal.buffer.onBufferChange(reset)]
         this.schedule()
     }
-
-    private wholeWord: boolean
 
     private schedule (): void {
         if (this.disposed || this.timer !== undefined) { return }
@@ -142,8 +131,8 @@ export class PinnedMarks {
         const existing = new Map<string, Mark>()
         const key = (s: Span): string => `${s.row}:${s.x}:${s.width}:${s.color}`
         for (const mark of this.marks) {
-            if (!mark.marker.isDisposed) { existing.set(key({...mark, row: mark.marker.line}), mark) }
-            else { mark.decoration.dispose() }
+            if (!mark.marker.isDisposed && !mark.decoration.isDisposed) { existing.set(key({...mark, row: mark.marker.line}), mark) }
+            else { mark.decoration.dispose(); mark.marker.dispose() }
         }
         const next: Mark[] = []
         for (const span of spans) {
@@ -167,7 +156,6 @@ export class PinnedMarks {
         let i = 0
         while (spans.length < MAX_MARKS && (match = this.pattern.exec(text))) {
             const start = match.index, end = start + match[0].length
-            if (this.wholeWord && (word(charBefore(text, start)) || word(charAt(text, end)))) { continue }
             while (i < cells.length && cells[i].end <= start) { i++ }
             let j = i
             while (j < cells.length && cells[j].end < end) { j++ }

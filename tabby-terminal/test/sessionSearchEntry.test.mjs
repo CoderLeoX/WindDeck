@@ -23,7 +23,8 @@ function methodClass(text, name) {
 }
 function suite(panelText, baseText, xtermText) {
     const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, EventEmitter: class {} }
-    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}})
+    const wholeWordMarkPattern=loadClass(source('frontends/literalMarkPattern.ts'),'wholeWordMarkPattern')
+    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}, '../frontends/literalMarkPattern': {wholeWordMarkPattern}})
     const Show = methodClass(baseText, 'showSearch')
     const Cancel = methodClass(xtermText, 'cancelSearch')
     const calls = []
@@ -156,4 +157,14 @@ test('pin snapshots literal marks without changing search, and can clear a pane-
     other.panel.frontend=s.frontend;other.panel.ngOnChanges({frontend:{firstChange:true}})
     assert.equal(other.panel.pinned,true);other.panel.togglePinnedMarks();assert.equal(stored,null);assert.equal(other.panel.pinned,false)
     other.panel.ngOnDestroy()
+})
+
+test('multi literal whole word backtracks to shorter valid term without changing raw regex mode',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    s.panel.toggleMultiMark();s.panel.options.wholeWord=true;s.panel.query='foo|foo bar';s.panel.findNext()
+    const q=s.calls.filter(x=>x[0]==='find').at(-1)[1]
+    assert.deepEqual('foo barz prefixfoo foo|foo 中文foo foo中文'.match(new RegExp(q,'g')),['foo','foo','foo'])
+    s.panel.toggleMultiMark();s.panel.options.regex=true;s.panel.query='foo|foo bar';s.panel.findNext()
+    assert.equal(s.calls.filter(x=>x[0]==='find').at(-1)[1],'foo|foo bar')
+    s.panel.ngOnDestroy()
 })
