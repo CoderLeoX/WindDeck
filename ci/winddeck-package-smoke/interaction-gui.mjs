@@ -607,7 +607,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // RC20 additive mark mode using two unique, genuinely received markers
    // from the paused peer; sibling streams continue and no key reaches them.
    const markButton=inner(pane('A1'),'search-panel button[aria-pressed]')
-   const markers=await cdp.eval(`(()=>{const e=${pane('A1')};return [...new Set(e.querySelector('.xterm-rows').textContent.match(/WD_RX_A1_[0-9]{5}/g)??[])].slice(0,2)})()`)
+   // Choose two middle viewport rows, not the first two: closing Search
+   // changes the visible row count and may clip the old top rows.
+   const markers=await cdp.eval(`(()=>{const e=${pane('A1')};const all=[...new Set(e.querySelector('.xterm-rows').textContent.match(/WD_RX_A1_[0-9]{5}/g)??[])];return all.slice(Math.floor(all.length/2)-1,Math.floor(all.length/2)+1)})()`)
    assert.equal(markers.length,2,'need two actual peer markers for RC20 mark')
    await dockTrustedClick(markButton,'RC20 Mark mode')
    await wait('RC20 mark mode keeps search focus',()=>cdp.eval(`(${markButton})?.getAttribute('aria-pressed')==='true'&&document.activeElement===${searchInput}`))
@@ -650,18 +652,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.rc20Mark={markers,beforeNav,afterNav}
    evidence.checks.rc20ActualMultiMarkNavigationNoTX=true
 
+   const palette=['rgb(163, 49, 49)','rgb(37, 92, 158)']
+   const pinnedColors=peer=>cdp.eval(`(()=>{const e=${pane(peer)};if(!e)return [];return [...new Set([...e.querySelectorAll('.xterm-rows span')].map(n=>getComputedStyle(n).backgroundColor).filter(c=>${js(palette)}.includes(c)))].sort()})()`)
+   const exactPinnedRows=peer=>cdp.eval(`(()=>{const e=${pane(peer)},r=e?.querySelector('.xterm-rows');if(!r)return [];return [...r.children].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js(palette)}.includes(c)))]}))})()`)
+   const matchingRows=rows=>markers.every((marker,i)=>rows.some(x=>x.marker===marker&&x.colors.includes(palette[i])))
+   const preClose=await wait('RC21 exact two centered pinned rows visible after transient search clear',async()=>{const r=await exactPinnedRows('A1');evidence.rc21PinnedPreCloseDebug=r;return matchingRows(r)?r:null})
+
+
    await key('Escape','Escape',27)
    await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
    assert.deepEqual(await connections(),['A1','A2','B1'])
 
-   const palette=['rgb(163, 49, 49)','rgb(37, 92, 158)']
-   const pinnedColors=peer=>cdp.eval(`(()=>{const e=${pane(peer)};if(!e)return [];return [...new Set([...e.querySelectorAll('.xterm-rows span')].map(n=>getComputedStyle(n).backgroundColor).filter(c=>${js(palette)}.includes(c)))].sort()})()`)
-   const colors=await wait('RC21 real colored pinned marks remain after Search closes',async()=>{const x=await pinnedColors('A1');return x.length===2?x:null})
+   const colors=await wait('RC21 real colored pinned marks remain after Search closes',async()=>{const rows=await exactPinnedRows('A1'),x=await pinnedColors('A1');evidence.rc21PinnedPostCloseDebug={rows,colors:x};return x.length===2&&matchingRows(rows)?x:null})
    assert.deepEqual(await pinnedColors('A2'),[])
    await shot('rc21-pinned-colors-after-close.png')
    await select('B','B1');assert.deepEqual(await pinnedColors('B1'),[])
-   await select('A','A1');await wait('RC21 pinned colors survive switch',async()=>JSON.stringify(await pinnedColors('A1'))===JSON.stringify(colors))
+   await select('A','A1');await wait('RC21 pinned colors survive switch',async()=>JSON.stringify(await pinnedColors('A1'))===JSON.stringify(colors)&&matchingRows(await exactPinnedRows('A1')))
    await focusTextarea('A1');await key('F','KeyF',70,10)
    await wait('RC21 reopen Search shows pinned snapshot',()=>cdp.eval(`!!(${text('tab-body.active search-panel button','Unpin')})`))
    await localControlKeys('Unpin')
@@ -669,7 +676,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('Escape','Escape',27)
    await wait('RC21 Unpin leaves no colored marks',async()=>(await pinnedColors('A1')).length===0&&!await cdp.eval(`!!(${searchInput})`))
    await focusS('A1');await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
-   evidence.rc21PinnedColors={colors,otherPeerEmpty:true,afterClose:true,afterSwitch:true,cleared:true}
+   evidence.rc21PinnedColors={colors,preClose,otherPeerEmpty:true,afterClose:true,afterSwitch:true,cleared:true}
    evidence.checks.rc21NativePinColorsPersistenceAndFocusedControlsZeroTX=true
 
    evidence.checks.searchSelectedHistoryLocalNoTX=true
