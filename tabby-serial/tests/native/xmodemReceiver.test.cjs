@@ -116,3 +116,93 @@ test('out-of-order EOT in same native chunk never writes ACK/NAK into restored s
     const r=await f.result;assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
     assert.deepEqual(f.controls,[CRC_REQUEST]);assert.equal('bytes' in r,false)
 })
+test('EOT in a microtask before frame ACK commit quarantines: no ACK, no successful data',async()=>{
+    const f=fixture();await f.next(CRC_REQUEST,0)
+    f.rx.receive(makeFrame(1,Uint8Array.of(42),'crc'))
+    let consumed
+    queueMicrotask(()=>{consumed=f.rx.receive(Uint8Array.of(EOT,62,32))})
+    const r=await f.result
+    assert.equal(consumed,3);assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+    assert.deepEqual(f.controls,[CRC_REQUEST]);assert.equal('bytes' in r,false)
+})
+test('remote CAN during a committed but undrained ACK quarantines even if drain resolves',async()=>{
+    const controls=[];let release
+    const rx=new XModemReceiver({responseTimeoutMs:100,write:async bytes=>{
+        controls.push(...bytes)
+        if(bytes[0]===ACK)await new Promise(r=>release=r)
+    }})
+    const result=rx.download();await until(()=>controls.length===1)
+    rx.receive(makeFrame(1,Uint8Array.of(7),'crc'));await until(()=>!!release)
+    rx.receive(Uint8Array.of(CAN,CAN,62,32));assert.equal(rx.receiveQuarantined,true)
+    release();const r=await result
+    assert.equal(r.status,'remote-cancelled');assert.equal(r.requiresClose,true)
+    assert.deepEqual(controls,[CRC_REQUEST,ACK]);assert.equal('bytes' in r,false)
+})
+test('local cancellation during final EOT ACK drain holds stream closed and suppresses data result',async()=>{
+    const controls=[];let release
+    const rx=new XModemReceiver({responseTimeoutMs:100,write:async bytes=>{
+        controls.push(...bytes)
+        if(controls.length===3)await new Promise(r=>release=r)
+    }})
+    const result=rx.download();await until(()=>controls.length===1)
+    rx.receive(makeFrame(1,Uint8Array.of(11),'crc'));await until(()=>controls.length===2)
+    rx.receive(Uint8Array.of(EOT));await until(()=>!!release)
+    assert.equal(rx.ownsReceive,false);rx.cancel();assert.equal(rx.receiveQuarantined,true)
+    release();const r=await result
+    assert.equal(r.status,'cancelled');assert.equal(r.requiresClose,true);assert.equal('bytes' in r,false)
+    assert.deepEqual(controls,[CRC_REQUEST,ACK,ACK])
+})
+test('damaged prior duplicate may recover only with exact retransmission, without resetting retry budget',async()=>{
+    for(const failure of ['damaged-prior','damaged-new','conflicting-prior','retry-limit']){
+        const f=fixture(failure==='retry-limit'?{maxRetries:1}:{})
+        await f.next(CRC_REQUEST,0)
+        const first=makeFrame(1,Uint8Array.of(5),'crc')
+        f.rx.receive(first);await f.next(ACK,1)
+        const bad=failure==='damaged-new'?makeFrame(2,Uint8Array.of(6),'crc'):failure==='conflicting-prior'?makeFrame(1,Uint8Array.of(6),'crc'):Uint8Array.from(first)
+        if(failure!=='conflicting-prior')bad[4]^=1
+        f.rx.receive(bad);await f.next(NAK,2)
+        f.rx.receive(first)
+        if(failure==='retry-limit'){
+            const r=await f.result;assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+            assert.deepEqual(f.controls,[CRC_REQUEST,ACK,NAK]);continue
+        }
+        await f.next(ACK,3);f.rx.receive(Uint8Array.of(EOT));const r=await f.result
+        if(failure==='damaged-prior'){
+            assert.equal(r.status,'success');assert.equal(r.bytes.length,128);assert.deepEqual(r.bytes,first.subarray(3,131));assert.deepEqual(f.controls,[CRC_REQUEST,ACK,NAK,ACK,ACK])
+        }else{
+            assert.equal(r.status,'failed');assert.equal(r.requiresClose,true);assert.equal('bytes' in r,false);assert.deepEqual(f.controls,[CRC_REQUEST,ACK,NAK,ACK])
+        }
+    }
+})
+test('controller quarantine spans terminal-parser transition through final ACK drain',async()=>{
+    const {SerialXModemController}=load('xmodemSession',{'./xmodemSender':sender,'./xmodemReceiver':{XModemReceiver}})
+    const c=new SerialXModemController(),controls=[];let release
+    const result=c.receiveFile({responseTimeoutMs:100,write:async b=>{
+        controls.push(...b);if(controls.length===3)await new Promise(r=>release=r)
+    }})
+    await until(()=>controls.length===1);c.splitReceive(makeFrame(1,Uint8Array.of(1),'crc'));await until(()=>controls.length===2)
+    c.splitReceive(Uint8Array.of(EOT));await until(()=>!!release);assert.equal(c.active,true)
+    c.cancel();const suffix=c.splitReceive(Uint8Array.of(62,32));assert.equal(suffix.ordinary.length,0)
+    release();const r=await result;assert.equal(r.status,'cancelled');assert.equal(r.requiresClose,true);assert.equal('bytes' in r,false)
+    assert.equal(c.active,false);assert.equal(c.blocksOrdinaryInput,true)
+})
+test('late frame at response-timeout boundary is quarantined before retry write commit',async()=>{
+    const controls=[],frame=makeFrame(1,Uint8Array.of(2),'crc')
+    const realTimeout=global.setTimeout
+    const rx=new XModemReceiver({responseTimeoutMs:13,write:async b=>controls.push(...b)})
+    let injected=false
+    global.setTimeout=(fn,ms,...args)=>realTimeout(()=>{
+        fn(...args)
+        if(ms===13&&!injected){injected=true;queueMicrotask(()=>rx.receive(frame))}
+    },ms)
+    try{
+        const r=await rx.download();assert.equal(injected,true);assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+        assert.deepEqual(controls,[CRC_REQUEST]);assert.equal('bytes' in r,false)
+    }finally{global.setTimeout=realTimeout}
+})
+test('frame before initial handshake commit does not trigger a control write or result',async()=>{
+    const controls=[];const rx=new XModemReceiver({write:async b=>controls.push(...b)})
+    const result=rx.download();rx.receive(makeFrame(1,Uint8Array.of(1),'crc'))
+    const r=await result;assert.equal(r.status,'failed');assert.equal(r.requiresClose,true)
+    assert.deepEqual(controls,[]);assert.equal('bytes' in r,false)
+})

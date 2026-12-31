@@ -6,6 +6,7 @@ import { XModemReceiver, type XModemReceiveOptions, type XModemReceiveResult } f
 export class SerialXModemController {
     private current: XModemSender | XModemReceiver | undefined
     private quarantined = false
+    private receiveCancelRequested = false
     get active (): boolean { return !!this.current }
     get blocksOrdinaryInput (): boolean { return this.active || this.quarantined }
     splitReceive<T extends Uint8Array> (data: T): { protocol: T, ordinary: T } {
@@ -30,16 +31,29 @@ export class SerialXModemController {
         if (this.blocksOrdinaryInput) throw new Error('Serial transfer already active or closed')
         const receiver = new XModemReceiver(options)
         this.current = receiver
+        this.receiveCancelRequested = false
         try {
             const result = await receiver.download()
-            if (result.status !== 'success' && result.requiresClose) this.quarantined = true
-            return result
-        } finally { this.current = undefined }
+            if (result.status === 'success') {
+                // A cancel/disconnect can overtake a settled protocol result
+                // before this controller releases its lease to the UI.
+                if (this.quarantined) return { status: this.receiveCancelRequested ? 'cancelled' : 'failed', error: 'Receive ownership ended before finalization', requiresClose: true }
+                return result
+            }
+            if (result.requiresClose) this.quarantined = true
+            return this.quarantined ? { ...result, requiresClose: true } : result
+        } finally {
+            this.current = undefined
+            this.receiveCancelRequested = false
+        }
     }
     cancel (): void {
         // Local receive cancellation requires closing this native session.
         // Quarantine synchronously before any late RX callback can arrive.
-        if (this.current instanceof XModemReceiver && this.current.ownsReceive) this.quarantined = true
+        if (this.current instanceof XModemReceiver) {
+            this.receiveCancelRequested = true
+            this.quarantined = true
+        }
         this.current?.cancel()
     }
     disconnected (): void {

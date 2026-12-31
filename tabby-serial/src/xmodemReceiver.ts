@@ -32,10 +32,12 @@ export class XModemReceiver {
     private frameLength = 0
     private cans = 0
     private started = false
+    private finished = false
+    private controlInFlight = false
     private transportFailed = false
     private peerSeen = false
     private waitingForAck = false
-    private retryRequired = false
+    private retryRequired?: 'duplicate' | 'new-or-unknown'
     private readonly mode: XModemMode
     private readonly maxBytes: number
     private readonly options: XModemReceiveOptions
@@ -108,10 +110,15 @@ export class XModemReceiver {
         return data.length
     }
 
-    cancel (): void { if (this.ownsReceive) this.end('cancelled') }
+    // EOT ends parser ownership, not the transfer lease: final ACK drain
+    // can still be pending and a local Cancel must prevent finalization.
+    cancel (): void { if (this.started && !this.finished) this.end('cancelled') }
     disconnected (): void { if (this.state !== 'idle') this.end('disconnected') }
 
     private end (reason: NonNullable<XModemReceiver['stop']>): void {
+        // A committed native write may still be queued when remote CAN arrives.
+        // Do not return an uncertain stream to the terminal, even if drain later resolves.
+        if (reason === 'remote-cancelled' && this.controlInFlight) this.transportFailed = true
         if (!this.stop || reason === 'disconnected') this.stop = reason
         this.state = 'terminal'
         this.events = []
@@ -144,13 +151,18 @@ export class XModemReceiver {
         })
     }
 
-    private async control (byte: number, allowTerminal = false): Promise<void> {
+    private async control (byte: number, allowTerminal = false, releasesFrame = false): Promise<void> {
         if (this.stop || (!allowTerminal && !this.ownsReceive)) throw new Error('Receive ended')
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
             await Promise.race([
                 Promise.resolve().then(() => {
                     if (this.stop || (!allowTerminal && !this.ownsReceive)) throw new Error('Receive ended')
+                    if (!allowTerminal && !releasesFrame && this.waitingForAck) throw new Error('Frame arrived before retry control committed')
+                    // A response is committed here, not when its Promise is scheduled.
+                    // Before this point a second frame/EOT is an ordering violation.
+                    if (releasesFrame) this.waitingForAck = false
+                    this.controlInFlight = true
                     return this.options.write(Uint8Array.of(byte))
                 }),
                 new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('serial control write/drain timed out')), this.options.transportTimeoutMs ?? 15000) }),
@@ -158,7 +170,10 @@ export class XModemReceiver {
         } catch (error) {
             this.transportFailed = true
             throw error
-        } finally { if (timer !== undefined) clearTimeout(timer) }
+        } finally {
+            this.controlInFlight = false
+            if (timer !== undefined) clearTimeout(timer)
+        }
     }
 
     private valid (frame: Uint8Array): boolean {
@@ -198,7 +213,8 @@ export class XModemReceiver {
                 // EOT before we have acknowledged this frame is out of order.
                 // Never emit an ACK/NAK after an already observed terminal event.
                 if (event?.kind === 'frame' && !this.ownsReceive) throw new Error('EOT arrived before frame acknowledgment')
-                if (event?.kind === 'frame' && this.valid(event.bytes)) {
+                const validFrame = event?.kind === 'frame' && this.valid(event.bytes)
+                if (event?.kind === 'frame' && validFrame) {
                     const frame = event.bytes
                     if (frame[1] === seq) {
                         const payload = frame.subarray(3, frame.length - (this.mode === 'crc' ? 2 : 1))
@@ -207,9 +223,9 @@ export class XModemReceiver {
                         total += payload.length
                         last = frame
                         seq = (seq + 1) & 0xff
-                        this.waitingForAck = false
-                        this.retryRequired = false
-                        await this.control(ACK, true)
+                        this.retryRequired = undefined
+                        await this.control(ACK, false, true)
+                        if (this.stop) throw new Error(this.stop)
                         this.options.onProgress?.(total)
                         retries = 0
                         continue
@@ -218,18 +234,23 @@ export class XModemReceiver {
                     // ACK an exact duplicate of the immediately prior frame.
                     if (last && frame.length === last.length && frame.every((b, i) => b === last?.[i])) {
                         if (++retries > (this.options.maxRetries ?? 10)) throw new Error('XMODEM duplicate retry limit')
-                        this.waitingForAck = false
-                        await this.control(ACK, true)
+                        // Only a previously damaged exact-prior frame can be resolved by a duplicate.
+                        // A bad new/unknown frame remains unresolved until the expected sequence arrives.
+                        if (this.retryRequired === 'duplicate') this.retryRequired = undefined
+                        await this.control(ACK, false, true)
                         continue
                     }
                 }
                 // Without a complete frame delimiter, late binary payload bytes
                 // may be mistaken for CAN/EOT. Do not resynchronize by guessing.
                 if (!event && this.frame) throw new Error('Incomplete XMODEM frame timed out; reconnect before retrying')
-                if (event?.kind === 'frame') this.retryRequired = true
-                this.waitingForAck = false
+                if (event?.kind === 'frame') {
+                    const damagedDuplicate = !validFrame && last && event.bytes.length === last.length &&
+                        event.bytes[0] === last[0] && event.bytes[1] === last[1] && event.bytes[2] === last[2]
+                    this.retryRequired = damagedDuplicate && this.retryRequired !== 'new-or-unknown' ? 'duplicate' : 'new-or-unknown'
+                }
                 if (++retries > (this.options.maxRetries ?? 10)) throw new Error('XMODEM receive retries exhausted')
-                await this.control(this.peerSeen ? NAK : initial, true)
+                await this.control(this.peerSeen ? NAK : initial, false, event?.kind === 'frame')
             }
         } catch (error) {
             // Do not write CAN into a restored terminal, especially after
@@ -239,6 +260,7 @@ export class XModemReceiver {
             const status = this.stop === 'cancelled' ? 'cancelled' : this.stop === 'remote-cancelled' ? 'remote-cancelled' : 'failed'
             return { status, error: String(error instanceof Error ? error.message : error), requiresClose: this.transportFailed || status !== 'remote-cancelled' }
         } finally {
+            this.finished = true
             this.state = 'terminal'
             this.events = []
             this.frame = undefined
