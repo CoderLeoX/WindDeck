@@ -19,7 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
-import { PinnedMarks, PinnedMarkOptions } from './pinnedMarks'
+import { PinnedMarks, PinnedMarkOptions, PinnedMarkSnapshot } from './pinnedMarks'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -882,11 +882,17 @@ export class XTermFrontend extends Frontend {
     }
 
     hasPinnedMarks (): boolean { return !!this.pinnedMarks }
+    getPinnedMarkSnapshot (): PinnedMarkSnapshot|null { return this.pinnedMarks?.getSnapshot() ?? null }
 
     setPinnedMarks (options: PinnedMarkOptions | null): void {
-        this.pinnedMarks?.dispose()
-        this.pinnedMarks = undefined
-        if (options) { this.pinnedMarks = new PinnedMarks(this.xterm, options) }
+        if (options) {
+            if (this.pinnedMarks) { this.pinnedMarks.update(options) }
+            else { this.pinnedMarks = new PinnedMarks(this.xterm, options, state => this.pinnedMarkResults.next(state)) }
+        } else {
+            this.pinnedMarks?.dispose()
+            this.pinnedMarks = undefined
+        }
+        this.pinnedMarkResults.next(this.getPinnedMarkSnapshot())
     }
 
     cancelSearch (focus = true): void {

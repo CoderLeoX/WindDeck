@@ -123,6 +123,32 @@ export function parseEditableQuickCommandGroups (groups: unknown): EditableQuick
     return result
 }
 
+const GROUP_TRANSFER_KIND = 'winddeck.quickbar.group'
+export const QUICKBAR_GROUP_TRANSFER_LIMIT = 256 * 1024
+
+/** Versioned, data-only one-group transfer. No profile/config import or execution. */
+export function parseQuickBarGroupTransfer (text: string): EditableQuickCommandGroup|null {
+    if (typeof text !== 'string' || !text.length || text.length > QUICKBAR_GROUP_TRANSFER_LIMIT) { return null }
+    try {
+        const data: unknown = JSON.parse(text)
+        if (!isRecord(data) || data.kind !== GROUP_TRANSFER_KIND || data.version !== 1 ||
+            Object.keys(data).length !== 3 || !Object.prototype.hasOwnProperty.call(data, 'group')) { return null }
+        if (!isRecord(data.group) || !Array.isArray(data.group.commands) || data.group.commands.some(command =>
+            !isRecord(command) || typeof command.appendCR !== 'boolean')) { return null }
+        const group = parseEditableQuickCommandGroups([data.group])?.[0]
+        const malformed = (value: string) => /[\ud800-\udfff]/u.test(value)
+        if (!group || malformed(group.title) || group.commands.some(command => malformed(command.title) || malformed(command.text))) { return null }
+        return group
+    } catch { return null }
+}
+
+export function serializeQuickBarGroupTransfer (group: EditableQuickCommandGroup): string|null {
+    const validated = parseEditableQuickCommandGroups([group])?.[0]
+    if (!validated) { return null }
+    const text = JSON.stringify({ kind: GROUP_TRANSFER_KIND, version: 1, group: validated }, null, 2)
+    return parseQuickBarGroupTransfer(text) ? text : null
+}
+
 export function matchingQuickCommand (commands: readonly QuickCommand[], selection: QuickCommand): QuickCommand|undefined {
     return commands.find(command => command.group === selection.group && command.title === selection.title &&
         command.text === selection.text && command.appendCR === selection.appendCR && command.escaped === selection.escaped)

@@ -26,3 +26,42 @@
 :host ::ng-deep svg {
     height: 16px;
 }
+
+.pinned-mark-list {
+    position: absolute;
+    top: 35px;
+    left: 0;
+    right: 0;
+    max-height: min(300px, 55vh);
+    overflow: auto;
+    padding: 8px;
+    background: #161616;
+    color: #eee;
+    border: 1px solid #444;
+    border-radius: 0 0 5px 5px;
+    box-shadow: 0 4px 12px #0008;
+    font-size: .8rem;
+
+    button { margin: 0; }
+}
+
+.pinned-mark-caption {
+    display: flex;
+    flex-direction: column;
+    opacity: .8;
+    margin-bottom: 6px;
+    user-select: none;
+}
+
+.pinned-mark-row {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr) 36px 35px minmax(72px, 100px) 60px;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+}
+
+.pinned-mark-swatch { width: 12px; height: 12px; border: 1px solid #888; }
+.pinned-mark-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pinned-mark-count { text-align: right; }
+.pinned-mark-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
