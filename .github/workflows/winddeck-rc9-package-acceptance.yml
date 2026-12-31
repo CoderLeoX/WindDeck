@@ -91,10 +91,11 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
+              'rc26-tab-drag-native.mjs'='47a13ab2621835ed9197f6a75656516def00e7040303235b4183d77091af2ddb'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='b16d24f632503a30035b58a192a383b15d1b9d241308891168fadc882596cec3'
-              'interaction-gui.mjs'='abe70a7affb4f2652141078601ea40b539bbed2bbdfb9099f862073739757432'
+              'interaction-gui.mjs'='4ad65864a776148e286e57ab1bee9d4e44b2092fa198ffaf620dba172d8d6502'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -137,6 +138,14 @@ jobs:
           $expectedHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$qb.newMarker)).Replace('-','').ToLowerInvariant()+'03'
           if(!$qb.newMarker -or $qb.exactTargetHex -cne $expectedHex -or $qb.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC25 direct Modify exact TX/config hash evidence missing'}
           foreach($name in 'actualNewProcess','editableOffline','oldAbsent','otherRetained','noAutoSession'){if($qb.restart.$name -ne $true){throw "Missing RC25 direct Modify process restart witness: $name"}}
+          $drag=$r.gui.rc26TabDrag
+          if($r.gui.checks.rc26NativeTabDragCancelAndRecoveryExact -ne $true){throw 'Missing actual tab drag gate'}
+          foreach($name in 'horizontal','outside','noop','pinnedBoundary','vertical','noUnintendedTX','noDuplicateConnections','exactRecovery','closed'){if($drag.checks.$name -ne $true){throw "Missing RC26 drag witness: $name"}}
+          if($drag.checks.deliberate.peer -cnotmatch '^A[0-9]+$' -or $drag.checks.deliberate.hex -cne '76'){throw 'RC26 deliberate exact active terminal byte missing'}
+          if(($drag.gestures.label -join '|') -cne 'horizontal-inactive-left|horizontal-outside-cancel|same-slot-noop|unpinned-boundary-cancel|single-pinned-boundary-cancel|vertical-inactive-earlier|vertical-outside-cancel' -or @($drag.orders).Count -ne 11){throw 'RC26 exact gesture/order sequence missing'}
+          foreach($gesture in $drag.gestures){if(!$gesture.preview -or @($gesture.events).Count -lt 4 -or @($gesture.events|Where-Object {!$_.trusted}).Count){throw 'RC26 real CDK drag/focus trusted mouse evidence incomplete'}}
+          if(@($drag.gestures|Where-Object {$_.outside}).Count -ne 2 -or @($drag.gestures|Where-Object {$_.vertical}).Count -ne 2){throw 'RC26 horizontal/vertical outside release evidence incomplete'}
+          if(($drag.orders[-1].actual -join ',') -cne '1,2,0' -or (@($drag.orders[-1].persisted|ForEach-Object {$_.ids[0]}) -join ',') -cne 'ssh:custom:wd-rc8-B,ssh:custom:wd-rc8-A,ssh:custom:wd-rc8-A'){throw 'RC26 final exact root recovery order missing'}
           $nav=$r.gui.rc25Navigator
           if($r.gui.checks.rc25AddressNavigatorNativeScopeAndZeroTX -ne $true -or !$nav.checks.noUnintendedTX -or !$nav.checks.noDuplicateConnections -or !$nav.checks.closed -or !$nav.checks.filterPreserved -or !$nav.checks.hiddenLocateDisabled){throw 'RC25 native navigator scope, exact target or cleanup gate missing'}
           if(@($nav.scopeCounts.folder).Count -ne 3 -or $nav.scopeCounts.all.rendered -ne 200 -or $nav.scopeCounts.all.count -le 200 -or !$nav.scopeCounts.level -or !$nav.scopeCounts.protocol){throw 'RC25 native folder/protocol/200 cap evidence missing'}
