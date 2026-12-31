@@ -188,6 +188,20 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await trustedKey(input,'Enter',13,async()=>{assert.equal(await focused(),'B1','Enter-down must not switch terminal')})
    await closedFinder();await focusS('A2');await checkNoTX()
    evidence.checks.finderSidebarUniqueEnterReleaseExactSplit=true
+   // Direct tab-bar route and actual Angular ArrowDown/Up must move
+   // modal focus without selecting a live leaf or leaking into the terminal.
+   await exactPointerClick(q('.workspace-tab-finder'),'RC21 direct tab-bar finder')
+   await wait('RC21 direct finder input focus',()=>cdp.eval(`!!(${finder})&&document.activeElement===${input}`))
+   await delay(350)
+   const directRows=await rows();assert.equal(directRows.length,3)
+   const directFocus=()=>cdp.eval(`document.activeElement?.querySelector('.badge')?.textContent.trim()`)
+   await key('ArrowDown','ArrowDown',40);await wait('RC21 first row focus',async()=>await directFocus()===directRows[0].order)
+   await key('ArrowDown','ArrowDown',40);await wait('RC21 second row focus',async()=>await directFocus()===directRows[1].order)
+   await key('ArrowUp','ArrowUp',38);await wait('RC21 previous row focus',async()=>await directFocus()===directRows[0].order)
+   await key('ArrowUp','ArrowUp',38);await wait('RC21 focus returns to query',()=>cdp.eval(`document.activeElement===${input}`))
+   await trustedKey(input,'Escape',27);await closedFinder();await focusS('A2');await checkNoTX()
+   evidence.rc21DirectFinder={orders:directRows.map(x=>x.order),keyboardTraversal:true,originalLeaf:'A2',zeroTX:true}
+   evidence.checks.rc21DirectFinderArrowTraversalNoTX=true
    // Focus mode keeps only the menu entry; the finder does not unhide tree,
    // persist panel settings or start sessions at 800px actual renderer width.
    await exactPointerClick(focusToggle,'Focus layout')
@@ -604,6 +618,29 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('ArrowDown','ArrowDown',40)
    const afterNav=await wait('RC20 next combined mark',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')&&v!==beforeNav?v:null})
    await key('ArrowUp','ArrowUp',38);await wait('RC20 previous combined mark',async()=>(await markState())===beforeNav)
+
+   async function focusSearchButton(label){
+    await dockTrustedClick(searchInput,'RC21 start trusted Search Tab traversal')
+    for(let i=0;i<12;i++){
+     const state=await cdp.eval(`(()=>{const e=document.activeElement;return {local:!!e?.closest('search-panel'),label:e?.textContent.trim(),tag:e?.tagName}})()`)
+     assert.equal(state.local,true,'RC21 Tab left local Search controls')
+     if(state.tag==='BUTTON'&&state.label===label)return
+     await key('Tab','Tab',9)
+    }throw Error('RC21 could not reach Search control '+label)
+   }
+   async function localControlKeys(label){
+    await focusSearchButton(label)
+    await key('Home','Home',36);await key('End','End',35);await key('c','KeyC',67,2)
+    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+    const focusedLabel=await cdp.eval('document.activeElement?.textContent.trim()');assert.equal(focusedLabel,label)
+    evidence.rc21SearchLocalControls??=[];evidence.rc21SearchLocalControls.push(label)
+   }
+   await localControlKeys('Mark')
+   await localControlKeys('Pin')
+   const pinButton=text('tab-body.active search-panel button','Pin')
+   await dockTrustedClick(pinButton,'RC21 actual Pin')
+   await wait('RC21 Pin changed to Unpin',()=>cdp.eval(`!!(${text('tab-body.active search-panel button','Unpin')})`))
+
    await shot('rc20-multiple-real-rx-marks.png')
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC20 mark query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
@@ -617,6 +654,24 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
    assert.deepEqual(await connections(),['A1','A2','B1'])
+
+   const palette=['rgb(163, 49, 49)','rgb(37, 92, 158)']
+   const pinnedColors=peer=>cdp.eval(`(()=>{const e=${pane(peer)};if(!e)return [];return [...new Set([...e.querySelectorAll('.xterm-rows span')].map(n=>getComputedStyle(n).backgroundColor).filter(c=>${js(palette)}.includes(c)))].sort()})()`)
+   const colors=await wait('RC21 real colored pinned marks remain after Search closes',async()=>{const x=await pinnedColors('A1');return x.length===2?x:null})
+   assert.deepEqual(await pinnedColors('A2'),[])
+   await shot('rc21-pinned-colors-after-close.png')
+   await select('B','B1');assert.deepEqual(await pinnedColors('B1'),[])
+   await select('A','A1');await wait('RC21 pinned colors survive switch',async()=>JSON.stringify(await pinnedColors('A1'))===JSON.stringify(colors))
+   await focusTextarea('A1');await key('F','KeyF',70,10)
+   await wait('RC21 reopen Search shows pinned snapshot',()=>cdp.eval(`!!(${text('tab-body.active search-panel button','Unpin')})`))
+   await localControlKeys('Unpin')
+   await dockTrustedClick(text('tab-body.active search-panel button','Unpin'),'RC21 Unpin exact pane')
+   await key('Escape','Escape',27)
+   await wait('RC21 Unpin leaves no colored marks',async()=>(await pinnedColors('A1')).length===0&&!await cdp.eval(`!!(${searchInput})`))
+   await focusS('A1');await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   evidence.rc21PinnedColors={colors,otherPeerEmpty:true,afterClose:true,afterSwitch:true,cleared:true}
+   evidence.checks.rc21NativePinColorsPersistenceAndFocusedControlsZeroTX=true
+
    evidence.checks.searchSelectedHistoryLocalNoTX=true
    assert.equal(await rx('A1'),pauseAt,'A1 synthetic stream advanced while search selected')
    evidence.checks.searchStablePeerGeometry=true
@@ -909,6 +964,48 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.rc20QuickBar={cancelled,escaped,literalApproval,escapedTail:withEscape.subarray(-1).toString('hex'),literalTail:withLiteral.subarray(-4).toString('hex'),otherPeerBytes:beforeB.length}
    evidence.checks.rc20NativeEscapeAndLiteralExactOnceCancelZeroTX=true
 
+   const groupSelector=q('select.quickbar-group-filter')
+   const aliasButton=q('button.quickbar-command[aria-label="Alias fixture: Ctrl+C alias"]')
+   const groupBefore=await readFile(configFile)
+   await dockTrustedClick(groupSelector,'RC21 actual command group filter')
+   await key('End','End',35);await key('Enter','Enter',13)
+   await wait('RC21 selector shows only alias group',()=>cdp.eval(`(${groupSelector})?.value==='Alias fixture'&&!!(${aliasButton})&&!((${controlButton}))&&!((${literal}))`))
+   await exact(a,withLiteral);await exact(b,beforeB)
+   await dockTrustedClick(aliasButton,'RC21 alias Ctrl+C Send')
+   const aliasApproval=await native('Escaped','Send'),withAlias=Buffer.concat([withLiteral,Buffer.from(marker),Buffer.from([3])])
+   await exact(a,withAlias);await exact(b,beforeB)
+   await dockTrustedClick(groupSelector,'RC21 restore All command groups')
+   await key('Home','Home',36);await key('Enter','Enter',13)
+   await wait('RC21 All command groups visible again',()=>cdp.eval(`(${groupSelector})?.value===''&&!!(${aliasButton})&&!!(${controlButton})&&!!(${literal})`))
+   await exact(a,withAlias);await exact(b,beforeB)
+   assert.ok((await readFile(configFile)).equals(groupBefore),'RC21 presentation filter wrote saved configuration')
+   evidence.rc21QuickBar={aliasApproval,aliasTail:withAlias.subarray(-1).toString('hex'),otherPeerBytes:beforeB.length}
+   evidence.checks.rc21NativeQuickBarGroupFilterAliasZeroWrongTX=true
+
+
+
+   async function previewTarget(label){
+    const expr=text('log-tail-preview button',label)
+    await wait('RC21 preview target scrolled into view '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest'});return !!e.getClientRects().length})()`))
+    return expr
+   }
+   const previewBox=()=>inner(logPane(a),'textarea[aria-label="Read-only text log preview"]')
+   await select('A',a);await logMenu(a)
+   await dockTrustedClick(await previewTarget('Preview latest text log'),'RC21 open real preview')
+   const previewText=await wait('RC21 actual text preview contains peer RX',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes(${js('WD_RX_'+a+'_')})?e.value:null})()`))
+   const box=previewBox()
+   await wait('RC21 preview box is pointer reachable',()=>cdp.eval(`(()=>{const e=${box};e?.scrollIntoView({block:'nearest'});return !!e})()`))
+   await dockTrustedClick(box,'RC21 preview readonly focus')
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   const {stdout:clip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   const clipboardText=Buffer.from(clip.trim(),'base64').toString('utf8')
+   assert.equal(clipboardText.replace(/\r\n/g,'\n'),previewText.replace(/\r\n/g,'\n'))
+   await exact(a,withAlias);await exact(b,beforeB)
+   await dockTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse preview')
+   await closeLogMenu(a)
+   evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true}
+   evidence.checks.rc21ActualLogPreviewClipboardNoTX=true
+
    // Actual packaged SSH recording: freeze only A, force a valid UTF-8
    // scalar to straddle the real 1 MiB RAW limit, and drain using the
    // normal close path before comparing both files and rendered sidecars.
@@ -926,7 +1023,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await writeFile(control,'WRITE_UTF8_'+a+'_'+padding)
    await wait('RC20 injected multilingual stream complete',async()=>(await status()).sessions[a].events.includes('utf8-sent'),30000)
    await wait('RC20 first raw reaches exact cap',async()=>(await readFile(join(recordingDir,firstRaw.name))).length===cap,15000)
-   await select('A',a);await command('Close focused pane');await wait('RC20 A closed',async()=>(await status()).sessions[a].closed);await exact(a,withLiteral)
+
+   // Marker rows have been intentionally displaced by the 1 MiB real RX.
+   // Use the single saved leaf and exact endpoint identity anchored before
+   // the write; never require a currently visible marker to close its file.
+   await n(1,1);await awaitAddress('A');await wait('RC21 exact A target after large RX',actualTarget)
+   assert.equal(await cdp.eval(`!!(${logPane(a)})&&(${logPane(a)}).isConnected`),true)
+   await click(logButton(a));await wait('RC21 anchored rotated logging panel visible',()=>cdp.eval(`!!(${logPanel(a)})`))
+   await dockTrustedClick(await previewTarget('Preview latest text log'),'RC21 open current rotated preview')
+   const rotatedText=await wait('RC21 preview uses current rotated Unicode text',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes('中文🙂')?e.value:null})()`))
+   assert.ok(!rotatedText.includes('\ufffd')&&!rotatedText.includes('P'.repeat(32)))
+   await dockTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse rotated preview')
+   await click(logButton(a));await wait('RC21 rotated log panel closed',()=>cdp.eval(`!((${logPanel(a)}))`))
+   await n(1,1);await awaitAddress('A');await wait('RC21 exact A close target',actualTarget)
+   await command('Close focused pane');await wait('RC20 A closed',async()=>(await status()).sessions[a].closed);await exact(a,withAlias)
+   await n(0,1);assert.equal((await status()).sessions[b].closed,false)
+   evidence.rc21LogPreview.rotatedLength=rotatedText.length;evidence.checks.rc21ActualPreviewCurrentRotationUnicode=true
+
    const first=await readFile(join(recordingDir,firstRaw.name))
    assert.ok(first.equals(Buffer.concat([beforeRaw,Buffer.alloc(padding,0x50),utf8.subarray(0,1)])))
    const secondName=match[1]+'-0002.raw'
