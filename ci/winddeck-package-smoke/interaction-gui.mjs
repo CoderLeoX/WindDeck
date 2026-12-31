@@ -656,6 +656,21 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const pinnedColors=peer=>cdp.eval(`(()=>{const e=${pane(peer)};if(!e)return [];return [...new Set([...e.querySelectorAll('.xterm-rows span')].map(n=>getComputedStyle(n).backgroundColor).filter(c=>${js(palette)}.includes(c)))].sort()})()`)
    const exactPinnedRows=peer=>cdp.eval(`(()=>{const e=${pane(peer)},r=e?.querySelector('.xterm-rows');if(!r)return [];return [...r.children].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js(palette)}.includes(c)))]}))})()`)
    const matchingRows=rows=>markers.every((marker,i)=>rows.some(x=>x.marker===marker&&x.colors.includes(palette[i])))
+   // SearchAddon deliberately preserves the active xterm selection on
+   // clearDecorations. That gray overlay masks bottom-layer pin color;
+   // use an ordinary trusted click on an unmarked terminal row, not a
+   // direct API call or injected style, then regain Search input focus.
+   const selectionState=()=>cdp.eval(`(()=>{const e=${pane('A1')};return [...e?.querySelectorAll('.xterm-selection div')??[]].map(n=>{const r=n.getBoundingClientRect();return {top:r.top,left:r.left,width:r.width,height:r.height}}).filter(r=>r.width>0&&r.height>0)})()`)
+   evidence.rc21PinnedSelectionOverlayBefore=await selectionState()
+   const clearPoint=await wait('RC21 ordinary pointer on unmarked visible terminal row',()=>cdp.eval(`(()=>{const e=${pane('A1')},screen=e?.querySelector('.xterm-screen');if(!screen)return null;const bounds=screen.getBoundingClientRect();for(const row of [...screen.querySelectorAll('.xterm-rows>div')].slice(3,-3)){if(!row.textContent.includes('WD_RX_A1_')||${js(markers)}.some(m=>row.textContent.includes(m)))continue;const r=row.getBoundingClientRect(),x=r.left+12,y=r.top+r.height/2;if(y>bounds.top&&y<bounds.bottom&&screen.contains(document.elementFromPoint(x,y)))return {x,y}}return null})()`))
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   await wait('RC21 genuine terminal selection overlay cleared',async()=>(await selectionState()).length===0)
+   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   evidence.rc21PinnedSelectionCleared=true
+   await dockTrustedClick(searchInput,'RC21 restore Search focus after genuine deselection')
+   await wait('RC21 Search refocused',()=>cdp.eval(`document.activeElement===${searchInput}`))
    const preClose=await wait('RC21 exact two centered pinned rows visible after transient search clear',async()=>{const r=await exactPinnedRows('A1');evidence.rc21PinnedPreCloseDebug=r;return matchingRows(r)?r:null})
 
 

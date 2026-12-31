@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='1113e6c06557950dee8ee6f413f79ae8d8f1d8237a5a26eaf116f3ca732f3b86'
+              'interaction-gui.mjs'='8222af8835bade9565315320b4338603260f732bbe9382e77d1366b09fb67e38'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
@@ -126,7 +126,7 @@ jobs:
           if($r.gui.rc20QuickBar.escapedTail -cne '03' -or $r.gui.rc20QuickBar.literalTail -cne '5c783033' -or !$r.gui.rc20QuickBar.cancelled.defaultCancel){throw 'Missing byte-exact native RC20 QuickBar witness'}
           if($r.gui.rc20UnicodeRotation.rawLengths[0] -ne 1048576 -or !$r.gui.rc20UnicodeRotation.validText -or !$r.gui.rc20UnicodeRotation.exactPrefix){throw 'Missing actual raw/text UTF8 boundary witness'}
           if($r.gui.rc21DirectFinder.orders.Count -ne 3 -or !$r.gui.rc21DirectFinder.keyboardTraversal -or !$r.gui.rc21DirectFinder.zeroTX -or $r.gui.rc21DirectFinder.originalLeaf -cne 'A2'){throw 'Missing direct Finder navigation witness'}
-          if($r.gui.rc21PinnedColors.preClose.Count -ne 2 -or $r.gui.rc21PinnedColors.colors.Count -ne 2 -or !$r.gui.rc21PinnedColors.afterClose -or !$r.gui.rc21PinnedColors.afterSwitch -or !$r.gui.rc21PinnedColors.cleared -or !$r.gui.rc21PinnedColors.otherPeerEmpty -or ($r.gui.rc21SearchLocalControls -join ',') -cne 'Mark,Pin,Unpin'){throw 'Missing actual pinned colors and protected focus witness'}
+          if(!$r.gui.rc21PinnedSelectionCleared -or $r.gui.rc21PinnedColors.preClose.Count -ne 2 -or $r.gui.rc21PinnedColors.colors.Count -ne 2 -or !$r.gui.rc21PinnedColors.afterClose -or !$r.gui.rc21PinnedColors.afterSwitch -or !$r.gui.rc21PinnedColors.cleared -or !$r.gui.rc21PinnedColors.otherPeerEmpty -or ($r.gui.rc21SearchLocalControls -join ',') -cne 'Mark,Pin,Unpin'){throw 'Missing actual pinned colors and protected focus witness'}
           if($r.gui.rc21QuickBar.aliasTail -cne '03' -or !$r.gui.rc21QuickBar.aliasApproval.pass){throw 'Missing actual alias raw byte witness'}
           if(!$r.gui.rc21LogPreview.clipboardExact -or !$r.gui.rc21LogPreview.readonly -or $r.gui.rc21LogPreview.initialLength -le 0 -or $r.gui.rc21LogPreview.rotatedLength -le 0){throw 'Missing real preview clipboard/rotation witness'}
       - name: Preserve actual interaction evidence
