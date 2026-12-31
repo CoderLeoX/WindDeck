@@ -1,7 +1,7 @@
-name: WindDeck RC19 exact package native Log menu and Pause Resume acceptance
+name: WindDeck RC20 exact package native Log menu and Pause Resume acceptance
 on:
   push:
-    branches: [rc19-log-native-exact-qa]
+    branches: [rc20-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '5cb788e2dffe78d6bdeec451f03cc49be0a330e6eec1cb61259ccdf8148ebda0'
+  WD_BINDING_SHA256: '959e60a9e5ec471d03d3bf526d5072054774aee9ffcaec797c39dd8879415b6f'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -166,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc19-native-log-real-serial-evidence
+          name: winddeck-rc20-native-log-real-serial-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -279,7 +279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc19-native-log-real-ssh-evidence
+          name: winddeck-rc20-native-log-real-ssh-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7

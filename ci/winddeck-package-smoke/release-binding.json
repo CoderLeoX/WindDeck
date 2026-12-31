@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.19",
+  "version": "0.1.0-rc.20",
   "source": {
-    "commit": "ae305022be6b93c57afe81ad4dc6079d74914661",
-    "tree": "0ce346bb9c407202bd545616e6e3fdc32b0c8b50",
-    "projection": "880b85fb19a81d36081e8a56f80d35ba8880ed3ff4a086aa6dd38da03398aa9b"
+    "commit": "c1974b05712f1f8980474edc7b7d8b6dae3f71c1",
+    "tree": "423eb06acaf6f14fb663d0bee97dfc3416ea96b8",
+    "projection": "d71e0b1bc3fa6944ab1c50e1279db454a44d007bd4d06358028d8375cddf555a"
   },
   "build": {
-    "run_id": 52823634258,
-    "ci_commit": "a57fe307ddaa7715c024d63d492a16b6286cdd5d"
+    "run_id": 52987246184,
+    "ci_commit": "864953c9540798e256b2ad68c489ad69b6c36fd5"
   },
   "artifacts": {
     "candidate": {
-      "id": 18272061074,
-      "sha256": "b5ec48784c09ff12156c1bc5f639b97ee569801ca3959b912ab5befeb8ae5dd1",
-      "bytes": 355526672,
-      "name": "winddeck-windows-v0.1-rc19-windterm-parity-candidate-unverified"
+      "id": 18340210893,
+      "sha256": "fb8d99793eff09675b59a76b508d4e502e429444da0a503aab07dcbeec8666a4",
+      "bytes": 355560362,
+      "name": "winddeck-windows-v0.1-rc20-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18271409135,
-      "sha256": "80d5e36286a904a4cb1ca509e645b517267bf0fc672ca9f579e8975d975537f3",
-      "bytes": 74339,
-      "name": "winddeck-rc19-windterm-parity-source-build-evidence"
+      "id": 18338684054,
+      "sha256": "579290508d1744c3ad36f2be59b5044b9535b7852f6fa345cd07328bfa671e58",
+      "bytes": 75011,
+      "name": "winddeck-rc20-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
     "candidate-tests.log": 171,
-    "next-enhancements.log": 89,
+    "next-enhancements.log": 95,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -37,7 +37,7 @@
     "rc9-recording-entry-tests.log": 16,
     "rc10-log-format-tests.log": 13,
     "rc10-session-management-tests.log": 15,
-    "rc11-explorer-and-search-tests.log": 9,
+    "rc11-explorer-and-search-tests.log": 12,
     "rc12-focus-layout-tests.log": 6,
     "rc13-session-address-tests.log": 15,
     "rc13-form-focus-tests.log": 1,
