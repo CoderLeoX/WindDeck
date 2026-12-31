@@ -1,7 +1,7 @@
 name: WindDeck RC20 immutable connection and address acceptance
 on:
   push:
-    branches: [rc22-connection-address-qa]
+    branches: [rc23-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'd5c82811bd2cc38e4e40c87c9d899195c891a41225a0d05a20cd00a52a1b30b7'
+  WD_BINDING_SHA256: '1b24fb9b8294eb426f185c5273f009df3fc77618fe67f564aeba8f95e4134156'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
