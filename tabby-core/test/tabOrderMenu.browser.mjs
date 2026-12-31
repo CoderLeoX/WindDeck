@@ -14,7 +14,7 @@ const cls=(a,n)=>a.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text===n
 const extract=(p,n,methods)=>{const a=ast(p);return cls(a,n).members.filter(m=>methods.includes(m.name?.getText(a))).map(m=>m.getText(a)).join('\n')}
 const transpile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,experimentalDecorators:true}}).outputText
 const hotkeys=cls(ast('services/hotkeys.service.ts'),'HotkeysService').getText().replace(/^@Injectable[^\n]+\n/,'').replace('export class','class')
-const methods=transpile('class ActualApp{'+extract('services/app.service.ts','AppService',['getPinnedTabCount','getTabReorderBounds','clampTabIndexToBounds','moveTabToIndex'])+'} class ActualCore{'+extract('commands.ts','CoreCommandProvider',['provide','tabOrderCommands'])+'} class ActualCommands{'+extract('services/commands.service.ts','CommandService',['getCommands','buildContextMenu'])+'} class ActualRecovery{'+extract('services/tabRecovery.service.ts','TabRecoveryService',['saveTabs','recoverTabs'])+'}')
+const methods=transpile('class ActualApp{'+extract('services/app.service.ts','AppService',['getPinnedTabCount','getTabReorderBounds','clampTabIndexToBounds','moveTabToIndex'])+'} class ActualCore{'+extract('commands.ts','CoreCommandProvider',['provide','tabOrderCommands','layoutSaveGuard'])+'} class ActualCommands{'+extract('services/commands.service.ts','CommandService',['getCommands','buildContextMenu'])+'} class ActualRecovery{'+extract('services/tabRecovery.service.ts','TabRecoveryService',['saveTabs','recoverTabs'])+'}')
 const header=extract('components/tabHeader.component.ts','TabHeaderComponent',['buildContextMenu','onContextMenu']).replace(/@HostListener.*?async /,'async ')
 const entry=`
 import 'zone.js';import '@angular/localize/init';import '@angular/compiler'
@@ -26,7 +26,7 @@ const CommandLocation={TabHeaderMenu:'header',TabBodyMenu:'body',StartPage:'star
 const process={platform:'win32'},deprecate=f=>f,HotkeyProvider=class{},WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 ${transpile(read('services/hotkeys.util.ts').replace(/export /g,'')+hotkeys)}
 ${methods}
-class SplitTabComponent{constructor(id,pinned){this.id=id;this.pinned=pinned;this.title='Same';this.displayTitle='Same';this.leaves=[{id:id+'1',parent:this},{id:id+'2',parent:this}];this.focused=this.leaves[1]}getAllTabs(){return this.leaves}getFocusedTab(){return this.focused}}
+class SplitContainer{};class SplitTabComponent{constructor(id,pinned){this.id=id;this.pinned=pinned;this.title='Same';this.displayTitle='Same';this.leaves=[{id:id+'1',parent:this},{id:id+'2',parent:this}];this.focused=this.leaves[1];this.root=Object.assign(new SplitContainer(),{children:this.leaves,ratios:[.5,.5],orientation:'h'})}getAllTabs(){return this.leaves}getFocusedTab(){return this.focused}}
 const make=(id,pinned)=>new SplitTabComponent(id,pinned)
 const app=Object.assign(new ActualApp(),{tabs:[],changes:0,selectTab(){throw Error('unexpected select')},duplicateTab(){throw Error('unexpected duplicate')},closeTab(){throw Error('unexpected close')}})
 const rec=Object.assign(new ActualRecovery(),{enabled:true,config:{store:{recoverTabs:true}},getFullRecoveryToken:async t=>({id:t.id,pinned:t.pinned}),recoverTab:async t=>make(t.id,t.pinned)})

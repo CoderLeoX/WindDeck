@@ -658,7 +658,8 @@ export class XTermFrontend extends Frontend {
                 active.closest('.log-tail-preview')?.getClientRects().length)) {
                 return
             }
-            if (active instanceof HTMLElement && active.closest('search-panel')?.getClientRects().length) {
+            if (active instanceof HTMLElement && (active.closest('search-panel')?.getClientRects().length ||
+                active.closest('save-layout-modal')?.getClientRects().length)) {
                 return
             }
             const tabHost = this.element?.parentElement

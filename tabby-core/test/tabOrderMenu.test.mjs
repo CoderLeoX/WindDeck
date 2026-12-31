@@ -12,8 +12,9 @@ function actual(p,klass,names,env={}){
  return new Function(...Object.keys(env),js)(...Object.values(env))
 }
 const locations={TabHeaderMenu:'header',TabBodyMenu:'body',StartPage:'start',LeftToolbar:'left'}
+class SplitContainer {}
 class SplitTabComponent{
- constructor(id,pinned=false){this.id=id;this.displayTitle='Same';this.pinned=pinned;this.leaves=[{id:id+'1',parent:this},{id:id+'2',parent:this}];this.focused=this.leaves[1]}
+ constructor(id,pinned=false){this.id=id;this.displayTitle='Same';this.pinned=pinned;this.leaves=[{id:id+'1',parent:this},{id:id+'2',parent:this}];this.focused=this.leaves[1];this.root=Object.assign(new SplitContainer(),{children:this.leaves,ratios:[.5,.5],orientation:'h'})}
  getAllTabs(){return this.leaves}
  getFocusedTab(){return this.focused}
 }
@@ -22,7 +23,7 @@ const makeApp=()=>Object.assign(new (actual('services/app.service.ts','AppServic
  tabs:[root('P1',true),root('P2',true),new SplitTabComponent('A'),new SplitTabComponent('B'),root('C')],
  changes:0,selectTab(){assert.fail('ordering selected a tab')},duplicateTab(){assert.fail('duplicated tab')},closeTab(){assert.fail('closed tab')},
 })
-const Core=actual('commands.ts','CoreCommandProvider',['provide','tabOrderCommands'],{CommandLocation:locations,Platform:{Windows:'windows',Web:'web'},TAB_COLORS:[],SplitTabComponent,require:()=>''})
+const Core=actual('commands.ts','CoreCommandProvider',['provide','tabOrderCommands','layoutSaveGuard'],{CommandLocation:locations,Platform:{Windows:'windows',Web:'web'},TAB_COLORS:[],SplitTabComponent,SplitContainer,require:()=>''})
 const Service=actual('services/commands.service.ts','CommandService',['getCommands','buildContextMenu'],{CommandLocation:locations,Command:{fromToolbarButton(){assert.fail('unexpected toolbar')}},ToolbarButton:class{}})
 const Header=actual('components/tabHeader.component.ts','TabHeaderComponent',['buildContextMenu'],{SplitTabComponent,CommandLocation:locations})
 const Recovery=actual('services/tabRecovery.service.ts','TabRecoveryService',['saveTabs','recoverTabs'])
