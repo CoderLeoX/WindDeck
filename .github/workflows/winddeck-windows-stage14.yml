@@ -1,7 +1,7 @@
-name: WindDeck Windows — RC25 recording-entry/workbench integrated source and binary build (unverified until package acceptance)
+name: WindDeck Windows — RC26 practical workbench/log reader integrated source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc25-windterm-parity-windows]
+    branches: [rc26-windterm-parity-windows]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc25-windterm-parity-windows'
+    if: github.ref == 'refs/heads/rc26-windterm-parity-windows'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -33,11 +33,11 @@ jobs:
           path: checkpoint
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout frozen RC25 integrated source
+      - name: Checkout frozen RC26 integrated source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: 8c800f7d2334a58cf1a84ff6a79a7293732051a0
+          ref: 749c2703dda0b512201f114c3fcb704ea771cc49
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -47,7 +47,7 @@ jobs:
           node-version: '22.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: RC25 integrated independent identity and installed co-existence acceptance
+      - name: RC26 integrated independent identity and installed co-existence acceptance
         shell: powershell
         run: .\checkpoint\ci\winddeck-full-source\windows-source-build-winddeck-full.ps1 -Mode Package
       - name: Preserve candidate binaries for diagnostics (NOT verified)
@@ -55,7 +55,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-windows-v0.1-rc25-windterm-parity-candidate-unverified
+          name: winddeck-windows-v0.1-rc26-windterm-parity-candidate-unverified
           path: ${{ runner.temp }}/windterm-unsigned-packages
           if-no-files-found: error
           retention-days: 3
@@ -64,7 +64,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc25-windterm-parity-source-build-evidence
+          name: winddeck-rc26-windterm-parity-source-build-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: warn
           retention-days: 7
