@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.23",
+  "version": "0.1.0-rc.24",
   "source": {
-    "commit": "14d46309036b6fa3b188c7345f8d2dd4d70a82b3",
-    "tree": "56eaa7f6c2252c5897c737e7f08f67e6746166e1",
-    "projection": "ff9d95e1ef6928cfc8aa3192dba83357802ea9198af5b7146154f4453586c06a"
+    "commit": "24d2fcc93a388f1b5edce9a4d6bc5ad1043fe718",
+    "tree": "fa694a19f6cc7bd55210506a7c1c361e9eb1fe3c",
+    "projection": "4170932a3a6f757fa3bb8d2dde2b5b1e5d5503d2d25d2a03922f93fc2ee139cb"
   },
   "build": {
-    "run_id": 53012812131,
-    "ci_commit": "357dc42c9e036324e5bbdfffa6533554803d3397"
+    "run_id": 53028158204,
+    "ci_commit": "59619fa865e03e41485b01873d514b04ae3222c4"
   },
   "artifacts": {
     "candidate": {
-      "id": 18350483492,
-      "sha256": "12b6576770254acbd90058f45b61af6c7b9b539eb50cd1024d247e74379b6aae",
-      "bytes": 355671194,
-      "name": "winddeck-windows-v0.1-rc23-windterm-parity-candidate-unverified"
+      "id": 18357430070,
+      "sha256": "ffdac165e560f41e1d812bb188166fcd22e6d2d207a89db172cf15b2dbe3e8bd",
+      "bytes": 355848855,
+      "name": "winddeck-windows-v0.1-rc24-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18350836813,
-      "sha256": "9ec66d7df4b4e6d90b76b77563ff26ad3ae0780803c43ba1239c2e671114c5c8",
-      "bytes": 83854,
-      "name": "winddeck-rc23-windterm-parity-source-build-evidence"
+      "id": 18356452057,
+      "sha256": "aae7c45f5b392acf8af8e61146e615d42e603b362b5cef5e1d2ffbac3a78e126",
+      "bytes": 92632,
+      "name": "winddeck-rc24-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
     "candidate-tests.log": 194,
-    "next-enhancements.log": 109,
+    "next-enhancements.log": 112,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -46,7 +46,8 @@
     "independent-identity.log": 12,
     "rc22-native-receive-tests.log": 23,
     "rc23-ymodem-protocol-tests.log": 11,
-    "rc23-tab-order-tests.log": 6
+    "rc23-tab-order-tests.log": 6,
+    "rc24-layout-rx-source-tests.log": 25
   },
   "scripts": {
     "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",
