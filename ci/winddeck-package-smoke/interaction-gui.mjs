@@ -779,14 +779,15 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(activeOpen.title,'WD-RC8-SAME');assert.match(activeOpen.order,/^\d+\/\d+$/)
   // TrackBy(tab) keeps the exact A2 row DOM object through the B1 focus change.
   // Never silently reselect an unrelated same-name row by a changed ordinal.
-  const targetRow=`(()=>{const e=window.__wdExplorerTargetRow;return e?.isConnected&&e.querySelector('.open-session-title')?.textContent.trim()===${js(activeOpen.title)}&&e.querySelector('.open-session-order')?.textContent.trim()===${js(activeOpen.order)}?e:null})()`
-  const menuAction=async item=>{
+  const menuAction=async(item,expectedTitle=activeOpen.title,expectedOrder=activeOpen.order)=>{
+    const targetRow=`(()=>{const e=window.__wdExplorerTargetRow;return e?.isConnected&&e.querySelector('.open-session-title')?.textContent.trim()===${js(expectedTitle)}&&(e.querySelector('.open-session-order')?.textContent.trim()??null)===${js(expectedOrder)}?e:null})()`
+    assert.equal(await cdp.eval(`(()=>{const e=${targetRow};if(!e)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});return true})()`),true)
     const hit=()=>cdp.eval(`(()=>{const e=${targetRow};if(!e||!(${visible})(e)||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
     const p=await wait('native explorer exact anchored row hit-test',hit)
     await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(150)
     const q=await wait('native explorer row still hit after mouse hover',hit)
     assert.ok(Math.abs(p.x-q.x)<1&&Math.abs(p.y-q.y)<1,'native explorer row moved during pointer hover')
-    assert.equal(await cdp.eval(`(()=>{const e=${targetRow};if(!e)return false;window.__wdExplorerContextWitness=null;e.addEventListener('contextmenu',event=>{const record={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),order:e.querySelector('.open-session-order')?.textContent.trim()};window.__wdExplorerContextWitness=record;setTimeout(()=>{record.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
+    assert.equal(await cdp.eval(`(()=>{const e=${targetRow};if(!e)return false;window.__wdExplorerContextWitness=null;e.addEventListener('contextmenu',event=>{const record={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),order:e.querySelector('.open-session-order')?.textContent.trim()??null};window.__wdExplorerContextWitness=record;setTimeout(()=>{record.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
     // Electron's native Menu.popup({}) uses the actual desktop cursor. A
     // CDP trusted renderer click does not position that OS cursor. Convert
     // the already hit-tested CSS point to the actual owned physical window.
@@ -797,16 +798,88 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
     const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(screenPoint.x),'-Y',String(screenPoint.y)],{windowsHide:true,timeout:15000})
     const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
     const witness=await wait('trusted actual A2 explorer contextmenu reached exact row',()=>cdp.eval('window.__wdExplorerContextWitness?.defaultPrevented!==undefined?window.__wdExplorerContextWitness:null'))
-    assert.deepEqual(witness,{trusted:true,button:2,within:true,order:activeOpen.order,defaultPrevented:true})
+    assert.deepEqual(witness,{trusted:true,button:2,within:true,order:expectedOrder,defaultPrevented:true})
     evidence.explorerNativeMenuWitnesses??=[];evidence.explorerNativeMenuWitnesses.push({item,witness,point:q,nativeWindow,nativeMouse:mouse})
     // Real Windows UIA still must find the exact visible owned native item and invoke it.
-    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item],{windowsHide:true,timeout:25000})
-    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item)
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-ExplorerMenu'],{windowsHide:true,timeout:25000})
+    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.deepEqual(native.menuLabels,['Focus session','Rename session...','Close session...','Locate saved session']);evidence.rc22ExplorerMenus??=[];evidence.rc22ExplorerMenus.push({item,labels:native.menuLabels,witness})
   }
   const confirmClose=async action=>{
     const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-close-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Title',activeOpen.title+' ('+activeOpen.order+')','-Action',action],{windowsHide:true,timeout:25000})
     const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.action,action);assert.equal(native.defaultCancel,true)
   }
+  // RC22: target A2 remains the exact anchored inactive split leaf while
+  // B1 is active. Use the real native menu/actual modal, never a controller call.
+  await cycleTo('B','B1');await focusS('B1')
+  const rc22Peers=await connections(),rc22Tx=Object.fromEntries(await Promise.all(rc22Peers.map(async s=>[s,await tx(s)])))
+  const rc22Config=await readFile(configFile)
+  const rc22Title='WD-RC22-EXACT-A2'
+  const rc22RowsUnchanged=()=>cdp.eval(`window.__wdRc22RowRefs.every(r=>r.e.isConnected&&r.e.querySelector('.open-session-title')?.textContent.trim()===r.title&&(r.e.querySelector('.open-session-order')?.textContent.trim()??null)===r.order)`)
+  assert.equal(await cdp.eval(`(()=>{window.__wdRc22RowRefs=[...document.querySelectorAll('.open-session-row')].map(e=>({e,title:e.querySelector('.open-session-title')?.textContent.trim(),order:e.querySelector('.open-session-order')?.textContent.trim()??null}));return window.__wdRc22RowRefs.length})()`),5)
+  const renameInput=q('rename-tab-modal input.form-control'),renameDialog=q('rename-tab-modal')
+  async function rc22OpenRename(title=activeOpen.title,order=activeOpen.order){
+   await menuAction('Rename session...',title,order)
+   await wait('RC22 rename actual focused input',()=>cdp.eval(`(()=>{const e=${renameInput};return !!e&&document.activeElement===e&&e.value===${js(title)}&&e.selectionStart===0&&e.selectionEnd===e.value.length})()`))
+  }
+  async function rc22LocalTX(stage){
+   await delay(250);assert.deepEqual(await connections(),rc22Peers);await n(3,2)
+   for(const peer of rc22Peers){assert.equal((await status()).sessions[peer].closed,false);await exact(peer,rc22Tx[peer])}
+   if(stage)await focusS('B1')
+   assert.ok((await readFile(configFile)).equals(rc22Config),'live session rename unexpectedly persisted saved profile')
+  }
+  async function rc22ReleaseKey(target,k,code,num){
+   assert.equal(await cdp.eval(`(()=>{const e=${target};if(!e||document.activeElement!==e)return false;window.__wdRc22KeyEvents=[];for(const type of ['keydown','keyup'])e.addEventListener(type,v=>{window.__wdRc22KeyEvents.push({type,key:v.key,trusted:v.isTrusted,exact:v.target===e,focused:document.activeElement===e,repeat:v.repeat})},{capture:true,once:true});return true})()`),true)
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num})
+   await delay(150)
+   assert.equal(await cdp.eval(`!!(${renameDialog})&&document.activeElement===${target}`),true,'rename closed before key release')
+   await rc22LocalTX(false)
+   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num})
+   const events=await wait('RC22 exact modal keyup witness',()=>cdp.eval('window.__wdRc22KeyEvents?.length===2?window.__wdRc22KeyEvents:null'))
+   assert.deepEqual(events,['keydown','keyup'].map(type=>({type,key:k,trusted:true,exact:true,focused:true,repeat:false})))
+   await wait('RC22 rename modal actually closed',()=>cdp.eval(`!(${renameDialog})&&!document.querySelector('ngb-modal-window')`))
+   evidence.rc22RenameKeys??=[];evidence.rc22RenameKeys.push({key:k,events})
+  }
+  await rc22OpenRename()
+  await cdp.call('Input.insertText',{text:'WD-RC22-CANCEL'})
+  await key('Home','Home',36);await key('End','End',35)
+  await rc22ReleaseKey(renameInput,'Escape','Escape',27)
+  assert.equal(await rc22RowsUnchanged(),true);await rc22LocalTX(true)
+  await rc22OpenRename();await cdp.call('Input.insertText',{text:rc22Title})
+  const cancelRename=text('rename-tab-modal button','Cancel')
+  await click(renameInput);await key('Tab','Tab',9)
+  const saveRename=text('rename-tab-modal button','Save')
+  await wait('RC22 actual Tab to Save',()=>cdp.eval(`document.activeElement===${saveRename}`))
+  await key('Tab','Tab',9);await wait('RC22 actual Tab to Cancel',()=>cdp.eval(`document.activeElement===${cancelRename}`))
+  await key('Home','Home',36);await key('End','End',35);await key('c','KeyC',67,2)
+  await rc22ReleaseKey(cancelRename,' ','Space',32)
+  assert.equal(await rc22RowsUnchanged(),true);await rc22LocalTX(true)
+  await rc22OpenRename();await cdp.call('Input.insertText',{text:rc22Title})
+  await rc22ReleaseKey(renameInput,'Enter','Enter',13)
+  await wait('RC22 exact target-only rename',()=>cdp.eval(`(()=>{const e=window.__wdExplorerTargetRow;return !!e?.isConnected&&e.querySelector('.open-session-title')?.textContent.trim()===${js(rc22Title)}&&!e.querySelector('.open-session-order')&&window.__wdRc22RowRefs.every(r=>r.e===e||r.e.isConnected&&r.e.querySelector('.open-session-title')?.textContent.trim()===r.title)})()`))
+  await rc22LocalTX(true);await shot('rc22-inactive-exact-A2-rename.png')
+  // Restore through the real menu before legacy duplicate ranks/close tests.
+  await rc22OpenRename(rc22Title,null);await cdp.call('Input.insertText',{text:activeOpen.title})
+  await key('Tab','Tab',9);await wait('RC22 actual Tab to Save restore',()=>cdp.eval(`document.activeElement===${saveRename}`))
+  await key('Home','Home',36);await key('End','End',35);await key('c','KeyC',67,2)
+  await rc22ReleaseKey(saveRename,'Enter','Enter',13)
+  await wait('RC22 restored all exact original row identities/titles/ranks',rc22RowsUnchanged);await rc22LocalTX(true)
+  evidence.checks.rc22ExplorerInactiveLeafRenameCancelKeyupNoTX=true
+  // Locate the inactive A2 row's saved A profile while B1 remains active.
+  await ensureGroupVisible('A');await click(groupRow('A'))
+  await wait('RC22 saved exact A collapsed; same-title B remains visible',()=>cdp.eval(`!(${savedRow('A')})&&!!(${savedRow('B')})&&(${groupRow('A')})?.getAttribute('aria-expanded')==='false'`))
+  const rc22Collapse=await cdp.eval('localStorage.profileGroupCollapsed'),rc22LocateConfig=await readFile(configFile)
+  // Native Explorer target is still the original A2 DOM row, not a name query.
+  await menuAction('Locate saved session')
+  const rc22Located=await wait('RC22 exact saved A id/type real visible scroll',()=>cdp.eval(`(()=>{const a=${savedRow('A')},b=${savedRow('B')},tree=document.querySelector('profile-tree .profile-tree');if(!a||!b||!tree)return null;const r=a.getBoundingClientRect(),t=tree.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.top>=t.top-1&&r.bottom<=t.bottom+1&&a.contains(document.elementFromPoint(x,y))?{id:a.dataset.savedProfileId,type:a.dataset.savedProfileType,bStillExpanded:(${groupRow('B')})?.getAttribute('aria-expanded')==='true',inactiveA:!a.classList.contains('profile-row-active')}:null})()`))
+  assert.deepEqual(rc22Located,{id:'ssh:custom:wd-rc8-A',type:'ssh',bStillExpanded:true,inactiveA:true})
+  assert.equal(await cdp.eval('localStorage.profileGroupCollapsed'),rc22Collapse);assert.ok((await readFile(configFile)).equals(rc22LocateConfig))
+  await rc22LocalTX(true);await shot('rc22-inactive-exact-saved-A-locate.png')
+  evidence.rc22Locate={...rc22Located,active:'B1'}
+  evidence.checks.rc22ExplorerLocateInactiveExactSavedNoLaunch=true
+  // Restore ordinary expanded preference exactly as the old Locator gate.
+  await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 temporary reveal collapsed for restore',()=>cdp.eval(`!(${savedRow('A')})`))
+  await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 explicit saved A group expanded',()=>cdp.eval(`!!(${savedRow('A')})`))
+  evidence.checks.rc22ExplorerNativeFourItemsExact=true
   await cycleTo('B','B1');await menuAction('Focus session');await focusS('A2')
   const connBefore=await connections(),allTX=Object.fromEntries(await Promise.all(connBefore.map(async s=>[s,await tx(s)])))
   await menuAction('Close session...');await confirmClose('Cancel');await n(3,2)
