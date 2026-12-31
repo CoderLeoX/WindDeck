@@ -1,7 +1,7 @@
-name: WindDeck RC25 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC26 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc25-windterm-parity-acceptance]
+    branches: [rc26-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '1a05d68bd49b85a8d338230c65ba37279731e5e89aa6bf50de023def7f653b23'
+  WD_BINDING_SHA256: '9657044a0df1fa5fd2ebd9500c2d68d8a118f77f37d0f5a72988da2a7ec39045'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -368,7 +368,7 @@ jobs:
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'smoke.mjs'='554fd2e0e28325e0538d3727149fa1cda8327b693b32516105c56ef429524dd6'
               'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='7717191d5ce29c1d9dfd9d3daf8c59cef6b142b707e4d747f5f49668ade4e405'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
@@ -528,7 +528,7 @@ jobs:
               'sftp_fixture.py'='04a28888905c68f7dbb73cd790eae670b0b13e087456ab10c42de34845e28a28'
               'sftp-host-fixture-test.py'='4d023aeaf75e7612b77f3f7ffeb33d73e88a5cf4fad0b04eed35bfde5c0bebd0'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -946,7 +946,7 @@ jobs:
               'rsa-native-picker.ps1'='28e4d71cace13ceeb49ddcb916f4db668c6231b45daae6eaf4e3fe57801aa867'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
           }
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact RSA fixture: $name"}
@@ -1032,7 +1032,7 @@ jobs:
               'sftp-completion-smoke.mjs'='9fff02280518e4ec7f7b9dbda25d4d1c58c9ec4f931690c5b73f6b97651811e6'
               'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -1123,7 +1123,7 @@ jobs:
               'paste-gui.mjs'='23342029cfbdaf78ceeeea4e41e6a9e99b552acb3c7c5d6fa1be10810f2a3a21'
               'paste-smoke.mjs'='a36b7d586dca5ab5a23cd8bd0f4bd91bc02d5c77dd772feb056396ab741e2fe9'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -1206,7 +1206,7 @@ jobs:
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'xmodem-package-smoke.mjs'='0f0e3090546089a298943c1ef1e58cb206a467e80ccbe07c975d8efccfc69df2'
               'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='7717191d5ce29c1d9dfd9d3daf8c59cef6b142b707e4d747f5f49668ade4e405'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
@@ -1329,7 +1329,7 @@ jobs:
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='9f1706c2a7ee8de3051b91515a5013db35ae4900338a7c37941483e6e7a88bf0'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -1412,7 +1412,7 @@ jobs:
               'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
               'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){

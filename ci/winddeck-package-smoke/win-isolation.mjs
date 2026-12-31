@@ -10,8 +10,8 @@ import {samePath} from './smoke-lib.mjs'
 const execute=promisify(execFile)
 export const externalIPv4=['0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255']
 export const externalIPv6=['::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
-async function ps(script,vars={}){
- const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop'; "+script],{timeout:15000,windowsHide:true,env:{...process.env,...vars}})
+async function ps(script,vars={},timeout=90000){
+ const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop'; "+script],{timeout,windowsHide:true,env:{...process.env,...vars}})
  return stdout.trim()
 }
 export async function discoverPrograms(exe){
@@ -85,6 +85,6 @@ export async function checkListener(port,pid,exe){
 // Fresh artifact is exclusive to this job. Verify absence prelaunch; afterward only
 // processes whose actual executable path matches one of these unique artifact files.
 export async function artifactProcesses(programs,terminate=false){
- const raw=await ps("$paths=@(ConvertFrom-Json $env:SMOKE_PROGRAMS); $p=@(Get-Process | Where-Object { $_.Path -and $paths -contains $_.Path }); if($env:SMOKE_TERMINATE -eq 'yes'){foreach($proc in $p){$proc | Stop-Process -Force -ErrorAction Stop}}; ConvertTo-Json -InputObject @($p | ForEach-Object { $_.Id }) -Compress",{SMOKE_PROGRAMS:JSON.stringify(programs),SMOKE_TERMINATE:terminate?'yes':'no'})
+ const raw=await ps("$paths=@(ConvertFrom-Json $env:SMOKE_PROGRAMS); $names=@($paths | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }); $p=@(foreach($proc in (Get-Process | Where-Object { $names -contains $_.ProcessName })){ $actual=$proc.Path; if(!$actual){if($proc.HasExited){continue}; throw 'Matching executable name has unreadable path'}; if($paths -contains $actual){$proc} }); if($env:SMOKE_TERMINATE -eq 'yes'){foreach($proc in $p){$proc | Stop-Process -Force -ErrorAction Stop}}; ConvertTo-Json -InputObject @($p | ForEach-Object { $_.Id }) -Compress",{SMOKE_PROGRAMS:JSON.stringify(programs),SMOKE_TERMINATE:terminate?'yes':'no'},60000)
  return JSON.parse(raw)
 }
