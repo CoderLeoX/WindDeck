@@ -425,6 +425,43 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.dockTrustedLayoutFlipSearchScrollSameTreeNoTx=true;evidence.checks.dockMirroredDragFocusAndNarrowWidthPersistence=true;evidence.checks.dockRawPrefixExactSameThreePeers=true
   evidence.dockLayout={initial:dockLeft,right:dockRight,grew,focusRestored,maxDock,minDock,restoredDock,originalWidthRestored,scrollTopPreserved:dockScroll,peerCount:dockPeers.length,rawInitialBytes:dockRaw.b.length,rawFinalBytes:dockEndRaw.b.length}
   await shot('rc14-dock-left-restored.png')
+
+  // RC20 additive: menu actions must target existing tabs/panes, not launch
+  // new connections, and preserve already recording peer streams.
+  {
+   const peers=await connections(),before=Object.fromEntries(await Promise.all(peers.map(async k=>[k,await tx(k)])))
+   const recorded=await focusRaw('A1',5),startRx=await rx('A1')
+   const menuButton=label=>text('.workspace-menubar button.workspace-menu-button',label)
+   const menuChoice=label=>text('.workspace-menubar .dropdown-menu.show button',label)
+   const menuAction=async(group,label)=>{await dockTrustedClick(menuButton(group),'RC20 open '+group);await dockTrustedClick(menuChoice(label),'RC20 '+label);await wait('RC20 menu closed '+label,()=>cdp.eval("!document.querySelector('.workspace-menubar .dropdown-menu.show')"))}
+   await select('A','A1')
+   await menuAction('Session','Next tab');await focusS('B1')
+   await menuAction('Session','Previous tab');await focusS('A1')
+   await menuAction('Session','Toggle last tab');await focusS('B1')
+   await menuAction('Session','Toggle last tab');await focusS('A1')
+   await menuAction('View','Focus next pane');await focusS('A2')
+   await menuAction('View','Focus previous pane');await focusS('A1')
+   await menuAction('View','Maximize or restore pane')
+   await wait('RC20 A1 maximized',()=>cdp.eval(`!!(${pane('A1')})&&!((${pane('A2')})&&(${visible})(${pane('A2')}))`))
+   await menuAction('View','Maximize or restore pane')
+   await wait('RC20 A1/A2 restored',()=>cdp.eval(`!!(${pane('A1')})&&!!(${pane('A2')})`));await focusS('A1')
+   const layoutGeometry=()=>cdp.eval(`(()=>{const c=document.querySelector('.window>.content.main'),t=c?.querySelector('.tab-bar'),b=c?.querySelector('tab-body.active');if(!t||!b)return null;const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};return {classes:[...c.classList],tab:rect(t),body:rect(b),width:innerWidth,scrollWidth:document.documentElement.scrollWidth}})()`)
+   const positions=[]
+   for(const direction of ['left','right','bottom','top']){
+    await dockTrustedClick(layoutButton,'RC20 open tab location')
+    const entry=q('.workspace-menubar .dropdown-menu.show button[aria-label="Tabs: '+direction+'"]')
+    await dockTrustedClick(entry,'RC20 dock tabs '+direction)
+    const state=await wait('RC20 actual tab geometry '+direction,async()=>{const r=await layoutGeometry();if(!r||r.scrollWidth>r.width+1)return null;return direction==='left'?r.classes.includes('tabs-on-left')&&r.tab.x<r.body.x?r:null:direction==='right'?r.classes.includes('tabs-on-right')&&r.tab.x>r.body.x?r:null:direction==='bottom'?!r.classes.includes('tabs-on-top')&&r.tab.y>r.body.y?r:null:r.classes.includes('tabs-on-top')&&!r.classes.includes('tabs-on-left')&&!r.classes.includes('tabs-on-right')&&r.tab.y<r.body.y?r:null})
+    await wait('RC20 persisted tab position '+direction,async()=>{const raw=(await readFile(configFile)).toString();const saved=raw.match(/tabsLocation:\s*(top|bottom|left|right)(?:\s|$)/)?.[1]??'top';return saved===direction})
+    positions.push({direction,...state});await shot('rc20-tabs-'+direction+'.png')
+   }
+   await select('A','A1');assert.deepEqual(await connections(),peers);for(const k of peers)await exact(k,before[k])
+   await wait('RC20 recording remains live after layouts',async()=>await rx('A1')>=startRx+5)
+   const last=await focusRaw('A1',recorded.seq+2);assert.equal(last.name,recorded.name);assert.equal(digest(last.b.subarray(0,recorded.b.length)),digest(recorded.b))
+   evidence.rc20LayoutPositions=positions
+   evidence.checks.rc20TabPaneMenuGeometryPersistNoTX=true
+  }
+
   // Actual CDK pane drag after the Focus gate; preserve every prior peer and
   // restore initial A1/A2 geometry before the unchanged search/browse gates.
   const splitRoot=()=>`(${pane('A1')})?.closest('split-tab')`
@@ -548,6 +585,30 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('cleared query retains local search focus',()=>cdp.eval(`(()=>{const e=${searchInput};return !!e&&e.value===''&&document.activeElement===e})()`))
    assert.equal(await cdp.eval(`!!(${inner(pane('A1'),'search-panel .result-counter')})`),false)
+
+   // RC20 additive mark mode using two unique, genuinely received markers
+   // from the paused peer; sibling streams continue and no key reaches them.
+   const markButton=inner(pane('A1'),'search-panel button[aria-pressed]')
+   const markers=await cdp.eval(`(()=>{const e=${pane('A1')};return [...new Set(e.querySelector('.xterm-rows').textContent.match(/WD_RX_A1_[0-9]{5}/g)??[])].slice(0,2)})()`)
+   assert.equal(markers.length,2,'need two actual peer markers for RC20 mark')
+   await dockTrustedClick(markButton,'RC20 Mark mode')
+   await wait('RC20 mark mode keeps search focus',()=>cdp.eval(`(${markButton})?.getAttribute('aria-pressed')==='true'&&document.activeElement===${searchInput}`))
+   await cdp.call('Input.insertText',{text:markers.join('|')})
+   const counter=inner(pane('A1'),'search-panel .result-counter')
+   const markState=()=>cdp.eval(`(${counter})?.textContent.trim()`)
+   const beforeNav=await wait('RC20 exact combined mark count',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')?v:null})
+   await key('ArrowDown','ArrowDown',40)
+   const afterNav=await wait('RC20 next combined mark',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')&&v!==beforeNav?v:null})
+   await key('ArrowUp','ArrowUp',38);await wait('RC20 previous combined mark',async()=>(await markState())===beforeNav)
+   await shot('rc20-multiple-real-rx-marks.png')
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('RC20 mark query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
+   await dockTrustedClick(markButton,'RC20 exit Mark mode')
+   await wait('RC20 ordinary search restored',()=>cdp.eval(`(${markButton})?.getAttribute('aria-pressed')==='false'&&document.activeElement===${searchInput}`))
+   await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   evidence.rc20Mark={markers,beforeNav,afterNav}
+   evidence.checks.rc20ActualMultiMarkNavigationNoTX=true
+
    await key('Escape','Escape',27)
    await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
@@ -810,6 +871,73 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.checks.rc16AllNewPeersClosedAndNoRecovery=true
   }
   await runRC16WorkbenchMenuGate()
+
+  // RC20 actual native QuickBar escape-mode confirmation: two dedicated
+  // localhost peers, never execute a shell command in fixture server.
+  {
+   const prior=await connections()
+   await click(launch('A'),2)
+   const a=await wait('RC20 fresh A',async()=>{const x=(await connections()).filter(k=>!prior.includes(k));return x.length===1&&x[0].startsWith('A')?x[0]:null});await ready(a)
+   await click(launch('B'),2)
+   const b=await wait('RC20 fresh B',async()=>{const x=(await connections()).filter(k=>!prior.includes(k)&&k!==a);return x.length===1&&x[0].startsWith('B')?x[0]:null});await ready(b)
+   const beforeA=await tx(a),beforeB=await tx(b),endpoint='127.0.0.1:'+(await status()).ports.A,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce
+   const controlButton=q('button.quickbar-command[aria-label="Escape fixture: Control"]')
+   const literal=q('button.quickbar-command[aria-label="Escape fixture: Literal"]')
+   const native=async(mode,action)=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc20-quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Marker',marker,'-Endpoint',endpoint,'-Mode',mode,'-Action',action],{windowsHide:true,timeout:25000})
+    const result=JSON.parse(stdout.trim());assert.ok(result.pass&&result.defaultCancel&&result.matchingCommandText&&result.matchingEndpoint);return result
+   }
+   const actualTarget=()=>cdp.eval(`document.querySelector('.quickbar-target')?.innerText.includes(${js(endpoint)})`)
+   await select('A',a);await wait('RC20 exact QuickBar target',actualTarget)
+   await dockTrustedClick(controlButton,'RC20 interpreted escape Cancel')
+   const cancelled=await native('Escaped','Cancel');await exact(a,beforeA);await exact(b,beforeB)
+   await select('A',a);await wait('RC20 exact QuickBar target retained',actualTarget)
+   await dockTrustedClick(controlButton,'RC20 interpreted escape Send')
+   const escaped=await native('Escaped','Send')
+   const withEscape=Buffer.concat([beforeA,Buffer.from(marker),Buffer.from([3])])
+   await exact(a,withEscape);await exact(b,beforeB)
+   await select('A',a);await wait('RC20 exact legacy literal target',actualTarget)
+   await dockTrustedClick(literal,'RC20 literal Send')
+   const literalApproval=await native('Literal','Send')
+   const withLiteral=Buffer.concat([withEscape,Buffer.from(marker+'\\x03')])
+   await exact(a,withLiteral);await exact(b,beforeB)
+   await assertRxThrough(a,5);await assertRxThrough(b,5)
+   evidence.rc20QuickBar={cancelled,escaped,literalApproval,escapedTail:withEscape.subarray(-1).toString('hex'),literalTail:withLiteral.subarray(-4).toString('hex'),otherPeerBytes:beforeB.length}
+   evidence.checks.rc20NativeEscapeAndLiteralExactOnceCancelZeroTX=true
+
+   // Actual packaged SSH recording: freeze only A, force a valid UTF-8
+   // scalar to straddle the real 1 MiB RAW limit, and drain using the
+   // normal close path before comparing both files and rendered sidecars.
+   await writeFile(control,'PAUSE_UTF8_'+a)
+   await wait('RC20 A paused for exact recording boundary',async()=>(await status()).sessions[a].searchPaused)
+   const pausedRx=await rx(a),cap=1024*1024
+   const firstRaw=await focusRaw(a,pausedRx)
+   await delay(250)
+   const beforeRaw=await readFile(join(recordingDir,firstRaw.name))
+   assert.ok(beforeRaw.length<cap-1)
+   const padding=cap-1-beforeRaw.length
+   const match=firstRaw.name.match(/^(.*)-0001\.raw$/)
+   assert.ok(match,'unexpected log segment name')
+   const utf8=Buffer.from('中文🙂\r\n')
+   await writeFile(control,'WRITE_UTF8_'+a+'_'+padding)
+   await wait('RC20 injected multilingual stream complete',async()=>(await status()).sessions[a].events.includes('utf8-sent'),30000)
+   await wait('RC20 first raw reaches exact cap',async()=>(await readFile(join(recordingDir,firstRaw.name))).length===cap,15000)
+   await select('A',a);await command('Close focused pane');await wait('RC20 A closed',async()=>(await status()).sessions[a].closed);await exact(a,withLiteral)
+   const first=await readFile(join(recordingDir,firstRaw.name))
+   assert.ok(first.equals(Buffer.concat([beforeRaw,Buffer.alloc(padding,0x50),utf8.subarray(0,1)])))
+   const secondName=match[1]+'-0002.raw'
+   await wait('RC20 second raw exact remainder',async()=>{try{return (await readFile(join(recordingDir,secondName))).equals(utf8.subarray(1))}catch(e){if(e.code==='ENOENT')return false;throw e}})
+   const text1=await readFile(join(recordingDir,firstRaw.name.replace(/\.raw$/,'.log')),'utf8')
+   const text2=await readFile(join(recordingDir,secondName.replace(/\.raw$/,'.log')),'utf8')
+   assert.ok(!text1.includes('\ufffd')&&!text2.includes('\ufffd')&&text2.includes(utf8.toString('utf8')),'RC20 UTF-8 text corruption at RAW boundary')
+   evidence.rc20UnicodeRotation={rawLengths:[cap,utf8.length-1],sha:[digest(first),digest(await readFile(join(recordingDir,secondName)))],padding,validText:true,exactPrefix:true}
+   evidence.checks.rc20NativeUtf8RotationRawTextExact=true
+
+   await select('B',b);await command('Close focused pane');await wait('RC20 B closed',async()=>(await status()).sessions[b].closed);await exact(b,beforeB)
+   assert.deepEqual((await connections()).sort(),[...prior,a,b].sort())
+   await wait('RC20 fresh peers all closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+  }
+
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

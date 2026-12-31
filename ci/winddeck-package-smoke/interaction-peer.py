@@ -48,6 +48,19 @@ def serve(conn,s):
     if paused!=search_paused:
      search_paused=paused
      with lock:sessions[s]['searchPaused']=paused;report()
+   # RC20 purely synthetic, explicitly scoped UTF-8 boundary injection.
+   # Initial ACK freezes this peer while sibling RX and all TX stay active.
+   if command=='PAUSE_UTF8_'+s and not search_paused:
+    search_paused=True
+    with lock:sessions[s]['searchPaused']=True;report()
+   if command.startswith('WRITE_UTF8_'+s+'_') and search_paused and 'utf8-sent' not in sessions[s]['events']:
+    n=int(command.rsplit('_',1)[-1])
+    if not 0<=n<1048576:raise RuntimeError('invalid isolated padding')
+    while n:
+     size=min(16384,n);ch.sendall(b'P'*size);n-=size;time.sleep(.04)
+    payload='中文🙂\r\n'.encode('utf-8')
+    ch.sendall(payload[:1]);time.sleep(.2);ch.sendall(payload[1:])
+    add(s,'utf8-sent')
    if not search_paused and time.monotonic()>=next_rx:
     with lock:seq=sessions[s]['rx']+1
     ch.sendall(('WD_RX_%s_%05d\r\n'%(s,seq)).encode())
