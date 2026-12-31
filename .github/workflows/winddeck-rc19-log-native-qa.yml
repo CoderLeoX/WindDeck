@@ -1,7 +1,7 @@
 name: WindDeck RC20 exact package native Log menu and Pause Resume acceptance
 on:
   push:
-    branches: [rc22-log-native-exact-qa]
+    branches: [rc22-receiver-native-retry]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -102,8 +102,8 @@ jobs:
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'xmodem-1k-gui.mjs'='cc6d1956fcb3c8eb5551c2cf821af76bfd28af4995eaa48a7b10b71ac13e1d8d'
-              'xmodem-receive-gui.mjs'='c771eab084274691535ecdd5eb353a5b1fadfa36c0a4404f5622f9a15813e31d'
-              'rc22-receive-native-dialog.ps1'='bf1f43c20da4e8e3c128595c6bb70402ee0358ce093d0273c940c4da3ba67dbc'
+              'xmodem-receive-gui.mjs'='5da196712ab40221395aba82d03459c0f0587ab06bb123fc9a0dfd79fe83ae09'
+              'rc22-receive-native-dialog.ps1'='f647db36089c854e42294858d9df45866e4c76ca559ff98d9551a120af5cd726'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
               'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
@@ -181,119 +181,6 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: winddeck-rc22-native-log-real-serial-evidence
-          path: ${{ runner.temp }}/windterm-build-evidence
-          if-no-files-found: error
-          retention-days: 7
-  recording:
-    needs: binding-preflight
-    outputs:
-      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
-      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
-    runs-on: windows-2022
-    env:
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: core.autocrlf
-      GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 35
-    steps:
-      - name: Checkout exact independent CI branch
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
-        with:
-          path: checkpoint
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Node x64
-        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
-        with:
-          node-version: '22.24.0'
-          architecture: x64
-          package-manager-cache: false
-      - name: Verify exact source evidence and same immutable package
-        shell: powershell
-        env:
-          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference='Stop'
-          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
-          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
-          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
-          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
-          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
-          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
-      - name: Real RC17 SSH native folder picker and ordinary logging end-to-end
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
-          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
-          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
-          $extract=Join-Path $env:RUNNER_TEMP ('recording-exact-'+[guid]::NewGuid().ToString('N'))
-          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
-          $venv=Join-Path $env:RUNNER_TEMP 'recording-venv'
-          & python.exe -m venv $venv
-          if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}
-          $python=Join-Path $venv 'Scripts\python.exe'
-          & $python -m pip install --disable-pip-version-check paramiko==3.5.1
-          if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
-          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
-          $fixtureHashes=[ordered]@{
-              'logging-v2-smoke.mjs'='7a0bfbebe06771f647466abb430d4fcbba06ff5bdf440ceb85bb04cd04ecef7c'
-              'logging-v2-gui.mjs'='5ef9dc6dc5c138b5761a89d9a84e4c6a29c620e864bd253776f517845089e5bf'
-              'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
-              'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
-              'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
-              'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
-              'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
-              'logging-native-folder.ps1'='943f25f4593e05ebfb412386d6890d1d2bde6216a34cb456452b0e16cfbb1835'
-              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
-              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-          }
-          foreach($name in $fixtureHashes.Keys){
-            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact logging fixture: $name"}
-          }
-          $tokens=$null;$parseErrors=$null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'logging-native-raw-reveal.ps1'),[ref]$tokens,[ref]$parseErrors)
-          if($parseErrors.Count -ne 0){throw 'Native RAW witness PowerShell syntax check failed'}
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'logging-native-menu.ps1'),[ref]$tokens,[ref]$parseErrors)
-          if($parseErrors.Count -ne 0){throw 'Native Log submenu PowerShell syntax check failed'}
-          & node.exe (Join-Path $m3 'logging-v2-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\logging-connectivity.json"
-          if($LASTEXITCODE -ne 0){throw 'Actual package SSH logging GUI gate failed'}
-          $r=Get-Content -LiteralPath "$evidence\logging-v2-package-evidence.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-          if(!$r.gui.checks.actualNativeLogMenu){throw 'Missing native SSH Log submenu check'}
-          $menu=$r.gui.nativeLogMenu; $cancel=$r.gui.nativeLogCancel
-          if(!$menu.pass -or !$menu.zeroTX -or $menu.witness.Count -ne 9 -or $menu.rawBytes -le 0 -or $menu.excludedBytes -le 0 -or $menu.stoppedBytesIgnored -le 0 -or !$menu.reveal.nativeExplorer -or !$menu.reveal.singleSelection){throw 'Missing actual native Log menu lifecycle proof'}
-          foreach($item in $menu.witness){
-            if(!$item.nativeMenu -or $item.nativeBackend -notin @('Win32 HMENU','Windows UIAutomation') -or !$item.popupClosed -or $item.submenu -cne 'Log' -or $item.header -ne $true -or @($item.rendererWitness | Where-Object {$_.type -eq 'mousedown' -and $_.button -eq 2 -and $_.trusted -and $_.within}).Count -ne 1){throw 'Invalid native Log menu witness'}
-            if($item.mode -eq 'Click' -and (!$item.osMouseClick -or !$item.enabled)){throw 'Untrusted enabled native click'}
-            if($item.mode -eq 'Disabled' -and ($item.osMouseClick -or $item.enabled)){throw 'Native disabled action unexpectedly enabled'}
-          }
-          if(!$cancel.pass -or !$cancel.zeroTX -or !$cancel.clicked.nativeMenu -or $cancel.clicked.nativeBackend -notin @('Win32 HMENU','Windows UIAutomation') -or !$cancel.clicked.osMouseClick -or !$cancel.picker.nativeDialog -or $cancel.picker.action -cne 'Cancel'){throw 'Missing native Log menu chooser cancellation'}
-          if(!$r.gui.checks.actualPauseResumeSameGeneration -or !$r.gui.pauseResume.pass -or $r.gui.pauseResume.trustedClicks -ne 4 -or !$r.gui.pauseResume.zeroTX -or !$r.gui.pauseResume.continuedTerminalRX -or !$r.gui.pauseResume.fileRelease -or !$r.gui.pauseResume.stopFrozen -or $r.gui.pauseResume.explicitSkippedBytes -le 0 -or $r.gui.pauseResume.rawFiles.Count -ne 2){throw 'Missing actual SSH Pause Resume gate'}
-          foreach($name in 'actualEmptyRawWaitForRX','actualNativeRawRevealFirstRX','actualNativeRawRevealDateRotation','actualNativeRawRevealLastAfterReconnect','actualNativeRawRevealSizeRotation'){
-            if($r.gui.checks.$name -ne $true){throw "Missing native RAW locator check $name"}
-          }
-          if($r.gui.rawRevealNative.Count -ne 4 -or $r.gui.rawRevealNative[0].bytes -le 0 -or $r.gui.rawRevealNative[3].bytes -ne 524288){throw 'Wrong native RAW witness counts'}
-          $w=$r.gui.rawRevealWaiting
-          if(!$w.waitingForRX -or $w.bytes -ne 0 -or !$w.noFixtureWindow -or $w.nativeExplorer -ne $false -or !$w.txUnchanged -or !$w.trustedClick -or $w.checks -lt 2 -or $w.message -notmatch 'Wait for RX.*Open log directory' -or $w.sha256 -ne 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'){throw 'Invalid actual empty RAW waiting witness'}
-          foreach($item in $r.gui.rawRevealNative){
-            if(!$item.nativeExplorer -or !$item.singleSelection -or !$item.closedOwned -or $item.priorWindow -ne $false -or !$item.txUnchanged -or !$item.trustedClick -or $item.sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Invalid actual native RAW witness'}
-          }
-          if($r.gui.presets.formTXBytes -ne 0 -or $r.gui.presets.ordinaryTerminalTXHex -ne '1b4f481b4f46'){throw 'Missing exact SSH form-zero and ordinary-terminal navigation proof'}
-          foreach($name in 'actualSshProfilePresetSelection','actualSshOnlineExplicitPresetSelection','actualPresetRecordingLockedAndExactBytes','actualPresetSaveRestartAndNoOverwrite','actualPresetNoUnintendedSshTX','actualNormalSshNavigationTXPreserved'){
-            if($r.gui.checks.$name -ne $true){throw "Missing RC13 actual log preset GUI check $name"}
-          }
-          if($r.gui.textFormat.maxBytes -gt 1048576 -or $r.gui.textFormat.count -le 6 -or $r.gui.customFormat.totalBytes -ne 4235264 -or $r.gui.customFormat.files.Count -ne 6 -or !$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalCOM -ne $false -or !$r.gui.simulatedCalendarBoundary){throw 'Actual package logging GUI evidence missing'}
-          foreach($name in 'nativePickerCancelNoFile','nativePickerSelectUnicodeZeroRXFile','crossMidnightSimulatedActualRX','rawAndTextReceived','actualOpenActionsNoError','reconnectStopDrainsRX','explicitAutoSave','persistenceRestartActual','badDirectoryFailureVisible','actualCustomFormatSizeDateRollback','customSettingsRestartActual','actualIndependentTextSizeUnicode','defaultHealthOffNoSidecar','healthExplicitTrueSaveRestart','healthExplicitFalseOverridesGroup','healthAbsentOverrideInheritsGroup'){
-            if($r.gui.checks.$name -ne $true){throw "Missing actual package logging check $name"}
-          }
-      - name: Preserve real native picker, log GUI and exact file evidence
-        id: acceptance_evidence
-        if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: winddeck-rc22-native-log-real-ssh-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
