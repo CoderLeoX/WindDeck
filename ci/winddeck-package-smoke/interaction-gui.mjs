@@ -1083,7 +1083,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
 
 
    async function previewTarget(label){
-    const expr=text('log-tail-preview button',label)
+    const expr=`[...(${logPane(a)})?.querySelectorAll('log-tail-preview button')??[]].find(e=>(${visible})(e)&&e.textContent.trim()===${js(label)})`
     await wait('RC21 preview target scrolled into view '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest'});return !!e.getClientRects().length})()`))
     return expr
    }
@@ -1108,6 +1108,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const box=previewBox()
    await wait('RC21 preview box is pointer reachable',()=>cdp.eval(`(()=>{const e=${box};e?.scrollIntoView({block:'nearest'});return !!e})()`))
    await previewTrustedClick(box,'RC21 preview readonly focus')
+   await wait('RC22 exact preview textarea focus',()=>cdp.eval(`document.activeElement===${box}`))
+   await delay(350)
+   assert.equal(await cdp.eval(`document.activeElement===${box}`),true,'Preview lost focus to terminal before copy')
    await key('a','KeyA',65,2);await key('c','KeyC',67,2)
    const {stdout:clip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
    const clipboardText=Buffer.from(clip.trim(),'base64').toString('utf8')
@@ -1115,7 +1118,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await exact(a,withAlias);await exact(b,beforeB)
    await previewTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse preview')
    await closeLogMenu(a)
-   evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true}
+   evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true,focusBeforeCopy:true}
    evidence.checks.rc21ActualLogPreviewClipboardNoTX=true
 
    // Actual packaged SSH recording: freeze only A, force a valid UTF-8

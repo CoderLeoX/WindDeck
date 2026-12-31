@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '53c7f92bbfbe795f8bcfef13668676f2482fe2ca8d3f315e1fa0d2b1cdcc4a67'
+  WD_BINDING_SHA256: 'd5c82811bd2cc38e4e40c87c9d899195c891a41225a0d05a20cd00a52a1b30b7'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='ab5d49ef5024efbafe67c9c640f5522c15dda85ba585cd6cac503c8fbf945f69'
+              'interaction-gui.mjs'='550021676b689b440b6ce59ad164ae9913bd280c0267c44e3ae3cf3bb435c756'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
@@ -135,7 +135,7 @@ jobs:
           if($r.gui.rc21DirectFinder.orders.Count -ne 3 -or !$r.gui.rc21DirectFinder.keyboardTraversal -or !$r.gui.rc21DirectFinder.zeroTX -or $r.gui.rc21DirectFinder.originalLeaf -cne 'A2'){throw 'Missing direct Finder navigation witness'}
           if(!$r.gui.rc21PinnedSelectionCleared -or $r.gui.rc21PinnedColors.preClose.Count -ne 2 -or $r.gui.rc21PinnedColors.colors.Count -ne 2 -or !$r.gui.rc21PinnedColors.afterClose -or !$r.gui.rc21PinnedColors.afterSwitch -or !$r.gui.rc21PinnedColors.cleared -or !$r.gui.rc21PinnedColors.otherPeerEmpty -or ($r.gui.rc21SearchLocalControls -join ',') -cne 'Mark,Pin,Unpin'){throw 'Missing actual pinned colors and protected focus witness'}
           if($r.gui.rc21QuickBar.aliasTail -cne '03' -or !$r.gui.rc21QuickBar.aliasApproval.pass){throw 'Missing actual alias raw byte witness'}
-          if(!$r.gui.rc21LogPreview.clipboardExact -or !$r.gui.rc21LogPreview.readonly -or $r.gui.rc21LogPreview.initialLength -le 0 -or $r.gui.rc21LogPreview.rotatedLength -le 0){throw 'Missing real preview clipboard/rotation witness'}
+          if(!$r.gui.rc21LogPreview.focusBeforeCopy -or !$r.gui.rc21LogPreview.clipboardExact -or !$r.gui.rc21LogPreview.readonly -or $r.gui.rc21LogPreview.initialLength -le 0 -or $r.gui.rc21LogPreview.rotatedLength -le 0){throw 'Missing real preview clipboard/rotation witness'}
       - name: Preserve actual interaction evidence
         id: acceptance_evidence
         if: always()
