@@ -102,6 +102,7 @@ terminal-toolbar([tab]='this')
         button.btn.btn-sm.btn-link(type='button', (click)='revealRawLog()', [disabled]='!recording.currentRawLogPath || openingCurrentLog', title='Locate the exact RAW slice without opening it') {{rawLogLabel}}
         button.btn.btn-sm.btn-link(type='button', (click)='openLogDirectory()', [disabled]='!recording.actualDirectory || openingCurrentLog') Open log directory
         span(role='status', [class.text-danger]='recording.status.state === "failed"') {{recordingStatusLabel}}
+    log-tail-preview([recording]='recording')
     .small(*ngIf='recording.status.rawPath', style='overflow-wrap:anywhere') Raw: {{recording.status.rawPath}}
     .small(*ngIf='recording.status.textPath', style='overflow-wrap:anywhere') Text: {{recording.status.textPath}}
     .small.text-muted Raw written {{recording.status.writtenRawBytes}} bytes; pending raw {{recording.status.rawPendingBytes}} bytes.

@@ -18,6 +18,7 @@ import { StreamProcessingSettingsComponent } from './components/streamProcessing
 import { LoginScriptsSettingsComponent } from './components/loginScriptsSettings.component'
 import { QuickBarEditorModalComponent } from './components/quickBarEditorModal.component'
 import { TerminalWorkspaceQuickBar } from './services/workspaceQuickBar.service'
+import { LogTailPreviewComponent } from './components/logTailPreview.component'
 import { TerminalToolbarComponent } from './components/terminalToolbar.component'
 import { ColorSchemeSelectorComponent } from './components/colorSchemeSelector.component'
 import { InputProcessingSettingsComponent } from './components/inputProcessingSettings.component'
@@ -75,6 +76,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         StreamProcessingSettingsComponent,
         LoginScriptsSettingsComponent,
         TerminalToolbarComponent,
+        LogTailPreviewComponent,
         QuickBarEditorModalComponent,
         InputProcessingSettingsComponent,
         ColorSchemeSettingsForModeComponent,
@@ -86,6 +88,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         StreamProcessingSettingsComponent,
         LoginScriptsSettingsComponent,
         TerminalToolbarComponent,
+        LogTailPreviewComponent,
         InputProcessingSettingsComponent,
     ],
 })
