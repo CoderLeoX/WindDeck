@@ -768,13 +768,13 @@ test('QuickBar opts into scoped release-only selector; generic selector options 
     const {SelectorService}=loadTS('../../tabby-core/src/services/selector.service.ts',{
         '@angular/core':{Injectable:decorator},'@ng-bootstrap/ng-bootstrap':{},
         '../components/selectorModal.component':{SelectorModalComponent:class{}},
-        './hotkeys.service':{},
+        './hotkeys.service':{HotkeysService:class{}},
     })
-    const opens=[];let finish,clear=0
+    const opens=[];let finish,clear=0,resolutions=0
     const modal={open(...args){const ref={componentInstance:{},result:new Promise(resolve=>finish=resolve)};opens.push({args,ref});return ref}}
-    const service=new SelectorService(modal,{clearCurrentKeystrokes:()=>clear++})
+    const service=new SelectorService(modal,{get:()=>{resolutions++;return{clearCurrentKeystrokes:()=>clear++}}})
     let p=service.show('Generic',[]);assert.equal(opens[0].args.length,1);assert.equal(opens[0].ref.componentInstance.terminalSafeKeyboard,false);assert.equal(clear,0)
-    finish('ordinary');assert.equal(await p,'ordinary');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,0)
+    finish('ordinary');assert.equal(await p,'ordinary');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,0);assert.equal(resolutions,0)
     p=service.show('QuickBar',[],{terminalSafeKeyboard:true});assert.deepEqual(opens[1].args[1],{keyboard:false,backdrop:'static'});assert.equal(opens[1].ref.componentInstance.terminalSafeKeyboard,true);assert.equal(clear,1)
-    finish('local');assert.equal(await p,'local');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,2)
+    finish('local');assert.equal(await p,'local');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,2);assert.equal(resolutions,1)
 })

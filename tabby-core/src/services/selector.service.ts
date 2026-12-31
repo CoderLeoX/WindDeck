@@ -1,5 +1,5 @@
 
-import { Injectable } from '@angular/core'
+import { Injectable, Injector } from '@angular/core'
 import { NgbModal, NgbModalRef } from '@ng-bootstrap/ng-bootstrap'
 
 import { SelectorModalComponent } from '../components/selectorModal.component'
@@ -17,21 +17,24 @@ export class SelectorService {
     /** @hidden */
     private constructor (
         private ngbModal: NgbModal,
-        private hotkeys: HotkeysService,
+        private injector: Injector,
     ) { }
 
     show <T> (name: string, options: SelectorOption<T>[], keyboardScope?: { terminalSafeKeyboard: boolean }): Promise<T> {
         const terminalSafeKeyboard = keyboardScope?.terminalSafeKeyboard === true
         // The opener's key release is now modal-local, so discard any
         // partially recognized terminal chord before transferring focus.
-        if (terminalSafeKeyboard) { this.hotkeys.clearCurrentKeystrokes() }
+        // ProfilesService is itself a HotkeyProvider dependency. Resolve hotkeys
+        // only here, after bootstrap, to avoid eager circular DI/metadata.
+        const hotkeys = terminalSafeKeyboard ? this.injector.get(HotkeysService) : null
+        hotkeys?.clearCurrentKeystrokes()
         const modal = terminalSafeKeyboard
             ? this.ngbModal.open(SelectorModalComponent, { keyboard: false, backdrop: 'static' })
             : this.ngbModal.open(SelectorModalComponent)
         this.current = modal
         const clearCurrent = () => {
             if (this.current === modal) {
-                if (terminalSafeKeyboard) { this.hotkeys.clearCurrentKeystrokes() }
+                hotkeys?.clearCurrentKeystrokes()
                 this.current = null
             }
         }
