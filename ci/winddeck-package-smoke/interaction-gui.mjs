@@ -697,6 +697,110 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.rc21PinnedColors={colors,preClose,otherPeerEmpty:true,afterClose:true,afterSwitch:true,cleared:true}
    evidence.checks.rc21NativePinColorsPersistenceAndFocusedControlsZeroTX=true
 
+   // RC23 additive manager gate. Start after untouched RC21 Unpin/clear;
+   // use the same paused RX stream and peer baselines, but a fresh pin set.
+   // No direct Angular/terminal/clipboard write is used to drive the manager.
+   await focusTextarea('A1');await key('F','KeyF',70,10)
+   await wait('RC23 fresh Search focus',()=>cdp.eval(`document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   const managerMark=text('tab-body.active search-panel button','Mark')
+   if(await cdp.eval(`(${managerMark})?.getAttribute('aria-pressed')!=='true'`))await dockTrustedClick(managerMark,'RC23 enter fresh Mark mode')
+   await cdp.call('Input.insertText',{text:markers.join('|')})
+   await wait('RC23 fresh marks found',async()=>/^[12] \/ 2$/.test(await markState()))
+   await dockTrustedClick(text('tab-body.active search-panel button','Pin'),'RC23 fresh pin set')
+   const managerButton=text('tab-body.active search-panel button','Marks')
+   const drawer=inner(pane('A1'),'search-panel [aria-label="Pinned mark patterns"]')
+   await wait('RC23 manager closed by default',()=>cdp.eval(`(${managerButton})?.getAttribute('aria-expanded')==='false'&&!(${drawer})`))
+   const drawerControl=(klass,t)=>inner(drawer,`${klass}[aria-label=${JSON.stringify(t)}]`)
+   const managerSnapshot=()=>cdp.eval(`(()=>{const d=${drawer};if(!d)return null;return {caption:d.querySelector('.pinned-mark-caption')?.textContent.trim(),rows:[...d.querySelectorAll('.pinned-mark-row')].map(r=>({text:r.querySelector('input').value,readonly:r.querySelector('input').readOnly,enabled:r.querySelector('.pinned-mark-toggle').getAttribute('aria-pressed')==='true',count:Number(r.querySelector('.pinned-mark-count').textContent),color:getComputedStyle(r.querySelector('.pinned-mark-swatch')).backgroundColor,choice:r.querySelector('select').selectedOptions[0]?.textContent.trim()}))}})()`)
+   const managerPeers=async()=>{assert.deepEqual(await connections(),['A1','A2','B1']);await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)}
+   const managerState=async(label,want)=>wait('RC23 '+label,async()=>{const s=await managerSnapshot();return s&&JSON.stringify(s.rows)===JSON.stringify(want)?s:null})
+   const managerRow=(i,enabled=true,count=enabled?1:0,color=palette[i],choice=['Red','Blue'][i])=>({text:markers[i],readonly:true,enabled,count,color,choice})
+   const baseRows=[managerRow(0),managerRow(1)]
+   const observedColors=peer=>cdp.eval(`(()=>{const r=(${pane(peer)})?.querySelector('.xterm-rows');return [...r?.children??[]].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js([palette[0],palette[1],'rgb(0, 111, 119)'])}.includes(c)))]}))})()`)
+   // Clear transient search and its selection before measuring the actual
+   // persistent decorations; the independent drawer must not require a query.
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('RC23 fresh transient query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   await wait('RC23 fresh transient selection cleared',async()=>(await selectionState()).length===0)
+   await dockTrustedClick(searchInput,'RC23 fresh manager search focus')
+   const initialPainted=await wait('RC23 fresh visible persistent colors',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
+   await dockTrustedClick(managerButton,'RC23 open manager drawer')
+   const managerInitial=await managerState('exact initial two mark rows',baseRows)
+   assert.match(managerInitial.caption,/scanned rows/);assert.match(managerInitial.caption,/Maximum 512 colored spans/)
+   const copyTarget=drawerControl('input','Mark text '+markers[0])
+   await clipboard('RC23_CLEAR_CLIPBOARD_'+nonce)
+   await dockTrustedClick(copyTarget,'RC23 readonly mark text focus')
+   await wait('RC23 exact local readonly focus',()=>cdp.eval(`document.activeElement===${copyTarget}`))
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   const {stdout:markClip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   assert.equal(Buffer.from(markClip.trim(),'base64').toString('utf8'),markers[0]);await managerPeers()
+   const disable=drawerControl('button','Disable mark '+markers[0])
+   await key('Tab','Tab',9)
+   await wait('RC23 native Tab exact disable control',()=>cdp.eval(`document.activeElement===${disable}`))
+   const disableViewport=await viewport('A1')
+   await key('Home','Home',36);await key('End','End',35);await key('c','KeyC',67,2)
+   await key('Enter','Enter',13)
+   const disabledRows=[managerRow(0,false),managerRow(1)]
+   const managerDisabled=await managerState('keyboard disable exact pattern',disabledRows)
+   const disabledPainted=await wait('RC23 disabled actual red decoration disappears only',async()=>{const r=await observedColors('A1');return r.some(v=>v.marker===markers[0]&&!v.colors.includes(palette[0]))&&r.some(v=>v.marker===markers[1]&&v.colors.includes(palette[1]))?r:null})
+   assert.deepEqual(await viewport('A1'),disableViewport,'RC23 local controls shifted terminal viewport');await managerPeers()
+   await wait('RC23 local toggle kept focus',()=>cdp.eval(`document.activeElement===${drawerControl('button','Enable mark '+markers[0])}`))
+   await key(' ','Space',32,0,' ')
+   const managerEnabled=await managerState('keyboard re-enable exact pattern',baseRows);await managerPeers()
+   const enabledPainted=await wait('RC23 re-enabled actual red decoration returns',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
+   const color=drawerControl('select','Color for '+markers[1])
+   await dockTrustedClick(copyTarget,'RC23 tab to color selector from readonly field')
+   for(let i=0;i<6;i++)await key('Tab','Tab',9)
+   await wait('RC23 native Tab exact color selector',()=>cdp.eval(`document.activeElement===${color}`))
+   await key('Home','Home',36)
+   for(let i=0;i<5;i++)await key('ArrowDown','ArrowDown',40)
+   const recoloredRows=[managerRow(0),managerRow(1,true,1,'rgb(0, 111, 119)','Teal')]
+   const managerRecolored=await managerState('native color selection',recoloredRows);await managerPeers()
+   // Close only the drawer via Escape from a keyboard-focused element.
+   await key('Escape','Escape',27)
+   await wait('RC23 Escape drawer only, retains local Search',()=>cdp.eval(`!(${drawer})&&document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('RC23 clear transient query before visual pin check',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
+   // Remove only transient selection using the same ordinary pointer method.
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   await wait('RC23 transient selection removed',async()=>(await selectionState()).length===0)
+   const managerPainted=await wait('RC23 actual recolored terminal cells',async()=>{const r=await observedColors('A1');return recoloredRows.every(v=>r.some(x=>x.marker===v.text&&x.colors.includes(v.color)))?r:null})
+   await dockTrustedClick(searchInput,'RC23 return to Search')
+   await dockTrustedClick(managerButton,'RC23 reopen preserved drawer');await managerState('drawer retained exact settings',recoloredRows)
+   await select('B','B1');await focusTextarea('B1');await key('F','KeyF',70,10)
+   const bSearch=inner(pane('B1'),'search-panel input.search-input')
+   await wait('RC23 other pane Search focused and independent',()=>cdp.eval(`document.activeElement===${bSearch}&&!(${inner(pane('B1'),'search-panel [aria-label="Pinned mark patterns"]')})&&!(${inner(pane('B1'),'search-panel button[aria-expanded]')})`))
+   await key('Escape','Escape',27);await wait('RC23 other pane Search closes',()=>cdp.eval(`!(${bSearch})`))
+   assert.deepEqual(await pinnedColors('B1'),[]);await managerPeers()
+   await select('A','A1')
+   if(!await cdp.eval(`!!(${searchInput})`)){await focusTextarea('A1');await key('F','KeyF',70,10)}
+   await wait('RC23 return original pane with existing pin toggle',()=>cdp.eval(`!!(${managerButton})`))
+   if(!await cdp.eval(`!!(${drawer})`))await dockTrustedClick(managerButton,'RC23 reopen after switching pane')
+   const managerReturned=await managerState('original pane retained colors/counts',recoloredRows)
+   const additional=await cdp.eval(`(()=>{const r=(${pane('A1')})?.querySelector('.xterm-rows');return [...new Set(r?.textContent.match(/WD_RX_A1_[0-9]{5}/g)??[])].find(m=>!${js(markers)}.includes(m))??null})()`)
+   assert.ok(additional,'RC23 needs real third RX marker');await dockTrustedClick(searchInput,'RC23 enter additive literal')
+   if(await cdp.eval(`(${managerMark})?.getAttribute('aria-pressed')!=='true'`))await dockTrustedClick(managerMark,'RC23 restore Mark mode after pane change')
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await cdp.call('Input.insertText',{text:additional})
+   await dockTrustedClick(text('tab-body.active search-panel .pinned-mark-actions button','Add from query'),'RC23 add genuine RX term')
+   const third={text:additional,readonly:true,enabled:true,count:1,color:'rgb(37, 92, 158)',choice:'Blue'}
+   const managerAdded=await managerState('third pattern added, prior colors intact',[...recoloredRows,third])
+   await dockTrustedClick(drawerControl('button','Remove mark '+markers[0]),'RC23 remove exactly one pattern')
+   const managerRemoved=await managerState('only requested mark removed',[recoloredRows[1],third]);await managerPeers()
+   await shot('rc23-mark-manager-native.png')
+   await dockTrustedClick(text('tab-body.active search-panel .pinned-mark-actions button','Clear all'),'RC23 clear all pins')
+   await wait('RC23 clear all removes manager and Unpin',()=>cdp.eval(`!(${drawer})&&!(${managerButton})&&!(${text('tab-body.active search-panel button','Unpin')})&&document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await key('Escape','Escape',27)
+   await wait('RC23 clear all leaves no pinned colors after Search closes',async()=>!await cdp.eval(`!!(${searchInput})`)&&(await pinnedColors('A1')).length===0&&(await observedColors('A1')).every(r=>!r.colors.length))
+   await focusS('A1');await managerPeers()
+   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
+   evidence.checks.rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX=true
+
    evidence.checks.searchSelectedHistoryLocalNoTX=true
    assert.equal(await rx('A1'),pauseAt,'A1 synthetic stream advanced while search selected')
    evidence.checks.searchStablePeerGeometry=true
