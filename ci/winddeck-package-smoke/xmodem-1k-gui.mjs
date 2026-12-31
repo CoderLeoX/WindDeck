@@ -1,3 +1,4 @@
+import { verifyIntelligentCtrlCNative } from './intelligent-ctrlc-native-gui.mjs'
 import { createNativeLogMenu, verifyNativeLogCycle, verifyNativeLogCancel } from './native-log-menu.mjs'
 // CI-only actual packaged Angular renderer, replacing ONLY the native serial
 // binding with a bounded in-memory peer. Never invoke on a user machine.
@@ -43,7 +44,7 @@ export function installXmodemPeer (key, path, expected) {
         // Deny every ordinary byte unless a finite exact frame list was explicitly armed.
         beginManual (name, frames) {
             assert(this.active && !this.active.transfer && !this.manual, 'Synthetic manual phase not ready')
-            assert(['complete', 'cancel', 'browse', 'disconnect', 'xmodem', 'home-end'].includes(name), 'Unknown manual phase')
+            assert(['complete', 'cancel', 'browse', 'disconnect', 'xmodem', 'home-end', 'intelligent-ctrlc'].includes(name), 'Unknown manual phase')
             assert(!this.manualPhases.some(x => x.name===name), 'Manual phase cannot be replayed')
             assert(Array.isArray(frames) && frames.length>=1 && frames.length<=3 && frames.every(f=>Array.isArray(f)&&f.length>=1&&f.length<=256&&f.every(b=>Number.isInteger(b)&&b>=0&&b<=255)), 'Invalid manual test frames')
             const m={ name, expected:frames.map(f=>[...f]), actual:[], times:[], complete:false }
@@ -962,12 +963,13 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         const normalNav=(await stats(cdp)).manualPhases.at(-1)
         assert.deepEqual(normalNav.actual,[[27,91,72],[27,91,70]]);assert.ok(normalNav.complete)
         evidence.serialLogPresetGui.formTXBytes=0;evidence.serialLogPresetGui.ordinaryTerminalTXHex='1b5b481b5b46'
+        evidence.intelligentCtrlC=await verifyIntelligentCtrlCNative(cdp,{fixture,stats,wait,click,run,evidenceDir,draftSafety:evidence.draftTextareaSafety});assert.ok(evidence.intelligentCtrlC.pass)
         await click(cdp,toolbar,'Disconnect')
         await wait('synthetic transport closed',async()=> !(await stats(cdp)).active)
         await click(cdp,'tab-header.active .buttons button','×')
         await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
         const final=await stats(cdp)
-        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,3);assert.equal(final.manualPhases.length,6);assert.equal(final.manualPhases.filter(m=>m.name!=='home-end').length,5);assert.ok(final.manualPhases.every(m=>m.complete));assert.deepEqual(final.unexpectedTx,[])
+        assert.deepEqual(final.faults,[]);assert.equal(final.transfers.length,3);assert.equal(final.opens.length,3);assert.equal(final.manualPhases.length,7);assert.equal(final.manualPhases.filter(m=>!['home-end','intelligent-ctrlc'].includes(m.name)).length,5);assert.ok(final.manualPhases.some(m=>m.name==='intelligent-ctrlc'&&JSON.stringify(m.actual)==='[[3],[3]]'));assert.ok(final.manualPhases.every(m=>m.complete));assert.deepEqual(final.unexpectedTx,[])
         evidence.opens=final.opens;evidence.pass=true
         await fixture(cdp,'(f.dispose(),true)')
         if(evidenceDir)await writeFile(join(evidenceDir,'xmodem-1k-gui.json'),JSON.stringify(evidence,null,2))
