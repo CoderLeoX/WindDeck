@@ -274,7 +274,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                         this.frontend.clearSelection()
                         this.notifications.notice(this.translate.instant('Copied'))
                     } else {
-                        this.forEachFocusedTerminalPane(tab => tab.sendInput('\x03'))
+                        // One ordinary-input event reaches the active terminal
+                        // and each explicitly selected multifocus target once.
+                        this.sendNavigationHotkey('\x03')
                     }
                     break
                 case 'previous-word':

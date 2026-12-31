@@ -255,7 +255,10 @@ export class XTermFrontend extends Frontend {
             // partial-match API can return null for a completed single stroke.
             const workspaceLayoutHotkey = name === 'keydown' &&
                 (matchedHotkey === 'workspace-focus-layout' || matchedHotkey === 'toggle-fullscreen' || matchedHotkey === 'quickbar-picker')
-            if (protocolNavigationHotkey || workspaceLayoutHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
+            // Intelligent Ctrl+C already copied the selection or emitted one
+            // ordinary input event. Suppress xterm's duplicate raw interrupt.
+            const intelligentCtrlCHotkey = name === 'keydown' && matchedHotkey === 'ctrl-c'
+            if (protocolNavigationHotkey || workspaceLayoutHotkey || intelligentCtrlCHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
                 event.stopPropagation()
                 event.preventDefault()
                 ret = false
