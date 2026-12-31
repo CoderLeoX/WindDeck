@@ -1,3 +1,4 @@
+import {verifyRC26QuickBarRemove} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
 import {poll,delay} from './smoke-lib.mjs'
@@ -1906,6 +1907,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
 
   evidence.rc25Navigator=await verifyRC25Navigator(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress:value=>{evidence.rc25Navigator=value}})
   evidence.checks.rc25AddressNavigatorNativeScopeAndZeroTX=true
+  evidence.rc26QuickBarRemove=await verifyRC26QuickBarRemove(cdp,{wait,click,key,command,status,connections,tx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX=true
+  evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

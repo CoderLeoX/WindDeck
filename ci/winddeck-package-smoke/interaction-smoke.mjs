@@ -1,3 +1,4 @@
+import {verifyRC26QuickBarRemoveAfterRestart} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModifyAfterRestart} from './rc25-quickbar-modify-native.mjs'
 import {verifyInteractionGui} from './interaction-gui.mjs'
 import {seedRC25NavigatorProfiles} from './rc25-navigator-gui.mjs'
@@ -178,6 +179,11 @@ try{
  assert.equal(guiEvidence.checks.rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget,true)
  guiEvidence.rc25QuickBarModify.restart=await verifyRC25QuickBarModifyAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc25QuickBarModify})
  guiEvidence.checks.rc25NativeQuickBarModifyPersistsActualRestartWithoutSession=true
+
+ assert.equal(guiEvidence.checks.rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX,true)
+ assert.equal(guiEvidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact,true)
+ guiEvidence.rc26QuickBarRemove.restart=await verifyRC26QuickBarRemoveAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc26QuickBarRemove})
+ guiEvidence.checks.rc26NativeQuickBarRemovalPersistsActualRestartWithoutSession=true
 
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
