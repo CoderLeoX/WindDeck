@@ -94,20 +94,27 @@ try{
    await setup(true,selected,'ssh',false,mode);await p.keyboard.press('Control+c');const after=await settled()
    exact(after,selected?[]:targets.map(peer=>[peer,'03']));assert.deepEqual(after.copies,selected?['SELECTED']:[]);if(selected)assert.equal(after.selection,'');out.push({mode,selected,after})
   }
-  await setup(true,false,'serial',false,mode)
-  await p.keyboard.down('Control');await p.keyboard.down('c');await p.keyboard.down('c');await p.keyboard.up('c');await p.keyboard.up('Control');const repeat=await settled()
-  exact(repeat,[...targets.map(peer=>[peer,'03']),...targets.map(peer=>[peer,'03'])]);assert.equal(repeat.trusted.filter(k=>k.key==='c'&&k.trusted&&k.repeat).length,1);out.push({mode,repeat})
+  for(const selected of [false,true]){
+   await setup(true,selected,'serial',false,mode)
+   await p.keyboard.down('Control');await p.keyboard.down('c');await p.keyboard.down('c');await p.keyboard.up('c');await p.keyboard.up('Control');const repeat=await settled()
+   exact(repeat,selected?[]:targets.map(peer=>[peer,'03']));assert.deepEqual(repeat.copies,selected?['SELECTED']:[]);assert.equal(repeat.trusted.filter(k=>k.key==='c'&&k.trusted&&k.repeat).length,1)
+   await p.keyboard.press('Control+c');const fresh=await settled();exact(fresh,[...(selected?[]:targets.map(peer=>[peer,'03'])),...targets.map(peer=>[peer,'03'])]);out.push({mode,selected,repeat,fresh})
+  }
  }
  // Rebind intelligent Ctrl+C to F6: matched key opens the same copy/abort
  // semantics, original Ctrl+C remains unbound xterm raw. Incomplete first
  // key of a multi-stroke binding retains its existing native byte behavior.
  for(const selected of [false,true]){
-  await setup(true,selected,'ssh',false,'focused',['F6']);await p.keyboard.press('F6');const after=await settled()
+  await setup(true,selected,'ssh',false,'focused',['F6']);await p.keyboard.down('F6');await p.keyboard.down('F6');await p.keyboard.up('F6');const after=await settled()
   exact(after,selected?[]:[['A','03']]);assert.deepEqual(after.copies,selected?['SELECTED']:[]);assert.ok(after.trusted.some(k=>k.key==='F6'&&k.trusted));out.push({rebound:'F6',selected,after})
  }
  await setup(true,false,'ssh',false,'focused',['F6']);await p.keyboard.press('Control+c');const original=await settled();exact(original,[['A','03']]);assert.equal(original.tx[0].source,'xterm-native')
  await setup(true,false,'ssh',false,'focused',[['F6','F7']]);await p.keyboard.press('F6');const partial=await settled();exact(partial,[['A','1b5b31377e']]);assert.deepEqual(partial.events,[])
- await p.keyboard.press('F7');const complete=await settled();exact(complete,[['A','1b5b31377e'],['A','03']]);assert.ok(complete.events.includes('ctrl-c'));out.push({multiStroke:true,partial,complete})
+ await p.keyboard.down('F7');await p.keyboard.down('F7');await p.keyboard.up('F7');const complete=await settled();exact(complete,[['A','1b5b31377e'],['A','03']]);assert.ok(complete.events.includes('ctrl-c'));out.push({multiStroke:true,partial,complete})
+ // Held copy survives a focus excursion after its original selection was cleared.
+ await setup(true,true,'ssh',false,'root');await p.keyboard.down('Control');await p.keyboard.down('c');await p.locator('#other').focus();await p.locator('.xterm-helper-textarea').focus();await p.keyboard.down('c');await p.keyboard.up('c');await p.keyboard.up('Control');const blur=await settled();exact(blur,[]);assert.deepEqual(blur.copies,['SELECTED']);await p.keyboard.press('Control+c');const freshBlur=await settled();exact(freshBlur,[['A','03'],['B','03'],['C','03']]);out.push({heldFocusChange:true,blur,freshBlur})
+ // Unbound raw auto-repeat behavior is unchanged.
+ await setup(false,false,'ssh',false);await p.keyboard.down('Control');await p.keyboard.down('c');await p.keyboard.down('c');await p.keyboard.up('c');await p.keyboard.up('Control');const rawRepeat=await settled();exact(rawRepeat,[['A','03'],['A','03']]);assert.ok(rawRepeat.tx.every(x=>x.source==='xterm-native'));out.push({rawRepeat:true,after:rawRepeat})
  // Existing duplicate binding resolution retains the named winner.
  for(const first of ['other-test','ctrl-c']){
   await setup(true,false,'ssh',false);await p.evaluate(first=>window.namedConflict(first),first);await p.keyboard.press('F6');const after=await settled()

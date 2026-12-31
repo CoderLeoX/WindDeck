@@ -97,6 +97,7 @@ export class HotkeysService {
     private suppressNextKeyupKeystroke = false
     private lastEventTimestamp = 0
     private lastWheelTimestamp: number|null = null
+    private intelligentCtrlCKeys = new Set<string>()
 
     private constructor (
         private zone: NgZone,
@@ -153,6 +154,18 @@ export class HotkeysService {
         }
         if (nativeEvent.timeStamp === this.lastEventTimestamp) {
             return null
+        }
+
+        // A completed intelligent copy/interrupt owns its physical key until
+        // release. Auto-repeat must neither turn a copied selection into an
+        // interrupt nor fall back to raw xterm input after a completed chord.
+        const keyboardEvent = nativeEvent as KeyboardEvent
+        const physicalKey = keyboardEvent.code || keyboardEvent.key
+        if (eventName === 'keyup' || (eventName === 'keydown' && !keyboardEvent.repeat)) {
+            this.intelligentCtrlCKeys.delete(physicalKey)
+        } else if (eventName === 'keydown' && this.intelligentCtrlCKeys.has(physicalKey)) {
+            this.lastEventTimestamp = nativeEvent.timeStamp
+            return 'ctrl-c'
         }
 
         nativeEvent['event'] = eventName
@@ -233,6 +246,13 @@ export class HotkeysService {
         }
 
         const matched = this.matchActiveHotkey()
+        if (eventName === 'keydown' && matched === 'ctrl-c') {
+            this.intelligentCtrlCKeys.add(physicalKey)
+            if (keyboardEvent.repeat) {
+                this.lastEventTimestamp = nativeEvent.timeStamp
+                return matched
+            }
+        }
         this.zone.run(() => {
             if (matched) {
                 if (this.recognitionPhase) {
