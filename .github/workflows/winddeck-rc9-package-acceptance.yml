@@ -1,7 +1,7 @@
-name: WindDeck RC20 actual Windows Workbench parity acceptance
+name: WindDeck RC20 diagnostic continuation (known Mark gate remains required)
 on:
   push:
-    branches: [rc20-workbench-parity-acceptance]
+    branches: [rc20-workbench-diagnostic]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='5b0c2cc08030df6d0026915245bcf3eea983c33170cbdde97d9fa19b33352223'
+              'interaction-gui.mjs'='4486dffabad3bcb014623ac2290c2ad3c815c0def95770f914abc621fda5eacd'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'

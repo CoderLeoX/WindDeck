@@ -601,17 +601,35 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const counter=inner(pane('A1'),'search-panel .result-counter')
    const markState=()=>cdp.eval(`(${counter})?.textContent.trim()`)
    const beforeNav=await wait('RC20 exact combined mark count',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')?v:null})
-   await key('ArrowDown','ArrowDown',40)
-   const afterNav=await wait('RC20 next combined mark',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')&&v!==beforeNav?v:null})
-   await key('ArrowUp','ArrowUp',38);await wait('RC20 previous combined mark',async()=>(await markState())===beforeNav)
+   let afterNav=null,keyboardError=null,buttonNav=null
+   evidence.rc20MarkDiagnostic={beforeNav,markers}
+   try{
+    await key('ArrowDown','ArrowDown',40)
+    afterNav=await wait('RC20 next combined mark',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')&&v!==beforeNav?v:null})
+    await key('ArrowUp','ArrowUp',38);await wait('RC20 previous combined mark',async()=>(await markState())===beforeNav)
+   }catch(e){
+    keyboardError=String(e?.message??e)
+    evidence.rc20MarkDiagnostic.keyboardError=keyboardError
+    evidence.rc20MarkDiagnostic.counterAfterKey=await markState()
+    await shot('rc20-mark-keyboard-failure.png')
+    // Diagnostic only: preserve failed required keyboard gate, but attempt
+    // native pointer activation separately so later unrelated package gates
+    // can provide evidence (workflow still requires successful keyboard).
+    try{
+     const markDown=inner(pane('A1'),'search-panel button.btn-link:nth-of-type(2)')
+     await dockTrustedClick(markDown,'RC20 diagnostic Mark pointer down')
+     buttonNav=await wait('RC20 pointer combined mark',async()=>{const v=await markState();return /^[12] \/ 2$/.test(v??'')&&v!==beforeNav?v:null})
+    }catch(buttonError){evidence.rc20MarkDiagnostic.pointerError=String(buttonError?.message??buttonError)}
+   }
    await shot('rc20-multiple-real-rx-marks.png')
+   if(keyboardError){await dockTrustedClick(searchInput,'RC20 diagnostic return search focus')}
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC20 mark query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
    await dockTrustedClick(markButton,'RC20 exit Mark mode')
    await wait('RC20 ordinary search restored',()=>cdp.eval(`(${markButton})?.getAttribute('aria-pressed')==='false'&&document.activeElement===${searchInput}`))
    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
-   evidence.rc20Mark={markers,beforeNav,afterNav}
-   evidence.checks.rc20ActualMultiMarkNavigationNoTX=true
+   evidence.rc20Mark={markers,beforeNav,afterNav,keyboardError,buttonNav}
+   evidence.checks.rc20ActualMultiMarkNavigationNoTX=keyboardError===null
 
    await key('Escape','Escape',27)
    await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
