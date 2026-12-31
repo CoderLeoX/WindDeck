@@ -374,11 +374,11 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       $addressPath=Join-Path $work $addressTest
       $addressOverlay=Join-Path $ci 'ci/winddeck-full-source/workspaceAddressEntry.test.mjs'
       Pin $addressPath 'e23a277f242ca930a99297ec249cd9c12a4043230cb342acf55e90b28bd8a185'
-      Pin $addressOverlay 'a44ef08f2349f210d080e2899d6102d416bcfcabace5ea84e70644c73ee90baf'
+      Pin $addressOverlay '1f3f6b7b946ca8b3dcb9cf7743ca30100a2f90ac4ec182c500714b85cad4f727'
       $addressBefore=[IO.File]::ReadAllBytes($addressPath)
       try {
         Copy-Item -LiteralPath $addressOverlay -Destination $addressPath -Force
-        Pin $addressPath 'a44ef08f2349f210d080e2899d6102d416bcfcabace5ea84e70644c73ee90baf'
+        Pin $addressPath '1f3f6b7b946ca8b3dcb9cf7743ca30100a2f90ac4ec182c500714b85cad4f727'
         (git.exe diff -- $addressTest) | Set-Content -LiteralPath "$logs\build-only-address-picker-focus-mock.diff" -Encoding UTF8
         Tool rc13-session-address-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionAddress.test.mjs','tabby-core/test/workspaceAddressEntry.test.mjs')
         Assert-Tap rc13-session-address-tests 15

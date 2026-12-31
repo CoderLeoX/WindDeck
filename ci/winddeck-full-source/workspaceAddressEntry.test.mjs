@@ -177,7 +177,10 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     const cls=tree.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='XTermFrontend')
     const method=cls.members.find(x=>x.name?.getText(tree)==='focus').getText(tree)
     const callbacks=[], focusCalls=[], pickerNodes=[]
-    const document={activeElement:null,querySelectorAll:selector=>{assert.equal(selector,'selector-modal .terminal-picker-cancel');return pickerNodes}}
+    let navigatorNode=null
+    const document={activeElement:null,
+        querySelectorAll:selector=>{assert.equal(selector,'selector-modal .terminal-picker-cancel, quickbar-command-editor');return pickerNodes},
+        querySelector:selector=>{assert.equal(selector,'workspace-session-navigator-modal');return navigatorNode}}
     class HTMLElement {
         constructor({address=null,modal=null,formControl=false}={}){Object.assign(this,{address,modal,formControl})}
         closest(s){return s==='.workspace-address-form'?this.address:s==='ngb-modal-window'?this.modal:null}
@@ -203,6 +206,17 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     pickerNodes[0].visibility='hidden';run(terminal)
     pickerNodes[0].visibility='visible';pickerNodes[0].getClientRects=()=>[];run(null)
     assert.deepEqual(focusCalls,['terminal','terminal','terminal','terminal','terminal','terminal'])
+    // The combined selector also includes the new direct QuickBar editor.
+    pickerNodes.push({visibility:'visible',getClientRects:()=>[{}]})
+    run(terminal);run(null);assert.equal(focusCalls.length,6)
+    pickerNodes[1].visibility='hidden';run(terminal);assert.equal(focusCalls.length,7)
+    // Separate visible Navigator owns terminal focus even when activeElement
+    // is the xterm/body; hidden or unmounted Navigator keeps ordinary focus.
+    navigatorNode={visibility:'visible',getClientRects:()=>[{}]}
+    run(terminal);run(null);assert.equal(focusCalls.length,7)
+    navigatorNode.visibility='hidden';run(null);assert.equal(focusCalls.length,8)
+    navigatorNode={visibility:'visible',getClientRects:()=>[]};run(terminal);assert.equal(focusCalls.length,9)
+    navigatorNode=null;run(null);assert.equal(focusCalls.length,10)
 })
 
 test('modified, repeated or IME Enter does not submit; only ordinary Enter or explicit Go can submit',()=>{
