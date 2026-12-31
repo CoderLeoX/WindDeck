@@ -4,6 +4,7 @@ import {writeFile,readFile,readdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
+import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -1596,6 +1597,12 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // Keep this saved fixture in the disposable portable config for the
    // existing full-process restart gate, not in any live/user configuration.
   }
+
+  // RC24 additive saved-layout gate runs after all previous native checks,
+  // on fresh disposable loopback peers. Never modify any former evidence.
+  evidence.rc24SavedLayout=await verifyRC24SavedLayout(cdp,{wait,click,key,keyLetter,command,status,connections,tx,rx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,password,nonce,progress:value=>{evidence.rc24SavedLayout=value}})
+  evidence.checks.rc24LayoutCredentialGuardAndLocalKeysZeroTX=true
+  evidence.checks.rc24LayoutSnapshotFolderAndExplicitRecoveryExact=true
 
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
