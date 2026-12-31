@@ -657,10 +657,12 @@ export class XTermFrontend extends Frontend {
             // The terminal picker owns even its non-input/modal-window focus.
             const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel')).some(picker =>
                 picker.getClientRects().length > 0 && getComputedStyle(picker).visibility === 'visible')
-            if (terminalPickerVisible) { return }
+            const workspaceNavigator = document.querySelector('workspace-session-navigator-modal')
+            if (terminalPickerVisible || (workspaceNavigator?.getClientRects().length && getComputedStyle(workspaceNavigator).visibility === 'visible')) { return }
             // A queued window-focus timer may run after a workspace control
             // restored focus. Preserve explicit visible address/QuickBar focus.
             if (active instanceof HTMLElement && (active.closest('.workspace-address-form')?.getClientRects().length ||
+                active.closest('.workspace-address-navigator')?.getClientRects().length ||
                 active.closest('.quickbar-group-filter')?.getClientRects().length ||
                 active.closest('.log-tail-preview')?.getClientRects().length ||
                 active.closest('.rx-record-view')?.getClientRects().length)) {

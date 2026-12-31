@@ -55,6 +55,17 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, (click)='runWorkspaceAction("settings:open")', translate) Settings
     .workspace-session-address(*ngIf='workspaceSessionAddress as address')
         span.workspace-address-text([attr.title]='address', [attr.aria-label]='"Current session address"|translate') {{address}}
+        button.btn.workspace-menu-button.workspace-address-navigator(
+            type='button',
+            [disabled]='!canBrowseWorkspaceSessions',
+            [attr.aria-label]='"Browse sessions"|translate',
+            [attr.title]='"Browse sessions by folder or protocol without connecting"|translate',
+            (click)='browseWorkspaceSessions()',
+            (keydown)='workspaceNavigatorLauncherDown($event)',
+            (keyup)='workspaceNavigatorLauncherUp($event)',
+            (focusout)='workspaceNavigatorLauncherBlur()'
+        )
+            i.fas.fa-list(aria-hidden='true')
         button.btn.workspace-menu-button.workspace-address-locate(
             type='button',
             [disabled]='!canLocateWorkspaceSession',

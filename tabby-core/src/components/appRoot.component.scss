@@ -326,7 +326,7 @@ hotkey-hint {
         text-overflow: ellipsis;
     }
 
-    .workspace-address-locate { flex: 0 0 auto; }
+    .workspace-address-locate, .workspace-address-navigator { flex: 0 0 auto; }
 }
 
 // Address entry stays in the workbench chrome; it cannot resize the terminal.
