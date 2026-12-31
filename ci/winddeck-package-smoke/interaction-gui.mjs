@@ -717,15 +717,37 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const managerState=async(label,want)=>wait('RC23 '+label,async()=>{const s=await managerSnapshot();return s&&JSON.stringify(s.rows)===JSON.stringify(want)?s:null})
    const managerRow=(i,enabled=true,count=enabled?1:0,color=palette[i],choice=['Red','Blue'][i])=>({text:markers[i],readonly:true,enabled,count,color,choice})
    const baseRows=[managerRow(0),managerRow(1)]
+   // Reacquire current unmarked A1 token geometry after Search/pane changes.
+   // The old RC21 coordinate is only valid for its own selection witness.
+   const clearPointerHits=[]
+   function managerClearHit(previous){
+    return cdp.eval(`(()=>{const p=${pane('A1')},screen=p?.querySelector('.xterm-screen');if(!screen)return null;const bounds=screen.getBoundingClientRect(),pr=p.getBoundingClientRect(),prev=${js(previous??null)};for(const row of [...screen.querySelectorAll('.xterm-rows>div')].slice(3,-3)){const match=row.textContent.match(/WD_RX_A1_[0-9]{5}/),token=match?.[0];if(!token||${js(markers)}.includes(token)||(prev&&prev.token!==token))continue;
+      const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let offset=0,n;while(n=walker.nextNode()){nodes.push({n,from:offset,to:offset+n.length});offset+=n.length}
+      const a=nodes.find(v=>v.from<=match.index&&v.to>match.index),end=match.index+token.length,b=nodes.find(v=>v.from<end&&v.to>=end);if(!a||!b)continue;
+      const range=document.createRange();range.setStart(a.n,match.index-a.from);range.setEnd(b.n,end-b.from);const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(r.width<=5||r.height<=2||rr.top<Math.max(bounds.top,pr.top)||rr.bottom>Math.min(bounds.bottom,pr.bottom)||x<=Math.max(bounds.left,pr.left)||x>=Math.min(bounds.right,pr.right)||!screen.contains(document.elementFromPoint(x,y)))continue;
+      if(prev){if(Math.abs(x-prev.x)>.5||Math.abs(y-prev.y)>.5)continue;window.__wdMarkClear=null;screen.addEventListener('mousedown',ev=>{window.__wdMarkClear={trusted:ev.isTrusted,within:screen.contains(ev.target),button:ev.button,x:ev.clientX,y:ev.clientY}},{capture:true,once:true})}
+      return {x,y,token}}return null})()`)
+   }
+   async function clearManagerSelection(label){
+    // Retry only before any press. Hover could expose a tooltip or cause a
+    // layout change: require a second actual hit on the same token center.
+    const hit=await wait('RC23 stable current unmarked terminal token '+label,async()=>{const before=await managerClearHit();if(!before)return null;await cdp.call('Input.dispatchMouseEvent',{x:before.x,y:before.y,type:'mouseMoved',button:'none',buttons:0});await delay(150);const after=await managerClearHit(before);return after?{before,after}:null})
+    const {x,y,token}=hit.after
+    await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{x,y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    const witness=await wait('RC23 trusted current terminal pointer '+label,()=>cdp.eval('window.__wdMarkClear'))
+    assert.equal(witness.trusted,true);assert.equal(witness.within,true);assert.equal(witness.button,0);assert.ok(Math.abs(witness.x-x)<=1&&Math.abs(witness.y-y)<=1,'RC23 actual pointer coordinate differs')
+    assert.equal(hit.before.token,token);assert.ok(Math.abs(hit.before.x-x)<=.5&&Math.abs(hit.before.y-y)<=.5)
+    await wait('RC23 actual transient selection cleared '+label,async()=>(await selectionState()).length===0)
+    clearPointerHits.push({label,...hit,witness})
+   }
    const observedColors=peer=>cdp.eval(`(()=>{const r=(${pane(peer)})?.querySelector('.xterm-rows');return [...r?.children??[]].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js([palette[0],palette[1],'rgb(0, 111, 119)'])}.includes(c)))]}))})()`)
    // Clear transient search and its selection before measuring the actual
    // persistent decorations; the independent drawer must not require a query.
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC23 fresh transient query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
-   await wait('RC23 fresh transient selection cleared',async()=>(await selectionState()).length===0)
+   await clearManagerSelection('initial')
    await dockTrustedClick(searchInput,'RC23 fresh manager search focus')
    const initialPainted=await wait('RC23 fresh visible persistent colors',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
    await dockTrustedClick(managerButton,'RC23 open manager drawer')
@@ -766,10 +788,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
    await wait('RC23 clear transient query before visual pin check',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
    // Remove only transient selection using the same ordinary pointer method.
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
-   await wait('RC23 transient selection removed',async()=>(await selectionState()).length===0)
+   await clearManagerSelection('recolored')
    const managerPainted=await wait('RC23 actual recolored terminal cells',async()=>{const r=await observedColors('A1');return recoloredRows.every(v=>r.some(x=>x.marker===v.text&&x.colors.includes(v.color)))?r:null})
    await dockTrustedClick(searchInput,'RC23 return to Search')
    await dockTrustedClick(managerButton,'RC23 reopen preserved drawer');await managerState('drawer retained exact settings',recoloredRows)
@@ -798,7 +817,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await key('Escape','Escape',27)
    await wait('RC23 clear all leaves no pinned colors after Search closes',async()=>!await cdp.eval(`!!(${searchInput})`)&&(await pinnedColors('A1')).length===0&&(await observedColors('A1')).every(r=>!r.colors.length))
    await focusS('A1');await managerPeers()
-   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
+   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,clearPointerHits,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
    evidence.checks.rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX=true
 
    evidence.checks.searchSelectedHistoryLocalNoTX=true
@@ -990,20 +1009,24 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   // RC23: native tab-header context menu acts on the clicked *root* even
   // while another split leaf is active. Keep every old session/peer alive and
   // restore initial order/pin state before continuing the original gates.
-  await cycleTo('A','A2')
-  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e)return false;window.__wdRc23OrderRoots={A:e};return true})()`),true)
-  await cycleTo('B','B1');await focusS('B1')
-  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e||e===window.__wdRc23OrderRoots.A)return false;window.__wdRc23OrderRoots.B=e;return document.querySelectorAll('tab-header').length===2})()`),true)
-  const rc23Order=()=>cdp.eval(`(()=>{const refs=window.__wdRc23OrderRoots;return [...document.querySelectorAll('tab-header')].map(e=>({id:e===refs.A?'A':e===refs.B?'B':'unexpected',pinned:!!e.querySelector('.pin-indicator'),active:e.classList.contains('active')}))})()`)
+  // RC22 exact packaged evidence has five headers: Welcome, A1/A2 split,
+  // B1, and independent A3/B2 launched by the old gesture gate. Anchor every
+  // DOM identity; same-title roots and the non-session Welcome must survive.
+  assert.equal(await cdp.eval(`(()=>{const headers=[...document.querySelectorAll('tab-header')];const welcome=headers.filter(e=>e.querySelector('.name')?.textContent.trim()==='Welcome');if(headers.length!==5||welcome.length!==1)return false;window.__wdRc23OrderRoots={W:welcome[0]};return true})()`),true)
+  for(const [id,group,peer] of [['A','A','A2'],['C','A','A3'],['D','B','B2'],['B','B','B1']]){
+   await cycleTo(group,peer);await focusS(peer)
+   assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');const refs=window.__wdRc23OrderRoots;if(!e||Object.values(refs).includes(e))return false;refs[${js(id)}]=e;return true})()`),true)
+  }
+  const rc23Order=()=>cdp.eval(`(()=>{const refs=window.__wdRc23OrderRoots;return [...document.querySelectorAll('tab-header')].map(e=>({id:Object.keys(refs).find(id=>e===refs[id])??'unexpected',pinned:!!e.querySelector('.pin-indicator'),active:e.classList.contains('active')}))})()`)
   const rc23Before=await rc23Order()
-  assert.deepEqual(rc23Before.map(x=>x.id).sort(),['A','B'])
+  assert.deepEqual(rc23Before.map(x=>x.id).sort(),['A','B','C','D','W'])
   assert.equal(rc23Before.every(x=>!x.pinned),true)
   assert.equal(rc23Before.find(x=>x.active)?.id,'B')
-  const rc23Recovery=()=>cdp.eval(`(()=>{const ids=t=>t?.profile?.id?[t.profile.id]:((t?.children??[]).flatMap(ids));const roots=JSON.parse(localStorage.tabsRecovery??'[]');return roots.map(t=>({ids:[...new Set(ids(t))],pinned:!!t.tabPinned}))})()`)
+  const rc23Recovery=()=>cdp.eval(`(()=>{const ids=t=>t?.profile?.id?[t.profile.id]:((t?.children??[]).flatMap(ids));const roots=JSON.parse(localStorage.tabsRecovery??'[]');return roots.map(t=>({ids:[...new Set(ids(t))],leaves:ids(t).length,pinned:!!t.tabPinned}))})()`)
   const rc23Check=async(order,pins)=>{
    const expected=order.map(id=>({id,pinned:pins.includes(id),active:id==='B'}))
    const observed=await wait('RC23 exact live root/pin order',async()=>{const value=await rc23Order();return JSON.stringify(value)===JSON.stringify(expected)?value:false})
-   const savedExpected=order.map(id=>({ids:['ssh:custom:wd-rc8-'+id],pinned:pins.includes(id)}))
+   const savedExpected=order.filter(id=>id!=='W').map(id=>({ids:['ssh:custom:wd-rc8-'+(['A','C'].includes(id)?'A':'B')],leaves:id==='A'?2:1,pinned:pins.includes(id)}))
    const stored=await wait('RC23 real recovery token order/pins persisted',async()=>{const value=await rc23Recovery();return JSON.stringify(value)===JSON.stringify(savedExpected)?value:false})
    await n(3,2);await focusS('B1')
    assert.deepEqual(await connections(),rc22Peers)
@@ -1027,7 +1050,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
    const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
    const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
-   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root==='A',defaultPrevented:true})
+   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',defaultPrevented:true})
    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method],{windowsHide:true,timeout:40000})
    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
    if(orderMenu!=='Any')assert.equal(native.orderMenuPresent,orderMenu==='Present')
@@ -1037,20 +1060,51 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const checked=await rc23Check(expectedOrder,pins)
    rc23Actions.push({root,item,method,orderMenu,clickWitness,mouse,native,...checked})
   }
-  await rc23Check(rc23OriginalOrder,[])
-  const rc23Reversed=[...rc23OriginalOrder].reverse()
-  const rc23AFirst=rc23OriginalOrder[0]==='A'
-  // Move the inactive root to opposite edge and return using adjacent action.
-  await rc23NativeOrder('A',rc23AFirst?'Move to last in section':'Move to first in section','Present','Invoke',rc23AFirst?[false,true,false,true]:[true,false,true,false],rc23Reversed,[])
-  await rc23NativeOrder('A',rc23AFirst?'Move earlier':'Move later','Present','Keyboard',rc23AFirst?[true,false,true,false]:[false,true,false,true],rc23OriginalOrder,[])
-  // Two singleton pin sections: no misleading (all-disabled) order submenu.
-  await rc23NativeOrder('A','Pin tab','Present','Invoke',null,['A','B'],['A'])
-  await rc23NativeOrder('B','Pin tab','Absent','Invoke',null,['A','B'],['A','B'])
-  await rc23NativeOrder('A','Move to last in section','Present','Invoke',[false,true,false,true],['B','A'],['A','B'])
-  await rc23NativeOrder('A','Move earlier','Present','Keyboard',[true,false,true,false],['A','B'],['A','B'])
-  await rc23NativeOrder('B','Pin tab','Present','Invoke',null,['A','B'],['A'])
-  await rc23NativeOrder('A','Pin tab','Absent','Invoke',null,['A','B'],[])
-  if(!rc23AFirst)await rc23NativeOrder('A','Move later','Present','Invoke',[false,true,false,true],rc23OriginalOrder,[])
+  let rc23LiveOrder=[...rc23OriginalOrder],rc23LivePins=[]
+  await rc23Check(rc23LiveOrder,rc23LivePins)
+  // Calculate *expected* effects independently from the already observed
+  // five-root order. Never select a tab or manufacture a recovery token.
+  async function rc23Do(root,item,method='Invoke'){
+   const order=[...rc23LiveOrder],pins=[...rc23LivePins],from=order.indexOf(root),pinned=pins.includes(root)
+   assert.ok(from>=0)
+   const min=pinned?0:pins.length,max=pinned?pins.length-1:order.length-1
+   const menu=min<max?'Present':'Absent'
+   let target,enabled=null
+   if(item==='Pin tab'){
+    if(pinned){pins.splice(pins.indexOf(root),1);target=pins.length}
+    else{pins.push(root);target=pins.length-1}
+   }else{
+    assert.equal(menu,'Present')
+    enabled=[from>min,from<max,from>min,from<max]
+    const dest={'Move earlier':from-1,'Move later':from+1,'Move to first in section':min,'Move to last in section':max}
+    target=dest[item];assert.ok(target>=min&&target<=max&&target!==from)
+   }
+   order.splice(from,1);order.splice(target,0,root)
+   await rc23NativeOrder(root,item,menu,method,enabled,order,pins)
+   rc23LiveOrder=order;rc23LivePins=pins
+  }
+  // Move the inactive root across the full unpinned section, then restore
+  // as needed while proving earlier/later, first/last, and no wrap.
+  const rc23AStart=rc23LiveOrder.indexOf('A')
+  await rc23Do('A',rc23AStart===4?'Move to first in section':'Move to last in section')
+  await rc23Do('A',rc23AStart===4?'Move to last in section':'Move to first in section','Keyboard')
+  while(rc23LiveOrder.indexOf('A')!==rc23AStart)await rc23Do('A',rc23LiveOrder.indexOf('A')<rc23AStart?'Move later':'Move earlier')
+  // Toggle a singleton pinned A, verify its menu absent, then pin it
+  // again with B. Move A only inside the two-root pinned section.
+  await rc23Do('A','Pin tab')
+  await rc23Do('A','Pin tab') // singleton pinned section must omit order submenu
+  await rc23Do('A','Pin tab')
+  await rc23Do('B','Pin tab')
+  await rc23Do('A','Move to last in section')
+  await rc23Do('A','Move earlier','Keyboard')
+  await rc23Do('B','Pin tab')
+  await rc23Do('A','Pin tab') // singleton pinned section must again omit submenu
+  // Restore the exact initial order via actual native adjacent actions.
+  // Welcome remains a genuine original root; all five peer objects stay live.
+  for(let i=0;i<rc23OriginalOrder.length;i++){
+   const root=rc23OriginalOrder[i]
+   while(rc23LiveOrder.indexOf(root)>i)await rc23Do(root,'Move earlier')
+  }
   await rc23Check(rc23OriginalOrder,[])
   evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
   evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
