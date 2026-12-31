@@ -27,6 +27,8 @@ function guardOrphanedEditKey (event: KeyboardEvent): void {
 })
 export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
     groupTitle = ''
+    originalTitle = ''
+    removeRequested = false
     command: EditableQuickCommand = { title: '', text: '', appendCR: false }
     private readonly heldKeys = new Set<string>()
     private pending: { id: string, key: string, target: HTMLElement }|null = null
@@ -125,6 +127,8 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
 
     save (): void {
         const approved = this.approved
-        if (this.canDismiss() && approved) this.modal.close(approved)
+        if (!this.canDismiss()) { return }
+        if (this.removeRequested) this.modal.close('remove')
+        else if (approved) this.modal.close(approved)
     }
 }

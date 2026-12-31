@@ -4,19 +4,25 @@
     p.text-muted {{groupTitle}}
     label.w-100
         span(translate) Command name
-        input.form-control(type='text', [(ngModel)]='command.title', maxlength='80', autofocus)
+        input.form-control(type='text', [(ngModel)]='command.title', [disabled]='removeRequested', maxlength='80', autofocus)
     label.w-100.mt-2
         span(translate) Command text (single line)
-        input.form-control(type='text', [(ngModel)]='command.text', maxlength='1024', autocomplete='off')
+        input.form-control(type='text', [(ngModel)]='command.text', [disabled]='removeRequested', maxlength='1024', autocomplete='off')
     label.form-check.mt-2
-        input.form-check-input(type='checkbox', [(ngModel)]='command.escaped')
+        input.form-check-input(type='checkbox', [(ngModel)]='command.escaped', [disabled]='removeRequested')
         span.form-check-label(translate) Interpret escape sequences
     label.form-check.mt-2
-        input.form-check-input(type='checkbox', [(ngModel)]='command.appendCR')
+        input.form-check-input(type='checkbox', [(ngModel)]='command.appendCR', [disabled]='removeRequested')
         span.form-check-label(translate) Append Enter
-    code.text-break.d-block {{preview}}
-    p.text-danger(*ngIf='!valid', translate) Enter a valid single-line command.
+    code.text-break.d-block(*ngIf='!removeRequested') {{preview}}
+    p.text-danger(*ngIf='!valid && !removeRequested', translate) Enter a valid single-line command.
+    label.form-check.mt-3
+        input.form-check-input(type='checkbox', [(ngModel)]='removeRequested')
+        span.form-check-label(translate) Remove this saved command
+    p.text-danger(*ngIf='removeRequested')
+        span(translate) Save will remove the original command:
+        |  {{originalTitle}}
     small.text-muted(translate) Save changes only. No command will be sent.
 .modal-footer
     button.btn.btn-secondary(type='button', (click)='cancel()', translate) Cancel
-    button.btn.btn-primary(type='button', [disabled]='!valid', (click)='save()', translate) Save
+    button.btn.btn-primary(type='button', [disabled]='!valid && !removeRequested', (click)='save()', translate) Save

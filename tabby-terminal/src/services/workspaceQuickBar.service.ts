@@ -132,6 +132,7 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
             const editor: QuickBarCommandEditorModalComponent = modal.componentInstance
             dialog = editor
             editor.groupTitle = group.title
+            editor.originalTitle = command.title
             editor.command = { ...command }
             // Transfer every locally held pencil key atomically to the actual
             // editor. If validation/open failed, the pencil guard stays active.
@@ -143,19 +144,28 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
             }
             const result = await modal.result.catch(() => null)
             if (!result) { return }
-            const approved = parseEditableQuickCommandGroups([{ title: group.title, commands: [result] }])?.[0]?.commands[0]
-            if (!approved || /[\ud800-\udfff]/u.test(approved.title) || /[\ud800-\udfff]/u.test(approved.text) || this.config.store.commandBlacklist?.includes('terminal:manage-quickbar') ||
+            const remove = result === 'remove'
+            if (this.config.store.commandBlacklist?.includes('terminal:manage-quickbar') ||
                 JSON.stringify(this.config.store.terminal.quickCommands) !== snapshot) {
                 notifications.notice('Saved command changed while editing. Reopen the editor before saving.')
                 return
             }
-            if (group.commands.some(other => other !== command && name(other.title) === name(approved.title))) {
-                notifications.notice('Another command in this group already uses that name. No change saved.')
-                return
-            }
             // Preserve exact unrelated raw config entries and field presence.
             const next = JSON.parse(snapshot)
-            next[groupIndex].commands[commandIndex] = approved
+            if (remove) {
+                next[groupIndex].commands.splice(commandIndex, 1)
+            } else {
+                const approved = parseEditableQuickCommandGroups([{ title: group.title, commands: [result] }])?.[0]?.commands[0]
+                if (!approved || /[\ud800-\udfff]/u.test(approved.title) || /[\ud800-\udfff]/u.test(approved.text)) {
+                    notifications.notice('Saved command changed while editing. Reopen the editor before saving.')
+                    return
+                }
+                if (group.commands.some(other => other !== command && name(other.title) === name(approved.title))) {
+                    notifications.notice('Another command in this group already uses that name. No change saved.')
+                    return
+                }
+                next[groupIndex].commands[commandIndex] = approved
+            }
             this.config.store.terminal.quickCommands = next
             await this.config.save()
         } finally {
