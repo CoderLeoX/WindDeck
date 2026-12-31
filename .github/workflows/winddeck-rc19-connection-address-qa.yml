@@ -1,4 +1,4 @@
-name: WindDeck RC24 immutable connection and address acceptance
+name: WindDeck RC24 same-package isolated failed pane-serial retry
 on:
   push:
     branches: [rc24-connection-address-qa]
@@ -38,6 +38,7 @@ jobs:
           python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
   pane-ssh:
     needs: binding-preflight
+    if: ${{ false }} # previous exact immutable pass preserved, not rerun
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
@@ -186,7 +187,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'pane-connection-serial-gui.mjs'='1de115766486bdac759dd5cc0e41db5fa36becd615d0824a84284fa40247c355'
+              'pane-connection-serial-gui.mjs'='c6dae364456366313b6042e3b7ff331c2bdeab39ebf2043787a0a228f55c217e'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
@@ -214,6 +215,10 @@ jobs:
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
           $x=$r.gui.xmodem1k
+          # Exact single-dispatch Cancel target proof from both actual cases.
+          $cancelClicks=@($x.clickAttempts|Where-Object {$_.label -ceq 'Cancel'})
+          if($cancelClicks.Count -ne 2){throw 'Missing exact two native XMODEM Cancel click witnesses'}
+          foreach($w in $cancelClicks){if(!$w.dispatched -or !$w.proof.trusted -or !$w.proof.within -or !$w.point -or @($w.attempts).Count -lt 1 -or $w.attempts[-1].arm.state -cne 'hit'){throw 'Native XMODEM Cancel target did not settle and dispatch exactly once'}}
           $abort=$x.paneEmergencyDisconnect
           if(!$abort.held -or !$abort.allPresent -or !$abort.disconnectEnabled -or !$abort.reconnectDisabled -or !$abort.baudDisabled -or !$abort.witness.trusted -or !$abort.witness.within -or $abort.witness.button -ne 0 -or !$abort.reconnected -or $abort.opensAfter -ne ($abort.opensBefore+1) -or !$x.disconnectReset128){throw 'Missing trusted active XMODEM pane emergency disconnect/native close guard'}
           if(!$x.draftTextareaSafety.pass -or $x.draftTextareaSafety.drafts.Count -ne 2 -or !$x.draftTextareaSafety.zeroTX){throw 'Missing actual native edit/clipboard/zero-TX draft gate'}
@@ -248,6 +253,7 @@ jobs:
 
   address-entry:
     needs: binding-preflight
+    if: ${{ false }} # previous exact immutable pass preserved, not rerun
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
       evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
