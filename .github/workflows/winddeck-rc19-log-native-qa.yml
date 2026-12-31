@@ -1,7 +1,7 @@
 name: WindDeck RC20 exact package native Log menu and Pause Resume acceptance
 on:
   push:
-    branches: [rc22-log-native-exact-qa]
+    branches: [rc23-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -93,7 +93,7 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'xmodem-package-smoke.mjs'='4e84ca46c27db7f09eabd1d37dfc1ee7062dcc5cb46274726c3040ca1575ef4c'
+              'xmodem-package-smoke.mjs'='5f6c8f0622fc08c36e9abb5f7a90933fecd73dbbaecba5bc1dd25a147d738058'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
               'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -103,6 +103,8 @@ jobs:
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'xmodem-1k-gui.mjs'='cc6d1956fcb3c8eb5551c2cf821af76bfd28af4995eaa48a7b10b71ac13e1d8d'
               'xmodem-receive-gui.mjs'='c771eab084274691535ecdd5eb353a5b1fadfa36c0a4404f5622f9a15813e31d'
+              'ymodem-upload-gui.mjs'='356ab31de86683e681f99795d0ea55d8b90fc4b833238305749e73ea0e8c8d24'
+              'rc23-ymodem-native-confirm.ps1'='291e08dc7446020aff05c5f7b700811ff456811d56914a1a0a8cd972eb331e4f'
               'rc22-receive-native-dialog.ps1'='bf1f43c20da4e8e3c128595c6bb70402ee0358ce093d0273c940c4da3ba67dbc'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
               'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
@@ -119,6 +121,8 @@ jobs:
           if($parseErrors.Count -ne 0){throw 'Native Log submenu PowerShell syntax check failed'}
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc22-receive-native-dialog.ps1'),[ref]$tokens,[ref]$parseErrors)
           if($parseErrors.Count -ne 0){throw 'Native XMODEM receive dialog PowerShell syntax check failed'}
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc23-ymodem-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count -ne 0){throw 'Native YMODEM confirmation PowerShell syntax check failed'}
 
           & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"
           if($LASTEXITCODE -ne 0){throw 'Connectivity helper tests failed'}
@@ -173,6 +177,18 @@ jobs:
           }
           if($receive.unarmedSerial.bytes -ne 66 -or $receive.unarmedSerial.unexpectedTX -ne 0 -or $receive.peer.unarmedDelivered -ne 66 -or @($receive.peer.unexpectedTx).Count -ne 0 -or @($receive.peer.faults).Count -ne 0 -or $receive.success.paddedBytes -ne 1152 -or ($receive.success.controls -join ',') -cne '67,6,6,6'){throw 'Missing actual native receiver exact byte/control evidence'}
           if(!(Test-Path (Join-Path $evidence 'rc22-xmodem-receive-gui.json'))){throw 'Missing independent receiver JSON evidence'}
+          $y=$r.gui.ymodemUpload
+          if(!$y.pass -or !$y.independentPythonCrc -or $y.physicalSerialOpenTested -ne $false -or $y.physicalSerialRxTxTested -ne $false){throw 'Missing exact native synthetic YMODEM upload proof'}
+          foreach($name in 'unarmedAndDefaultCancelZeroTX','staleConfirmationAfterRemoteDisconnectZeroTX','independentMetadataLengthAndCRC','buttonFinalAckCancelZeroExtraTX','ctrlCFinalAckCancelZeroExtraTX','sourceReadOnlyAndNoLeakedHandles'){
+            if($y.checks.$name -ne $true){throw "Missing actual RC23 YMODEM check $name"}
+          }
+          if($y.source.bytes -ne 1025 -or $y.source.sha256 -notmatch '^[0-9a-f]{64}$' -or $y.peer.unarmedDelivered -ne 1 -or $y.peer.remoteDisconnects -ne 1 -or $y.peer.opens.Count -ne 3 -or $y.peer.scenarios.Count -ne 3 -or @($y.peer.unexpectedTx).Count -ne 0 -or @($y.peer.faults).Count -ne 0){throw 'Missing native YMODEM exact source/stale/zero unsolicited TX witness'}
+          foreach($dialog in $y.nativeDialogs){if(!$dialog.pass -or !$dialog.owned -or !$dialog.exactEndpoint -or !$dialog.exactFile -or !$dialog.exactHash -or !$dialog.exactPrompt -or !$dialog.defaultCancel){throw 'Wrong exact native YMODEM owner/destination/hash/default Cancel'}}
+          $ys=$y.peer.scenarios[0]
+          if($ys.name -cne 'success' -or ($ys.tx -join ',') -cne '133,1029,133,1,1,133' -or ($ys.controls -join ',') -cne '67,6,67,6,6,21,6,67,6' -or !$ys.finalAck){throw 'Wrong actual YMODEM metadata/data/EOT/final wire witness'}
+          foreach($case in ($y.peer.scenarios|Select-Object -Skip 1)){if(($case.tx -join ',') -cne '133,1029,133,1,1,133' -or !$case.closed -or !$case.released -or $case.lateBytes -le 0 -or $case.lateDelivered -ne $case.lateBytes){throw 'Missing actual YMODEM held control drain cancel quarantine proof'}}
+          if(!(Test-Path (Join-Path $evidence 'rc23-ymodem-upload-gui.json'))){throw 'Missing independent YMODEM actual GUI JSON evidence'}
+
 
           'Actual packed Windows native serial enumeration + real loopback SSH auth, channel, PTY and GUI TX to peer/echo confirmed; renderer RX verified via actual visible xterm, direct workbench entry and zero layout errors; physical COM open/read/write still not verified.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
       - name: Preserve independent acceptance evidence
@@ -180,7 +196,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc22-native-log-real-serial-evidence
+          name: winddeck-rc23-native-log-real-serial-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
@@ -293,7 +309,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc22-native-log-real-ssh-evidence
+          name: winddeck-rc23-native-log-real-ssh-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
