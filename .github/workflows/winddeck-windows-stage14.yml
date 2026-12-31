@@ -68,3 +68,4 @@ jobs:
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: warn
           retention-days: 7
+# Activation: exact reviewed RC22 source and functional CI; no product changes.
