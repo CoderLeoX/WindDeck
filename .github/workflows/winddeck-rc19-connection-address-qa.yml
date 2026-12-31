@@ -1,7 +1,7 @@
-name: WindDeck RC25 immutable Windows pane and address acceptance
+name: WindDeck RC26 immutable Windows pane and address acceptance
 on:
   push:
-    branches: [rc25-connection-address-qa]
+    branches: [rc26-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '1a05d68bd49b85a8d338230c65ba37279731e5e89aa6bf50de023def7f653b23'
+  WD_BINDING_SHA256: '9657044a0df1fa5fd2ebd9500c2d68d8a118f77f37d0f5a72988da2a7ec39045'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
