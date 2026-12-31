@@ -1,7 +1,7 @@
-name: WindDeck RC24 exact native Log, serial Ctrl+C, XMODEM/YMODEM acceptance
+name: WindDeck RC25 exact native Log, serial Ctrl+C, XMODEM/YMODEM acceptance
 on:
   push:
-    branches: [rc24-log-native-exact-qa]
+    branches: [rc25-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
+  WD_BINDING_SHA256: '1a05d68bd49b85a8d338230c65ba37279731e5e89aa6bf50de023def7f653b23'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
