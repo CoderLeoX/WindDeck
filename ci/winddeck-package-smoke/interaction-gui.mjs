@@ -442,10 +442,13 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await menuAction('Session','Toggle last tab');await focusS('A1')
    await menuAction('View','Focus next pane');await focusS('A2')
    await menuAction('View','Focus previous pane');await focusS('A1')
+   const paneMaxState=()=>cdp.eval(`(()=>{const a=(${pane('A1')})?.closest('split-tab > .child'),b=(${pane('A2')})?.closest('split-tab > .child');if(!a||!b||a===b)return null;const r=e=>{const g=e.getBoundingClientRect();return {w:g.width,h:g.height}};const parent=r(a.parentElement);return {a:{max:a.classList.contains('maximized'),min:a.classList.contains('minimized'),...r(a)},b:{max:b.classList.contains('maximized'),min:b.classList.contains('minimized'),opacity:Number(getComputedStyle(b).opacity),...r(b)},parent}})()`)
    await menuAction('View','Maximize or restore pane')
-   await wait('RC20 A1 maximized',()=>cdp.eval(`!!(${pane('A1')})&&!((${pane('A2')})&&(${visible})(${pane('A2')}))`))
+   const maximized=await wait('RC20 A1 maximized',async()=>{const g=await paneMaxState();return g&&g.a.max&&!g.a.min&&g.b.min&&!g.b.max&&g.b.opacity<=.15&&Math.abs(g.a.w/g.parent.w-.9)<.03&&Math.abs(g.a.h/g.parent.h-.9)<.03?g:null})
+   await shot('rc20-pane-maximized.png')
    await menuAction('View','Maximize or restore pane')
-   await wait('RC20 A1/A2 restored',()=>cdp.eval(`!!(${pane('A1')})&&!!(${pane('A2')})`));await focusS('A1')
+   const restored=await wait('RC20 A1/A2 restored',async()=>{const g=await paneMaxState();return g&&!g.a.max&&!g.a.min&&!g.b.max&&!g.b.min&&g.b.opacity>.7&&g.a.w>50&&g.b.w>50?g:null});await focusS('A1')
+   evidence.rc20PaneMaximize={maximized,restored}
    const layoutGeometry=()=>cdp.eval(`(()=>{const c=document.querySelector('.window>.content.main'),t=c?.querySelector('.tab-bar'),b=c?.querySelector('tab-body.active');if(!t||!b)return null;const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};return {classes:[...c.classList],tab:rect(t),body:rect(b),width:innerWidth,scrollWidth:document.documentElement.scrollWidth}})()`)
    const positions=[]
    for(const direction of ['left','right','bottom','top']){
