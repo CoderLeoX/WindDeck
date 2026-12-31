@@ -166,11 +166,10 @@ if($Item -eq 'Pin tab'){
  # Mouse hover is the normal Windows submenu expansion gesture; neither a
  # synthetic renderer click nor an unverified desktop key is used.
  Hover-Item $parent
+ # Normal hover is the user action. Its asynchronous native popup can
+ # invalidate the parent UIA ExpandCollapse object, so never expand that
+ # stale handle. Wait for the actual four unique owned submenu labels below.
  Start-Sleep -Milliseconds 300
- if(!(Find-OwnedItem 'Move earlier')){
-  $expand=$null
-  if($parent.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand)){Assert-Foreground;$expand.Expand()}
- }
  $names=@('Move earlier','Move later','Move to first in section','Move to last in section')
  $items=@()
  foreach($name in $names){

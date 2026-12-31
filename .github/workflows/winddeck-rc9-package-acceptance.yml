@@ -93,7 +93,7 @@ jobs:
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
               'interaction-gui.mjs'='9b204620d98be62da30c247a17b575004f70a4428195856393acb92deb3cd695'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
-              'tab-order-native-menu.ps1'='c3e60e29f27841f89f7204bee32f1dad1797b6b558c56c0e7ed3bfce05d39bd3'
+              'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='86f1e72a0454883a720beda8a517ccb779d701970755dc897951c43770ff31df'
