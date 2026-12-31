@@ -151,6 +151,28 @@ export class RxRecordTimeline {
     }
 }
 
+/** Search only the rendered, immutable bounded snapshot. The result offsets
+ * select one whole record (including its timestamp), not a fabricated row.
+ * No regular expression, file scan, terminal buffer or search history. */
+export interface RxRecordMatch { start: number, end: number, recordIndex: number }
+
+export function findRxRecords (text: string, query: string, matchCase: boolean): RxRecordMatch[] {
+    if (!query.length || query.length > 128 || /[\r\n\ud800-\udfff]/u.test(query)) return []
+    const needle = matchCase ? query : query.toLowerCase()
+    const matches: RxRecordMatch[] = []
+    let start = 0
+    for (let recordIndex = 0; start < text.length && recordIndex < MAX_RECORDS; recordIndex++) {
+        const newline = text.indexOf('\n', start)
+        const end = newline === -1 ? text.length : newline
+        const record = text.slice(start, end)
+        if ((matchCase ? record : record.toLowerCase()).includes(needle)) {
+            matches.push({start, end, recordIndex})
+        }
+        start = end+1
+    }
+    return matches
+}
+
 /** Retain at most three trailing bytes of a possible incomplete UTF-8 code point. */
 function incompleteUTF8Suffix (data: Uint8Array): number {
     let start = data.length-1

@@ -1,0 +1,31 @@
+.modal-header
+    h5.modal-title#workspace-session-navigator-title(translate) Browse sessions
+    button.btn-close(type='button', [attr.aria-label]='"Close"|translate', (click)='cancel()')
+.modal-body
+    label.form-label(for='workspace-navigator-scope', translate) Session scope
+    select#workspace-navigator-scope.form-select([(ngModel)]='scope')
+        option(value='folder', [disabled]='!folder', translate) Current folder
+        option(value='level', [disabled]='!folder', translate) Folder level
+        option(value='protocol', translate) Same protocol
+        option(value='all', translate) All sessions
+    label.form-label.mt-3(for='workspace-navigator-search', translate) Filter sessions
+    input#workspace-navigator-search.form-control(type='text', #search='', [(ngModel)]='query', ngbAutofocus)
+    p.small.text-muted.my-2(translate) Focus opens an existing session. Locate reveals a saved session without connecting. Folder level includes sibling folders.
+    p.small.text-muted.mb-1(role='status') {{filtered.length}} {{"matching sessions"|translate}}
+    p.small.text-muted(*ngIf='filtered.length > 200', role='status', translate) Showing the first 200 matches. Refine the filter to find other sessions.
+    .open-finder-results.list-group(*ngIf='matches as entries')
+        button.list-group-item.list-group-item-action.open-finder-row.workspace-navigator-row(
+            *ngFor='let row of entries; trackBy: trackRow',
+            type='button',
+            [disabled]='!row.enabled',
+            [attr.aria-current]='row.active ? "true" : null',
+            (click)='choose(row)'
+        )
+            span.open-finder-label
+                span.open-finder-title {{ row.title }}
+                span.open-finder-detail {{ row.protocol }} · {{ row.folder?.path || ("Ungrouped or unsaved"|translate) }} {{row.endpoint}}
+            span.badge.text-bg-secondary(*ngIf='row.ordinal') {{row.ordinal}}
+            span.badge.text-bg-primary {{ (row.kind === "live" ? "Focus" : "Locate")|translate }}
+        p.text-muted.mb-0(*ngIf='!entries.length', role='status', translate) No matching sessions.
+.modal-footer
+    button.btn.btn-secondary(type='button', (click)='cancel()', translate) Cancel

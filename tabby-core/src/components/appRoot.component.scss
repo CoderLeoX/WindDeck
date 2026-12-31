@@ -326,7 +326,7 @@ hotkey-hint {
         text-overflow: ellipsis;
     }
 
-    .workspace-address-locate { flex: 0 0 auto; }
+    .workspace-address-locate, .workspace-address-navigator { flex: 0 0 auto; }
 }
 
 // Address entry stays in the workbench chrome; it cannot resize the terminal.
@@ -451,6 +451,15 @@ hotkey-hint {
     }
     .quickbar-group-name {
         font-weight: 600;
+    }
+    .quickbar-item {
+        display: inline-flex;
+        align-items: center;
+    }
+    .quickbar-modify {
+        height: 25px;
+        padding: 0 4px;
+        border-color: var(--theme-secondary);
     }
     .quickbar-command {
         height: 25px;

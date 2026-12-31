@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
-import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild, ElementRef, Optional, Inject } from '@angular/core'
+import { Component, Input, HostListener, HostBinding, ViewChildren, ViewChild, ElementRef, Optional, Inject, OnDestroy } from '@angular/core'
 import { trigger, style, animate, transition, state } from '@angular/animations'
 import { NgbDropdown, NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import { CdkDragDrop } from '@angular/cdk/drag-drop'
+import { firstValueFrom } from 'rxjs'
 
 import { HostAppService, Platform } from '../api/hostApp'
 import { HotkeysService } from '../services/hotkeys.service'
@@ -21,7 +22,10 @@ import { canShowWindowsProfileTree } from './profileTreeLayout'
 import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionTab } from '../api/workspaceConnection'
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
-import { savedProfileKey } from './profileTreeOpenSessions'
+import { getOpenSessions, OpenSessionAdapter, savedProfileKey, selectOpenSession } from './profileTreeOpenSessions'
+import { navigatorRows, navigatorScopeMatches, NavigatorRow, sameNavigatorRow } from './workspaceSessionNavigator'
+import { WorkspaceNavigatorKeyboard } from './workspaceNavigatorKeyboard'
+import { WorkspaceNavigatorSelection, WorkspaceSessionNavigatorModalComponent } from './workspaceSessionNavigatorModal.component'
 import { parseWorkspaceSSHAddress } from './workspaceAddress'
 import type { ProfileTreeComponent } from './profileTree.component'
 import type { PartialProfile, Profile } from '../api/profileProvider'
@@ -72,7 +76,7 @@ function makeTabAnimation (dimension: string, size: number) {
         trigger('animateTab', makeTabAnimation('width', 200)),
     ],
 })
-export class AppRootComponent {
+export class AppRootComponent implements OnDestroy {
     Platform = Platform
     @Input() ready = false
     @Input() leftToolbarButtons: Command[]
@@ -95,6 +99,8 @@ export class AppRootComponent {
     workspaceAddressDraft = ''
     workspaceAddressError = false
     private workspaceAddressLaunching = false
+    private workspaceNavigatorOpen = false
+    private navigatorLauncher?: WorkspaceNavigatorKeyboard
     // Match the existing per-device session tree width and folder preferences.
     workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
     private viewportWidth = window.innerWidth
@@ -357,6 +363,30 @@ export class AppRootComponent {
         }
     }
 
+    async modifyQuickBarItem (item: WorkspaceQuickBarItem, event: MouseEvent|KeyboardEvent): Promise<void> {
+        event.preventDefault()
+        event.stopPropagation()
+        let heldOpeningKey: string|undefined
+        if (event instanceof KeyboardEvent) {
+            if (!event.isTrusted || event.repeat || event.isComposing || event.ctrlKey || event.altKey ||
+                event.metaKey || event.shiftKey || event.target !== document.activeElement) { return }
+            heldOpeningKey = event.code && event.code !== 'Unidentified' ? event.code : event.key
+        } else if (event.type === 'contextmenu' && event.button !== 2) { return }
+        if (!this.config.store.commandBlacklist.includes('terminal:manage-quickbar')) {
+            await this.quickBarProvider?.modify?.(item, heldOpeningKey)
+        }
+    }
+
+    async onQuickBarModifyKeyDown (item: WorkspaceQuickBarItem, event: KeyboardEvent): Promise<void> {
+        event.stopPropagation()
+        this.quickBarProvider?.trackModifyKeyDown?.(event)
+        if (event.key === 'Enter' || event.key === ' ') {
+            // Consume the opening key before native button activation. The
+            // dialog retains that physical key until its actual release.
+            await this.modifyQuickBarItem(item, event)
+        }
+    }
+
     get canNavigateWorkspaceTabs (): boolean {
         return this.app.tabs.length > 1 && !!this.app.activeTab
     }
@@ -534,6 +564,125 @@ export class AppRootComponent {
         this.workspaceProfileTree?.revealSavedProfile(profile, () =>
             this.currentConnectionTab === tab && savedProfileKey(this.currentSavedWorkspaceProfile) === key &&
             this.showProfileSidebar && !this.workspaceFocusLayout)
+    }
+
+    get canBrowseWorkspaceSessions (): boolean {
+        return this.showWorkbench && !this.workspaceFocusLayout && !this.workspaceAddressEditing &&
+            !!this.currentConnectionTab
+    }
+
+    workspaceNavigatorLauncherDown (event: KeyboardEvent): void {
+        if (!(event.currentTarget instanceof HTMLElement)) { return }
+        if (this.navigatorLauncher && !this.navigatorLauncher.owns(event.currentTarget)) { this.workspaceNavigatorLauncherBlur() }
+        if (!this.navigatorLauncher) {
+            this.navigatorLauncher = new WorkspaceNavigatorKeyboard(event.currentTarget, false)
+            this.navigatorLauncher.attach()
+        }
+        this.navigatorLauncher.down(event)
+        if (this.navigatorLauncher.idle) { this.workspaceNavigatorLauncherBlur() }
+    }
+
+    workspaceNavigatorLauncherUp (event: KeyboardEvent): void {
+        event.stopPropagation()
+        const button = this.navigatorLauncher?.up(event)
+        if (this.navigatorLauncher?.idle) { this.workspaceNavigatorLauncherBlur() }
+        if (button instanceof HTMLButtonElement && event.key !== 'Escape' && !button.disabled) { button.click() }
+    }
+
+    workspaceNavigatorLauncherBlur (): void {
+        this.navigatorLauncher?.destroy()
+        this.navigatorLauncher = undefined
+    }
+
+    ngOnDestroy (): void { this.workspaceNavigatorLauncherBlur() }
+
+    private workspaceNavigatorAdapter (): OpenSessionAdapter<BaseTabComponent> {
+        return {
+            leaves: root => root instanceof SplitTabComponent ? root.getAllTabs() : [root],
+            focusedLeaf: root => root instanceof SplitTabComponent ? root.getFocusedTab() : root,
+            isSession: tab => {
+                const type = (tab as BaseTabComponent & { profile?: PartialProfile<Profile> }).profile?.type
+                return type === 'ssh' || type === 'serial'
+            },
+            title: tab => tab.displayTitle || this.translate.instant('Session'),
+        }
+    }
+
+    private workspaceNavigatorRows (): NavigatorRow<BaseTabComponent>[] {
+        const saved = this.config.store.profiles ?? []
+        const groups = this.config.store.groups ?? []
+        const keys = new Map<string, PartialProfile<Profile>|null>()
+        const hidden = new Set(this.config.store.profileBlacklist ?? [])
+        const protocols = new Set(this.config.enabledServices(this.profiles.getProviders()).map(provider => provider.id))
+        for (const profile of saved) {
+            if (!profile?.id) { continue }
+            if (keys.has(profile.id)) { keys.set(profile.id, null) }
+            else { keys.set(profile.id, profile) }
+        }
+        const resolve = (profile: PartialProfile<Profile>): PartialProfile<Profile>|undefined => {
+            const key = savedProfileKey(profile)
+            const current = profile.id ? keys.get(profile.id) : undefined
+            return key && current && savedProfileKey(current) === key &&
+                !hidden.has(current.id) && protocols.has(current.type) ? current : undefined
+        }
+        const adapter = this.workspaceNavigatorAdapter()
+        const live = getOpenSessions(this.app.tabs, this.app.activeTab, adapter).map(entry => ({
+            tab: entry.tab, title: entry.title, active: entry.active,
+            profile: (entry.tab as BaseTabComponent & { profile?: PartialProfile<Profile> }).profile,
+            ordinal: entry.duplicateCount > 1 ? entry.ordinal + '/' + entry.duplicateCount : '',
+        }))
+        return navigatorRows(groups, saved, live, resolve, profile =>
+            this.showProfileSidebar && !this.workspaceFocusLayout &&
+            this.workspaceProfileTree?.canRevealSavedProfile(profile) === true)
+    }
+
+    async browseWorkspaceSessions (): Promise<void> {
+        if (!this.canBrowseWorkspaceSessions || this.workspaceNavigatorOpen || this.navigatorLauncher && !this.navigatorLauncher.idle) { return }
+        const sourceTab = this.currentConnectionTab
+        const rows = this.workspaceNavigatorRows()
+        const source = rows.find(row => row.kind === 'live' && row.identity === sourceTab)
+        if (!sourceTab || !source) { return }
+        this.workspaceNavigatorOpen = true
+        this.hotkeys.clearCurrentKeystrokes()
+        this.hotkeys.disable()
+        try {
+            let dialog: WorkspaceSessionNavigatorModalComponent|undefined
+            const modal = this.ngbModal.open(WorkspaceSessionNavigatorModalComponent, {
+                keyboard: false, ariaLabelledBy: 'workspace-session-navigator-title',
+                beforeDismiss: () => dialog?.canDismiss() ?? true,
+            })
+            dialog = modal.componentInstance as WorkspaceSessionNavigatorModalComponent
+            dialog.rows = rows
+            dialog.protocol = source.protocol
+            dialog.folder = source.folder
+            dialog.scope = source.folder ? 'folder' : 'protocol'
+            const hidden = firstValueFrom(modal.hidden).catch(() => undefined)
+            const selected = await modal.result.catch(() => null) as WorkspaceNavigatorSelection|null
+            await hidden
+            await new Promise<void>(resolve => setTimeout(resolve, 0))
+            if (!selected || !rows.includes(selected.row) || !['folder', 'level', 'protocol', 'all'].includes(selected.scope)) { return }
+            const current = (): NavigatorRow<BaseTabComponent>|undefined => {
+                if (!this.showWorkbench || this.workspaceFocusLayout || this.workspaceAddressEditing ||
+                    this.currentConnectionTab !== sourceTab) { return undefined }
+                const fresh = this.workspaceNavigatorRows()
+                if (!fresh.some(row => sameNavigatorRow(row, source))) { return undefined }
+                return fresh.find(row => row.enabled && sameNavigatorRow(row, selected.row) &&
+                    navigatorScopeMatches(row, selected.scope, source.protocol, source.folder))
+            }
+            const row = current()
+            if (!row) { return }
+            if (row.kind === 'live') {
+                selectOpenSession(() => this.app.tabs, row.identity as BaseTabComponent, this.workspaceNavigatorAdapter(),
+                    root => this.app.selectTab(root),
+                    (root, leaf) => { if (root instanceof SplitTabComponent) { root.focus(leaf) } })
+            } else if (row.profile) {
+                this.workspaceProfileTree?.revealSavedProfile(row.profile, () => !!current())
+            }
+        } finally {
+            this.hotkeys.clearCurrentKeystrokes()
+            this.hotkeys.enable()
+            this.workspaceNavigatorOpen = false
+        }
     }
 
     get workspaceConnection (): WorkspaceConnectionControl|null {

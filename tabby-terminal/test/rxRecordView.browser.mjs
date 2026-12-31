@@ -38,7 +38,7 @@ const entry=`
 import 'zone.js';import '@angular/localize/init';import '@angular/compiler'
 import {Component,Input,Output,EventEmitter,NgZone,inject,Inject,HostListener,ViewChild,ElementRef} from '@angular/core'
 import {CommonModule} from '@angular/common';import {bootstrapApplication} from '@angular/platform-browser'
-import {Subject,Subscription,filter} from 'rxjs';import {Terminal} from '@xterm/xterm';import {RxRecordCapture} from '../recording/rxRecordTimeline.ts'
+import {Subject,Subscription,filter} from 'rxjs';import {Terminal} from '@xterm/xterm';import {RxRecordCapture,findRxRecords} from '../recording/rxRecordTimeline.ts'
 const process={platform:'win32'},deprecate=f=>f,Platform={Windows:'windows',Web:'web'},HotkeyProvider=class{},WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 ${plain(read('../../../tabby-core/src/services/hotkeys.util.ts').replace(/export /g,'')+hotkeys)}
 const config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s,store:{hotkeys:{home:['Home'],end:['End'],'ctrl-c':['Ctrl-C']}}}
@@ -83,7 +83,7 @@ try{
  await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('\\x1b[31mred\\x1b[0m'))
  const initial=await box().inputValue();assert.match(initial,/中文🙂/);assert.equal(initial.match(/repeat/g).length,2);assert.ok(!initial.includes('before open')&&!initial.includes('PRIVATE B')&&!initial.includes('LOCAL_SYNTHETIC_ECHO'))
  // Actual textarea focus freezes snapshot and trusted clipboard/keys stay local.
- await box().click();await box().press('Control+a');await box().press('Control+c');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),initial)
+ await box().click();await box().press('Control+a');await box().press('Control+c');assert.ok(!initial.includes('\r'));assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),process.platform==='win32'?initial.replace(/\n/g,'\r\n'):initial)
  await box().press('Home');await box().press('End');await page.evaluate(()=>A.frontend.focus());await page.waitForTimeout(600);assert.equal(await box().evaluate(e=>e===document.activeElement),true)
  const state=await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}))
  await page.evaluate(async()=>{await A.rx('new live\r\n');A.xterm.resize(17,7);A.xterm.resize(55,12);A.xterm.scrollToTop();A.xterm.reset()})
@@ -139,6 +139,88 @@ try{
  // Actual local Escape release closes and unsubscribes; reopen starts clean.
  await page.keyboard.down('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.up('Escape');await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0]);await noTX()
  await page.evaluate(()=>A.rx('closed hidden\r\n'));await active().getByRole('button',{name:'RX time',exact:true}).focus();await page.keyboard.down('Enter');await view().waitFor();await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await btn('Pause capture').isVisible(),true);assert.equal(await box().inputValue(),'');await btn('Close RX records').click();await view().waitFor({state:'detached'});await page.evaluate(()=>A.xterm.focus());await page.keyboard.press('q');await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>terminalTX),[{id:'A',bytes:[113]},{id:'A',bytes:[13]}]);assert.deepEqual(errors,[])
+ // RC25 exact retained record search. Both independent peers continue
+ // receiving while an explicit find snapshot stays frozen.
+ const findBaseline=await page.evaluate(()=>terminalTX.slice())
+ const checkFindNoTX=async()=>{assert.deepEqual(await page.evaluate(()=>terminalTX),findBaseline);assert.deepEqual(await page.evaluate(()=>peerTX),[])}
+ await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ await page.evaluate(async()=>{await A.rx('ERROR 中文🙂 [.*] first\r\nnoise\r\n'+'filler\r\n'.repeat(160)+'error 中文🙂 last\r\n');await B.rx('B_ONLY_SECRET\r\n');await A.local('LOCAL_NOT_RX\r\n')})
+ await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('error 中文🙂 last'))
+ const frozenRecords=await box().inputValue(),expectedRecords=frozenRecords.split('\n').filter(line=>line.toLowerCase().includes('error'))
+ assert.equal(expectedRecords.length,2);assert.ok(!frozenRecords.includes('B_ONLY_SECRET')&&!frozenRecords.includes('LOCAL_NOT_RX'))
+ const terminalBeforeFind=await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}))
+ await btn('Find records').click();const query=view().getByRole('textbox',{name:'Literal record query'}),result=view().getByRole('status',{name:'Find result'}),matchCase=view().getByRole('checkbox',{name:'Match case'})
+ await query.waitFor();assert.equal(await query.evaluate(e=>e===document.activeElement),true);assert.deepEqual(await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()})),terminalBeforeFind)
+ await query.pressSequentially('error');assert.equal((await result.textContent()).trim(),'0 / 2 matching records')
+ await page.keyboard.press('Space');assert.equal(await query.inputValue(),'error ');await page.keyboard.press('Backspace');assert.equal(await query.inputValue(),'error')
+ await page.keyboard.press('Tab');assert.equal(await matchCase.evaluate(e=>e===document.activeElement),true);await page.keyboard.press('Shift+Tab');assert.equal(await query.evaluate(e=>e===document.activeElement),true);await checkFindNoTX()
+
+ await page.evaluate(()=>A.rx('ERROR newer\r\n'));await page.waitForTimeout(700);const terminalWithRX=await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}))
+ assert.equal(await box().inputValue(),frozenRecords);assert.equal((await result.textContent()).trim(),'0 / 2 matching records')
+ await page.keyboard.down('Enter');await page.keyboard.down('Escape');await page.keyboard.up('Escape');await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await query.isVisible(),true);assert.equal((await result.textContent()).trim(),'0 / 2 matching records');await checkFindNoTX()
+ await query.press('Enter');assert.equal(await box().evaluate(e=>e===document.activeElement),true);assert.equal((await result.textContent()).trim(),'1 / 2 matching records')
+ const selectedRecord=()=>box().evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))
+ assert.equal(await selectedRecord(),expectedRecords[0]);await box().press('Control+c');assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),expectedRecords[0])
+ await btn('Next record').click();assert.equal(await selectedRecord(),expectedRecords[1]);assert.ok(await box().evaluate(e=>e.scrollTop)>0);assert.equal((await result.textContent()).trim(),'2 / 2 matching records')
+ await btn('Next record').click();assert.equal(await selectedRecord(),expectedRecords[0]);await btn('Previous record').click();assert.equal(await selectedRecord(),expectedRecords[1])
+ await query.fill('ERROR');await matchCase.check();assert.equal((await result.textContent()).trim(),'0 / 1 matching records')
+ // Match-case checkbox uses the same trusted release ownership.
+ await matchCase.evaluate(e=>{window.findCaseChanges=0;e.addEventListener('change',()=>window.findCaseChanges++)})
+ await matchCase.focus();await page.keyboard.down('Space');await page.keyboard.down('Space');assert.equal(await matchCase.isChecked(),true)
+ await page.keyboard.up('Space');assert.equal(await matchCase.isChecked(),false);assert.equal((await result.textContent()).trim(),'0 / 2 matching records');assert.equal(await page.evaluate(()=>window.findCaseChanges),1)
+ await page.keyboard.down('Space');await page.keyboard.down('Escape');await page.keyboard.up('Escape');await page.keyboard.down('Space');await page.keyboard.up('Space')
+ assert.equal(await matchCase.isChecked(),false);assert.ok(await view().isVisible());assert.equal(await page.evaluate(()=>window.findCaseChanges),1);await checkFindNoTX()
+ await page.keyboard.down('Space');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.up('Space');assert.equal(await matchCase.isChecked(),false);assert.equal(await page.evaluate(()=>window.findCaseChanges),1)
+ await page.keyboard.press('Space');assert.equal(await matchCase.isChecked(),true);assert.equal((await result.textContent()).trim(),'0 / 1 matching records');assert.equal(await page.evaluate(()=>window.findCaseChanges),2);await checkFindNoTX()
+ await matchCase.click();assert.equal(await matchCase.isChecked(),false);await matchCase.click();assert.equal(await matchCase.isChecked(),true);assert.equal(await page.evaluate(()=>window.findCaseChanges),4)
+
+ await query.fill('[.*]');assert.equal((await result.textContent()).trim(),'0 / 1 matching records')
+ await query.fill('中文🙂');assert.equal((await result.textContent()).trim(),'0 / 2 matching records')
+ await query.fill('missing');assert.equal((await result.textContent()).trim(),'0 / 0 matching records');assert.ok(await btn('Next record').isDisabled())
+ await matchCase.uncheck();await query.fill('error');await btn('Refresh view').click();const refreshed=await box().inputValue()
+ assert.ok(refreshed.includes('ERROR newer'));assert.equal((await result.textContent()).trim(),'0 / 3 matching records')
+ assert.deepEqual(await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()})),terminalWithRX);await checkFindNoTX()
+ await page.evaluate(()=>switchPane('B'));assert.equal(await view().count(),0);await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor();await btn('Find records').click();assert.equal(await query.inputValue(),'');assert.equal((await result.textContent()).trim(),'0 / 0 matching records')
+ await page.evaluate(()=>B.rx('ERROR B only\r\n'));await btn('Refresh view').click();await query.fill('error');assert.equal((await result.textContent()).trim(),'0 / 1 matching records');assert.ok(!(await box().inputValue()).includes('ERROR newer'));await btn('Close RX records').click();await view().waitFor({state:'detached'})
+ await page.evaluate(()=>switchPane('A'));await view().waitFor();assert.equal(await query.inputValue(),'error');assert.equal((await result.textContent()).trim(),'0 / 3 matching records')
+ await query.click();await page.keyboard.down('Enter');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.down('Escape');await page.keyboard.up('Escape');await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.ok(await view().isVisible());assert.equal((await result.textContent()).trim(),'0 / 3 matching records');await checkFindNoTX()
+ await page.evaluate(()=>A.reconnect());await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value==='');assert.equal(await query.inputValue(),'');assert.equal((await result.textContent()).trim(),'0 / 0 matching records');assert.equal(await page.evaluate(()=>A.oldSession.receivedOutput$.observers.length),0)
+ await page.evaluate(()=>A.rx('ERROR fresh generation\r\n'));await btn('Refresh view').click();await query.fill('error');assert.equal((await result.textContent()).trim(),'0 / 1 matching records');await query.press('Enter');assert.match(await selectedRecord(),/ERROR fresh generation$/);assert.ok(!(await box().inputValue()).includes('ERROR newer'))
+ // Deliver the bulk in realistic bounded chunks, not one truncated event.
+ await page.evaluate(async()=>{for(let batch=0;batch<11;batch++)await A.rx(Array.from({length:100},(_,i)=>'FIND_BULK_'+(batch*100+i)+' 中文🙂 '+ 'x'.repeat(120)+'\r\n').join(''))})
+ assert.equal(await query.getAttribute('maxlength'),'128')
+ await btn('Refresh view').click();await query.fill('FIND_BULK_');assert.equal((await result.textContent()).trim(),'0 / 1024 matching records')
+ const fullFind=await box().inputValue();assert.equal(fullFind.split('\n').length,1024);assert.ok(!fullFind.includes('FIND_BULK_0 ')&&!fullFind.includes('ERROR fresh generation'))
+ const findUICosts=[]
+ for(let i=0;i<12;i++){const began=performance.now();await query.fill(i%2?'FIND_BULK_':'中文🙂');assert.equal((await result.textContent()).trim(),'0 / 1024 matching records');findUICosts.push(performance.now()-began)}
+ await btn('Previous record').click();assert.match(await selectedRecord(),/FIND_BULK_1099 中文🙂/);assert.equal((await result.textContent()).trim(),'1024 / 1024 matching records');await checkFindNoTX()
+ const findEvidence={exactRecordClipboard:true,wrapAndReveal:true,frozenRefresh:true,caseAndUnicodeLiteral:true,perPaneAndGeneration:true,heldAndBlurZeroTX:true,caseKeyboardReleaseOnly:true,boundedMatchingRecords:1024,renderedUnits:fullFind.length,uiFindP95MS:findUICosts.sort((a,b)=>a-b)[11]}
+ // Newly editable query ownership must survive actual focus and reader
+ // lifecycle; local held printable/editing keys must never become TX.
+ await query.focus();await page.keyboard.down('a');await page.keyboard.press('Escape');await view().waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea);await page.keyboard.down('a');await page.keyboard.up('a');await checkFindNoTX()
+ await page.keyboard.press('a');findBaseline.push({id:'A',bytes:[97]});await checkFindNoTX()
+ const openFind=async()=>{await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor();await btn('Find records').click();await query.waitFor();assert.equal(await query.inputValue(),'')}
+ await openFind();await query.focus();await page.keyboard.down('b');await active().locator('.xterm-screen').click({position:{x:12,y:10}});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea);await page.keyboard.down('b');await page.keyboard.up('b');await checkFindNoTX()
+ // A physical code must survive modifier release and collapsing Find.
+ await query.focus();await page.keyboard.down('Shift');await page.keyboard.down('d');await page.keyboard.up('Shift');await btn('Close find').click();await active().locator('.xterm-screen').click({position:{x:12,y:10}});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea);await page.keyboard.down('d');await page.keyboard.up('d');await checkFindNoTX()
+ await btn('Find records').click();assert.equal(await query.inputValue(),'')
+ // Focus moves to another actual pane while held, even after blur.
+ await query.focus();await page.keyboard.down('f');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.evaluate(()=>switchPane('B'));await page.waitForFunction(()=>document.activeElement===B.xterm.textarea);await page.keyboard.down('f');await page.keyboard.up('f');await checkFindNoTX();await page.evaluate(()=>switchPane('A'));await view().waitFor()
+ // Two outstanding keys survive external destroy/reopen independently.
+ await query.focus();await page.keyboard.down('h');await page.keyboard.down('j');await page.evaluate(()=>{A.forceDestroyReader();A.xterm.focus()});await view().waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea)
+ await page.keyboard.down('h');await page.keyboard.up('h');await openFind();await page.keyboard.down('j');assert.equal(await query.inputValue(),'');await page.keyboard.up('j');await query.press('j');assert.equal(await query.inputValue(),'j');await checkFindNoTX()
+ // Fresh same-code stroke after OS-lost release is deliberate. Unrelated
+ // keys never retire a different held code.
+ await query.focus();const queryCDP=await page.context().newCDPSession(page);const g={type:'keyDown',key:'g',code:'KeyG',text:'g',windowsVirtualKeyCode:71,autoRepeat:false};await queryCDP.send('Input.dispatchKeyEvent',g);await btn('Close RX records').click();await view().waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea)
+ await page.keyboard.press('z');findBaseline.push({id:'A',bytes:[122]});await checkFindNoTX()
+ await queryCDP.send('Input.dispatchKeyEvent',{...g,autoRepeat:true});await checkFindNoTX()
+ await queryCDP.send('Input.dispatchKeyEvent',g);findBaseline.push({id:'A',bytes:[103]});await queryCDP.send('Input.dispatchKeyEvent',{type:'keyUp',key:'g',code:'KeyG',windowsVirtualKeyCode:71});await queryCDP.detach();await checkFindNoTX()
+ await openFind();await query.focus();await page.keyboard.down('k');await page.keyboard.down('Escape');await page.evaluate(()=>{A.forceDestroyReader();A.xterm.focus()});await view().waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea)
+ await page.keyboard.down('k');await page.keyboard.up('k');await page.keyboard.down('Escape');await page.keyboard.up('Escape');await checkFindNoTX()
+ await openFind();const heldPrintableEvidence={escape:true,terminalFocus:true,physicalModifierChange:true,collapseFind:true,otherPaneBlur:true,externalDestroyAndReopenTwoKeys:true,lostReleaseFreshCode:true,combinedClosingKey:true,positiveBytes:[97,122,103]}
+ await btn('Close find').click();assert.equal(await query.count(),0);await page.evaluate(()=>A.rx('LIVE resumed after find\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('LIVE resumed after find'))
+ await btn('Find records').click();assert.equal(await query.inputValue(),'');await query.fill('ERROR');await query.focus();await page.keyboard.down('Enter');await page.evaluate(()=>{A.forceDestroyReader();A.xterm.focus()});await view().waitFor({state:'detached'});await page.keyboard.down('Enter');await page.keyboard.up('Enter');await checkFindNoTX()
+ assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0]);assert.deepEqual(errors,[])
  // DECSET 1004 intentionally requests terminal focus notifications. Viewer
  // does not change that existing VT contract; ensure only focus reports and
  // never accidental user key bytes while its controls own focus.
@@ -152,5 +234,5 @@ try{
  const focusProtocol=await page.evaluate(n=>terminalTX.slice(n),readerBaseline)
  assert.deepEqual(focusProtocol,baselineFocusProtocol);assert.deepEqual(focusProtocol,[{id:'A',bytes:[27,91,79]},{id:'A',bytes:[27,91,73]}]);assert.ok(focusProtocol.every(v=>v.id==='A'&&JSON.stringify(v.bytes)===JSON.stringify([27,91,v.bytes[2]])&&[73,79].includes(v.bytes[2])),JSON.stringify(focusProtocol))
  assert.deepEqual(await page.evaluate(()=>peerTX),[]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,errors,state}))
+ console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,findEvidence:{...findEvidence,heldPrintableEvidence},errors,state}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -22,6 +22,7 @@ import { ToggleComponent } from './components/toggle.component'
 import { WindowControlsComponent } from './components/windowControls.component'
 import { RenameTabModalComponent } from './components/renameTabModal.component'
 import { SaveLayoutModalComponent } from './components/saveLayoutModal.component'
+import { WorkspaceSessionNavigatorModalComponent } from './components/workspaceSessionNavigatorModal.component'
 import { SelectorModalComponent } from './components/selectorModal.component'
 import { OpenSessionFinderModalComponent } from './components/openSessionFinderModal.component'
 import { SplitTabComponent, SplitTabRecoveryProvider } from './components/splitTab.component'
@@ -115,6 +116,7 @@ const PROVIDERS = [
         WindowControlsComponent,
         RenameTabModalComponent,
         SaveLayoutModalComponent,
+        WorkspaceSessionNavigatorModalComponent,
         SafeModeModalComponent,
         AutofocusDirective,
         FastHtmlBindDirective,

@@ -398,7 +398,7 @@ test('persistent grouped panel calls actual toolbar only at explicit active targ
         '@angular/core': { Injectable: decorator },
         'tabby-core': { WorkspaceQuickBarProvider: Provider, SplitTabComponent: Split },
         '../api/baseTerminalTab.component': { BaseTerminalTabComponent: Tab },
-        '../quickCommands': api,
+        '../quickCommands': api, '@ng-bootstrap/ng-bootstrap':{}, '../components/quickBarCommandEditorModal.component':{},
     })
     const x = setup()
     x.toolbar.ngOnInit()
@@ -620,7 +620,7 @@ test('group single/all filter is presentation only, stale hidden click rejects a
     class Provider {}
     const {TerminalWorkspaceQuickBar}=loadTS('../src/services/workspaceQuickBar.service.ts',{
         '@angular/core':{Injectable:decorator},'tabby-core':{WorkspaceQuickBarProvider:Provider,SplitTabComponent:Split},
-        '../api/baseTerminalTab.component':{BaseTerminalTabComponent:Tab},'../quickCommands':api
+        '../api/baseTerminalTab.component':{BaseTerminalTabComponent:Tab},'../quickCommands':api, '@ng-bootstrap/ng-bootstrap':{}, '../components/quickBarCommandEditorModal.component':{}
     })
     const x=setup(); x.toolbar.ngOnInit()
     const panel=new TerminalWorkspaceQuickBar(x.app,x.config)
@@ -777,4 +777,59 @@ test('QuickBar opts into scoped release-only selector; generic selector options 
     finish('ordinary');assert.equal(await p,'ordinary');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,0);assert.equal(resolutions,0)
     p=service.show('QuickBar',[],{terminalSafeKeyboard:true});assert.deepEqual(opens[1].args[1],{keyboard:false,backdrop:'static'});assert.equal(opens[1].ref.componentInstance.terminalSafeKeyboard,true);assert.equal(clear,1)
     finish('local');assert.equal(await p,'local');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,2);assert.equal(resolutions,1)
+})
+
+test('direct Modify matches exact unique raw command and saves only approved draft', async () => {
+    class Provider {}
+    const Modal = class {}, Notifications = class {}, Editor = class {}
+    const { TerminalWorkspaceQuickBar } = loadTS('../src/services/workspaceQuickBar.service.ts', {
+        '@angular/core': { Injectable: decorator },
+        '@ng-bootstrap/ng-bootstrap': { NgbModal: Modal },
+        'tabby-core': { WorkspaceQuickBarProvider: Provider, SplitTabComponent: Split, NotificationsService: Notifications },
+        '../api/baseTerminalTab.component': { BaseTerminalTabComponent: Tab },
+        '../components/quickBarCommandEditorModal.component': { QuickBarCommandEditorModalComponent: Editor },
+        '../quickCommands': api,
+    })
+    const original = JSON.parse(JSON.stringify(groups))
+    const x = setup(); x.app.activeTab = null
+    x.config.store.terminal.quickCommands = original
+    let saves=0, resolve, reject, opens=0, modal
+    const notifications=[]
+    x.config.save=async()=>{saves++;x.config.changed$.emit()}
+    const injector={get(token){
+        if(token===Notifications)return {notice:m=>notifications.push(m)}
+        assert.equal(token,Modal)
+        return {open(type,opts){assert.equal(type,Editor);assert.equal(opts.keyboard,false);assert.equal(opts.backdrop,'static');opens++;modal={componentInstance:{canDismiss:()=>true},result:new Promise((r,j)=>{resolve=r;reject=j})};return modal}}
+    }}
+    const panel=new TerminalWorkspaceQuickBar(x.app,x.config,injector)
+    const initial=panel.groups[0].commands[0]
+    assert.equal(panel.available,false)
+    let p=panel.modify(initial)
+    assert.equal(modal.componentInstance.command.text,'echo TEST')
+    modal.componentInstance.command.text='changed'
+    assert.equal(original[0].commands[0].text,'echo TEST')
+    await panel.modify(initial) // no duplicate editor
+    assert.equal(opens,1)
+    reject(new Error('cancel'));await p
+    assert.equal(saves,0);assert.deepEqual(x.config.store.terminal.quickCommands,original)
+    p=panel.modify(initial);resolve({title:'New',text:'echo NEW',appendCR:true});await p
+    assert.equal(saves,1);assert.deepEqual(x.config.store.terminal.quickCommands[0].commands[0],{title:'New',text:'echo NEW',appendCR:true})
+    assert.deepEqual(x.config.store.terminal.quickCommands[0].commands[1],original[0].commands[1])
+    assert.deepEqual(x.config.store.terminal.quickCommands[1],original[1])
+    await panel.modify(initial);assert.equal(opens,2) // stale captured old item
+    const current=panel.groups[0].commands[0]
+    p=panel.modify(current);x.config.store.terminal.quickCommands[1].commands[0].text='concurrent';resolve({title:'Other',text:'echo OTHER',appendCR:false});await p
+    assert.equal(saves,1);assert.equal(x.config.store.terminal.quickCommands[0].commands[0].title,'New')
+    assert.equal(x.config.store.terminal.quickCommands[1].commands[0].text,'concurrent')
+    p=panel.modify(current);resolve({title:'Second',text:'not same',appendCR:false});await p
+    assert.equal(saves,1)
+    p=panel.modify(current);resolve({title:'New',text:'\ud800',appendCR:false});await p
+    assert.equal(saves,1)
+    x.config.store.terminal.quickCommands[0].commands.push({title:'new',text:'duplicate'})
+    x.config.changed$.emit();await panel.modify(panel.groups[0].commands[0]);assert.equal(opens,5)
+    x.config.store.terminal.quickCommands[0].commands.pop()
+    x.config.store.terminal.quickCommands.push({title:'read-only',commands:[{title:'other',text:'x'}]})
+    x.config.changed$.emit();await panel.modify(panel.groups[0].commands[0]);assert.equal(opens,5)
+    assert.ok(notifications.length>=5)
+    assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
 })
