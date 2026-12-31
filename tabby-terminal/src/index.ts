@@ -28,7 +28,6 @@ import { TerminalContextMenuItemProvider } from './api/contextMenuProvider'
 import { TerminalColorSchemeProvider } from './api/colorSchemeProvider'
 import { TerminalSettingsTabProvider, AppearanceSettingsTabProvider, ColorSchemeSettingsTabProvider } from './settings'
 import { DebugDecorator } from './features/debug'
-import { ZModemDecorator } from './features/zmodem'
 import { TerminalConfigProvider } from './config'
 import { TerminalHotkeyProvider } from './hotkeys'
 import { TerminalCommandProvider } from './commands'
@@ -55,7 +54,9 @@ import { DefaultColorSchemes } from './colorSchemes'
 
         { provide: ConfigProvider, useClass: TerminalConfigProvider, multi: true },
         { provide: HotkeyProvider, useClass: TerminalHotkeyProvider, multi: true },
-        { provide: TerminalDecorator, useClass: ZModemDecorator, multi: true },
+        // Do not install the inherited ZMODEM auto-detector. Even rejecting or
+        // retracting a detection can transmit bytes to an unarmed session.
+        // Re-enable only behind an explicit, session-bound transfer lease.
         { provide: TerminalDecorator, useClass: DebugDecorator, multi: true },
 
         { provide: CommandProvider, useExisting: TerminalCommandProvider, multi: true },

@@ -35,6 +35,10 @@ See [RC19 validation](docs/RC19-VALIDATION.md) for exact scope.
 | Continuous logging | Opt-in raw RX and optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume and current log path/close. Native terminal-leaf Log menu exposes current-pane recording actions directly; the actual package menu passed 10/10 on each of SSH and synthetic serial. RC19 repeated simulated date/size rotation; RC15 proved natural midnight separately. Physical UART recording and RC19 long-duration natural-midnight testing remain open. |
 | XMODEM | XMODEM-128 and 1K upload with synthetic CRC/checksum, cancellation and synthetic receiver verification. While transfer is held, emergency Disconnect remains available; ordinary reconnect/baud changes are guarded. Real U-Boot/USB bridge testing remains pending. Download and Y/ZMODEM are not promised. |
 
+Automatic inherited ZMODEM detection is disabled because rejecting a remote
+init can itself transmit protocol bytes into an unarmed session. Use explicit
+XMODEM/SFTP; YMODEM and manual ZMODEM remain future work.
+
 XMODEM does not issue boot or flash commands automatically. Recording is
 opt-in. SSH identity choice is explicit; WindDeck does not silently import
 another terminal's SSH identities. Keep important logs and configurations
