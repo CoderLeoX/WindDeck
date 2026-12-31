@@ -20,7 +20,6 @@ export class SelectorModalComponent<T> {
     // released, while the modal still owns focus. Other selectors are unchanged.
     terminalSafeKeyboard = false
     private heldClosingKeys = new Set<string>()
-    private releaseUncertain = false
     private pendingClosingKey: { key: string, target: HTMLElement, option?: SelectorOption<T> }|null = null
     hasGroups = false
     @ViewChildren('item') itemChildren: QueryList<ElementRef>
@@ -44,12 +43,8 @@ export class SelectorModalComponent<T> {
             if (closing) {
                 const previouslyPrevented = event.defaultPrevented
                 event.preventDefault()
-                // The OS can consume keyup while the window is blurred.
-                // A new non-repeat keydown proves a fresh closing stroke.
-                if (!event.repeat && this.releaseUncertain) {
-                    this.heldClosingKeys.clear()
-                    this.releaseUncertain = false
-                }
+                // A fresh stroke can re-arm the SAME key if the OS lost
+                // its old keyup. It cannot prove any OTHER held key released.
                 this.heldClosingKeys.add(event.key)
                 if (event.repeat) { return }
                 const option = event.key === 'Enter' && !cancelButton ? this.filteredOptions[this.selectedIndex] : undefined
@@ -100,7 +95,6 @@ export class SelectorModalComponent<T> {
         if (this.terminalSafeKeyboard) {
             event.stopPropagation()
             if (this.heldClosingKeys.delete(event.key)) {
-                if (!this.heldClosingKeys.size) { this.releaseUncertain = false }
                 const pending = this.pendingClosingKey
                 this.pendingClosingKey = null
                 const previouslyPrevented = event.defaultPrevented
@@ -126,7 +120,6 @@ export class SelectorModalComponent<T> {
         // enclosing window before keyup, so retire the held key there too.
         // An outside release may NEVER select or dismiss anything.
         if (this.terminalSafeKeyboard && this.heldClosingKeys.delete(event.key)) {
-            if (!this.heldClosingKeys.size) { this.releaseUncertain = false }
             this.pendingClosingKey = null
             event.preventDefault()
             event.stopPropagation()
@@ -141,9 +134,8 @@ export class SelectorModalComponent<T> {
 
     @HostListener('window:blur') onWindowBlur (): void {
         this.pendingClosingKey = null
-        // Don't close on a mouse click while a key might still be held.
-        // A witnessed release, or a fresh closing stroke on return, retires it.
-        this.releaseUncertain = this.heldClosingKeys.size > 0
+        // Don't close while any key might still be held. Only a witnessed
+        // release retires that key; a fresh different stroke cannot do so.
     }
 
     onFilterChange (): void {

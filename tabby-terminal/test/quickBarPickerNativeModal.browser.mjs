@@ -173,6 +173,47 @@ try{
  await page.getByRole('button',{name:'Cancel',exact:true}).click();await settle();assert.equal(await picker.count(),1)
  await page.keyboard.up('Escape');await settle();assert.equal(await picker.count(),1)
  await page.getByRole('button',{name:'Cancel',exact:true}).click();await closePicker();assert.deepEqual((await snap()).a,liveA)
+ // A different fresh closing stroke after blur cannot retire a previously
+ // held key. Both Escape+Enter and Escape+Cancel Space releases stay local.
+ for(const otherKey of ['Enter','Space']){
+  await focus('#choose-a');await open();await choose();const confirms=(await snap()).confirmations.length
+  await page.keyboard.down('Escape');await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+  if(otherKey==='Space'){
+   const button=page.getByRole('button',{name:'Cancel',exact:true});await page.waitForTimeout(300);await button.focus();await settle();assert.equal(await button.evaluate(e=>e===document.activeElement),true)
+  }
+  await page.keyboard.down(otherKey);await page.keyboard.up(otherKey);await settle()
+  assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,confirms);assert.deepEqual((await snap()).a,liveA)
+  await page.keyboard.down('Escape');await settle();assert.equal(await picker.count(),1);await page.keyboard.up('Escape');await settle()
+  assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,confirms);assert.deepEqual((await snap()).a,liveA)
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();await closePicker()
+ }
+ // Reverse order: Enter held, then blur and a new Escape. Enter repeat
+ // after Escape release must not become a command or leak CR into xterm.
+ await focus('#choose-a');await open();await choose();const reverseConfirms=(await snap()).confirmations.length
+ await page.keyboard.down('Enter');await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+ await page.keyboard.down('Escape');await page.keyboard.up('Escape');await settle()
+ assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,reverseConfirms);assert.deepEqual((await snap()).a,liveA)
+ await page.keyboard.down('Enter');await settle();await page.keyboard.up('Enter');await settle()
+ assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,reverseConfirms);assert.deepEqual((await snap()).a,liveA)
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();await closePicker()
+ // Held Cancel Space -> blur -> fresh Escape must not close before
+ // Space itself is released, even with repeated Space events.
+ await focus('#choose-a');await open();const reverseSpaceConfirms=(await snap()).confirmations.length
+ const reverseSpace=page.getByRole('button',{name:'Cancel',exact:true});await page.waitForTimeout(300);await reverseSpace.focus();await settle()
+ assert.equal(await reverseSpace.evaluate(e=>e===document.activeElement),true)
+ await page.keyboard.down('Space');await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+ await page.keyboard.down('Escape');await page.keyboard.up('Escape');await settle()
+ assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,reverseSpaceConfirms);assert.deepEqual((await snap()).a,liveA)
+ await page.keyboard.down('Space');await settle();await page.keyboard.up('Space');await settle()
+ assert.equal(await picker.count(),1);assert.equal((await snap()).confirmations.length,reverseSpaceConfirms);assert.deepEqual((await snap()).a,liveA)
+ await reverseSpace.click();await closePicker()
+ // Model OS-lost keyup at window blur by intercepting a trusted release
+ // before the app can see it. A fresh non-repeat SAME key recovers safely.
+ await focus('#choose-a');await open();await page.keyboard.down('Escape')
+ await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.addEventListener('keyup',e=>{window.lostReleaseTrusted=e.isTrusted;e.stopImmediatePropagation()},{capture:true,once:true})})
+ await page.keyboard.up('Escape');await settle();assert.equal(await picker.count(),1);assert.equal(await page.evaluate(()=>window.lostReleaseTrusted),true)
+ await page.keyboard.down('Escape');await settle();assert.equal(await picker.count(),1);await page.keyboard.up('Escape');await closePicker()
+ assert.deepEqual((await snap()).a,liveA);assert.deepEqual((await snap()).b,[])
  // Space release on actual focused mouse Cancel button is local and never runs a command.
  await focus('#choose-a');await open();const cancel=page.getByRole('button',{name:'Cancel',exact:true});await page.waitForTimeout(300);await cancel.focus();await settle();assert.equal(await cancel.evaluate(e=>e===document.activeElement),true)
  await page.keyboard.down('Space');await page.waitForTimeout(350);await page.keyboard.down('Space');assert.equal(await picker.count(),1);assert.equal(await cancel.evaluate(e=>e===document.activeElement),true)
@@ -209,5 +250,5 @@ try{
  assert.deepEqual((await snap()).a,acceptedA);assert.deepEqual((await snap()).b,[3])
  await focus('#choose-a');await page.keyboard.press('Escape');await settle();assert.deepEqual((await snap()).a,[...acceptedA,27])
  assert.deepEqual(errors,[]);assert.ok((await snap()).trusted.every(Boolean))
- console.log('Actual NgbModal QuickBar picker: held/repeated Escape/Enter/Cancel Space stay local until release, local real clipboard, held-click cancellation, exact deliberate Escape and explicit selected A/B bytes; generic selector unchanged')
+ console.log('Actual NgbModal QuickBar picker: held/repeated Escape/Enter/Cancel Space stay local until release, local real clipboard, held-click/blur/cross-key and same-key recovery, exact deliberate Escape and explicit selected A/B bytes; generic selector unchanged')
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})}
