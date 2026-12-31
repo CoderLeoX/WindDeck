@@ -627,3 +627,29 @@ test('Receive malformed frame and premature EOT in one native chunk quarantines 
         await assert.rejects(readFile(destination),{code:'ENOENT'})
     }finally{await t.destroy();await rm(dir,{recursive:true,force:true})}
 })
+for (const cancelVia of ['button', 'terminal Ctrl+C']) {
+    test('Receive '+cancelVia+' during final ACK drain cancels save and closes port, with no extra TX',async()=>{
+        const dir=await mkdtemp(join(tmpdir(),'winddeck-final-ack-cancel-')),gate=deferred();let drains=0
+        const f=tabFixture(cancelVia==='button'?'COM981':'COM982',{drainHook:()=>++drains===3?gate.promise:Promise.resolve()}),t=f.tab
+        try{
+            await t.initializeSession();const s=t.session,destination=join(dir,'received.bin')
+            setupReceive(t,destination)
+            const transfer=t.startXmodemReceive();await until(()=>s.serial.port.recording.length===1)
+            const native=s.serial.port
+            native.emitData(Buffer.from(sender.makeFrame(1,Uint8Array.of(2),'crc')));await until(()=>native.recording.length===2)
+            native.emitData(Buffer.from([EOT]));await until(()=>drains===3)
+            assert.equal(t.xmodemBusy,true);assert.equal(t.xmodemSaving,false);assert.equal(s.isTransferActive,true)
+            if(cancelVia==='button')t.cancelXmodem();else s.feedFromTerminal(Buffer.from([3]))
+            s.feedFromTerminal(Buffer.from('unexpected input'));s.write(Buffer.from('unexpected write'))
+            assert.equal(s.queuePayload(Buffer.from('unexpected payload')).accepted,false)
+            native.emitData(Buffer.from([SOH,1,3,0xff,0x80]));await sleep(2)
+            assert.equal(s.received.length,0,'late binary must remain quarantined')
+            gate.resolve();await transfer
+            await until(()=>!s.open)
+            assert.deepEqual(native.recording,Buffer.from([CRC_REQUEST,ACK,ACK]))
+            await assert.rejects(readFile(destination),{code:'ENOENT'})
+            assert.doesNotMatch(t.xmodemStatus,/Received file saved/)
+            assert.equal(t.xmodemBusy,false)
+        }finally{gate.resolve();await t.destroy();await rm(dir,{recursive:true,force:true})}
+    })
+}
