@@ -1,3 +1,4 @@
+import {verifyRC26QuickBarRemove} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
 import {poll,delay} from './smoke-lib.mjs'
@@ -7,6 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
 import {prepareRC25NavigatorCatalog,verifyRC25Navigator} from './rc25-navigator-gui.mjs'
+import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -1436,6 +1438,27 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const clipboardText=Buffer.from(clip.trim(),'base64').toString('utf8')
    assert.equal(clipboardText.replace(/\r\n/g,'\n'),previewText.replace(/\r\n/g,'\n'))
    await exact(a,withAlias);await exact(b,beforeB)
+
+   // RC26 additive persisted text-log Find; all old preview/copy gates above
+   // remain unchanged. Only exact readonly snapshot, never arbitrary files.
+   const logFindInput=()=>inner(logPane(a),'log-tail-preview input[aria-label="Find literal in log snapshot"]')
+   const logFindCase=()=>inner(logPane(a),'log-tail-preview .log-find-controls input[type=checkbox]')
+   const logFindStatus=()=>inner(logPane(a),'log-tail-preview .log-find-controls [role=status]')
+   const logFindPointer=async(expr,label)=>{assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest'});return !!e.getClientRects().length})()`),true);await previewTrustedClick(expr,label)}
+   const setLogQuery=async(value)=>{await logFindPointer(logFindInput(),'RC26 actual log query');await wait('RC26 query focus',()=>cdp.eval(`document.activeElement===${logFindInput()}`));await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value});await wait('RC26 exact log query',()=>cdp.eval(`(${logFindInput()})?.value===${js(value)}`))}
+   const logFindSelection=()=>cdp.eval(`(()=>{const e=${previewBox()};return e===document.activeElement?e.value.slice(e.selectionStart,e.selectionEnd):null})()`)
+   const logFindCount=async(pattern)=>wait('RC26 match status '+pattern,async()=>pattern.test(await cdp.eval(`(${logFindStatus()})?.textContent.trim()??''`)))
+   const nativeLogCopy=async expected=>{await key('c','KeyC',67,2);const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:30000});assert.equal(Buffer.from(stdout.trim(),'base64').toString('utf8'),expected)}
+   const logNeedle='WD_RX_'+a+'_'
+   await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 open persisted Find')
+   await setLogQuery(logNeedle.toLowerCase());await logFindCount(/^[1-9]\d* matches/)
+   await previewTrustedClick(await previewTarget('Next match'),'RC26 first exact match');assert.equal(await logFindSelection(),logNeedle);await nativeLogCopy(logNeedle)
+   await previewTrustedClick(await previewTarget('Previous match'),'RC26 previous wraps');assert.equal(await logFindSelection(),logNeedle)
+   await logFindPointer(logFindCase(),'RC26 actual case toggle');await logFindCount(/^0 matches$/)
+   await logFindPointer(logFindCase(),'RC26 restore ignore case');await logFindCount(/^[1-9]\d* matches/)
+   await setLogQuery('no-such-[.*]');await logFindCount(/^0 matches$/)
+   await exact(a,withAlias);await exact(b,beforeB)
+   evidence.rc26LogFind={literalCase:true,exactClipboard:true,wrap:true,noAdditionalTX:true}
    await previewTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse preview')
    await closeLogMenu(a)
    evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true,focusBeforeCopy:true}
@@ -1449,6 +1472,46 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const pausedRx=await rx(a),cap=1024*1024
    const firstRaw=await focusRaw(a,pausedRx)
    await delay(250)
+
+   const beforeFindRaw=await readFile(join(recordingDir,firstRaw.name))
+   const findPayload=Buffer.concat([Buffer.alloc(73728,0x41),Buffer.from('\r\nWD_LOG_FIND_中文🙂\r\n')])
+   await writeFile(control,'LOG_FIND_'+a)
+   await wait('RC26 synthetic persisted-tail payload sent',async()=>(await status()).sessions[a].events.includes('log-find-sent'),30000)
+   await wait('RC26 disk RAW exact appended payload',async()=>(await readFile(join(recordingDir,firstRaw.name))).equals(Buffer.concat([beforeFindRaw,findPayload])),20000)
+   // The prior marker can leave the screen after bulk RX; select the exact
+   // same peer using existing anchored address navigation used by rotation.
+   await n(1,1);await awaitAddress('A');await wait('RC26 exact A after log-tail RX',actualTarget)
+   await click(logButton(a));await wait('RC26 anchored log panel',()=>cdp.eval(`!!(${logPanel(a)})`))
+   await previewTrustedClick(await previewTarget('Preview latest text log'),'RC26 bounded tail')
+   const largeSnapshot=await wait('RC26 current readonly 64KiB tail',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes('WD_LOG_FIND_中文🙂')?e.value:null})()`))
+   assert.ok(Buffer.byteLength(largeSnapshot)<=65536&&Buffer.byteLength(largeSnapshot)>65000)
+   assert.equal(await cdp.eval(`(${logPane(a)})?.querySelector('log-tail-preview')?.innerText.includes('preceding bytes omitted.')`),true)
+   await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 find on large tail')
+   await setLogQuery('A');await logFindCount(/^4096\+ matches$/)
+   await setLogQuery('中文🙂');await logFindCount(/^1 matches$/)
+   await previewTrustedClick(await previewTarget('Next match'),'RC26 selected persisted Unicode');assert.equal(await logFindSelection(),'中文🙂');await nativeLogCopy('中文🙂')
+   await previewTrustedClick(await previewTarget('Refresh preview'),'RC26 explicit same-slice refresh')
+   await wait('RC26 refresh clears Find and keeps same disk snapshot',()=>cdp.eval(`!(${logFindInput()})&&(${previewBox()})?.value===${js(largeSnapshot)}`))
+   await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 reopen blank Find')
+   assert.equal(await cdp.eval(`(${logFindInput()})?.value`),'')
+   await logFindPointer(logFindInput(),'RC26 held local query focus')
+   assert.equal(await cdp.eval(`(()=>{const input=${logFindInput()},terminal=${inner(logPane(a),'.xterm-helper-textarea')};if(input!==document.activeElement||!terminal)return false;window.__wdLogFindHeld=[];const capture=v=>{if(v.code==='KeyA')window.__wdLogFindHeld.push({type:v.type,trusted:v.isTrusted,repeat:v.repeat,code:v.code,target:v.target===input?'query':v.target===terminal?'terminal':'other'})};window.__wdLogFindHeldCleanup=()=>{document.removeEventListener('keydown',capture,true);document.removeEventListener('keyup',capture,true)};document.addEventListener('keydown',capture,true);document.addEventListener('keyup',capture,true);return true})()`),true)
+   const heldLogKey={type:'keyDown',key:'a',code:'KeyA',text:'a',windowsVirtualKeyCode:65,autoRepeat:false}
+   await cdp.call('Input.dispatchKeyEvent',heldLogKey)
+   await previewTrustedClick(await previewTarget('Hide text preview'),'RC26 hide with key held')
+   assert.equal(await cdp.eval(`!(${logFindInput()})`),true)
+   await click(logButton(a));await wait('RC26 exact recording panel collapsed with held key',()=>cdp.eval(`!((${logPanel(a)}))`))
+   // Actual focus on the renderer's own textarea. Do not call key handlers.
+   const logTerminal=inner(logPane(a),'.xterm-helper-textarea')
+   await wait('RC26 anchored actual xterm focus',()=>cdp.eval(`(()=>{const e=${logTerminal};if(!e)return false;e.focus();return document.activeElement===e})()`))
+   await cdp.call('Input.dispatchKeyEvent',{...heldLogKey,autoRepeat:true});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65})
+   const heldLogKeys=await cdp.eval('window.__wdLogFindHeldCleanup();window.__wdLogFindHeld')
+   assert.deepEqual(heldLogKeys.map(x=>[x.type,x.target,x.repeat]),[['keydown','query',false],['keydown','terminal',true],['keyup','terminal',false]])
+   assert.ok(heldLogKeys.every(x=>x.trusted&&x.code==='KeyA'))
+   await exact(a,withAlias);await exact(b,beforeB)
+   assert.ok((await readFile(join(recordingDir,firstRaw.name))).equals(Buffer.concat([beforeFindRaw,findPayload])))
+   Object.assign(evidence.rc26LogFind,{boundedBytes:Buffer.byteLength(largeSnapshot),cap:4096,omittedPrefix:true,unicodeClipboard:true,refreshClears:true,heldLogKeys,exactRaw:true,zeroTX:true})
+   evidence.checks.rc26NativePersistedLogTailFindBoundedLocalNoTX=true
    const beforeRaw=await readFile(join(recordingDir,firstRaw.name))
    assert.ok(beforeRaw.length<cap-1)
    const padding=cap-1-beforeRaw.length
@@ -1468,6 +1531,13 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await previewTrustedClick(await previewTarget('Preview latest text log'),'RC21 open current rotated preview')
    const rotatedText=await wait('RC21 preview uses current rotated Unicode text',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes('中文🙂')?e.value:null})()`))
    assert.ok(!rotatedText.includes('\ufffd')&&!rotatedText.includes('P'.repeat(32)))
+   await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 rotated new-slice Find')
+   assert.equal(await cdp.eval(`(${logFindInput()})?.value`),'')
+   await setLogQuery('中文🙂');await logFindCount(/^1 matches$/)
+   await previewTrustedClick(await previewTarget('Next match'),'RC26 rotated CJK selection')
+   assert.equal(await logFindSelection(),'中文🙂');await nativeLogCopy('中文🙂')
+   evidence.rc26LogFind.rotationClears=true
+
    await previewTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse rotated preview')
    await click(logButton(a));await wait('RC21 rotated log panel closed',()=>cdp.eval(`!((${logPanel(a)}))`))
    await n(1,1);await awaitAddress('A');await wait('RC21 exact A close target',actualTarget)
@@ -1906,6 +1976,11 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
 
   evidence.rc25Navigator=await verifyRC25Navigator(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress:value=>{evidence.rc25Navigator=value}})
   evidence.checks.rc25AddressNavigatorNativeScopeAndZeroTX=true
+  evidence.rc26QuickBarRemove=await verifyRC26QuickBarRemove(cdp,{wait,click,key,command,status,connections,tx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX=true
+  evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
+  evidence.rc26TabDrag=await verifyRC26TabDrag(cdp,{wait,click,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,progress:value=>{evidence.rc26TabDrag=value}})
+  evidence.checks.rc26NativeTabDragCancelAndRecoveryExact=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
