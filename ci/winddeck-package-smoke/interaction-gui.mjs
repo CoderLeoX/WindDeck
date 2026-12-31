@@ -622,7 +622,10 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('ArrowUp','ArrowUp',38);await wait('RC20 previous combined mark',async()=>(await markState())===beforeNav)
 
    async function focusSearchButton(label){
-    await dockTrustedClick(searchInput,'RC21 start trusted Search Tab traversal')
+    // Opening Search has real autofocus; avoid moving the mouse over a
+    // newly animated input if trusted focus already landed there.
+    if(!await cdp.eval(`document.activeElement===${searchInput}`))await dockTrustedClick(searchInput,'RC21 start trusted Search Tab traversal')
+    await wait('RC21 exact Search query focus before trusted Tab',()=>cdp.eval(`document.activeElement===${searchInput}`))
     for(let i=0;i<12;i++){
      const state=await cdp.eval(`(()=>{const e=document.activeElement;return {local:!!e?.closest('search-panel'),label:e?.textContent.trim(),tag:e?.tagName}})()`)
      assert.equal(state.local,true,'RC21 Tab left local Search controls')
@@ -685,7 +688,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await select('B','B1');assert.deepEqual(await pinnedColors('B1'),[])
    await select('A','A1');await wait('RC21 pinned colors survive switch',async()=>JSON.stringify(await pinnedColors('A1'))===JSON.stringify(colors)&&matchingRows(await exactPinnedRows('A1')))
    await focusTextarea('A1');await key('F','KeyF',70,10)
-   await wait('RC21 reopen Search shows pinned snapshot',()=>cdp.eval(`!!(${text('tab-body.active search-panel button','Unpin')})`))
+   await wait('RC21 reopen Search shows pinned snapshot and real autofocus',()=>cdp.eval(`!!(${text('tab-body.active search-panel button','Unpin')})&&document.activeElement===${searchInput}`));await delay(350)
    await localControlKeys('Unpin')
    await dockTrustedClick(text('tab-body.active search-panel button','Unpin'),'RC21 Unpin exact pane')
    await key('Escape','Escape',27)
