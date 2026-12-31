@@ -883,6 +883,75 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 temporary reveal collapsed for restore',()=>cdp.eval(`!(${savedRow('A')})`))
   await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 explicit saved A group expanded',()=>cdp.eval(`!!(${savedRow('A')})`))
   evidence.checks.rc22ExplorerNativeFourItemsExact=true
+  // RC23: native tab-header context menu acts on the clicked *root* even
+  // while another split leaf is active. Keep every old session/peer alive and
+  // restore initial order/pin state before continuing the original gates.
+  await cycleTo('A','A2')
+  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e)return false;window.__wdRc23OrderRoots={A:e};return true})()`),true)
+  await cycleTo('B','B1');await focusS('B1')
+  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e||e===window.__wdRc23OrderRoots.A)return false;window.__wdRc23OrderRoots.B=e;return document.querySelectorAll('tab-header').length===2})()`),true)
+  const rc23Order=()=>cdp.eval(`(()=>{const refs=window.__wdRc23OrderRoots;return [...document.querySelectorAll('tab-header')].map(e=>({id:e===refs.A?'A':e===refs.B?'B':'unexpected',pinned:!!e.querySelector('.pin-indicator'),active:e.classList.contains('active')}))})()`)
+  const rc23Before=await rc23Order()
+  assert.deepEqual(rc23Before.map(x=>x.id).sort(),['A','B'])
+  assert.equal(rc23Before.every(x=>!x.pinned),true)
+  assert.equal(rc23Before.find(x=>x.active)?.id,'B')
+  const rc23Recovery=()=>cdp.eval(`(()=>{const ids=t=>t?.profile?.id?[t.profile.id]:((t?.children??[]).flatMap(ids));const roots=JSON.parse(localStorage.tabsRecovery??'[]');return roots.map(t=>({ids:[...new Set(ids(t))],pinned:!!t.tabPinned}))})()`)
+  const rc23Check=async(order,pins)=>{
+   const expected=order.map(id=>({id,pinned:pins.includes(id),active:id==='B'}))
+   const observed=await wait('RC23 exact live root/pin order',async()=>{const value=await rc23Order();return JSON.stringify(value)===JSON.stringify(expected)?value:false})
+   const savedExpected=order.map(id=>({ids:['ssh:custom:wd-rc8-'+id],pinned:pins.includes(id)}))
+   const stored=await wait('RC23 real recovery token order/pins persisted',async()=>{const value=await rc23Recovery();return JSON.stringify(value)===JSON.stringify(savedExpected)?value:false})
+   await n(3,2);await focusS('B1')
+   assert.deepEqual(await connections(),rc22Peers)
+   for(const s of rc22Peers){assert.equal((await status()).sessions[s].closed,false);await exact(s,rc22Tx[s])}
+   assert.ok((await readFile(configFile)).equals(rc22Config),'tab order unexpectedly wrote saved profiles/config')
+   return {observed,stored,activeLeaf:await focused(),peerCount:rc22Peers.length}
+  }
+  const rc23OriginalOrder=rc23Before.map(x=>x.id)
+  const rc23Actions=[]
+  async function rc23NativeOrder(root,item,orderMenu,method,enabled,expectedOrder,pins){
+   const expr=`window.__wdRc23OrderRoots[${js(root)}]?.querySelector('.name')`
+   const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+   const p=await wait('RC23 exact anchored header hit',hit)
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(180)
+   const stable=await wait('RC23 unchanged pointer hit before native menu',hit)
+   assert.ok(Math.abs(p.x-stable.x)<1&&Math.abs(p.y-stable.y)<1,'RC23 header moved during hover')
+   assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected)return false;window.__wdRc23OrderClick=null;e.addEventListener('contextmenu',event=>{const v={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),root:${js(root)},inactive:!e.closest('tab-header').classList.contains('active')};window.__wdRc23OrderClick=v;setTimeout(()=>{v.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
+   const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001)return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${stable.x}),y:b.y+Math.round(${stable.y})}),windowFocused:w.isFocused(),windowVisible:w.isVisible(),documentFocused:document.hasFocus()}})()`)
+   const point=nativeWindow?.point
+   assert.ok(point&&Number.isInteger(point.x)&&Number.isInteger(point.y)&&nativeWindow.windowFocused&&nativeWindow.windowVisible&&nativeWindow.documentFocused)
+   const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
+   const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
+   const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
+   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root==='A',defaultPrevented:true})
+   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method],{windowsHide:true,timeout:40000})
+   const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
+   if(orderMenu!=='Any')assert.equal(native.orderMenuPresent,orderMenu==='Present')
+   if(enabled){assert.deepEqual(native.labels,[...['Move earlier','Move later','Move to first in section','Move to last in section'].map((label,i)=>({label,enabled:enabled[i]}))])}
+   if(method==='Keyboard')assert.deepEqual(native.keyEvents,['keydown','keyup'])
+   else assert.deepEqual(native.keyEvents,[])
+   const checked=await rc23Check(expectedOrder,pins)
+   rc23Actions.push({root,item,method,orderMenu,clickWitness,mouse,native,...checked})
+  }
+  await rc23Check(rc23OriginalOrder,[])
+  const rc23Reversed=[...rc23OriginalOrder].reverse()
+  const rc23AFirst=rc23OriginalOrder[0]==='A'
+  // Move the inactive root to opposite edge and return using adjacent action.
+  await rc23NativeOrder('A',rc23AFirst?'Move to last in section':'Move to first in section','Present','Invoke',rc23AFirst?[false,true,false,true]:[true,false,true,false],rc23Reversed,[])
+  await rc23NativeOrder('A',rc23AFirst?'Move earlier':'Move later','Present','Keyboard',rc23AFirst?[true,false,true,false]:[false,true,false,true],rc23OriginalOrder,[])
+  // Two singleton pin sections: no misleading (all-disabled) order submenu.
+  await rc23NativeOrder('A','Pin tab','Present','Invoke',null,['A','B'],['A'])
+  await rc23NativeOrder('B','Pin tab','Absent','Invoke',null,['A','B'],['A','B'])
+  await rc23NativeOrder('A','Move to last in section','Present','Invoke',[false,true,false,true],['B','A'],['A','B'])
+  await rc23NativeOrder('A','Move earlier','Present','Keyboard',[true,false,true,false],['A','B'],['A','B'])
+  await rc23NativeOrder('B','Pin tab','Present','Invoke',null,['A','B'],['A'])
+  await rc23NativeOrder('A','Pin tab','Absent','Invoke',null,['A','B'],[])
+  if(!rc23AFirst)await rc23NativeOrder('A','Move later','Present','Invoke',[false,true,false,true],rc23OriginalOrder,[])
+  await rc23Check(rc23OriginalOrder,[])
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
+  evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
+  evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
+  await shot('rc23-native-tab-order-restored.png')
   await cycleTo('B','B1');await menuAction('Focus session');await focusS('A2')
   const connBefore=await connections(),allTX=Object.fromEntries(await Promise.all(connBefore.map(async s=>[s,await tx(s)])))
   await menuAction('Close session...');await confirmClose('Cancel');await n(3,2)
