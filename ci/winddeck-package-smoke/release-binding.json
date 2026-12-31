@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.24",
+  "version": "0.1.0-rc.25",
   "source": {
-    "commit": "fd73dc162d43dd06e206df83a3cd458fd1e93459",
-    "tree": "af0169c00491c6c5df0f33d9d6d5a02cd1abc778",
-    "projection": "0e04decfe8de61c4bbd5fc012c3b6a83b44748c7b011054d308768437389c444"
+    "commit": "8c800f7d2334a58cf1a84ff6a79a7293732051a0",
+    "tree": "71f7c10b5b2f890f09dacf71b0920bb153b89689",
+    "projection": "475cddaa921789bb429f02a0dbe611112d271ef1d9e1a99f5c8031f7480939a2"
   },
   "build": {
-    "run_id": 53032306576,
-    "ci_commit": "8f2593a756431d4fb6ad409ac5a97e0e6c1b3caf"
+    "run_id": 53046088920,
+    "ci_commit": "af02ea97d8f8d678f2627350790327a66efbaed0"
   },
   "artifacts": {
     "candidate": {
-      "id": 18359280291,
-      "sha256": "2ed8638c7269e145e7f28abeda483367a971a7f470c802c3d5af98b81f28d732",
-      "bytes": 355881227,
-      "name": "winddeck-windows-v0.1-rc24-windterm-parity-candidate-unverified"
+      "id": 18364586179,
+      "sha256": "8dd9bf660061d8b01cd756c677148978cad648c5b1b9670a043735c613d66ecc",
+      "bytes": 355996140,
+      "name": "winddeck-windows-v0.1-rc25-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18358114118,
-      "sha256": "b9f596f307f2f9ef24ea1a3574bf1a8d0eaf9a98e733d5881299863a5176ad09",
-      "bytes": 93417,
-      "name": "winddeck-rc24-windterm-parity-source-build-evidence"
+      "id": 18364052770,
+      "sha256": "6baddcc420e7e4eccc7eccfcf68d0c29161f1fbe872123095039243ab8303911",
+      "bytes": 94687,
+      "name": "winddeck-rc25-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
     "candidate-tests.log": 194,
-    "next-enhancements.log": 112,
+    "next-enhancements.log": 113,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -47,8 +47,9 @@
     "rc22-native-receive-tests.log": 23,
     "rc23-ymodem-protocol-tests.log": 11,
     "rc23-tab-order-tests.log": 6,
-    "rc24-layout-rx-source-tests.log": 25,
-    "rc24-selector-startup-di-test.log": 2
+    "rc24-layout-rx-source-tests.log": 27,
+    "rc24-selector-startup-di-test.log": 2,
+    "rc25-workspace-navigator-source.log": 4
   },
   "scripts": {
     "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",

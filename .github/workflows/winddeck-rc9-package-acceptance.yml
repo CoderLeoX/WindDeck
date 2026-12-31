@@ -1,7 +1,7 @@
-name: WindDeck RC24 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC25 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc24-windterm-parity-acceptance]
+    branches: [rc25-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
+  WD_BINDING_SHA256: '1a05d68bd49b85a8d338230c65ba37279731e5e89aa6bf50de023def7f653b23'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
