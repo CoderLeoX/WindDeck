@@ -83,12 +83,13 @@ export class TerminalCommandProvider extends CommandProvider {
                     run: async () => tab.toggleLogBrowseMode(),
                 })
             }
-            if (tab.workspaceQuickBar && tab.canSendQuickCommand) {
+            if (tab.workspaceQuickBar && tab.canSendQuickCommand && !this.config.store.commandBlacklist?.includes('terminal:quickbar')) {
                 commands.push({
                     id: 'terminal:quickbar',
                     group: 'terminal:misc',
                     label: 'QuickBar',
                     locations: [],
+                    hotkey: 'quickbar-picker',
                     run: async () => tab.workspaceQuickBar?.(),
                 })
             }

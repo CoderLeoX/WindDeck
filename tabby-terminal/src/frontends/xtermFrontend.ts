@@ -251,10 +251,10 @@ export class XTermFrontend extends Frontend {
             // A partial navigation match is not proof that a handler sent a
             // byte (e.g. an incomplete rebound chord or a Telnet profile).
             const partialHotkey = matchedNavigation ? null : this.hotkeysService.matchActiveHotkey(true)
-            // A completed workspace layout shortcut is local UI only. The
+            // A completed workspace layout or QuickBar shortcut is local UI only. The
             // partial-match API can return null for a completed single stroke.
             const workspaceLayoutHotkey = name === 'keydown' &&
-                (matchedHotkey === 'workspace-focus-layout' || matchedHotkey === 'toggle-fullscreen')
+                (matchedHotkey === 'workspace-focus-layout' || matchedHotkey === 'toggle-fullscreen' || matchedHotkey === 'quickbar-picker')
             if (protocolNavigationHotkey || workspaceLayoutHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
                 event.stopPropagation()
                 event.preventDefault()

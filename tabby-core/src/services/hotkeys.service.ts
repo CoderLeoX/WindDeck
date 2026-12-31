@@ -38,6 +38,9 @@ export class HotkeysService {
      */
     get hotkey$ (): Observable<string> {
         return this._hotkey.pipe(filter(hotkey => {
+            // QuickBar is a terminal-local picker, not a global shortcut from
+            // an editor, modal button, SFTP browser or other non-terminal UI.
+            if (hotkey === 'quickbar-picker' && !document.activeElement?.matches('.xterm-helper-textarea')) return false
             // A focused SFTP file browser is not the active tab's terminal.
             // Match terminal action IDs, not physical keys: user remaps and
             // split/broadcast TX paths must not bypass local file navigation.

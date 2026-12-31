@@ -7,6 +7,7 @@ export class TerminalConfigProvider extends ConfigProvider {
         hotkeys: {
             'copy-current-path': [],
             'log-browse-mode': [], // Opt-in: never steal existing terminal keystrokes.
+            'quickbar-picker': [], // Opt-in: open the existing confirmed command selector.
             'debug-save-state': ['Ctrl-Shift-Alt-1'],
             'debug-load-state': ['Ctrl-Shift-Alt-2'],
             'debug-copy-state': ['Ctrl-Shift-Alt-3'],

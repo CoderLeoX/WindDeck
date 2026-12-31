@@ -714,3 +714,48 @@ test('actual editor portable group transfer appends only; conflicting and invali
     editor.importText=JSON.stringify(imported);editor.importGroup()
     assert.equal(editor.groups.length,32)
 })
+
+test('QuickBar picker is opt-in and registered in existing hotkey settings, using existing command provider', async () => {
+    const { TerminalConfigProvider }=loadTS('../src/config.ts',{
+        'tabby-core':{ConfigProvider:class{},Platform:{macOS:'macOS',Windows:'Windows',Linux:'Linux',Web:'Web'}},
+        './colorSchemes':{DefaultColorSchemes:{defaultColorScheme:{},defaultLightColorScheme:{}}},
+    })
+    const { TerminalHotkeyProvider }=loadTS('../src/hotkeys.ts',{
+        '@angular/core':{Injectable:decorator},'tabby-core':{HotkeyProvider:class{}},
+    })
+    assert.deepEqual(new TerminalConfigProvider().defaults.hotkeys['quickbar-picker'],[])
+    const descriptions=await new TerminalHotkeyProvider({instant:x=>x}).provide()
+    assert.deepEqual(descriptions.filter(x=>x.id==='quickbar-picker'),[{id:'quickbar-picker',name:'QuickBar: choose a saved command'}])
+    const { TerminalCommandProvider }=loadTS('../src/commands.ts',{
+        '@angular/core':{Injectable:decorator,Inject:decorator,Optional:decorator},
+        'slugify':x=>x,'uuid':{v4:()=>''},'tabby-core':{CommandProvider:class{},CommandLocation:{},SplitTabComponent:Split},
+        './api/connectableTerminalTab.component':{ConnectableTerminalTabComponent:class{}},
+        './api/baseTerminalTab.component':{BaseTerminalTabComponent:Tab},
+        './api/contextMenuProvider':{TerminalContextMenuItemProvider:class{}},
+        './components/quickBarEditorModal.component':{QuickBarEditorModalComponent:class{}},'./quickCommands':api,
+    })
+    const x=setup()
+    x.config.store.commandBlacklist=[]
+    x.a.session.supportsWorkingDirectory=()=>false
+    x.toolbar.ngOnInit()
+    const provider=new TerminalCommandProvider(x.config,null,{},{instant:x=>x},null,null,null)
+    const get=async tab=>(await provider.provide({tab})).find(c=>c.hotkey==='quickbar-picker')
+    assert.equal(await get(undefined),undefined)
+    assert.equal((await get(x.a)).id,'terminal:quickbar')
+    x.platform.showMessageBox=async()=>({response:0});await (await get(x.a)).run()
+    assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
+    x.config.store.commandBlacklist=['terminal:quickbar'];assert.equal(await get(x.a),undefined)
+    x.config.store.commandBlacklist=[];x.a.canSendQuickCommand=false;assert.equal(await get(x.a),undefined)
+    x.a.canSendQuickCommand=true;x.app.activeTab=x.b
+    await (await get(x.a)).run();assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
+})
+
+test('QuickBar command blacklist disables direct, pending selection and pending-confirmation paths', async () => {
+    const blocked=setup();blocked.config.store.commandBlacklist=['terminal:quickbar']
+    assert.equal(blocked.toolbar.quickBarAvailable,false)
+    await blocked.toolbar.openQuickBar();assert.equal(blocked.ui.selectCalls,0)
+    const pending=setup();pending.selector.show=async(_n,options)=>{pending.config.store.commandBlacklist=['terminal:quickbar'];return options[0].result}
+    await pending.toolbar.openQuickBar();assert.equal(pending.ui.confirmCalls,0);assert.deepEqual(pending.a.sent,[])
+    const confirmed=setup();confirmed.platform.showMessageBox=async()=>{confirmed.config.store.commandBlacklist=['terminal:quickbar'];return {response:1}}
+    await confirmed.toolbar.openQuickBar();assert.deepEqual(confirmed.a.sent,[]);assert.deepEqual(confirmed.b.sent,[])
+})

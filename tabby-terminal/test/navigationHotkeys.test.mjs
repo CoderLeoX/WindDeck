@@ -53,7 +53,7 @@ test('already handled home/end suppress only duplicate xterm input, including us
     assert.equal(cb('keydown', event('F8')), false)
 })
 
-test('matched workspace focus/fullscreen consume local keydown, even without partial match or with a user rebound key', () => {
+test('matched workspace focus/fullscreen and QuickBar picker consume local keydown, even without partial match or with a user rebound key', () => {
     let matched = null, partial = null
     const frontend = { profileType: 'ssh', isAlternateScreenActive: () => false, hotkeysService: {
         pushKeyEvent: () => matched, matchActiveHotkey: () => partial,
@@ -62,7 +62,7 @@ test('matched workspace focus/fullscreen consume local keydown, even without par
     const event = (key, type = 'keydown') => ({ type, key, stopPropagation () { this.stopped = true }, preventDefault () { this.prevented = true } })
     for (const profileType of ['ssh', 'serial', 'local', 'telnet', 'third-party', undefined]) {
         frontend.profileType = profileType
-        for (const [key, id] of [['Enter', 'workspace-focus-layout'], ['F11', 'toggle-fullscreen'], ['F6', 'workspace-focus-layout']]) {
+        for (const [key, id] of [['Enter', 'workspace-focus-layout'], ['F11', 'toggle-fullscreen'], ['F6', 'workspace-focus-layout'], ['F6', 'quickbar-picker']]) {
             matched = id
             for (const p of [null, id]) {
                 partial = p
