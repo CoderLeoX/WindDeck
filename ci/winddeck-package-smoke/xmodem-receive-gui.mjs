@@ -230,7 +230,7 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         let stdout
         try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc22-receive-native-dialog.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Root',destinationRoot,'-Destination',file,'-Action',action],{windowsHide:true,timeout:30000}))}catch(e){console.error('RC22_NATIVE_DIALOG_ERROR '+String(e.stderr??'').slice(0,4000));throw e}
         const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.action===action&&r.owned&&(action==='SaveCancel'?r.cancelled:r.exactDestination))
-        if(action==='SaveSelect')assert.ok(r.ownedFocusedEdit&&r.keyboardInput&&r.singleEnter&&samePath(r.nativeEditValue,file),'Exact real native keyboard-selected path required')
+        if(action==='SaveSelect')assert.ok(r.ownedFocusedEdit&&r.nativePointerFocus&&r.keyboardInput&&r.singleEnter&&[1001,1148,1152].includes(r.nativeIdentity?.editId)&&r.nativeIdentity?.pointer?.edit===r.nativeIdentity?.edit&&samePath(r.nativeEditValue,file),'Exact real native keyboard-selected path required')
         if(action.startsWith('Confirm'))assert.ok(r.defaultCancel&&r.exactEndpoint&&r.exactPrompt)
         evidence.nativeDialogs.push(r);return r
     }
