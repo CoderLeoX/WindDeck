@@ -1,7 +1,7 @@
 name: WindDeck RC24 immutable Windows live-midnight throughput soak
 on:
   push:
-    branches: [rc19-throughput-loopback-soak]
+    branches: [rc24-midnight-throughput-soak]
     paths: ['.github/workflows/winddeck-rc19-throughput-soak.yml']
   workflow_dispatch:
 permissions:
