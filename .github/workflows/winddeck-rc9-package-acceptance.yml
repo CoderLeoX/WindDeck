@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
-              'rc26-tab-drag-native.mjs'='47a13ab2621835ed9197f6a75656516def00e7040303235b4183d77091af2ddb'
+              'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='b16d24f632503a30035b58a192a383b15d1b9d241308891168fadc882596cec3'

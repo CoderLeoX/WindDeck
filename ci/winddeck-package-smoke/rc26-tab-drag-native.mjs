@@ -32,8 +32,8 @@ export async function verifyRC26TabDrag(cdp,ctx){
  const modalMenu=q('.workspace-layout-menu button.workspace-menu-button')
  const location=async side=>{
   await click(modalMenu);await click(q('.workspace-layout-menu .dropdown-menu.show button[aria-label="Tabs: '+side+'"]'))
-  const cls=side==='left'?'tabs-on-left':'tabs-on-top'
-  await wait('actual tabs layout '+side,()=>cdp.eval('!!document.querySelector(".tab-bar.'+cls+'")'))
+  const cls=side==='left'?'tabs-on-left':'tabs-on-top:not(.tabs-on-left):not(.tabs-on-right)'
+  await wait('actual tabs layout '+side,()=>cdp.eval('!!document.querySelector(".content.main.'+cls+' .tab-bar")'))
  }
  await location('top')
  const initial=await wait('exact three roots',()=>cdp.eval('document.querySelectorAll('+js(headers)+').length===3'))
