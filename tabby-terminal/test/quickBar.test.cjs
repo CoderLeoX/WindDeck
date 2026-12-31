@@ -514,6 +514,31 @@ test('actual management command persists only confirmed validated detached data,
     assert.ok(notices.some(x=>x.includes('changed while editing')))
     config.store.terminal.quickCommands=[{title:'G',commands:[],future:true}]
     await manage.run();assert.equal(config.saves,1);assert.ok(notices.some(x=>x.includes('unsupported')))
+    // Exercise imported groups through the actual management command, not just editor state.
+    const { QuickBarEditorModalComponent }=loadTS('../src/components/quickBarEditorModal.component.ts',{
+        '@angular/core':{Component:decorator},'@ng-bootstrap/ng-bootstrap':{},'../quickCommands':api,
+    })
+    config.store.terminal.quickCommands=[{title:'Initial',commands:[]}]
+    const imported=api.serializeQuickBarGroupTransfer({title:'Portable',commands:[{title:'Ctrl+C',text:'\\x03',appendCR:false,escaped:true}]})
+    decision=instance=>{
+        let result=null
+        const editor=new QuickBarEditorModalComponent({close:x=>{result=x}})
+        editor.groups=instance.groups;editor.importText=imported;editor.importGroup()
+        assert.equal(editor.groups.length,2)
+        return result
+    }
+    await manage.run();assert.equal(config.saves,1);assert.equal(config.store.terminal.quickCommands.length,1)
+    decision=instance=>{
+        let result=null
+        const editor=new QuickBarEditorModalComponent({close:x=>{result=x}})
+        editor.groups=instance.groups;editor.importText=imported;editor.importGroup();editor.save()
+        return result
+    }
+    await manage.run();assert.equal(config.saves,2)
+    const restart=api.parseEditableQuickCommandGroups(JSON.parse(JSON.stringify(config.store.terminal.quickCommands)))
+    assert.equal(restart[1].title,'Portable')
+    assert.equal(api.quickCommandPayload(api.normalizeQuickCommands(restart)[0]),String.fromCharCode(3))
+
 })
 
 test('QuickBar captured command refuses stale lock/unlock generation',()=>{
@@ -637,4 +662,119 @@ test('escaped preview and UTF8 transport agree; reject isolated surrogates witho
     x.platform.showMessageBox=async opts=>{assert.ok(opts.detail.includes(preview));assert.equal(opts.detail.includes('\x03'),false);return {response:1}}
     await x.toolbar.openQuickBar(x.toolbar.quickCommands[0])
     assert.deepEqual(Buffer.from(x.a.sent[0],'utf8'),expected);assert.deepEqual(x.b.sent,[])
+})
+
+test('portable group schema is bounded, deterministic and data-only; invalid content fails closed', () => {
+    const group={title:'生产调试 😀',commands:[
+        {title:'Control',text:'\\x03',appendCR:false,escaped:true},
+        {title:'Literal',text:'\\x03',appendCR:true},
+    ]}
+    const text=api.serializeQuickBarGroupTransfer(group)
+    assert.deepEqual(api.parseQuickBarGroupTransfer(text),group)
+    const shape=JSON.parse(text)
+    const invalid=[
+        '{',JSON.stringify({...shape,version:2}),JSON.stringify({...shape,profile:'secret'}),
+        JSON.stringify({...shape,group:{...group,constructor:{}}}),
+        '{"kind":"winddeck.quickbar.group","version":1,"group":{"title":"G","commands":[],"__proto__":{"polluted":true}}}',
+        JSON.stringify({...shape,group:{...group,commands:Array(65).fill(group.commands[0])}}),
+        JSON.stringify({...shape,group:{...group,commands:[{...group.commands[0],text:'x\u001b'}]}}),
+        JSON.stringify({...shape,group:{...group,commands:[{...group.commands[0],text:'x\ud800'}]}}),
+        JSON.stringify({...shape,group:{...group,commands:[{...group.commands[0],text:'\\x80'}]}}),
+        JSON.stringify({...shape,group:{...group,commands:[{...group.commands[0],escaped:'true'}]}}),
+        JSON.stringify({...shape,group:{...group,commands:[{title:'C',text:'x'}]}}),
+        text+' '.repeat(api.QUICKBAR_GROUP_TRANSFER_LIMIT),
+    ]
+    for(const data of invalid) assert.equal(api.parseQuickBarGroupTransfer(data),null)
+    assert.equal({}.polluted,undefined)
+    const maximal={title:'\\'.repeat(80),commands:Array.from({length:64},()=>({title:'\\'.repeat(80),text:'\\'.repeat(1024),appendCR:true}))}
+    assert.deepEqual(api.parseQuickBarGroupTransfer(api.serializeQuickBarGroupTransfer(maximal)),maximal)
+    assert.equal(api.serializeQuickBarGroupTransfer({...group,commands:[{title:'bad',text:'x\ud800',appendCR:false}]}),null)
+})
+
+test('actual editor portable group transfer appends only; conflicting and invalid data do not modify draft', () => {
+    const { QuickBarEditorModalComponent }=loadTS('../src/components/quickBarEditorModal.component.ts',{
+        '@angular/core':{Component:decorator},'@ng-bootstrap/ng-bootstrap':{},'../quickCommands':api,
+    })
+    const saved=[];const editor=new QuickBarEditorModalComponent({close:x=>saved.push(x)})
+    editor.groups=api.parseEditableQuickCommandGroups(groups)
+    editor.exportGroup(editor.groups[0])
+    assert.deepEqual(api.parseQuickBarGroupTransfer(editor.exportText),editor.groups[0])
+    const imported=JSON.parse(editor.exportText);imported.group.title=' read-ONLY '
+    editor.importText=JSON.stringify(imported);editor.importGroup()
+    assert.match(editor.transferError,/already exists/);assert.equal(editor.groups.length,2)
+    imported.group.title='Imported'
+    editor.importText='invalid';editor.importGroup()
+    assert.match(editor.transferError,/Invalid/);assert.equal(editor.groups.length,2)
+    editor.importText=JSON.stringify(imported);editor.importGroup()
+    assert.equal(editor.transferError,'');assert.equal(editor.groups.length,3);assert.deepEqual(saved,[])
+    editor.save();assert.equal(saved.length,1);assert.equal(saved[0][2].title,'Imported')
+    const reopened=api.parseEditableQuickCommandGroups(JSON.parse(JSON.stringify(saved[0])))
+    assert.deepEqual(reopened,saved[0])
+    editor.groups=Array.from({length:32},(_,i)=>({title:'Group '+i,commands:[]}))
+    editor.importText=JSON.stringify(imported);editor.importGroup()
+    assert.equal(editor.groups.length,32)
+})
+
+test('QuickBar picker is opt-in and registered in existing hotkey settings, using existing command provider', async () => {
+    const { TerminalConfigProvider }=loadTS('../src/config.ts',{
+        'tabby-core':{ConfigProvider:class{},Platform:{macOS:'macOS',Windows:'Windows',Linux:'Linux',Web:'Web'}},
+        './colorSchemes':{DefaultColorSchemes:{defaultColorScheme:{},defaultLightColorScheme:{}}},
+    })
+    const { TerminalHotkeyProvider }=loadTS('../src/hotkeys.ts',{
+        '@angular/core':{Injectable:decorator},'tabby-core':{HotkeyProvider:class{}},
+    })
+    assert.deepEqual(new TerminalConfigProvider().defaults.hotkeys['quickbar-picker'],[])
+    const descriptions=await new TerminalHotkeyProvider({instant:x=>x}).provide()
+    assert.deepEqual(descriptions.filter(x=>x.id==='quickbar-picker'),[{id:'quickbar-picker',name:'QuickBar: choose a saved command'}])
+    const { TerminalCommandProvider }=loadTS('../src/commands.ts',{
+        '@angular/core':{Injectable:decorator,Inject:decorator,Optional:decorator},
+        'slugify':x=>x,'uuid':{v4:()=>''},'tabby-core':{CommandProvider:class{},CommandLocation:{},SplitTabComponent:Split},
+        './api/connectableTerminalTab.component':{ConnectableTerminalTabComponent:class{}},
+        './api/baseTerminalTab.component':{BaseTerminalTabComponent:Tab},
+        './api/contextMenuProvider':{TerminalContextMenuItemProvider:class{}},
+        './components/quickBarEditorModal.component':{QuickBarEditorModalComponent:class{}},'./quickCommands':api,
+    })
+    const x=setup()
+    x.config.store.commandBlacklist=[]
+    x.a.session.supportsWorkingDirectory=()=>false
+    x.toolbar.ngOnInit()
+    const provider=new TerminalCommandProvider(x.config,null,{},{instant:x=>x},null,null,null)
+    const get=async tab=>(await provider.provide({tab})).find(c=>c.hotkey==='quickbar-picker')
+    assert.equal(await get(undefined),undefined)
+    assert.equal((await get(x.a)).id,'terminal:quickbar')
+    x.platform.showMessageBox=async()=>({response:0});await (await get(x.a)).run()
+    assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
+    x.config.store.commandBlacklist=['terminal:quickbar'];assert.equal(await get(x.a),undefined)
+    x.config.store.commandBlacklist=[];x.a.canSendQuickCommand=false;assert.equal(await get(x.a),undefined)
+    x.a.canSendQuickCommand=true;x.app.activeTab=x.b
+    await (await get(x.a)).run();assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
+})
+
+test('QuickBar command blacklist disables direct, pending selection and pending-confirmation paths', async () => {
+    const blocked=setup();blocked.config.store.commandBlacklist=['terminal:quickbar']
+    assert.equal(blocked.toolbar.quickBarAvailable,false)
+    await blocked.toolbar.openQuickBar();assert.equal(blocked.ui.selectCalls,0)
+    const pending=setup();pending.selector.show=async(_n,options)=>{pending.config.store.commandBlacklist=['terminal:quickbar'];return options[0].result}
+    await pending.toolbar.openQuickBar();assert.equal(pending.ui.confirmCalls,0);assert.deepEqual(pending.a.sent,[])
+    const confirmed=setup();confirmed.platform.showMessageBox=async()=>{confirmed.config.store.commandBlacklist=['terminal:quickbar'];return {response:1}}
+    await confirmed.toolbar.openQuickBar();assert.deepEqual(confirmed.a.sent,[]);assert.deepEqual(confirmed.b.sent,[])
+})
+
+test('QuickBar opts into scoped release-only selector; generic selector options and key lifecycle unchanged',async()=>{
+    const x=setup()
+    x.selector.show=async(_name,choices,scope)=>{assert.deepEqual(scope,{terminalSafeKeyboard:true});return choices[0].result}
+    x.platform.showMessageBox=async()=>({response:0})
+    await x.toolbar.openQuickBar();assert.deepEqual(x.a.sent,[])
+    const {SelectorService}=loadTS('../../tabby-core/src/services/selector.service.ts',{
+        '@angular/core':{Injectable:decorator},'@ng-bootstrap/ng-bootstrap':{},
+        '../components/selectorModal.component':{SelectorModalComponent:class{}},
+        './hotkeys.service':{HotkeysService:class{}},
+    })
+    const opens=[];let finish,clear=0,resolutions=0
+    const modal={open(...args){const ref={componentInstance:{},result:new Promise(resolve=>finish=resolve)};opens.push({args,ref});return ref}}
+    const service=new SelectorService(modal,{get:()=>{resolutions++;return{clearCurrentKeystrokes:()=>clear++}}})
+    let p=service.show('Generic',[]);assert.equal(opens[0].args.length,1);assert.equal(opens[0].ref.componentInstance.terminalSafeKeyboard,false);assert.equal(clear,0)
+    finish('ordinary');assert.equal(await p,'ordinary');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,0);assert.equal(resolutions,0)
+    p=service.show('QuickBar',[],{terminalSafeKeyboard:true});assert.deepEqual(opens[1].args[1],{keyboard:false,backdrop:'static'});assert.equal(opens[1].ref.componentInstance.terminalSafeKeyboard,true);assert.equal(clear,1)
+    finish('local');assert.equal(await p,'local');await Promise.resolve();assert.equal(service.active,false);assert.equal(clear,2);assert.equal(resolutions,1)
 })

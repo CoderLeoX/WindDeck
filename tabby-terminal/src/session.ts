@@ -6,6 +6,13 @@ import { SessionMiddlewareStack } from './api/middleware'
 
 /** Output kept for a session whose terminal hasn't been shown yet (tab never focused) */
 const MAX_INITIAL_DATA_BUFFER = 8 * 1024 * 1024
+const MAX_RECEIVED_VIEW_BYTES = 64 * 1024
+
+export interface ReceivedOutputChunk {
+    data: Uint8Array
+    receivedAt: number
+    omittedPrefixBytes: number
+}
 
 /**
  * A session object for a [[BaseTerminalTabComponent]]
@@ -17,6 +24,7 @@ export abstract class BaseSession {
     readonly middleware = new SessionMiddlewareStack()
     protected output = new Subject<string>()
     protected binaryOutput = new Subject<Buffer>()
+    private receivedOutput = new Subject<ReceivedOutputChunk>()
     protected closed = new Subject<void>()
     protected destroyed = new Subject<void>()
     protected loginScriptProcessor: LoginScriptProcessor | null = null
@@ -28,6 +36,8 @@ export abstract class BaseSession {
 
     get output$ (): Observable<string> { return this.output }
     get binaryOutput$ (): Observable<Buffer> { return this.binaryOutput }
+    /** Explicit transport ingress only, never replayed or fed by local echo. */
+    get receivedOutput$ (): Observable<ReceivedOutputChunk> { return this.receivedOutput }
     get closed$ (): Observable<void> { return this.closed }
     get destroyed$ (): Observable<void> { return this.destroyed }
 
@@ -62,7 +72,20 @@ export abstract class BaseSession {
         this.middleware.feedFromTerminal(data)
     }
 
-    protected emitOutput (data: Buffer): void {
+    /** A receipt time is passed ONLY at an authenticated SSH/ordinary serial RX ingress. */
+    protected emitOutput (data: Buffer, transportReceivedAt?: number): void {
+        // Protect original rendering/recording bytes from any viewer subscriber.
+        // No copy, timestamp work or retained history without an active observer.
+        if (transportReceivedAt !== undefined && !this.destroying && this.receivedOutput.observed) {
+            const omittedPrefixBytes = Math.max(0, data.length - MAX_RECEIVED_VIEW_BYTES)
+            // Publish before middleware can open/replace a viewer through display
+            // callbacks; a newly subscribed reader must never receive older data.
+            this.receivedOutput.next({
+                data: Buffer.from(data.subarray(omittedPrefixBytes)),
+                receivedAt: transportReceivedAt,
+                omittedPrefixBytes,
+            })
+        }
         this.middleware.feedFromSession(data)
     }
 
@@ -106,6 +129,7 @@ export abstract class BaseSession {
             return
         }
         this.destroying = true
+        this.receivedOutput.complete()
         if (this.open) {
             this.logger.info('Destroying')
             this.open = false

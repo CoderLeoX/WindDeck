@@ -1,7 +1,7 @@
 import { Injector } from '@angular/core'
 import { Observable, Subject, AsyncSubject, ReplaySubject, BehaviorSubject, filter } from 'rxjs'
 import { BaseTerminalProfile, ResizeEvent } from '../api/interfaces'
-import type { PinnedMarkOptions } from './pinnedMarks'
+import type { PinnedMarkOptions, PinnedMarkSnapshot } from './pinnedMarks'
 
 export interface SearchOptions {
     regex?: boolean
@@ -27,6 +27,7 @@ export abstract class Frontend {
     protected bell = new Subject<void>()
     protected contentUpdated = new Subject<void>()
     protected searchResults = new Subject<SearchState>()
+    protected pinnedMarkResults = new Subject<PinnedMarkSnapshot|null>()
     protected input = new Subject<Buffer>()
     protected resize = new ReplaySubject<ResizeEvent>(1)
     protected dragOver = new Subject<DragEvent>()
@@ -40,6 +41,7 @@ export abstract class Frontend {
     get bell$ (): Observable<void> { return this.bell }
     get contentUpdated$ (): Observable<void> { return this.contentUpdated }
     get searchResults$ (): Observable<SearchState> { return this.searchResults }
+    get pinnedMarkResults$ (): Observable<PinnedMarkSnapshot|null> { return this.pinnedMarkResults }
     protected logBrowseMode = false
     get input$ (): Observable<Buffer> { return this.input.pipe(filter(() => !this.logBrowseMode)) }
 
@@ -65,6 +67,7 @@ export abstract class Frontend {
             this.mouseEvent,
             this.bell,
             this.contentUpdated,
+            this.pinnedMarkResults,
             this.input,
             this.resize,
             this.dragOver,
@@ -99,6 +102,7 @@ export abstract class Frontend {
     abstract findPrevious (term: string, searchOptions?: SearchOptions): SearchState
     abstract cancelSearch (focus?: boolean): void
     hasPinnedMarks (): boolean { return false }
+    getPinnedMarkSnapshot (): PinnedMarkSnapshot|null { return null }
     setPinnedMarks (_options: PinnedMarkOptions | null): void { }
 
     abstract saveState (): any

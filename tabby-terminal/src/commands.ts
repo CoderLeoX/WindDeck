@@ -72,6 +72,13 @@ export class TerminalCommandProvider extends CommandProvider {
             })
         }
         if (tab instanceof BaseTerminalTabComponent) {
+            if (tab.canShowRxRecordView && !tab.showRxRecordView) commands.push({
+                id: 'terminal:rx-record-view',
+                group: 'terminal:misc',
+                label: 'Open timestamped RX records',
+                locations: [CommandLocation.TabBodyMenu],
+                run: async () => tab.toggleRxRecordView(),
+            })
             if (tab.canToggleLogBrowseMode) {
                 commands.push({
                     id: 'terminal:log-browse-mode',
@@ -83,12 +90,13 @@ export class TerminalCommandProvider extends CommandProvider {
                     run: async () => tab.toggleLogBrowseMode(),
                 })
             }
-            if (tab.workspaceQuickBar && tab.canSendQuickCommand) {
+            if (tab.workspaceQuickBar && tab.canSendQuickCommand && !this.config.store.commandBlacklist?.includes('terminal:quickbar')) {
                 commands.push({
                     id: 'terminal:quickbar',
                     group: 'terminal:misc',
                     label: 'QuickBar',
                     locations: [],
+                    hotkey: 'quickbar-picker',
                     run: async () => tab.workspaceQuickBar?.(),
                 })
             }

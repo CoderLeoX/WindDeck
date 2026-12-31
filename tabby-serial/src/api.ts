@@ -9,6 +9,7 @@ import type { SerialRecordingController, SerialRecordingSettings } from './seria
 import { SerialXModemController } from './xmodemSession'
 import type { XModemBlockSize, XModemMode, XModemResult } from './xmodemSender'
 import type { XModemReceiveResult } from './xmodemReceiver'
+import type { YModemUploadResult } from './ymodemUpload'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
 
@@ -46,6 +47,13 @@ class SlowFeedMiddleware extends SessionMiddleware {
             this.outputToSession.next(Buffer.from([byte]))
         }
     }
+}
+
+export interface SerialYmodemUploadLease {
+    readonly baudRate: number
+    isCurrent (): boolean
+    release (): void
+    send (bytes: Uint8Array, onProgress: (ack: number, total: number) => void): Promise<YModemUploadResult>
 }
 
 export class SerialSession extends BaseSession {
@@ -145,7 +153,7 @@ export class SerialSession extends BaseSession {
             ordinary,
             this.rxHexDumpEnabled,
             copy => this.zone.run(() => this.receiveBytes.next(copy)),
-            original => this.emitOutput(original),
+            original => this.emitOutput(original, receivedAt.getTime()),
         )
     }
 
@@ -241,9 +249,9 @@ export class SerialSession extends BaseSession {
     }
 
     feedFromTerminal (data: Buffer): void {
-        if (!this.closingRequested && this.xmodem.active && data.length === 1 && data[0] === 0x03) {
+        if (!this.closingRequested && this.xmodem.blocksOrdinaryInput && data.length === 1 && data[0] === 0x03) {
             // Ctrl+C is a local cancellation action, never a raw terminal byte
-            // during XMODEM. The sender owns handshake/CAN cleanup semantics.
+            // during transfer preparation or X/YMODEM. The lease owns cancellation.
             this.cancelXmodem()
             return
         }
@@ -278,7 +286,7 @@ export class SerialSession extends BaseSession {
         }
         if (serial.settings.dataBits !== 8 || serial.settings.xon || serial.settings.xoff || serial.settings.xany ||
             this.xmodemUnsafeTerminalMode || this.profile.options.inputMode?.startsWith('readline')) {
-            throw new Error('XMODEM requires 8 data bits, software flow control off, and no readline mode or login scripts.')
+            throw new Error('Serial file transfer requires 8 data bits, software flow control off, and no readline mode or login scripts.')
         }
         return serial
     }
@@ -321,6 +329,38 @@ export class SerialSession extends BaseSession {
             void this.destroy().catch(() => undefined)
         }
         return result
+    }
+
+    /** Preparation captures the exact native stream; blocks competing TX but
+     * does not consume protocol-like RX until explicit send confirmation. */
+    reserveYmodemUpload (name: string, size: number): SerialYmodemUploadLease {
+        if (!this.ordinaryInputAvailable) throw new Error('YMODEM requires an available raw serial session')
+        const serial = this.xmodemPort(), path = serial.path, baudRate = serial.baudRate
+        const profile = this.profile, options = profile.options
+        if (serial.settings.parity !== 'none' || serial.settings.stopBits !== 1 || !Number.isSafeInteger(baudRate) || baudRate < 1200) {
+            throw new Error('YMODEM requires 8N1 and at least 1200 baud with the serial write deadline.')
+        }
+        const token = this.xmodem.reserveYmodem(name, size)
+        const isCurrent = () => this.xmodem.ownsYmodemReservation(token) && this.serial === serial && this.profile === profile && this.profile.options === options &&
+            this.open && serial.isOpen && !this.closingRequested && !this.baudRateChanging && serial.path === path && serial.baudRate === baudRate &&
+            serial.settings.dataBits === 8 && serial.settings.parity === 'none' && serial.settings.stopBits === 1 && !serial.settings.xon && !serial.settings.xoff && !serial.settings.xany &&
+            !this.xmodemUnsafeTerminalMode && !this.streamProcessor.blocksQuickCommands && options.inputMode === null && options.inputNewlines === null &&
+            options.outputMode === null && Array.isArray(options.scripts) && options.scripts.length === 0
+        const release = () => this.xmodem.releaseYmodemReservation(token)
+        return {
+            baudRate, isCurrent, release,
+            send: async (bytes, onProgress) => {
+                if (!isCurrent() || bytes.length !== size) throw new Error('YMODEM file or session preparation changed')
+                const raw = this.xmodemRaw(serial)
+                const result = await this.xmodem.startYmodem(token, bytes, {
+                    beforeFirstFrame: () => raw(new Uint8Array(0)),
+                    write: raw,
+                    onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),
+                })
+                if (result.requiresClose) void this.destroy().catch(() => undefined)
+                return result
+            },
+        }
     }
 
     async receiveXmodem (mode: XModemMode, onProgress: (paddedBytes: number) => void): Promise<XModemReceiveResult> {
@@ -373,7 +413,7 @@ export class SerialSession extends BaseSession {
 
     destroy (): Promise<void> {
         if (!this.closingRequested) {
-            this.protocolOwnedAtClose = this.xmodem.blocksOrdinaryInput
+            this.protocolOwnedAtClose = this.xmodem.protocolOwnsReceive
         }
         this.closingRequested = true
         clearTimeout(this.trafficRefresh)

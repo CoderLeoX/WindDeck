@@ -8,9 +8,9 @@ import { HostWindowService } from './api/hostWindow'
 import { ProfilesService } from './services/profiles.service'
 import { AppService } from './services/app.service'
 import { CommandProvider, Command, CommandLocation, CommandContext } from './api/commands'
-import { SplitDirection, SplitTabComponent } from './components/splitTab.component'
+import { SplitContainer, SplitDirection, SplitTabComponent } from './components/splitTab.component'
 import { BaseTabComponent } from './components/baseTab.component'
-import { PromptModalComponent } from './components/promptModal.component'
+import { SaveLayoutModalComponent, SaveLayoutSelection } from './components/saveLayoutModal.component'
 import { TabsService } from './services/tabs.service'
 import { SplitLayoutProfilesService } from './profiles'
 import { TAB_COLORS } from './utils'
@@ -90,6 +90,108 @@ export class CoreCommandProvider extends CommandProvider {
             this.hotkeys.enable()
             this.findingOpenSessions = false
         }
+    }
+
+    private tabOrderCommands (tab: BaseTabComponent): Command[] {
+        const roots = [...this.app.tabs]
+        const index = roots.indexOf(tab)
+        if (tab.parent || index < 0) { return [] }
+        const bounds = this.app.getTabReorderBounds(tab)
+        if (bounds.min >= bounds.max || index < bounds.min || index > bounds.max ||
+            roots.slice(bounds.min, bounds.max + 1).some(root => root.pinned !== tab.pinned)) { return [] }
+        const pins = roots.map(root => root.pinned)
+        const title = tab.displayTitle
+        const parent = 'core:tab-order'
+        const action = (id: string, label: string, target: number): Command => ({
+            id: parent + '-' + id,
+            parent,
+            label,
+            locations: [CommandLocation.TabHeaderMenu],
+            run: target === index ? undefined : async () => {
+                // Menu may have been opened over an inactive tab. Never
+                // substitute the active tab, or use a stale order/pin section.
+                if (tab.parent || tab.displayTitle !== title || this.app.tabs.length !== roots.length ||
+                    this.app.tabs.some((root, i) => root !== roots[i] || root.pinned !== pins[i])) { return }
+                this.app.moveTabToIndex(tab, target)
+            },
+        })
+        return [{
+            id: parent,
+            label: this.translate.instant('Move tab within pin section'),
+            locations: [CommandLocation.TabHeaderMenu],
+            group: 'core:common',
+            weight: -1.35,
+        },
+        action('earlier', this.translate.instant('Move earlier'), Math.max(index - 1, bounds.min)),
+        action('later', this.translate.instant('Move later'), Math.min(index + 1, bounds.max)),
+        action('first', this.translate.instant('Move to first in section'), bounds.min),
+        action('last', this.translate.instant('Move to last in section'), bounds.max)]
+    }
+
+    private layoutSaveGuard (tab: SplitTabComponent): () => boolean {
+        const root = tab.root
+        const leaves = tab.getAllTabs()
+        const profileOf = (leaf: BaseTabComponent): unknown => (leaf as BaseTabComponent & {profile?: unknown}).profile
+        const profiles = leaves.map(profileOf)
+        const capture = (container: SplitContainer): (() => boolean) => {
+            const children = [...container.children]
+            const ratios = [...container.ratios]
+            const orientation = container.orientation
+            const nested = children.filter((child): child is SplitContainer => child instanceof SplitContainer).map(capture)
+            return () => container.orientation === orientation &&
+                container.children.length === children.length &&
+                children.every((child, i) => container.children[i] === child) &&
+                container.ratios.length === ratios.length &&
+                ratios.every((ratio, i) => container.ratios[i] === ratio) &&
+                nested.every(current => current())
+        }
+        const structure = capture(root)
+        return () => leaves.length > 1 && !tab.parent && this.app.tabs.includes(tab) &&
+            tab.root === root && structure() && leaves.every((leaf, i) => leaf.parent === tab && profileOf(leaf) === profiles[i])
+    }
+
+    private async saveSplitLayout (tab: SplitTabComponent, layoutCurrent: () => boolean): Promise<void> {
+        if (!layoutCurrent()) { return }
+        // Resolve actual group identities (the listing API returns clones).
+        // Reject duplicate/cyclic paths, deleted, replaced or renamed folders
+        // rather than silently writing to a new folder of the same ID/name.
+        const groups = this.profilesService.getSyncProfileGroups()
+        const counts = new Map<string, number>()
+        for (const group of groups) { counts.set(group.id, (counts.get(group.id) ?? 0) + 1) }
+        const folders = groups.flatMap(group => {
+            if (!group.id || counts.get(group.id) !== 1) { return [] }
+            const seen = new Set<string>()
+            const chain: (() => boolean)[] = []
+            const names: string[] = []
+            let id: string|undefined = group.id
+            while (id) {
+                const ref = this.profilesService.resolveProfileGroup(id)
+                if (!ref || seen.has(id) || counts.get(id) !== 1) { return [] }
+                const {id: key, name, parentGroupId} = ref
+                seen.add(key)
+                names.unshift(name)
+                chain.push(() => this.profilesService.resolveProfileGroup(key) === ref &&
+                    ref.id === key && ref.name === name && ref.parentGroupId === parentGroupId)
+                id = parentGroupId
+            }
+            return [{id: group.id, name: names.join(' / '), current: () => {
+                const currentGroups = this.profilesService.getSyncProfileGroups()
+                return [...seen].every(key => currentGroups.filter(item => item.id === key).length === 1) &&
+                    chain.every(check => check())
+            }}]
+        })
+        let dialog: SaveLayoutModalComponent|undefined
+        const modal = this.ngbModal.open(SaveLayoutModalComponent, { keyboard: false, beforeDismiss: () => dialog?.canDismiss() ?? true })
+        dialog = modal.componentInstance as SaveLayoutModalComponent
+        dialog.folders = folders.map(({id, name}) => ({id, name}))
+        const result: SaveLayoutSelection|null = await modal.result.catch(() => null)
+        if (!result || typeof result.name !== 'string' || typeof result.group !== 'string') { return }
+        const name = result.name.trim()
+        if (!name || name.length > 128) { return }
+        const selected = folders.find(folder => folder.id === result.group)
+        const isCurrent = () => layoutCurrent() && (!result.group || !!selected?.current())
+        if (!isCurrent()) { return }
+        await this.splitLayoutProfilesService.createProfile(tab, name, result.group, isCurrent)
     }
 
     async provide (context: CommandContext): Promise<Command[]> {
@@ -237,6 +339,7 @@ export class CoreCommandProvider extends CommandProvider {
             }
 
             if (!tab.parent) {
+                commands.push(...this.tabOrderCommands(tab))
                 // Act on the app's tab list, so only offered for the active top-level tab
                 const tabActions: [string, string, () => any][] = [
                     ['restart-tab', this.translate.instant('Restart tab'), () => this.app.restartTab(tab)],
@@ -377,21 +480,14 @@ export class CoreCommandProvider extends CommandProvider {
             }
 
             if (tab instanceof SplitTabComponent && tab.getAllTabs().length > 1) {
+                const layoutCurrent = this.layoutSaveGuard(tab)
                 commands.push({
                     id: 'core:save-split-tab-as-profile',
                     label: this.translate.instant('Save layout as profile'),
                     group: 'core:common',
                     weight: -1.3,
                     locations: [CommandLocation.TabHeaderMenu],
-                    run: async () => {
-                        const modal = this.ngbModal.open(PromptModalComponent)
-                        modal.componentInstance.prompt = this.translate.instant('Profile name')
-                        const name = (await modal.result.catch(() => null))?.value
-                        if (!name) {
-                            return
-                        }
-                        this.splitLayoutProfilesService.createProfile(tab, name)
-                    },
+                    run: () => this.saveSplitLayout(tab, layoutCurrent),
                 })
             }
         }

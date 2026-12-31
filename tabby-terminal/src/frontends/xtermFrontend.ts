@@ -19,7 +19,7 @@ import { BaseTerminalProfile } from '../api/interfaces'
 import { getXtermBackgroundColor } from '../helpers'
 import { generatePalette } from '../generatePalette'
 import { disposeWebglAddon } from './webglAddon'
-import { PinnedMarks, PinnedMarkOptions } from './pinnedMarks'
+import { PinnedMarks, PinnedMarkOptions, PinnedMarkSnapshot } from './pinnedMarks'
 import './xterm.css'
 
 const COLOR_NAMES = [
@@ -251,11 +251,14 @@ export class XTermFrontend extends Frontend {
             // A partial navigation match is not proof that a handler sent a
             // byte (e.g. an incomplete rebound chord or a Telnet profile).
             const partialHotkey = matchedNavigation ? null : this.hotkeysService.matchActiveHotkey(true)
-            // A completed workspace layout shortcut is local UI only. The
+            // A completed workspace layout or QuickBar shortcut is local UI only. The
             // partial-match API can return null for a completed single stroke.
             const workspaceLayoutHotkey = name === 'keydown' &&
-                (matchedHotkey === 'workspace-focus-layout' || matchedHotkey === 'toggle-fullscreen')
-            if (protocolNavigationHotkey || workspaceLayoutHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
+                (matchedHotkey === 'workspace-focus-layout' || matchedHotkey === 'toggle-fullscreen' || matchedHotkey === 'quickbar-picker')
+            // Intelligent Ctrl+C already copied the selection or emitted one
+            // ordinary input event. Suppress xterm's duplicate raw interrupt.
+            const intelligentCtrlCHotkey = name === 'keydown' && matchedHotkey === 'ctrl-c'
+            if (protocolNavigationHotkey || workspaceLayoutHotkey || intelligentCtrlCHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
                 event.stopPropagation()
                 event.preventDefault()
                 ret = false
@@ -651,14 +654,20 @@ export class XTermFrontend extends Frontend {
             // or the tab's own overlay inputs - the deferred focus from a window
             // focus event would otherwise land right after the user clicks into one
             const active = document.activeElement
+            // The terminal picker owns even its non-input/modal-window focus.
+            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel')).some(picker =>
+                picker.getClientRects().length > 0 && getComputedStyle(picker).visibility === 'visible')
+            if (terminalPickerVisible) { return }
             // A queued window-focus timer may run after a workspace control
             // restored focus. Preserve explicit visible address/QuickBar focus.
             if (active instanceof HTMLElement && (active.closest('.workspace-address-form')?.getClientRects().length ||
                 active.closest('.quickbar-group-filter')?.getClientRects().length ||
-                active.closest('.log-tail-preview')?.getClientRects().length)) {
+                active.closest('.log-tail-preview')?.getClientRects().length ||
+                active.closest('.rx-record-view')?.getClientRects().length)) {
                 return
             }
-            if (active instanceof HTMLElement && active.closest('search-panel')?.getClientRects().length) {
+            if (active instanceof HTMLElement && (active.closest('search-panel')?.getClientRects().length ||
+                active.closest('save-layout-modal')?.getClientRects().length)) {
                 return
             }
             const tabHost = this.element?.parentElement
@@ -882,11 +891,17 @@ export class XTermFrontend extends Frontend {
     }
 
     hasPinnedMarks (): boolean { return !!this.pinnedMarks }
+    getPinnedMarkSnapshot (): PinnedMarkSnapshot|null { return this.pinnedMarks?.getSnapshot() ?? null }
 
     setPinnedMarks (options: PinnedMarkOptions | null): void {
-        this.pinnedMarks?.dispose()
-        this.pinnedMarks = undefined
-        if (options) { this.pinnedMarks = new PinnedMarks(this.xterm, options) }
+        if (options) {
+            if (this.pinnedMarks) { this.pinnedMarks.update(options) }
+            else { this.pinnedMarks = new PinnedMarks(this.xterm, options, state => this.pinnedMarkResults.next(state)) }
+        } else {
+            this.pinnedMarks?.dispose()
+            this.pinnedMarks = undefined
+        }
+        this.pinnedMarkResults.next(this.getPinnedMarkSnapshot())
     }
 
     cancelSearch (focus = true): void {

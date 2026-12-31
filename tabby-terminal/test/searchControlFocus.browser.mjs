@@ -26,12 +26,12 @@ const focus=cls(xtermAST,'XTermFrontend').members.find(x=>x.name?.getText(xtermA
 const template=pug.render(read('searchPanel.component.pug'))
 const entry=`
 import 'zone.js';import '@angular/localize/init';import '@angular/compiler'
-import {Component,Directive,Pipe,Input,Output,EventEmitter,NgZone,inject,HostListener,Inject} from '@angular/core'
+import {Component,Directive,Pipe,Input,Output,EventEmitter,NgZone,inject,HostListener,Inject,ViewChild,ElementRef} from '@angular/core'
 import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms'
 import {bootstrapApplication} from '@angular/platform-browser'
 import {NgbTooltipModule} from '@ng-bootstrap/ng-bootstrap'
 import {Subject,filter,debounceTime} from 'rxjs'
-import {wholeWordMarkPattern} from '../frontends/literalMarkPattern.ts'
+import {PINNED_MARK_PALETTE,wholeWordMarkPattern} from '../frontends/literalMarkPattern.ts'
 const process={platform:'win32'},deprecate=f=>f,HotkeyProvider=class{},Platform={Windows:'windows',Web:'web'}
 const WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 const require=()=>''

@@ -68,6 +68,18 @@ button.btn(
 ) {{pinned ? 'Unpin' : 'Pin'}}
 
 button.btn(
+    *ngIf='pinned',
+    type='button',
+    [disabled]='!pinnedState',
+    [class.btn-link]='!showPinnedPatterns',
+    [class.btn-info]='showPinnedPatterns',
+    [attr.aria-expanded]='showPinnedPatterns',
+    (click)='togglePinnedManager()',
+    ngbTooltip='Manage pane-local pinned marks',
+    placement='bottom'
+) Marks
+
+button.btn(
     [disabled]='multiMark',
     (click)='options.regex = !options.regex; saveSearchOptions()',
     [class.btn-link]='!options.regex',
@@ -92,3 +104,19 @@ button.btn.btn-link(
     (click)='close.emit()',
     [fastHtmlBind]='icons.close'
 )
+
+.pinned-mark-list(*ngIf='showPinnedPatterns && pinnedState as pins', role='group', aria-label='Pinned mark patterns', (mousedown)='onPinnedManagerMouseDown($event, queryInput)', (click)='$event.stopPropagation()', (keydown.escape)='onPinnedManagerEscape($event, queryInput)', (keyup.escape)='onPinnedManagerEscape($event, queryInput)')
+    .pinned-mark-caption
+        span Pane-only marks · {{pins.scannedRows}} scanned rows{{pins.limited ? ' (bounded)' : ''}}.
+        span Visible + recent history (up to 2048 rows); older rows on scroll. Maximum 512 colored spans.
+    .pinned-mark-row(*ngFor='let pattern of pins.patterns; trackBy: trackPinnedPattern')
+        span.pinned-mark-swatch([style.backgroundColor]='pattern.color', aria-hidden='true')
+        input.form-control.form-control-sm.pinned-mark-text(type='text', readonly, [value]='pattern.text', [title]='pattern.text', [attr.aria-label]='"Mark text " + pattern.text')
+        span.pinned-mark-count([title]='"Matches within the bounded scan"') {{pattern.matches}}
+        button.btn.btn-sm.btn-link.pinned-mark-toggle(type='button', [attr.aria-pressed]='pattern.enabled', [attr.aria-label]='(pattern.enabled ? "Disable mark " : "Enable mark ") + pattern.text', (click)='togglePinnedPattern(pattern.text)') {{pattern.enabled ? 'On' : 'Off'}}
+        select.form-select.form-select-sm.pinned-mark-color([ngModel]='pattern.color', (ngModelChange)='recolorPinnedPattern(pattern.text, $event)', [attr.aria-label]='"Color for " + pattern.text')
+            option(*ngFor='let choice of markPalette', [ngValue]='choice.color') {{choice.name}}
+        button.btn.btn-sm.btn-link.pinned-mark-remove(type='button', [attr.aria-label]='"Remove mark " + pattern.text', (click)='removePinnedPattern(pattern.text); queryInput.focus()') Remove
+    .pinned-mark-actions
+        button.btn.btn-sm.btn-link(type='button', [disabled]='!canAddPinnedTerms', (click)='addPinnedTerms(); queryInput.focus()', title='Add new literal terms from the current Mark query; existing settings remain') Add from query
+        button.btn.btn-sm.btn-link(type='button', (click)='clearPinnedPatterns(); queryInput.focus()') Clear all

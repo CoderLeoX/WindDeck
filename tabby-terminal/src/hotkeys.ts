@@ -74,6 +74,10 @@ export class TerminalHotkeyProvider extends HotkeyProvider {
             name: this.translate.instant('Toggle manual input lock for log browsing'),
         },
         {
+            id: 'quickbar-picker',
+            name: this.translate.instant('QuickBar: choose a saved command'),
+        },
+        {
             id: 'search',
             name: this.translate.instant('Search'),
         },

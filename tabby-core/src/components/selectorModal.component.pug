@@ -32,3 +32,6 @@
                 .no-wrap.badge.text-bg-secondary.ms-2(*ngIf='selectedIndex == i')
                     span ENTER
                     i.fas.fa-arrow-right.ms-1
+
+.modal-footer(*ngIf='terminalSafeKeyboard')
+    button.btn.btn-secondary.terminal-picker-cancel(type='button', (click)='close()', translate) Cancel

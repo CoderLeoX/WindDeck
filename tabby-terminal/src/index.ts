@@ -19,6 +19,7 @@ import { LoginScriptsSettingsComponent } from './components/loginScriptsSettings
 import { QuickBarEditorModalComponent } from './components/quickBarEditorModal.component'
 import { TerminalWorkspaceQuickBar } from './services/workspaceQuickBar.service'
 import { LogTailPreviewComponent } from './components/logTailPreview.component'
+import { RxRecordViewComponent } from './components/rxRecordView.component'
 import { TerminalToolbarComponent } from './components/terminalToolbar.component'
 import { ColorSchemeSelectorComponent } from './components/colorSchemeSelector.component'
 import { InputProcessingSettingsComponent } from './components/inputProcessingSettings.component'
@@ -78,6 +79,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         LoginScriptsSettingsComponent,
         TerminalToolbarComponent,
         LogTailPreviewComponent,
+        RxRecordViewComponent,
         QuickBarEditorModalComponent,
         InputProcessingSettingsComponent,
         ColorSchemeSettingsForModeComponent,
@@ -90,6 +92,7 @@ import { DefaultColorSchemes } from './colorSchemes'
         LoginScriptsSettingsComponent,
         TerminalToolbarComponent,
         LogTailPreviewComponent,
+        RxRecordViewComponent,
         InputProcessingSettingsComponent,
     ],
 })

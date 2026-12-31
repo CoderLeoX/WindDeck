@@ -6,14 +6,14 @@ const ts=require('typescript'), {SerialPortStream}=require('@serialport/stream')
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 const tick=()=>new Promise(r=>setImmediate(r)),sleep=ms=>new Promise(r=>setTimeout(r,ms))
 class Subject{constructor(){this.data=[];this.listeners=new Set;this.completed=false}next(v){if(!this.completed){this.data.push(v);for(const fn of [...this.listeners])fn(v)}}subscribe(fn){this.listeners.add(fn);return{unsubscribe:()=>this.listeners.delete(fn)}}complete(){this.completed=true;this.listeners.clear()}}
-class BaseSession{constructor(logger){this.logger=logger;this.middleware=[];this.loginCalls=0;this.loginScriptProcessor={executeUnconditionalScripts:()=>this.loginCalls++};this.received=[];this.closed=new Subject;this.destroyed=new Subject;this.destroyed$=this.destroyed}setLoginScriptsOptions(){}feedFromTerminal(data){this.write(data)}releaseInitialDataBuffer(){}emitOutput(data){this.received.push(data)}async destroy(){if(this.open){this.open=false;this.closed.next();this.destroyed.next();await this.gracefullyKillProcess()}this.middlewareClosed=true}}
+class BaseSession{constructor(logger){this.logger=logger;this.middleware=[];this.loginCalls=0;this.loginScriptProcessor={executeUnconditionalScripts:()=>this.loginCalls++};this.received=[];this.receivedIngress=[];this.closed=new Subject;this.destroyed=new Subject;this.destroyed$=this.destroyed}setLoginScriptsOptions(){}feedFromTerminal(data){this.write(data)}releaseInitialDataBuffer(){}emitOutput(data,receivedAt){this.received.push(data);if(receivedAt!==undefined)this.receivedIngress.push({data:Buffer.from(data),receivedAt})}async destroy(){if(this.open){this.open=false;this.closed.next();this.destroyed.next();await this.gracefullyKillProcess()}this.middlewareClosed=true}}
 class Processor{start(){this.started=true}resize(){}}
 class Dummy{} class SerialService{} class NotificationsService{} class LogService{} class NgZone{} class ProfilesService{}
 const stubs={'strip-ansi':x=>x,'@angular/core':{Injector:Dummy,NgZone},rxjs:{Subject},'@serialport/stream':{SerialPortStream},'tabby-core':{NotificationsService,LogService},'tabby-terminal':{BaseSession,TerminalStreamProcessor:Processor,InputProcessor:Dummy,UTF8SplitterMiddleware:Dummy,SessionMiddleware:Dummy},'./services/serial.service':{SerialService}}
 function load(relative,custom={}){const file=resolve(__dirname,'../src',relative);const {outputText}=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}});const mod={exports:{}};const local=createRequire(file);new Function('require','module','exports',outputText)(n=>custom[n]??stubs[n]??local(n),mod,mod.exports);return mod.exports}
 const windows=load('services/windowsBinding.ts'), payload=load('serialPayload.ts'), recovery=load('services/ch340Recovery.ts',{'./windowsBinding':windows}),deadline=load('../../tabby-terminal/src/recording/serialDeadline.ts')
 const {guardWindowsBinding,normalizeWindowsPort,pendingWindowsClose}=windows,{recoverCH340}=recovery
-const sender=load('xmodemSender.ts'), receiver=load('xmodemReceiver.ts',{'./xmodemSender':sender}), controller=load('xmodemSession.ts',{'./xmodemSender':sender,'./xmodemReceiver':receiver})
+const sender=load('xmodemSender.ts'), receiver=load('xmodemReceiver.ts',{'./xmodemSender':sender}), ymodem=load('ymodemUpload.ts',{'./xmodemSender':sender}), controller=load('xmodemSession.ts',{'./xmodemSender':sender,'./xmodemReceiver':receiver,'./ymodemUpload':ymodem})
 const {SerialSession}=load('api.ts',{'./services/windowsBinding':windows,'./serialPayload':payload,'./xmodemSession':controller})
 function fake({close=()=>Promise.resolve(),open=()=>Promise.resolve(),vendor='1a86',product='7523',path='COM1',listGate}={}){const log=[];const binding=guardWindowsBinding({async list(){if(listGate)await listGate.promise;return [{path,vendorId:vendor,productId:product}]},async open(opts){log.push(['open',opts]);await open();return {isOpen:true,id:opts.path,async close(){log.push(['close']);this.isOpen=false;await close()},getId(){return this.id}}}});return {binding,log}}
 function fixture(name,{openGate,closeGate,closeError,noPort,updateGate,updateError,drainGate,drainHook,writeHook}={}){MockBinding.createPort(name,{echo:false,record:true,vendorId:'1a86',productId:'7523'});const events=[],messages=[];const raw={list:()=>MockBinding.list(),async open(options){events.push('native open start');if(openGate)await openGate.promise;const port=await MockBinding.open(options);events.push('native open done');const write=port.write.bind(port);port.write=async bytes=>{await write(bytes);if(writeHook)await writeHook(bytes)};const drain=port.drain.bind(port);port.drain=async()=>{if(drainGate)await drainGate.promise;if(drainHook)await drainHook();return drain()};const update=port.update.bind(port);port.update=async opts=>{if(updateGate)await updateGate.promise;if(updateError)throw updateError;return update(opts)};const original=port.close.bind(port);port.close=async()=>{events.push('native close start');if(closeGate)await closeGate.promise;if(closeError)throw closeError;await original();events.push('native close done')};return port}};const binding=guardWindowsBinding(raw),services=new Map([[LogService,{create:()=>({info(){}})}],[NgZone,{run:cb=>cb()}],[NotificationsService,{error:msg=>messages.push(msg)}],[SerialService,{detectBinding:()=>binding,listPorts:async()=>[]}]]);const profile={options:{port:noPort?'':name,baudrate:115200,databits:8,stopbits:1,parity:'none',rtscts:false,xon:false,xoff:false,xany:false,input:{}}};const injector={get:x=>services.get(x)};return {session:()=>new SerialSession(injector,{options:{...profile.options}}),events,messages,injector,profile}}
@@ -140,6 +140,7 @@ test('actual ingress logger preserves mixed XMODEM prefix and ordinary prompt',a
   assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from('before\n'),Buffer.from([CRC_REQUEST,ACK,ACK,62,32])]))
   assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'before\n> ')
   assert.equal(Buffer.concat(s.received).toString(),'before\n> ')
+  assert.equal(Buffer.concat(s.receivedIngress.map(x=>x.data)).toString(),'before\n> ');assert.ok(s.receivedIngress.every(x=>Number.isFinite(x.receivedAt)&&x.receivedAt>0))
  }finally{await s.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
 })
 test('late native close RX remains raw and never reaches display',async()=>{
@@ -502,6 +503,7 @@ test('Serial receive actual UI action exclusively receives CRC128, preserves log
         assert.deepEqual(await readFile(destination),Buffer.from(frame.subarray(3,131)))
         assert.equal(t.xmodemSent,128);assert.match(t.xmodemStatus,/saved.*padding/i);assert.equal(t.xmodemBusy,false)
         await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.from('> '))
+        assert.deepEqual(Buffer.concat(s.receivedIngress.map(x=>x.data)),Buffer.from('> '));assert.ok(s.receivedIngress.every(x=>Number.isFinite(x.receivedAt)&&x.receivedAt>0))
         const ended=await c.stop()
         assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from(frame),Buffer.from([EOT,62,32])]))
         assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'> ')
@@ -651,5 +653,175 @@ for (const cancelVia of ['button', 'terminal Ctrl+C']) {
             assert.doesNotMatch(t.xmodemStatus,/Received file saved/)
             assert.equal(t.xmodemBusy,false)
         }finally{gate.resolve();await t.destroy();await rm(dir,{recursive:true,force:true})}
+    })
+}
+
+// Explicit YMODEM upload shares the existing session's one transfer controller.
+const rawYmodem = s => Object.assign(s.profile.options,{inputMode:null,inputNewlines:null,outputMode:null,scripts:[]})
+const setupYmodem = (t, file, show=async()=>({response:1})) => {
+    rawYmodem(t.session)
+    t.hasFocus=true;t.alternateScreenActive=false;t.inputSafetyGeneration=0;t.blurred$=new Subject()
+    t.xmodemFile=file
+    const questions=[]
+    t.platform={...t.platform,showMessageBox:async question=>{questions.push(question);return show(question)}}
+    return questions
+}
+const yFile = (name, source) => ({ name, size: source.length, arrayBuffer:async()=>Uint8Array.from(source).buffer })
+test('YMODEM pending reservation keeps RX ordinary and excludes competing TX, XMODEM and baud',async()=>{
+    const f=fixture('COM990'),s=f.session();await s.start();rawYmodem(s)
+    try{
+        const native=s.serial.port,lease=s.reserveYmodemUpload('source.bin',1)
+        assert.equal(lease.isCurrent(),true);assert.equal(s.isTransferActive,false);assert.equal(s.ordinaryInputAvailable,false)
+        s.feedFromTerminal(Buffer.from('unexpected'));s.write(Buffer.from('unexpected'));assert.equal(s.queuePayload(Buffer.from('unexpected')).accepted,false)
+        await assert.rejects(s.sendXmodem(Buffer.of(1),()=>{}),/not available/);await assert.rejects(s.receiveXmodem('crc',()=>{}),/not available/);await assert.rejects(s.updateBaudRate(9600));assert.throws(()=>s.reserveYmodemUpload('next.bin',1))
+        const ordinary=Buffer.from([CRC_REQUEST,SOH,ACK,67]);native.emitData(ordinary);await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),ordinary);assert.equal(native.recording.length,0)
+        s.feedFromTerminal(Buffer.of(3));assert.equal(lease.isCurrent(),false);assert.equal(s.ordinaryInputAvailable,true)
+        const next=s.reserveYmodemUpload('next.bin',1);lease.release();assert.equal(next.isCurrent(),true);await assert.rejects(lease.send(Buffer.of(1),()=>{}),/preparation changed/)
+        next.release();s.feedFromTerminal(Buffer.from('intentional'));await until(()=>native.recording.length===11);assert.deepEqual(native.recording,Buffer.from('intentional'))
+    }finally{await s.destroy()}
+})
+test('YMODEM default-Cancel native-confirmation payload identifies exact snapshot and live endpoint, never sends',async()=>{
+    const f=tabFixture('COM991'),t=f.tab;await t.initializeSession()
+    try{
+        const source=Buffer.from([1,2,0x1a]),s=t.session,native=s.serial.port,hash=require('node:crypto').createHash('sha256').update(source).digest('hex')
+        const questions=setupYmodem(t,yFile('source.bin',source),async q=>{
+            assert.equal(q.defaultId,0);assert.equal(q.cancelId,0);assert.deepEqual(q.buttons,['Cancel','Upload']);assert.match(q.detail,/COM991 at 115200 baud/);assert.match(q.detail,/Upload file: source\.bin \(3 bytes\)/);assert.ok(q.detail.includes(hash))
+            s.feedFromTerminal(Buffer.from('unexpected'));assert.equal(s.queuePayload(Buffer.from('unexpected')).accepted,false)
+            native.emitData(Buffer.of(CRC_REQUEST));await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),Buffer.of(CRC_REQUEST));return {response:0}
+        })
+        await t.startYmodemUpload();assert.equal(questions.length,1);assert.equal(native.recording.length,0);assert.equal(t.xmodemBusy,false);assert.equal(s.ordinaryInputAvailable,true)
+        assert.match(t.xmodemStatus,/cancelled; no bytes sent/)
+    }finally{await t.destroy()}
+})
+test('YMODEM cancelled pending snapshot and stale file never become a new transfer',async()=>{
+    const f=tabFixture('COM992'),t=f.tab;await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port,old=deferred(),file={name:'old.bin',size:1,arrayBuffer:()=>old.promise},questions=setupYmodem(t,file)
+        const pending=t.startYmodemUpload();assert.equal(s.ordinaryInputAvailable,false);t.cancelXmodem();assert.equal(s.ordinaryInputAvailable,true)
+        t.xmodemFile=yFile('new.bin',Buffer.of(9));old.resolve(Uint8Array.of(1).buffer);await pending
+        assert.equal(questions.length,0);assert.equal(native.recording.length,0);assert.equal(t.xmodemBusy,false)
+    }finally{await t.destroy()}
+})
+test('YMODEM pending confirm cannot arm after away/back pane switch; no destination change/TX',async()=>{
+    const f=tabFixture('COM993'),t=f.tab;await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port,confirm=deferred(),questions=setupYmodem(t,yFile('source.bin',Buffer.of(1)),()=>confirm.promise)
+        const transfer=t.startYmodemUpload();await until(()=>questions.length===1)
+        t.hasFocus=false;t.blurred$.next();t.hasFocus=true;assert.equal(s.ordinaryInputAvailable,true)
+        confirm.resolve({response:1});await transfer;assert.equal(native.recording.length,0);assert.equal(t.xmodemBusy,false)
+    }finally{await t.destroy()}
+})
+test('YMODEM active cancel during native metadata drain quarantines late protocol bytes and closes, no extra TX',async()=>{
+    const gate=deferred();let drains=0
+    const f=tabFixture('COM994',{drainHook:()=>++drains===2?gate.promise:Promise.resolve()}),t=f.tab; await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port;setupYmodem(t,yFile('source.bin',Buffer.of(1,0x1a)))
+        const transfer=t.startYmodemUpload();await until(()=>s.isTransferActive);native.emitData(Buffer.of(CRC_REQUEST));await until(()=>drains===2)
+        assert.equal(native.recording.length,133);t.cancelXmodem();native.emitData(Buffer.of(ACK,CRC_REQUEST,SOH,0xff,0x80));s.feedFromTerminal(Buffer.from('unexpected'));assert.equal(s.queuePayload(Buffer.from('unexpected')).accepted,false)
+        await sleep(5);assert.equal(s.received.length,0);assert.equal(s.receivedIngress.length,0);gate.resolve();await transfer;await until(()=>!s.open);assert.equal(native.recording.length,133);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
+    }finally{gate.resolve();await t.destroy()}
+})
+test('YMODEM current snapshot cannot be substituted after native file confirmation',async()=>{
+    const f=tabFixture('COM995'),t=f.tab;await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port,confirm=deferred(),questions=setupYmodem(t,yFile('source.bin',Buffer.of(1)),()=>confirm.promise)
+        const transfer=t.startYmodemUpload();await until(()=>questions.length===1);t.xmodemFile=yFile('source.bin',Buffer.of(2));confirm.resolve({response:1});await transfer;assert.equal(native.recording.length,0);assert.equal(s.ordinaryInputAvailable,true)
+    }finally{await t.destroy()}
+})
+for (const [peerName,peerPath,env] of [['Python','ymodemPeer.py','YMODEM_PEER_PATH'],['GNU rb via counted transparent relay','ymodemLrzszPeer.py','LRZSZ_RB']]) {
+ test('Linux actual native PTY SerialTab YMODEM CRC upload to independent '+peerName+' receiver', {skip:process.platform!=='linux'||!process.env[env],timeout:30000},async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-ymodem-native-tab-'))
+    const {once}=require('node:events'),{createInterface}=require('node:readline'),{autoDetect}=require('@serialport/bindings-cpp')
+    const source=Buffer.from(Array.from({length:263111},(_,i)=>(i*31+7)%256));source[source.length-1]=0x1a
+    const child=spawn('python3',[resolve(__dirname,'native',peerPath),dir,'2'],{env:{...process.env,...env==='YMODEM_PEER_PATH'?{PYTHONPATH:process.env[env]}:{}}})
+    const done=once(child,'exit'),lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();child.stderr.pipe(process.stderr)
+    let t
+    try{
+        const path=(await lines.next()).value;assert.match(path,/^\/dev\/pts\/\d+$/)
+        const f=fixture(path),injector={get:key=>key===SerialService?{detectBinding:()=>autoDetect(),listPorts:async()=>[]}:key===ProfilesService?{refreshConfigProxyForProfile:x=>x}:f.injector.get(key)}
+        t=new SerialTabComponent(injector,{show:async()=>9600});t.profile=f.profile;await t.initializeSession();assert.equal(t.session.open,true)
+        const s=t.session,questions=setupYmodem(t,yFile('synthetic.bin',source)),transfer=t.startYmodemUpload()
+        await until(()=>s.isTransferActive);assert.equal(s.txQueuedBytes,0);child.stdin.write('go\n');await transfer
+        assert.equal(questions.length,1);assert.match(t.xmodemStatus,/YMODEM upload acknowledged by receiver/);assert.equal(t.xmodemSent,source.length);assert.equal(s.txQueuedBytes,264755);assert.equal(s.rxBytes,270)
+        const peer=JSON.parse((await lines.next()).value);assert.equal(peer.ok,true);assert.deepEqual(peer.files,['synthetic.bin']);assert.deepEqual(await readFile(join(dir,'synthetic.bin')),source);if(env==='LRZSZ_RB'){assert.equal(peer.rbEmittedBytes,270);assert.ok(peer.lastRbBytes.endsWith('06'))}
+        assert.equal(s.ordinaryInputAvailable,true);await t.destroy();assert.equal((await done)[0],0)
+    }finally{await t?.destroy();child.kill();await rm(dir,{recursive:true,force:true})}
+})
+}
+
+test('YMODEM pending ordinary RX and active protocol RX preserve exact RAW/text class and trailing prompt',async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'winddeck-ymodem-log-')),f=tabFixture('COM996'),t=f.tab,c=new recordingCore.SerialRecordingController(),confirm=deferred()
+    try{
+        await t.initializeSession();const s=t.session,native=s.serial.port,questions=setupYmodem(t,yFile('source.bin',Buffer.of(1,0x1a)),()=>confirm.promise)
+        s.profile.name='fixture';s.profile.options.recording={autoStart:true,directory:dir,timestampText:true,recordProtocolRx:true};s.setRecordingController(c)
+        assert.equal(c.start(s.profile.options.recording,'fixture','COM996'),true)
+        const transfer=t.startYmodemUpload();await until(()=>questions.length===1)
+        native.emitData(Buffer.from('before\nC'));await until(()=>c.status.acceptedBytes===8);confirm.resolve({response:1});await until(()=>s.isTransferActive)
+        native.emitData(Buffer.of(CRC_REQUEST));await until(()=>native.recording.length===133)
+        native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>native.recording.length===266)
+        native.emitData(Buffer.of(ACK));await until(()=>native.recording.length===267)
+        native.emitData(Buffer.of(NAK));await until(()=>native.recording.length===268)
+        native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>native.recording.length===401)
+        native.emitData(Buffer.of(ACK,62,32));await transfer;assert.match(t.xmodemStatus,/acknowledged by receiver/)
+        await until(()=>c.status.acceptedBytes===18)
+        const ended=await c.stop();assert.deepEqual(await readFile(ended.rawPath),Buffer.concat([Buffer.from('before\nC'),Buffer.of(CRC_REQUEST,ACK,CRC_REQUEST,ACK,NAK,ACK,CRC_REQUEST,ACK,62,32)]))
+        assert.equal((await readFile(ended.textPath,'utf8')).replace(/\[[^\]]+\] /g,''),'before\nC> ')
+        assert.deepEqual(Buffer.concat(s.received),Buffer.from('before\nC> '));assert.equal(t.xmodemSent,2)
+    }finally{confirm.resolve({response:0});await t.destroy();await c.stop();await rm(dir,{recursive:true,force:true})}
+})
+
+test('YMODEM sends the private hashed snapshot, not a caller-retained mutable ArrayBuffer',async()=>{
+    const f=tabFixture('COM997'),t=f.tab;await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port,confirm=deferred(),external=Uint8Array.of(7,8,0x1a),original=Buffer.from(external)
+        const questions=setupYmodem(t,{name:'payload.bin',size:external.length,arrayBuffer:async()=>external.buffer},()=>confirm.promise)
+        const transfer=t.startYmodemUpload();await until(()=>questions.length===1)
+        assert.ok(questions[0].detail.includes(require('node:crypto').createHash('sha256').update(original).digest('hex')))
+        external.fill(99);confirm.resolve({response:1});await until(()=>s.isTransferActive)
+        native.emitData(Buffer.of(CRC_REQUEST));await until(()=>native.recording.length===133)
+        native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>native.recording.length===266)
+        assert.deepEqual(native.recording.subarray(136,136+original.length),original)
+        native.emitData(Buffer.of(ACK));await until(()=>native.recording.length===267);native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>native.recording.length===400)
+        native.emitData(Buffer.of(ACK));await transfer;assert.match(t.xmodemStatus,/acknowledged by receiver/)
+        assert.deepEqual([...external],[99,99,99],'Sender must not overwrite a caller-owned buffer')
+    }finally{await t.destroy()}
+})
+test('YMODEM invalid path/name or oversized selection refuses before reading/confirming or TX',async()=>{
+    const f=tabFixture('COM998'),t=f.tab;await t.initializeSession()
+    try{
+        const s=t.session,native=s.serial.port
+        for(const [name,size] of [['../bad.bin',1],['CON',1],['big.bin',64*1024*1024+1]]){
+            let reads=0;const questions=setupYmodem(t,{name,size,arrayBuffer:async()=>{reads++;return new ArrayBuffer(1)}})
+            await t.startYmodemUpload();assert.equal(reads,0);assert.equal(questions.length,0);assert.equal(native.recording.length,0);assert.equal(s.ordinaryInputAvailable,true)
+            assert.match(t.xmodemStatus,/Unsafe or unsupported|Unsupported file size/)
+        }
+    }finally{await t.destroy()}
+})
+test('YMODEM confirmation after emergency Disconnect cannot arm on a replacement serial session',async()=>{
+    const f=tabFixture('COM999'),t=f.tab;await t.initializeSession()
+    try{
+        const original=t.session,oldNative=original.serial.port,confirm=deferred(),questions=setupYmodem(t,yFile('source.bin',Buffer.of(1)),()=>confirm.promise)
+        const transfer=t.startYmodemUpload();await until(()=>questions.length===1);await t.disconnect();await t.reconnect()
+        const replacement=t.session;assert.notEqual(original,replacement);assert.equal(replacement.open,true)
+        confirm.resolve({response:1});await transfer;assert.equal(oldNative.recording.length,0);assert.equal(replacement.serial.port.recording.length,0);assert.equal(t.xmodemBusy,false)
+    }finally{await t.destroy()}
+})
+
+for(const via of ['button','terminal Ctrl+C']) {
+    test('YMODEM '+via+' after final ACK while native drain held revokes transfer and quarantines late RX',async()=>{
+        const gate=deferred();let drains=0
+        const f=tabFixture(via==='button'?'COM1000':'COM1001',{drainHook:()=>++drains===5?gate.promise:Promise.resolve()}),t=f.tab
+        try{
+            await t.initializeSession();const s=t.session,native=s.serial.port;setupYmodem(t,yFile('source.bin',Buffer.of(1,0x1a)))
+            const transfer=t.startYmodemUpload();await until(()=>s.isTransferActive);native.emitData(Buffer.of(CRC_REQUEST));await until(()=>native.recording.length===133)
+            native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>native.recording.length===266)
+            native.emitData(Buffer.of(ACK));await until(()=>native.recording.length===267)
+            native.emitData(Buffer.of(ACK,CRC_REQUEST));await until(()=>drains===5)
+            native.emitData(Buffer.of(ACK));await until(()=>s.rxBytes===7);assert.equal(s.isTransferActive,true)
+            if(via==='button')t.cancelXmodem();else s.feedFromTerminal(Buffer.of(3))
+            native.emitData(Buffer.of(SOH,0xff,0x80,62,32));s.feedFromTerminal(Buffer.from('unexpected'));assert.equal(s.queuePayload(Buffer.from('unexpected')).accepted,false)
+            await until(()=>s.rxBytes===12);assert.equal(s.received.length,0);gate.resolve();await transfer;await until(()=>!s.open)
+            assert.equal(native.recording.length,400);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
+        }finally{gate.resolve();await t.destroy()}
     })
 }

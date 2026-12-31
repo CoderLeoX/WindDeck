@@ -121,6 +121,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     private xmodemGeneration = 0
     private xmodemSession: SerialSession | null = null
     get xmodemBusy (): boolean { return !!this.xmodemSession }
+    get ymodemUploadAvailable (): boolean {
+        return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable && !!this.xmodemFile &&
+            !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
+    }
     payloadPanelOpen = false
     payloadMode: 'text'|'hex' = 'text'
     textPayload = ''
@@ -591,6 +595,72 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         }
     }
 
+    async startYmodemUpload (): Promise<void> {
+        const session = this.session, file = this.xmodemFile, endpoint = this.quickCommandEndpoint
+        if (!session || !file || !endpoint || !this.ymodemUploadAvailable) return
+        const generation = this.sessionGeneration, safety = this.inputSafetyGeneration
+        const name = file.name, size = file.size
+        this.cancelPacedSend('YMODEM preparing')
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        this.xmodemSent = 0
+        this.xmodemTotal = size
+        this.xmodemStatus = 'Preparing YMODEM file…'
+        const ownsUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsSession = () => ownsUI() && this.session === session && this.sessionGeneration === generation && this.quickCommandEndpoint === endpoint && session.open
+        let lease: ReturnType<SerialSession['reserveYmodemUpload']> | undefined
+        let bytes: Uint8Array | undefined
+        let invalidated = false, armed = false
+        // Native dialog focus changes do not blur the active pane; switching
+        // panes, even away then back, permanently invalidates preparation.
+        const blur = this.blurred$.subscribe(() => { if (!armed) { invalidated = true; lease?.release() } })
+        const canArm = () => ownsSession() && this.hasFocus && !invalidated && !this.logBrowseMode && !this.alternateScreenActive &&
+            this.inputSafetyGeneration === safety && this.xmodemFile === file && file.name === name && file.size === size && lease?.isCurrent() === true
+        try {
+            lease = session.reserveYmodemUpload(name, size)
+            // Own a private snapshot even if a caller-provided File-like object
+            // retains or mutates its ArrayBuffer after this read.
+            bytes = Uint8Array.from(new Uint8Array(await file.arrayBuffer()))
+            if (!canArm()) { if (ownsUI()) this.xmodemStatus = 'YMODEM preparation cancelled; no bytes sent.'; return }
+            if (bytes.length !== size) throw new Error('Selected file size changed while reading.')
+            // A confirmed hash identifies the immutable snapshot, not a path
+            // that could be changed/re-read after confirmation.
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('')
+            if (!canArm()) { if (ownsUI()) this.xmodemStatus = 'YMODEM preparation cancelled; no bytes sent.'; return }
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning', message: 'Upload one file over YMODEM?',
+                detail: `Session: ${endpoint} at ${lease.baudRate} baud
+Upload file: ${name} (${size} bytes)
+SHA-256: ${hash}
+Mode: YMODEM CRC, single file. Start the remote receiver manually before sending. No boot or flash command is sent. Cancelling an active transfer closes this serial session; the receiver may retain a partial file.`,
+                buttons: ['Cancel', 'Upload'], defaultId: 0, cancelId: 0,
+            })
+            if (!canArm() || confirmation.response !== 1) {
+                if (ownsUI()) this.xmodemStatus = 'YMODEM upload cancelled; no bytes sent.'
+                return
+            }
+            // No await between final target validation and the synchronous
+            // reservation-to-transfer transition of the same native stream.
+            armed = true
+            this.xmodemStatus = 'Waiting for YMODEM CRC receiver…'
+            const result = await lease.send(bytes, ack => {
+                if (ownsSession()) { this.xmodemSent = ack; this.xmodemStatus = 'YMODEM uploading (acknowledged data)…' }
+            })
+            if (ownsUI()) {
+                this.xmodemSent = result.acknowledged
+                this.xmodemStatus = result.status === 'success' ? (ownsSession() ? 'YMODEM upload acknowledged by receiver.' : 'Upload interrupted; verify the remote file before retrying.')
+                    : result.status + ': ' + (result.error ?? '') + (result.requiresClose ? ' Reconnect and verify the remote file before retrying.' : '')
+            }
+        } catch (error) {
+            if (ownsUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            blur.unsubscribe()
+            lease?.release()
+            bytes?.fill(0)
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
     async startXmodemReceive (): Promise<void> {
         const session = this.session
         const endpoint = this.quickCommandEndpoint
@@ -674,6 +744,7 @@ Start the remote sender manually before receiving. This sends protocol control b
             session.cancelXmodem()
             this.xmodemStatus = 'Cancelling…'
         } else {
+            session.cancelXmodem() // Releases a pending explicit upload lease, if any.
             ++this.xmodemGeneration
             this.xmodemSession = null
             this.xmodemBlockSize = 128

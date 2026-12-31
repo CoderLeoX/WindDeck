@@ -16,6 +16,11 @@ export class SelectorModalComponent<T> {
     @Input() filter = ''
     @Input() name: string
     @Input() selectedIndex = 0
+    // Opt-in terminal picker only: dismiss/select after the closing key is
+    // released, while the modal still owns focus. Other selectors are unchanged.
+    terminalSafeKeyboard = false
+    private heldClosingKeys = new Set<string>()
+    private pendingClosingKey: { key: string, target: HTMLElement, option?: SelectorOption<T> }|null = null
     hasGroups = false
     @ViewChildren('item') itemChildren: QueryList<ElementRef>
     private preventEdit: boolean
@@ -30,6 +35,26 @@ export class SelectorModalComponent<T> {
     }
 
     @HostListener('keydown', ['$event']) onKeyDown (event: KeyboardEvent): void {
+        if (this.terminalSafeKeyboard) {
+            event.stopPropagation()
+            const target = event.target
+            const cancelButton = target instanceof HTMLElement && target.matches('.terminal-picker-cancel')
+            const closing = event.key === 'Escape' || event.key === 'Enter' || event.key === ' ' && cancelButton
+            if (closing) {
+                const previouslyPrevented = event.defaultPrevented
+                event.preventDefault()
+                // A fresh stroke can re-arm the SAME key if the OS lost
+                // its old keyup. It cannot prove any OTHER held key released.
+                this.heldClosingKeys.add(event.key)
+                if (event.repeat) { return }
+                const option = event.key === 'Enter' && !cancelButton ? this.filteredOptions[this.selectedIndex] : undefined
+                this.pendingClosingKey = !previouslyPrevented && !event.isComposing && !event.ctrlKey && !event.altKey &&
+                    !event.metaKey && !event.shiftKey && this.heldClosingKeys.size === 1 && target instanceof HTMLElement &&
+                    target === document.activeElement && (event.key === 'Escape' || cancelButton || option)
+                    ? { key: event.key, target, option } : null
+                return
+            }
+        }
         if (event.key === 'Escape') {
             this.close()
         } else if (this.filteredOptions.length > 0) {
@@ -67,9 +92,50 @@ export class SelectorModalComponent<T> {
     }
 
     @HostListener('keyup', ['$event']) onKeyUp (event: KeyboardEvent): void {
+        if (this.terminalSafeKeyboard) {
+            event.stopPropagation()
+            if (this.heldClosingKeys.delete(event.key)) {
+                const pending = this.pendingClosingKey
+                this.pendingClosingKey = null
+                const previouslyPrevented = event.defaultPrevented
+                event.preventDefault()
+                if (!pending || pending.key !== event.key || previouslyPrevented || this.heldClosingKeys.size ||
+                    event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+                    pending.target !== document.activeElement || pending.target !== event.target || !pending.target.isConnected) { return }
+                if (pending.option) {
+                    if (this.filteredOptions[this.selectedIndex] === pending.option) { this.selectOption(pending.option) }
+                } else {
+                    this.close()
+                }
+                return
+            }
+        }
         if (event.key === 'Backspace' && this.preventEdit) {
             this.preventEdit = false
         }
+    }
+
+    @HostListener('document:keyup', ['$event']) onOutsideKeyUp (event: KeyboardEvent): void {
+        // Host keyup is stopped above. A click can transfer focus to Ngb's
+        // enclosing window before keyup, so retire the held key there too.
+        // An outside release may NEVER select or dismiss anything.
+        if (this.terminalSafeKeyboard && this.heldClosingKeys.delete(event.key)) {
+            this.pendingClosingKey = null
+            event.preventDefault()
+            event.stopPropagation()
+        }
+    }
+
+    @HostListener('focusout') onFocusOut (): void {
+        // A changed focus invalidates the action, but the modal remains open
+        // while the closing key is held, including during mouse clicks.
+        this.pendingClosingKey = null
+    }
+
+    @HostListener('window:blur') onWindowBlur (): void {
+        this.pendingClosingKey = null
+        // Don't close while any key might still be held. Only a witnessed
+        // release retires that key; a fresh different stroke cannot do so.
     }
 
     onFilterChange (): void {
@@ -112,6 +178,7 @@ export class SelectorModalComponent<T> {
     }
 
     selectOption (option: SelectorOption<T>): void {
+        if (this.terminalSafeKeyboard && this.heldClosingKeys.size) { this.pendingClosingKey = null; return }
         this.modalInstance.close(option.result)
         setTimeout(() => option.callback?.(this.filter))
     }
@@ -121,6 +188,7 @@ export class SelectorModalComponent<T> {
     }
 
     close (): void {
+        if (this.terminalSafeKeyboard && this.heldClosingKeys.size) { this.pendingClosingKey = null; return }
         this.modalInstance.dismiss()
     }
 }

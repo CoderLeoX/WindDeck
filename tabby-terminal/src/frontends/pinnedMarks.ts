@@ -1,18 +1,21 @@
 import type { Terminal, IMarker, IDecoration, IDisposable, IBuffer } from '@xterm/xterm'
-import { wholeWordMarkPattern } from './literalMarkPattern'
+import { PINNED_MARK_PALETTE, wholeWordMarkPattern } from './literalMarkPattern'
 
-export interface PinnedMarkOptions {
-    terms: string[]
+export interface PinnedMarkPattern { text: string, color: string, enabled: boolean }
+export type PinnedMarkOptions = { caseSensitive: boolean, wholeWord: boolean } &
+    ({ terms: string[], patterns?: never } | { patterns: PinnedMarkPattern[], terms?: never })
+export interface PinnedMarkSnapshot {
+    patterns: (PinnedMarkPattern & { matches: number })[]
     caseSensitive: boolean
     wholeWord: boolean
+    scannedRows: number
+    limited: boolean
 }
 
 interface Span { row: number, x: number, width: number, color: string }
 interface Mark extends Span { marker: IMarker, decoration: IDecoration }
 interface Cell { start: number, end: number, row: number, x: number, width: number }
 
-// Dark backgrounds and a common light foreground remain legible on both themes.
-const COLORS = ['#a33131', '#255c9e', '#286842', '#774aa0', '#86500b', '#006f77', '#8b3f65', '#53566e', '#88292a', '#285375', '#4a6824', '#673282', '#795c29', '#20616b', '#784735', '#4f5153']
 const MAX_MARKS = 512
 const MAX_ROWS = 2048
 const MAX_CELLS = 250000
@@ -22,28 +25,69 @@ const escapeLiteral = (value: string): string => value.replace(/[.*+?^${}()|[\]\
 export class PinnedMarks {
     private marks: Mark[] = []
     private timer?: ReturnType<typeof setTimeout>
-    private pattern: RegExp
-    private colors: string[]
+    private pattern?: RegExp
+    private patterns: PinnedMarkPattern[] = []
+    private order: number[] = []
+    private caseSensitive = false
+    private wholeWord = false
+    private counts: number[] = []
+    private scannedRows = 0
+    private limited = false
+    private lastPublished = ''
     private subscriptions: IDisposable[]
     private disposed = false
 
-    constructor (private terminal: Terminal, options: PinnedMarkOptions) {
-        // Terms are literal and capped here as well as at the UI boundary.
-        const terms = [...new Set(options.terms)].filter(x => x.length > 0)
-        if (!terms.length || terms.length > 16 || terms.some(x => x.length > 128) || terms.join('|').length > 1024) {
-            throw new Error('Invalid pinned mark terms')
-        }
-        const indexed = terms.map((term, i) => ({ term, color: COLORS[i] })).sort((a, b) => b.term.length - a.term.length)
-        this.colors = indexed.map(x => x.color)
-        const pattern = indexed.map(x => `(${escapeLiteral(x.term)})`).join('|')
-        this.pattern = new RegExp(options.wholeWord ? wholeWordMarkPattern(pattern) : pattern, options.caseSensitive ? 'g' : 'gi')
-        const reset = (): void => { this.clearMarks(); this.schedule() }
+    constructor (private terminal: Terminal, options: PinnedMarkOptions, private readonly onChanged?: (state: PinnedMarkSnapshot) => void) {
+        this.configure(options)
+        const reset = (): void => { this.clearMarks(); this.publish([], 0, false); this.schedule() }
         this.subscriptions = [terminal.onWriteParsed(() => this.schedule()), terminal.onScroll(() => this.schedule()), terminal.onResize(reset), terminal.buffer.onBufferChange(reset)]
         this.schedule()
     }
 
+    private configure (options: PinnedMarkOptions): void {
+        const patterns = options.patterns?.map(({ text, color, enabled }) => ({ text, color, enabled })) ?? [...new Set(options.terms)].filter(Boolean)
+            .map((text, i) => ({ text, color: PINNED_MARK_PALETTE[i % PINNED_MARK_PALETTE.length].color, enabled: true }))
+        if (!patterns.length || patterns.length > 16 || new Set(patterns.map(p => p.text)).size !== patterns.length ||
+            patterns.some(p => !p.text.length || p.text.length > 128 || typeof p.enabled !== 'boolean' || !PINNED_MARK_PALETTE.some(c => c.color === p.color)) ||
+            patterns.map(p => p.text).join('|').length > 1024) {
+            throw new Error('Invalid pinned mark patterns')
+        }
+        this.patterns = patterns
+        this.caseSensitive = options.caseSensitive
+        this.wholeWord = options.wholeWord
+        this.counts = patterns.map(() => 0)
+        this.order = patterns.map((_, i) => i).filter(i => patterns[i].enabled).sort((a, b) => patterns[b].text.length - patterns[a].text.length)
+        const pattern = this.order.map(i => `(${escapeLiteral(patterns[i].text)})`).join('|')
+        this.pattern = pattern ? new RegExp(options.wholeWord ? wholeWordMarkPattern(pattern) : pattern, options.caseSensitive ? 'g' : 'gi') : undefined
+    }
+
+    update (options: PinnedMarkOptions): void {
+        if (this.disposed) { return }
+        this.configure(options)
+        if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
+        // Reconcile immediately for a user's color/toggle edit; unchanged marks retain their IDs.
+        this.refresh()
+    }
+
+    getSnapshot (): PinnedMarkSnapshot {
+        return { patterns: this.patterns.map((p, i) => ({ ...p, matches: this.counts[i] ?? 0 })),
+            caseSensitive: this.caseSensitive, wholeWord: this.wholeWord, scannedRows: this.scannedRows, limited: this.limited }
+    }
+
+    private publish (counts: number[], scannedRows: number, limited: boolean): void {
+        this.counts = counts
+        this.scannedRows = scannedRows
+        this.limited = limited
+        const snapshot = this.getSnapshot()
+        const signature = JSON.stringify(snapshot)
+        if (signature !== this.lastPublished) {
+            this.lastPublished = signature
+            this.onChanged?.(snapshot)
+        }
+    }
+
     private schedule (): void {
-        if (this.disposed || this.timer !== undefined) { return }
+        if (this.disposed || !this.pattern || this.timer !== undefined) { return }
         // Fixed coalescing window instead of trailing debounce: sustained RX cannot starve refresh.
         this.timer = setTimeout(() => {
             this.timer = undefined
@@ -81,8 +125,11 @@ export class PinnedMarks {
 
     private refresh (): void {
         const buffer = this.terminal.buffer.active
-        if (buffer.type !== 'normal') { this.clearMarks(); return }
+        const pattern = this.pattern
+        if (buffer.type !== 'normal' || !pattern) { this.clearMarks(); this.publish([], 0, false); return }
         const spans: Span[] = []
+        const counts = this.patterns.map(() => 0)
+        let limited = false
         const cols = this.terminal.cols
         let budget = MAX_CELLS
         const cell = buffer.getNullCell()
@@ -108,11 +155,12 @@ export class PinnedMarks {
                     text += line.translateToString(false, 0, limit)
                     if (!wraps) { complete = true; row++; break }
                 }
-                if (!complete) { break }
+                if (!complete) { limited = true; break }
                 // Fast path for ordinary lines without matches: no JS cell mapping allocations.
                 text = text.trimEnd()
-                this.pattern.lastIndex = 0
-                if (text.length > 8192 || !this.pattern.test(text)) { continue }
+                if (text.length > 8192) { limited = true; continue }
+                pattern.lastIndex = 0
+                if (!pattern.test(text)) { continue }
                 const cells: Cell[] = []
                 let mapped = ''
                 for (const r of rows) {
@@ -125,7 +173,9 @@ export class PinnedMarks {
                         mapped += chars
                     }
                 }
-                if (mapped.trimEnd() === text) { this.collect(text, cells, spans) }
+                if (mapped.trimEnd() === text) {
+                    if (this.collect(pattern, text, cells, spans, counts)) { limited = true }
+                } else { limited = true }
             }
         }
         const existing = new Map<string, Mark>()
@@ -148,27 +198,33 @@ export class PinnedMarks {
         }
         for (const mark of existing.values()) { mark.decoration.dispose(); mark.marker.dispose() }
         this.marks = next
+        const scannedRows = Math.floor((MAX_CELLS - budget) / cols)
+        this.publish(counts, scannedRows, limited || scannedRows < buffer.length || budget < cols || spans.length >= MAX_MARKS || next.length !== spans.length)
     }
 
-    private collect (text: string, cells: Cell[], spans: Span[]): void {
-        this.pattern.lastIndex = 0
+    private collect (pattern: RegExp, text: string, cells: Cell[], spans: Span[], counts: number[]): boolean {
+        let limited = false
+        pattern.lastIndex = 0
         let match: RegExpExecArray | null
         let i = 0
-        while (spans.length < MAX_MARKS && (match = this.pattern.exec(text))) {
+        while (spans.length < MAX_MARKS && (match = pattern.exec(text))) {
             const start = match.index, end = start + match[0].length
             while (i < cells.length && cells[i].end <= start) { i++ }
             let j = i
             while (j < cells.length && cells[j].end < end) { j++ }
             // Don't paint half of an emoji/combining cell or guess at incomplete mappings.
             if (cells[i]?.start !== start || cells[j]?.end !== end) { continue }
-            const color = this.colors[match.slice(1).findIndex(x => x !== undefined)]
+            const index = this.order[match.slice(1).findIndex(x => x !== undefined)]
+            const color = this.patterns[index].color
             const parts: Span[] = []
             for (let k = i; k <= j; k++) {
                 const c = cells[k], previous = parts[parts.length - 1]
                 if (previous?.row === c.row && previous.x + previous.width === c.x) { previous.width += c.width }
                 else { parts.push({row:c.row, x:c.x, width:c.width, color}) }
             }
-            if (spans.length + parts.length <= MAX_MARKS) { spans.push(...parts) }
+            if (spans.length + parts.length <= MAX_MARKS) { spans.push(...parts); counts[index]++ }
+            else { limited = true }
         }
+        return limited
     }
 }

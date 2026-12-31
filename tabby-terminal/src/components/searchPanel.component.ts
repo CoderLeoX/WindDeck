@@ -1,8 +1,9 @@
-import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges, HostListener } from '@angular/core'
+import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges, HostListener, ViewChild, ElementRef } from '@angular/core'
 import { Subject, Subscription, debounceTime } from 'rxjs'
 import { Frontend, SearchOptions, SearchState } from '../frontends/frontend'
-import { wholeWordMarkPattern } from '../frontends/literalMarkPattern'
+import { PINNED_MARK_PALETTE, wholeWordMarkPattern } from '../frontends/literalMarkPattern'
 import { ConfigService, NotificationsService, TranslateService } from 'tabby-core'
+import type { PinnedMarkPattern, PinnedMarkSnapshot } from '../frontends/pinnedMarks'
 
 @Component({
     selector: 'search-panel',
@@ -14,6 +15,10 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     multiMark = false
     invalidMark = false
     pinned = false
+    pinnedState: PinnedMarkSnapshot|null = null
+    showPinnedPatterns = false
+    readonly markPalette = PINNED_MARK_PALETTE
+    @ViewChild('queryInput', { static: true }) private queryInput?: ElementRef<HTMLInputElement>
     @Input() frontend: Frontend
     state: SearchState = { resultCount: 0 }
     options: SearchOptions = {
@@ -28,6 +33,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private pendingQuery = false
     private normalQuery = ''
     private resultsSubscription?: Subscription
+    private pinnedSubscription?: Subscription
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
     private pendingButton: { target: HTMLButtonElement, key: string }|null = null
@@ -63,13 +69,19 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     ngOnChanges (changes: SimpleChanges): void {
         if (!changes.frontend) { return }
         this.resultsSubscription?.unsubscribe()
-        this.pinned = !!this.frontend?.hasPinnedMarks?.()
+        this.pinnedSubscription?.unsubscribe()
+        this.hidePinnedManager()
+        this.syncPinnedState()
+        this.pinnedSubscription = this.frontend?.pinnedMarkResults$?.subscribe(state => {
+            if (!this.destroyed) { this.ngZone.run(() => this.applyPinnedState(state)) }
+        })
         this.resultsSubscription = this.frontend?.searchResults$?.subscribe(state => {
             if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark) {
                 this.ngZone.run(() => { this.state = state })
             }
         })
         if (!changes.frontend.firstChange) {
+            this.multiMark = false
             this.query = ''
             this.normalQuery = ''
             this.state = { resultCount: 0 }
@@ -132,7 +144,106 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
             if (!this.multiMark || !terms?.length) { return }
             this.frontend.setPinnedMarks({terms, caseSensitive: !!this.options.caseSensitive, wholeWord: !!this.options.wholeWord})
         }
-        this.pinned = this.frontend.hasPinnedMarks()
+        this.syncPinnedState()
+    }
+
+    private syncPinnedState (): void {
+        this.applyPinnedState(this.frontend?.getPinnedMarkSnapshot?.() ?? null)
+    }
+
+    private applyPinnedState (state: PinnedMarkSnapshot|null): void {
+        this.pinnedState = state
+        this.pinned = !!state || !!this.frontend?.hasPinnedMarks?.()
+        if (!this.pinned) { this.hidePinnedManager() }
+    }
+
+    private hidePinnedManager (): void {
+        const input = this.queryInput?.nativeElement
+        // A replaced frontend or externally cleared pins can remove focused drawer
+        // controls. Keep that local focus in the search input, never the terminal.
+        if (input && this.showPinnedPatterns && document.activeElement?.closest('.pinned-mark-list')?.closest('search-panel') === input.closest('search-panel')) {
+            input.focus()
+        }
+        this.pendingButton = null
+        this.showPinnedPatterns = false
+    }
+
+    togglePinnedManager (): void {
+        if (!this.pinnedState) { return }
+        if (this.showPinnedPatterns) { this.hidePinnedManager() }
+        else { this.showPinnedPatterns = true }
+    }
+
+    onPinnedManagerMouseDown (event: MouseEvent, input: HTMLInputElement): void {
+        event.stopPropagation()
+        // Static drawer chrome must not steal focus to the document/terminal.
+        if (!(event.target instanceof Element) || !event.target.closest('button,input,select')) {
+            event.preventDefault()
+            input.focus()
+        }
+    }
+
+    onPinnedManagerEscape (event: KeyboardEvent, input: HTMLInputElement): void {
+        event.stopPropagation()
+        if (event.isComposing) { return }
+        event.preventDefault()
+        if (event.type === 'keyup') {
+            this.hidePinnedManager()
+            input.focus()
+        }
+    }
+
+    trackPinnedPattern (_index: number, pattern: PinnedMarkPattern): string { return pattern.text }
+
+    private savePinnedPatterns (patterns: PinnedMarkPattern[]): void {
+        const state = this.pinnedState
+        if (!state) { return }
+        this.frontend.setPinnedMarks(patterns.length ? {
+            patterns: patterns.map(({text, color, enabled}) => ({text, color, enabled})),
+            caseSensitive: state.caseSensitive, wholeWord: state.wholeWord,
+        } : null)
+        this.syncPinnedState()
+    }
+
+    togglePinnedPattern (text: string): void {
+        if (!this.pinnedState?.patterns.some(p => p.text === text)) { return }
+        this.savePinnedPatterns(this.pinnedState.patterns.map(p => p.text === text ? {...p, enabled: !p.enabled} : p))
+    }
+
+    recolorPinnedPattern (text: string, color: string): void {
+        if (!this.pinnedState?.patterns.some(p => p.text === text) || !this.markPalette.some(p => p.color === color)) { return }
+        this.savePinnedPatterns(this.pinnedState.patterns.map(p => p.text === text ? {...p, color} : p))
+    }
+
+    removePinnedPattern (text: string): void {
+        if (this.pinnedState?.patterns.some(p => p.text === text)) {
+            this.savePinnedPatterns(this.pinnedState.patterns.filter(p => p.text !== text))
+        }
+    }
+
+    clearPinnedPatterns (): void { this.savePinnedPatterns([]) }
+
+    private newPinnedTerms (): string[] {
+        const state = this.pinnedState
+        if (!this.multiMark || !state) { return [] }
+        const existing = state.patterns.map(p => p.text)
+        const extra = (this.markTerms() ?? []).filter(term => !existing.includes(term))
+        const all = [...existing, ...extra]
+        return all.length <= 16 && all.join('|').length <= 1024 ? extra : []
+    }
+
+    get canAddPinnedTerms (): boolean { return !!this.newPinnedTerms().length }
+
+    addPinnedTerms (): void {
+        if (!this.pinnedState) { return }
+        const extra = this.newPinnedTerms()
+        if (!extra.length) { return }
+        const patterns: PinnedMarkPattern[] = [...this.pinnedState.patterns]
+        for (const text of extra) {
+            const color = this.markPalette.find(c => !patterns.some(p => p.color === c.color))?.color ?? this.markPalette[patterns.length % this.markPalette.length].color
+            patterns.push({text, color, enabled: true})
+        }
+        this.savePinnedPatterns(patterns)
     }
 
     onQueryChange (): void {
@@ -259,6 +370,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.destroyed = true
         this.pendingButton = null
         this.resultsSubscription?.unsubscribe()
+        this.pinnedSubscription?.unsubscribe()
         this.queryChanged.complete()
         this.stopRepeat()
     }
