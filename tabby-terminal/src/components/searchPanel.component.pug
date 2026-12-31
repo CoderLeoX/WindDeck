@@ -1,6 +1,7 @@
 .input-group
     input.search-input.form-control(
         type='text',
+        #queryInput='',
         [(ngModel)]='query',
         (ngModelChange)='onQueryChange()',
         [class.text-danger]='state.resultCount == 0',
@@ -11,9 +12,11 @@
         (keyup.up)='findPrevious()',
         (keyup.down)='findNext()',
         (keyup.esc)='close.emit()',
-        [placeholder]='"Search"|translate'
+        [placeholder]='multiMark ? "Mark: WARN|ERROR" : ("Search"|translate)',
+        [attr.aria-invalid]='invalidMark',
+        [attr.title]='invalidMark ? "Mark limit: 16 terms, 128 characters each, 1024 total" : null'
     )
-    .input-group-text.result-counter(*ngIf='state.resultCount > 0') {{(state.resultIndex ?? 0) + 1}} / {{state.resultCount}}
+    .input-group-text.result-counter(*ngIf='state.resultCount > 0') {{(state.resultIndex ?? 0) >= 0 ? (state.resultIndex ?? 0) + 1 : "–"}} / {{state.resultCount}}{{multiMark && state.resultCount >= 1000 ? " (limit)" : ""}}
 
 ng-container(*ngIf='state.resultCount > 0')
     button.btn.btn-link(
@@ -42,6 +45,17 @@ button.btn(
 )
 
 button.btn(
+    type='button',
+    (click)='toggleMultiMark(); queryInput.focus()',
+    [class.btn-link]='!multiMark',
+    [class.btn-info]='multiMark',
+    [attr.aria-pressed]='multiMark',
+    ngbTooltip='Mark multiple literal terms separated by | (escape with backslash)',
+    placement='bottom'
+) Mark
+
+button.btn(
+    [disabled]='multiMark',
     (click)='options.regex = !options.regex; saveSearchOptions()',
     [class.btn-link]='!options.regex',
     [class.btn-info]='options.regex',

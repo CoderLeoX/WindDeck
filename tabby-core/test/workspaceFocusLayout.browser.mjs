@@ -30,7 +30,7 @@ const template=pug.render(top+'\n'+sidebar+main+'\n'+bottom,{doctype:'html'})
 const src=read('tabby-core/src/components/appRoot.component.ts')
 const ast=ts.createSourceFile('appRoot.component.ts',src,ts.ScriptTarget.Latest,true)
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='AppRootComponent')
-const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar','workspaceSidebarOnRight','readWorkspaceSidebarDock','canDockWorkspaceSidebar','toggleWorkspaceSidebarDock','runWorkspaceAction']
+const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar','workspaceSidebarOnRight','readWorkspaceSidebarDock','canDockWorkspaceSidebar','toggleWorkspaceSidebarDock','runWorkspaceAction','canNavigateWorkspaceTabs','canNavigateWorkspacePanes','setWorkspaceTabLocation']
 const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(methods.length,names.length)
 const body=ts.transpileModule('class ActualRoot{'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
@@ -64,17 +64,18 @@ Component({selector:'profile-tree',standalone:true,styles:[${JSON.stringify(tree
 class TranslatePipe{transform(x){return x}};Pipe({name:'translate',standalone:true})(TranslatePipe)
 class Fixture extends ActualRoot{
  constructor(){super();this.ready=true;this.Platform=Platform;this.viewportWidth=window.innerWidth;this.workspaceFocusLayout=false;
- this.hostApp={platform:'windows'};this.hostWindow={isFullscreen:false};this.saves=0;this.actions=0;this.tx='';this.lastAction='';this.app={activeTab:null};
- this.commands={getActiveContexts:()=>[{tab:this.app.activeTab}],getCommandsWithContexts:async contexts=>contexts[0].tab?['duplicate-tab','rename-tab','pin-tab','close-tab','split-l','split-t'].map(name=>({id:'core:'+name,run:async()=>{this.lastAction='core:'+name;this.actions++}})):[]};
- this.config={store:{commandBlacklist:[],showProfileTree:true,showSessionStatusBar:true,appearance:{frame:'full'},terminal:{showQuickBarPanel:true}},save:async()=>{this.saves++}};
+ this.hostApp={platform:'windows'};this.hostWindow={isFullscreen:false};this.saves=0;this.actions=0;this.tx='';this.lastAction='';this.app={activeTab:null,tabs:[]};
+ this.commands={getActiveContexts:()=>[{tab:this.app.activeTab}],getCommandsWithContexts:async contexts=>contexts[0].tab?['duplicate-tab','rename-tab','pin-tab','close-tab','split-l','split-t','previous-tab','next-tab','toggle-last-tab','pane-nav-previous','pane-nav-next','pane-maximize','save-split-tab-as-profile'].map(name=>({id:'core:'+name,run:async()=>{this.lastAction='core:'+name;this.actions++}})):[]};
+ this.config={store:{commandBlacklist:[],showProfileTree:true,showSessionStatusBar:true,appearance:{frame:'full',tabsLocation:'top'},terminal:{showQuickBarPanel:true}},save:async()=>{this.saves++}};
  this.session={id:'unchanged',recording:true};this.tick=0;this.sessionStatus={open:true,title:'Synthetic SSH',protocol:'SSH',serialDetails:''};this.workspaceConnection={phase:'Connected',canReconnect:true,canDisconnect:true};
  this.quickBarProvider={groups:[{title:'Test',commands:[{title:'Sample'}]}],available:true,target:'Synthetic'};
- this.canSplitWorkspace=true;this.canCreateSavedSession=false;
+ this.canCreateSavedSession=false;
  setInterval(()=>this.tick++,25);window.addEventListener('resize',()=>this.viewportWidth=window.innerWidth);
  window.fixture=this;window.snapshot=()=>({saves:this.saves,config:structuredClone(this.config.store),focus:this.workspaceFocusLayout,
     sidebarCreated:nextId,sidebarDestroyed:destroyed,tx:this.tx,actions:this.actions,tick:this.tick,session:this.session.id,recording:this.session.recording,dock:this.workspaceSidebarOnRight,storedSide:localStorage.profileTreeDockSide,storedWidth:localStorage.profileTreeWidth,treeId:window.treeInstance?.id,
     toolbarWidth:document.querySelector('.workspace-toolbar').clientWidth,toolbarScroll:document.querySelector('.workspace-toolbar').scrollWidth});
  }
+ get canSplitWorkspace(){return !!this.app.activeTab}
  hasProtocol(){return true}canCreateWorkspaceProtocol(){return false}newWorkspaceSession(){}openProfileManager(){}openProtocol(){this.actions++}showCommands(){this.actions++}runCurrentConnectionAction(){this.actions++}trackQuickBarIndex(i){return i}activateQuickBarItem(){this.actions++}
  onTerminalInput(e){this.tx=e.target.value}
 }
@@ -129,7 +130,7 @@ try{
  await page.waitForFunction(n=>window.snapshot().tick>n,during.tick)
  assert.equal((await snap()).recording,true);assert.equal((await snap()).session,'unchanged')
  await page.getByRole('button',{name:'Layout',exact:true}).click()
- for(const name of ['Session tree','Dock sidebar left','Saved commands','Session status bar']) {
+ for(const name of ['Session tree','Dock sidebar left','Saved commands','Session status bar','Tabs: top','Tabs: bottom','Tabs: left','Tabs: right']) {
     assert.equal(await page.locator('.workspace-layout-menu').getByRole('button',{name,exact:true}).isDisabled(),true)
  }
  await page.getByRole('button',{name:'Layout',exact:true}).click()
@@ -182,7 +183,7 @@ try{
  await sessionMenu.click()
  for(const name of ['Duplicate tab','Rename tab','Pin tab','Close tab']) assert.equal(await page.getByRole('button',{name,exact:true}).isDisabled(),true)
  await sessionMenu.click()
- await page.evaluate(()=>{window.fixture.app.activeTab={pinned:true,effectivelyPinned:true};window.fixture.config.store.commandBlacklist=['core:duplicate-tab']})
+ await page.evaluate(()=>{window.fixture.app.activeTab={pinned:true,effectivelyPinned:true,getAllTabs:()=>[{}]};window.fixture.config.store.commandBlacklist=['core:duplicate-tab']})
  await sessionMenu.click()
  assert.equal(await page.getByRole('button',{name:'Close tab',exact:true}).isDisabled(),true)
  assert.equal(await page.getByRole('button',{name:'Duplicate tab',exact:true}).isDisabled(),true)
@@ -201,6 +202,29 @@ try{
  await viewMenu.click();await page.getByRole('button',{name:'Split up',exact:true}).click()
  assert.equal(await page.evaluate(()=>window.fixture.lastAction),'core:split-t')
  assert.equal((await snap()).actions,6);assert.equal((await snap()).tx,'')
+ // Navigation commands use existing action dispatch and never create a connection or send TX.
+ await page.evaluate(()=>{const f=window.fixture;f.app.activeTab.getAllTabs=()=>[{},{}];f.app.tabs=[f.app.activeTab,{}]})
+ for(const [name,id] of [['Previous tab','previous-tab'],['Next tab','next-tab'],['Toggle last tab','toggle-last-tab']]){
+   await sessionMenu.click();await page.getByRole('button',{name,exact:true}).click()
+   assert.equal(await page.evaluate(()=>window.fixture.lastAction),'core:'+id)
+ }
+ for(const [name,id] of [['Focus previous pane','pane-nav-previous'],['Focus next pane','pane-nav-next'],['Maximize or restore pane','pane-maximize'],['Save layout as profile','save-split-tab-as-profile']]){
+   await viewMenu.click();await page.getByRole('button',{name,exact:true}).click()
+   assert.equal(await page.evaluate(()=>window.fixture.lastAction),'core:'+id)
+ }
+ await page.evaluate(()=>window.fixture.config.store.commandBlacklist=['core:next-tab','core:pane-maximize'])
+ await sessionMenu.click();assert.equal(await page.getByRole('button',{name:'Next tab',exact:true}).isDisabled(),true);await sessionMenu.click()
+ await viewMenu.click();assert.equal(await page.getByRole('button',{name:'Maximize or restore pane',exact:true}).isDisabled(),true);await viewMenu.click()
+ // Existing tabsLocation preference is shared with Settings. No duplicate store or keybinding.
+ const priorSaves=(await snap()).saves
+ for(const position of ['left','bottom','right','top','top']){
+   await layout.click()
+   await page.getByRole('button',{name:'Tabs: '+position,exact:true}).click()
+   assert.equal((await snap()).config.appearance.tabsLocation,position)
+ }
+ assert.equal((await snap()).saves,priorSaves+4)
+ assert.equal((await snap()).actions,13);assert.equal((await snap()).tx,'')
+
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualNgbDropdown:true,nativeBrowserEvents:true,focusNoDestroy:true,preferenceSaves2:true,mountedPanelsPreserved:true,simulatedSessionAndRecordingContinued:true,terminalInputNotIntercepted:true,dockFlipMounted:true,mirroredResize:true,dockSearchScrollPreserved:true,dockRestartRestores:true,dockNarrowPreserved:true,dockMax600AndExact840: true,shortWindow360:true,explicitActions:0,menuCommandActions:6,menuGuards:true,physicalPorts:false,realRecording:false,window1024And800:true},null,2))
+ console.log(JSON.stringify({passed:true,actualPug:true,actualAngular:true,actualNgbDropdown:true,nativeBrowserEvents:true,focusNoDestroy:true,preferenceSaves2:true,mountedPanelsPreserved:true,simulatedSessionAndRecordingContinued:true,terminalInputNotIntercepted:true,dockFlipMounted:true,mirroredResize:true,dockSearchScrollPreserved:true,dockRestartRestores:true,dockNarrowPreserved:true,dockMax600AndExact840: true,shortWindow360:true,explicitActions:0,menuCommandActions:13,menuGuards:true,tabLocations:4,tabNavigation:3,paneNavigation:4,physicalPorts:false,realRecording:false,window1024And800:true},null,2))
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})}

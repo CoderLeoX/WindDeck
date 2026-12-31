@@ -357,6 +357,20 @@ export class AppRootComponent {
         }
     }
 
+    get canNavigateWorkspaceTabs (): boolean {
+        return this.app.tabs.length > 1 && !!this.app.activeTab
+    }
+
+    get canNavigateWorkspacePanes (): boolean {
+        return this.canSplitWorkspace && (this.app.activeTab as SplitTabComponent).getAllTabs().length > 1
+    }
+
+    async setWorkspaceTabLocation (location: 'top' | 'bottom' | 'left' | 'right'): Promise<void> {
+        if (!this.showWorkbench || this.workspaceFocusLayout || this.config.store.appearance.tabsLocation === location) { return }
+        this.config.store.appearance.tabsLocation = location
+        await this.config.save()
+    }
+
     get canSplitWorkspace (): boolean {
         return this.app.activeTab instanceof SplitTabComponent
             && !!this.app.activeTab.getFocusedTab()

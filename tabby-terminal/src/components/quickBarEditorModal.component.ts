@@ -30,6 +30,23 @@ export class QuickBarEditorModalComponent {
         group.commands.splice(index, 1)
     }
 
+    private move<T> (items: T[], index: number, direction: -1|1): void {
+        const next = index + direction
+        if (Number.isInteger(index) && index >= 0 && index < items.length && next >= 0 && next < items.length) {
+            const item = items[index]
+            items[index] = items[next]
+            items[next] = item
+        }
+    }
+
+    moveGroup (index: number, direction: -1|1): void {
+        this.move(this.groups, index, direction)
+    }
+
+    moveCommand (group: EditableQuickCommandGroup, index: number, direction: -1|1): void {
+        if (this.groups.includes(group)) { this.move(group.commands, index, direction) }
+    }
+
     get valid (): boolean {
         return parseEditableQuickCommandGroups(this.groups) !== null
     }

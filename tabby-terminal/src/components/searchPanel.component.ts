@@ -1,5 +1,5 @@
-import { Component, Input, Output, EventEmitter, NgZone, OnDestroy } from '@angular/core'
-import { Subject, debounceTime } from 'rxjs'
+import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges } from '@angular/core'
+import { Subject, Subscription, debounceTime } from 'rxjs'
 import { Frontend, SearchOptions, SearchState } from '../frontends/frontend'
 import { ConfigService, NotificationsService, TranslateService } from 'tabby-core'
 
@@ -8,8 +8,10 @@ import { ConfigService, NotificationsService, TranslateService } from 'tabby-cor
     templateUrl: './searchPanel.component.pug',
     styleUrls: ['./searchPanel.component.scss'],
 })
-export class SearchPanelComponent implements OnDestroy {
+export class SearchPanelComponent implements OnChanges, OnDestroy {
     query = ''
+    multiMark = false
+    invalidMark = false
     @Input() frontend: Frontend
     state: SearchState = { resultCount: 0 }
     options: SearchOptions = {
@@ -21,6 +23,9 @@ export class SearchPanelComponent implements OnDestroy {
 
     private queryChanged = new Subject<string>()
     private destroyed = false
+    private pendingQuery = false
+    private normalQuery = ''
+    private resultsSubscription?: Subscription
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
 
@@ -52,9 +57,68 @@ export class SearchPanelComponent implements OnDestroy {
         this.onQueryChange()
     }
 
+    ngOnChanges (changes: SimpleChanges): void {
+        if (!changes.frontend) { return }
+        this.resultsSubscription?.unsubscribe()
+        this.resultsSubscription = this.frontend?.searchResults$?.subscribe(state => {
+            if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark) {
+                this.ngZone.run(() => { this.state = state })
+            }
+        })
+        if (!changes.frontend.firstChange) {
+            this.query = ''
+            this.normalQuery = ''
+            this.state = { resultCount: 0 }
+            this.stopRepeat()
+            this.onQueryChange()
+        }
+    }
+
+    toggleMultiMark (): void {
+        if (this.multiMark) {
+            this.query = this.normalQuery
+        } else {
+            this.normalQuery = this.query
+            this.query = this.query.replace(/[\\|]/g, '\\$&')
+        }
+        this.multiMark = !this.multiMark
+        this.frontend.cancelSearch(false)
+        this.onQueryChange()
+    }
+
+    // Multi-mark uses bounded literal alternatives, never user-supplied regex.
+    // A pipe separates terms; backslash escapes a literal pipe or backslash.
+    private searchTerm (): string | null {
+        if (!this.multiMark) { return this.query }
+        if (this.query.length > 1024) { return null }
+        const terms: string[] = []
+        let part = ''
+        for (let i = 0; i < this.query.length; i++) {
+            const c = this.query[i]
+            if (c === '\\' && ['|', '\\'].includes(this.query[i + 1])) {
+                part += this.query[++i]
+            } else if (c === '|') {
+                terms.push(part.trim())
+                part = ''
+            } else {
+                part += c
+            }
+        }
+        terms.push(part.trim())
+        const unique = [...new Set(terms.filter(Boolean))]
+        if (unique.length > 16 || unique.some(x => x.length > 128)) {
+            return null
+        }
+        return unique.sort((a, b) => b.length - a.length)
+            .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+    }
+
     onQueryChange (): void {
+        const term = this.searchTerm()
+        this.pendingQuery = true
+        this.invalidMark = term === null
         this.state = { resultCount: 0 }
-        if (!this.query) { this.frontend.cancelSearch(false) }
+        if (!term) { this.frontend.cancelSearch(false) }
         this.queryChanged.next(this.query)
     }
 
@@ -97,20 +161,20 @@ export class SearchPanelComponent implements OnDestroy {
     }
 
     findNext (incremental = false): void {
-        if (!this.query) {
-            return
-        }
-        this.state = this.frontend.findNext(this.query, { ...this.options, incremental: incremental || undefined })
+        const term = this.searchTerm()
+        if (!term) { return }
+        this.state = this.frontend.findNext(term, { ...this.options, regex: this.multiMark || this.options.regex, incremental: incremental || undefined })
+        this.pendingQuery = false
         if (!this.state.resultCount) {
             this.notifications.notice(this.translate.instant('Not found'))
         }
     }
 
     findPrevious (incremental = false): void {
-        if (!this.query) {
-            return
-        }
-        this.state = this.frontend.findPrevious(this.query, { ...this.options, incremental: incremental || undefined })
+        const term = this.searchTerm()
+        if (!term) { return }
+        this.state = this.frontend.findPrevious(term, { ...this.options, regex: this.multiMark || this.options.regex, incremental: incremental || undefined })
+        this.pendingQuery = false
         if (!this.state.resultCount) {
             this.notifications.notice(this.translate.instant('Not found'))
         }
@@ -127,6 +191,7 @@ export class SearchPanelComponent implements OnDestroy {
 
     ngOnDestroy (): void {
         this.destroyed = true
+        this.resultsSubscription?.unsubscribe()
         this.queryChanged.complete()
         this.stopRepeat()
     }

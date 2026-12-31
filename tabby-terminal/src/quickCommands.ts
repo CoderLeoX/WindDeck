@@ -4,16 +4,65 @@ export interface QuickCommand {
     readonly title: string
     readonly text: string
     readonly appendCR: boolean
+    readonly escaped?: true
 }
 
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const validText = (value: unknown, length: number): value is string => typeof value === 'string' && value.length <= length && !!value.trim() && !unsafeText.test(value)
 
+/**
+ * Escape interpretation is opt-in; old saved commands keep their exact literal meaning.
+ * Only ASCII byte escapes are accepted, since sendInput encodes UTF-8.
+ */
+export function quickCommandPayload (command: Pick<QuickCommand, 'text'|'appendCR'|'escaped'>): string|null {
+    if (!validText(command.text, 1024) || typeof command.appendCR !== 'boolean' ||
+        (command.escaped !== undefined && command.escaped !== true)) {
+        return null
+    }
+    let payload = command.text
+    if (command.escaped) {
+        payload = ''
+        for (let i = 0; i < command.text.length; i++) {
+            const char = command.text[i]
+            if (char !== '\\') {
+                payload += char
+                continue
+            }
+            const escape = command.text[++i]
+            switch (escape) {
+                case '\\': payload += '\\'; break
+                case 'r': payload += '\r'; break
+                case 'n': payload += '\n'; break
+                case 't': payload += '\t'; break
+                case 'e': payload += '\x1b'; break
+                case 'x': {
+                    const hex = command.text.slice(i + 1, i + 3)
+                    if (!/^[0-7][0-9a-f]$/i.test(hex)) { return null }
+                    payload += String.fromCharCode(parseInt(hex, 16))
+                    i += 2
+                    break
+                }
+                default: return null
+            }
+        }
+    }
+    return payload + (command.appendCR ? '\r' : '')
+}
+
+/** Never put actual escaped control characters into a confirmation dialog. */
+export function quickCommandPreview (command: QuickCommand): string {
+    const payload = quickCommandPayload(command)
+    return command.escaped && payload !== null
+        ? `Escaped input (decoded, controls shown escaped): ${JSON.stringify(payload).replace(/\x7f/g, '\\u007f')}`
+        : command.text
+}
+
 export interface EditableQuickCommand {
     title: string
     text: string
     appendCR: boolean
+    escaped?: boolean
 }
 
 export interface EditableQuickCommandGroup {
@@ -35,11 +84,15 @@ export function parseEditableQuickCommandGroups (groups: unknown): EditableQuick
         const commands: EditableQuickCommand[] = []
         for (const command of group.commands) {
             if (!isRecord(command) || !validText(command.title, 80) || !validText(command.text, 1024) ||
-                Object.keys(command).some(key => !['title', 'text', 'appendCR'].includes(key)) ||
-                (command.appendCR !== undefined && typeof command.appendCR !== 'boolean')) {
+                Object.keys(command).some(key => !['title', 'text', 'appendCR', 'escaped'].includes(key)) ||
+                (command.appendCR !== undefined && typeof command.appendCR !== 'boolean') ||
+                (command.escaped !== undefined && typeof command.escaped !== 'boolean')) {
                 return null
             }
-            commands.push({ title: command.title, text: command.text, appendCR: command.appendCR === true })
+            const draft: EditableQuickCommand = { title: command.title, text: command.text, appendCR: command.appendCR === true }
+            if (command.escaped === true) { draft.escaped = true }
+            if (quickCommandPayload({ ...draft, escaped: draft.escaped ? true : undefined }) === null) { return null }
+            commands.push(draft)
         }
         result.push({ title: group.title, commands })
     }
@@ -48,7 +101,7 @@ export function parseEditableQuickCommandGroups (groups: unknown): EditableQuick
 
 export function matchingQuickCommand (commands: readonly QuickCommand[], selection: QuickCommand): QuickCommand|undefined {
     return commands.find(command => command.group === selection.group && command.title === selection.title &&
-        command.text === selection.text && command.appendCR === selection.appendCR)
+        command.text === selection.text && command.appendCR === selection.appendCR && command.escaped === selection.escaped)
 }
 
 export function normalizeQuickCommands (groups: unknown): QuickCommand[] {
@@ -62,10 +115,13 @@ export function normalizeQuickCommands (groups: unknown): QuickCommand[] {
         }
         for (const command of group.commands) {
             if (!isRecord(command) || !validText(command.title, 80) || !validText(command.text, 1024) ||
-                (command.appendCR !== undefined && typeof command.appendCR !== 'boolean')) {
+                (command.appendCR !== undefined && typeof command.appendCR !== 'boolean') ||
+                (command.escaped !== undefined && typeof command.escaped !== 'boolean')) {
                 continue
             }
-            result.push({ group: group.title, title: command.title, text: command.text, appendCR: command.appendCR === true })
+            const item: QuickCommand = { group: group.title, title: command.title, text: command.text, appendCR: command.appendCR === true,
+                ...(command.escaped === true ? { escaped: true as const } : {}) }
+            if (quickCommandPayload(item) !== null) { result.push(item) }
         }
     }
     return result
@@ -118,11 +174,12 @@ export function captureQuickCommandTarget<T extends QuickCommandTarget> (tab: T,
     return {
         ready,
         send: (command, confirmed) => {
-            if (confirmed !== true || !ready() || !validText(command.text, 1024) || typeof command.appendCR !== 'boolean') {
+            const payload = quickCommandPayload(command)
+            if (confirmed !== true || !ready() || payload === null) {
                 return false
             }
             consumed = true
-            tab.sendInput(command.text + (command.appendCR ? '\r' : ''))
+            tab.sendInput(payload)
             return true
         },
     }

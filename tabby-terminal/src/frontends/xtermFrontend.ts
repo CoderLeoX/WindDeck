@@ -473,6 +473,7 @@ export class XTermFrontend extends Frontend {
 
         this.search.onDidChangeResults(state => {
             this.searchState = state
+            this.searchResults.next(state)
         })
 
         window.addEventListener('resize', this.resizeHandler)

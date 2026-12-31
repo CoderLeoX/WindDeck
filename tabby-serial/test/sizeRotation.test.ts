@@ -132,12 +132,69 @@ test('size segment exclusive collision never overwrites pre-existing file',()=>t
     assert.equal(await readFile(existing,'utf8'),'preserve')
     assert.equal(await readFile(join(dir,'fixture-COM-FAKE-2026-12-27-fixed-0001.raw'),'utf8'),'abc')
 }))
-test('UTF-8 text sidecar may contain replacement at size boundary while raw bytes remain exact',()=>temp(async dir=>{
+test('UTF-8 text stays valid across RAW size boundaries while raw bytes remain exact',()=>temp(async dir=>{
     const log=new DailySessionLog({...opts(dir),maxSegmentBytes:2,timestampText:true})
     const input=Buffer.from('€a')
     log.append(input,true,day(27));await log.close()
     const {names,parts}=await rawParts(dir)
     assert.deepEqual(Buffer.concat(parts),input)
     const texts=await Promise.all(names.map(x=>readFile(join(dir,x.replace(/\.raw$/,'.log')),'utf8')))
-    assert.match(texts[0],/�/);assert.match(texts[1],/�a/)
+    assert.equal(texts[0],'');assert.match(texts[1],/€a$/)
+    assert.ok(texts.every(x=>!x.includes('�')))
+}))
+
+
+test('fragmented UTF-8 crosses midnight and multiple one-byte RAW files, completing in the receiving segment',()=>temp(async dir=>{
+    const log=new DailySessionLog({...opts(dir),maxSegmentBytes:1,timestampText:true,timestampFormat:'%v'})
+    const input=Buffer.from('中文🙂\n')
+    log.append(input.subarray(0,1),true,day(27))
+    log.append(input.subarray(1),true,day(28))
+    assert.equal((await log.close()).state,'closed')
+    const {names,parts}=await rawParts(dir)
+    assert.deepEqual(Buffer.concat(parts),input)
+    assert.equal(names.length,input.length)
+    const texts=await Promise.all(names.map(x=>readFile(join(dir,x.replace(/\.raw$/,'.log')),'utf8')))
+    assert.equal(texts.join(''),input.toString('utf8'))
+    assert.equal(texts[0],'')
+    assert.equal(texts[2],'中')
+    assert.equal(texts[5],'文')
+    assert.equal(texts[9],'🙂')
+}))
+
+test('pause/protocol boundary still prevents UTF-8 joining across RAW rollover; Stop flushes incomplete tail',()=>temp(async dir=>{
+    const log=new DailySessionLog({...opts(dir),maxSegmentBytes:2,timestampText:true,timestampFormat:'%v'})
+    const left=Buffer.from([0xe4]), right=Buffer.from([0xb8,0xad])
+    log.append(left,true,day(27))
+    log.breakTextDecoder()
+    log.append(right,true,day(28))
+    log.append(left,true,day(28))
+    assert.equal((await log.close()).state,'closed')
+    const {names,parts}=await rawParts(dir)
+    assert.deepEqual(Buffer.concat(parts),Buffer.concat([left,right,left]))
+    const texts=await Promise.all(names.map(x=>readFile(join(dir,x.replace(/\.raw$/,'.log')),'utf8')))
+    assert.equal(texts.join(''),'����')
+    assert.ok(!texts.join('').includes('中'))
+}))
+
+test('real recording controller preserves multilingual RX at configured 1 MiB limit',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(opts,notify)=>new DailySessionLog(opts,notify,{now:()=>day(27)}))
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v',maxFileSizeMiB:1},'Board','COM-FAKE'))
+    const limit=1024*1024
+    // Use paced 16 KiB chunks, as a real session might, to keep the
+    // conservative bounded queue independent of total file length.
+    for(let i=0;i<63;i++){
+        assert.ok(c.append(Buffer.alloc(16*1024,0x61),false,day(27)))
+        assert.equal((await c.flush()).state,'recording')
+    }
+    const crossing=Buffer.from('中文🙂\n')
+    const lead=Buffer.alloc(16*1024-1,0x61)
+    assert.ok(c.append(Buffer.concat([lead,crossing]),false,day(27)))
+    const state=await c.stop()
+    assert.equal(state.state,'closed')
+    const {names,parts}=await rawParts(dir)
+    assert.deepEqual(parts.map(x=>x.length),[limit,crossing.length-1])
+    assert.deepEqual(Buffer.concat(parts),Buffer.concat([Buffer.alloc(limit-1,0x61),crossing]))
+    const texts=await Promise.all(names.map(x=>readFile(join(dir,x.replace(/\.raw$/,'.log')),'utf8')))
+    assert.equal(texts[0],'a'.repeat(limit-1))
+    assert.equal(texts[1],crossing.toString('utf8'))
 }))

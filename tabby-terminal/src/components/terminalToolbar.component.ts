@@ -2,7 +2,7 @@
 import { Component, HostListener, Input } from '@angular/core'
 import { AppService, ConfigService, NotificationsService, PlatformService, SelectorService, SplitTabComponent, TranslateService } from 'tabby-core'
 import { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
-import { captureQuickCommandTarget, matchingQuickCommand, normalizeQuickCommands, QuickCommand, quickCommandTargetLabel } from '../quickCommands'
+import { captureQuickCommandTarget, matchingQuickCommand, normalizeQuickCommands, QuickCommand, quickCommandPreview, quickCommandTargetLabel } from '../quickCommands'
 
 /** @hidden */
 @Component({
@@ -96,8 +96,8 @@ export class TerminalToolbarComponent {
             }
             const choice = await this.platform.showMessageBox({
                 type: 'warning',
-                message: command.appendCR ? 'Send command and Enter?' : 'Send text without Enter?',
-                detail: `${this.quickBarTargetLabel(tab)}\n\n${command.text}\n\nConfirm the terminal is ready at the intended prompt, not asking for a password.`,
+                message: command.escaped ? 'Send interpreted escape sequence?' : command.appendCR ? 'Send command and Enter?' : 'Send text without Enter?',
+                detail: `${this.quickBarTargetLabel(tab)}\n\n${quickCommandPreview(command)}\n\nConfirm the terminal is ready at the intended prompt, not asking for a password.`,
                 buttons: [this.translate.instant('Cancel'), this.translate.instant('Send')],
                 defaultId: 0,
                 cancelId: 0,

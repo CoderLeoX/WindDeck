@@ -315,23 +315,28 @@ export class DailySessionLog {
         this.textSegmentBytes=0
         this.publish()
     }
-    private async finishFiles():Promise<void> {
+    private async finishFiles(rotate = false):Promise<void> {
         let failure:unknown
         const raw=this.raw
-        if(this.text){try{await this.writeText(this.decoder.end(),this.lastReceivedAt??this.now())}catch(e){failure=e}}
+        // An ordinary RX stream can split a single UTF-8 scalar across RAW
+        // size/date boundaries. Keep its decoder state for the next file;
+        // the completed scalar belongs to the segment receiving its final byte.
+        // Pause/protocol gaps and final Stop still terminate decoder continuity.
+        if(this.text&&!rotate){try{await this.writeText(this.decoder.end(),this.lastReceivedAt??this.now())}catch(e){failure=e}}
         const text=this.text
         this.raw=undefined;this.text=undefined
         for(const file of [raw,text])if(file){
             try{await file.sync()}catch(e){failure??=e}
             try{await file.close()}catch(e){failure??=e}
         }
-        this.decoder=new StringDecoder('utf8');this.freshLine=true
+        if(!rotate)this.decoder=new StringDecoder('utf8')
+        this.freshLine=true
         if(failure)throw failure
     }
     private async ensureSegment(at:Date):Promise<void> {
         const day=localLogDate(at)
         if(this.raw&&this.day===day&&this.segmentRawBytes<this.segmentLimit)return
-        await this.finishFiles()
+        await this.finishFiles(true)
         await this.storage.mkdir(this.options.directory)
         this.day=day
         this.segmentRawBytes=0
