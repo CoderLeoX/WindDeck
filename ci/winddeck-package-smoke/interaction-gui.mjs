@@ -697,6 +697,110 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.rc21PinnedColors={colors,preClose,otherPeerEmpty:true,afterClose:true,afterSwitch:true,cleared:true}
    evidence.checks.rc21NativePinColorsPersistenceAndFocusedControlsZeroTX=true
 
+   // RC23 additive manager gate. Start after untouched RC21 Unpin/clear;
+   // use the same paused RX stream and peer baselines, but a fresh pin set.
+   // No direct Angular/terminal/clipboard write is used to drive the manager.
+   await focusTextarea('A1');await key('F','KeyF',70,10)
+   await wait('RC23 fresh Search focus',()=>cdp.eval(`document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   const managerMark=text('tab-body.active search-panel button','Mark')
+   if(await cdp.eval(`(${managerMark})?.getAttribute('aria-pressed')!=='true'`))await dockTrustedClick(managerMark,'RC23 enter fresh Mark mode')
+   await cdp.call('Input.insertText',{text:markers.join('|')})
+   await wait('RC23 fresh marks found',async()=>/^[12] \/ 2$/.test(await markState()))
+   await dockTrustedClick(text('tab-body.active search-panel button','Pin'),'RC23 fresh pin set')
+   const managerButton=text('tab-body.active search-panel button','Marks')
+   const drawer=inner(pane('A1'),'search-panel [aria-label="Pinned mark patterns"]')
+   await wait('RC23 manager closed by default',()=>cdp.eval(`(${managerButton})?.getAttribute('aria-expanded')==='false'&&!(${drawer})`))
+   const drawerControl=(klass,t)=>inner(drawer,`${klass}[aria-label=${JSON.stringify(t)}]`)
+   const managerSnapshot=()=>cdp.eval(`(()=>{const d=${drawer};if(!d)return null;return {caption:d.querySelector('.pinned-mark-caption')?.textContent.trim(),rows:[...d.querySelectorAll('.pinned-mark-row')].map(r=>({text:r.querySelector('input').value,readonly:r.querySelector('input').readOnly,enabled:r.querySelector('.pinned-mark-toggle').getAttribute('aria-pressed')==='true',count:Number(r.querySelector('.pinned-mark-count').textContent),color:getComputedStyle(r.querySelector('.pinned-mark-swatch')).backgroundColor,choice:r.querySelector('select').selectedOptions[0]?.textContent.trim()}))}})()`)
+   const managerPeers=async()=>{assert.deepEqual(await connections(),['A1','A2','B1']);await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)}
+   const managerState=async(label,want)=>wait('RC23 '+label,async()=>{const s=await managerSnapshot();return s&&JSON.stringify(s.rows)===JSON.stringify(want)?s:null})
+   const managerRow=(i,enabled=true,count=enabled?1:0,color=palette[i],choice=['Red','Blue'][i])=>({text:markers[i],readonly:true,enabled,count,color,choice})
+   const baseRows=[managerRow(0),managerRow(1)]
+   const observedColors=peer=>cdp.eval(`(()=>{const r=(${pane(peer)})?.querySelector('.xterm-rows');return [...r?.children??[]].filter(n=>${js(markers)}.some(m=>n.textContent.includes(m))).map(n=>({marker:${js(markers)}.find(m=>n.textContent.includes(m)),colors:[...new Set([...n.querySelectorAll('span')].map(x=>getComputedStyle(x).backgroundColor).filter(c=>${js([palette[0],palette[1],'rgb(0, 111, 119)'])}.includes(c)))]}))})()`)
+   // Clear transient search and its selection before measuring the actual
+   // persistent decorations; the independent drawer must not require a query.
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('RC23 fresh transient query cleared',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   await wait('RC23 fresh transient selection cleared',async()=>(await selectionState()).length===0)
+   await dockTrustedClick(searchInput,'RC23 fresh manager search focus')
+   const initialPainted=await wait('RC23 fresh visible persistent colors',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
+   await dockTrustedClick(managerButton,'RC23 open manager drawer')
+   const managerInitial=await managerState('exact initial two mark rows',baseRows)
+   assert.match(managerInitial.caption,/scanned rows/);assert.match(managerInitial.caption,/Maximum 512 colored spans/)
+   const copyTarget=drawerControl('input','Mark text '+markers[0])
+   await clipboard('RC23_CLEAR_CLIPBOARD_'+nonce)
+   await dockTrustedClick(copyTarget,'RC23 readonly mark text focus')
+   await wait('RC23 exact local readonly focus',()=>cdp.eval(`document.activeElement===${copyTarget}`))
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   const {stdout:markClip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   assert.equal(Buffer.from(markClip.trim(),'base64').toString('utf8'),markers[0]);await managerPeers()
+   const disable=drawerControl('button','Disable mark '+markers[0])
+   await key('Tab','Tab',9)
+   await wait('RC23 native Tab exact disable control',()=>cdp.eval(`document.activeElement===${disable}`))
+   const disableViewport=await viewport('A1')
+   await key('Home','Home',36);await key('End','End',35);await key('c','KeyC',67,2)
+   await key('Enter','Enter',13)
+   const disabledRows=[managerRow(0,false),managerRow(1)]
+   const managerDisabled=await managerState('keyboard disable exact pattern',disabledRows)
+   const disabledPainted=await wait('RC23 disabled actual red decoration disappears only',async()=>{const r=await observedColors('A1');return r.some(v=>v.marker===markers[0]&&!v.colors.includes(palette[0]))&&r.some(v=>v.marker===markers[1]&&v.colors.includes(palette[1]))?r:null})
+   assert.deepEqual(await viewport('A1'),disableViewport,'RC23 local controls shifted terminal viewport');await managerPeers()
+   await wait('RC23 local toggle kept focus',()=>cdp.eval(`document.activeElement===${drawerControl('button','Enable mark '+markers[0])}`))
+   await key(' ','Space',32,0,' ')
+   const managerEnabled=await managerState('keyboard re-enable exact pattern',baseRows);await managerPeers()
+   const enabledPainted=await wait('RC23 re-enabled actual red decoration returns',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
+   const color=drawerControl('select','Color for '+markers[1])
+   await dockTrustedClick(copyTarget,'RC23 tab to color selector from readonly field')
+   for(let i=0;i<6;i++)await key('Tab','Tab',9)
+   await wait('RC23 native Tab exact color selector',()=>cdp.eval(`document.activeElement===${color}`))
+   await key('Home','Home',36)
+   for(let i=0;i<5;i++)await key('ArrowDown','ArrowDown',40)
+   const recoloredRows=[managerRow(0),managerRow(1,true,1,'rgb(0, 111, 119)','Teal')]
+   const managerRecolored=await managerState('native color selection',recoloredRows);await managerPeers()
+   // Close only the drawer via Escape from a keyboard-focused element.
+   await key('Escape','Escape',27)
+   await wait('RC23 Escape drawer only, retains local Search',()=>cdp.eval(`!(${drawer})&&document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8)
+   await wait('RC23 clear transient query before visual pin check',()=>cdp.eval(`(${searchInput})?.value===''&&!((${counter}))`))
+   // Remove only transient selection using the same ordinary pointer method.
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...clearPoint,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   await wait('RC23 transient selection removed',async()=>(await selectionState()).length===0)
+   const managerPainted=await wait('RC23 actual recolored terminal cells',async()=>{const r=await observedColors('A1');return recoloredRows.every(v=>r.some(x=>x.marker===v.text&&x.colors.includes(v.color)))?r:null})
+   await dockTrustedClick(searchInput,'RC23 return to Search')
+   await dockTrustedClick(managerButton,'RC23 reopen preserved drawer');await managerState('drawer retained exact settings',recoloredRows)
+   await select('B','B1');await focusTextarea('B1');await key('F','KeyF',70,10)
+   const bSearch=inner(pane('B1'),'search-panel input.search-input')
+   await wait('RC23 other pane Search focused and independent',()=>cdp.eval(`document.activeElement===${bSearch}&&!(${inner(pane('B1'),'search-panel [aria-label="Pinned mark patterns"]')})&&!(${inner(pane('B1'),'search-panel button[aria-expanded]')})`))
+   await key('Escape','Escape',27);await wait('RC23 other pane Search closes',()=>cdp.eval(`!(${bSearch})`))
+   assert.deepEqual(await pinnedColors('B1'),[]);await managerPeers()
+   await select('A','A1')
+   if(!await cdp.eval(`!!(${searchInput})`)){await focusTextarea('A1');await key('F','KeyF',70,10)}
+   await wait('RC23 return original pane with existing pin toggle',()=>cdp.eval(`!!(${managerButton})`))
+   if(!await cdp.eval(`!!(${drawer})`))await dockTrustedClick(managerButton,'RC23 reopen after switching pane')
+   const managerReturned=await managerState('original pane retained colors/counts',recoloredRows)
+   const additional=await cdp.eval(`(()=>{const r=(${pane('A1')})?.querySelector('.xterm-rows');return [...new Set(r?.textContent.match(/WD_RX_A1_[0-9]{5}/g)??[])].find(m=>!${js(markers)}.includes(m))??null})()`)
+   assert.ok(additional,'RC23 needs real third RX marker');await dockTrustedClick(searchInput,'RC23 enter additive literal')
+   if(await cdp.eval(`(${managerMark})?.getAttribute('aria-pressed')!=='true'`))await dockTrustedClick(managerMark,'RC23 restore Mark mode after pane change')
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await cdp.call('Input.insertText',{text:additional})
+   await dockTrustedClick(text('tab-body.active search-panel .pinned-mark-actions button','Add from query'),'RC23 add genuine RX term')
+   const third={text:additional,readonly:true,enabled:true,count:1,color:'rgb(37, 92, 158)',choice:'Blue'}
+   const managerAdded=await managerState('third pattern added, prior colors intact',[...recoloredRows,third])
+   await dockTrustedClick(drawerControl('button','Remove mark '+markers[0]),'RC23 remove exactly one pattern')
+   const managerRemoved=await managerState('only requested mark removed',[recoloredRows[1],third]);await managerPeers()
+   await shot('rc23-mark-manager-native.png')
+   await dockTrustedClick(text('tab-body.active search-panel .pinned-mark-actions button','Clear all'),'RC23 clear all pins')
+   await wait('RC23 clear all removes manager and Unpin',()=>cdp.eval(`!(${drawer})&&!(${managerButton})&&!(${text('tab-body.active search-panel button','Unpin')})&&document.activeElement===${searchInput}`))
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await key('Escape','Escape',27)
+   await wait('RC23 clear all leaves no pinned colors after Search closes',async()=>!await cdp.eval(`!!(${searchInput})`)&&(await pinnedColors('A1')).length===0&&(await observedColors('A1')).every(r=>!r.colors.length))
+   await focusS('A1');await managerPeers()
+   evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
+   evidence.checks.rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX=true
+
    evidence.checks.searchSelectedHistoryLocalNoTX=true
    assert.equal(await rx('A1'),pauseAt,'A1 synthetic stream advanced while search selected')
    evidence.checks.searchStablePeerGeometry=true
@@ -883,6 +987,75 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 temporary reveal collapsed for restore',()=>cdp.eval(`!(${savedRow('A')})`))
   await ensureGroupVisible('A');await click(groupRow('A'));await wait('RC22 explicit saved A group expanded',()=>cdp.eval(`!!(${savedRow('A')})`))
   evidence.checks.rc22ExplorerNativeFourItemsExact=true
+  // RC23: native tab-header context menu acts on the clicked *root* even
+  // while another split leaf is active. Keep every old session/peer alive and
+  // restore initial order/pin state before continuing the original gates.
+  await cycleTo('A','A2')
+  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e)return false;window.__wdRc23OrderRoots={A:e};return true})()`),true)
+  await cycleTo('B','B1');await focusS('B1')
+  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('tab-header.active');if(!e||e===window.__wdRc23OrderRoots.A)return false;window.__wdRc23OrderRoots.B=e;return document.querySelectorAll('tab-header').length===2})()`),true)
+  const rc23Order=()=>cdp.eval(`(()=>{const refs=window.__wdRc23OrderRoots;return [...document.querySelectorAll('tab-header')].map(e=>({id:e===refs.A?'A':e===refs.B?'B':'unexpected',pinned:!!e.querySelector('.pin-indicator'),active:e.classList.contains('active')}))})()`)
+  const rc23Before=await rc23Order()
+  assert.deepEqual(rc23Before.map(x=>x.id).sort(),['A','B'])
+  assert.equal(rc23Before.every(x=>!x.pinned),true)
+  assert.equal(rc23Before.find(x=>x.active)?.id,'B')
+  const rc23Recovery=()=>cdp.eval(`(()=>{const ids=t=>t?.profile?.id?[t.profile.id]:((t?.children??[]).flatMap(ids));const roots=JSON.parse(localStorage.tabsRecovery??'[]');return roots.map(t=>({ids:[...new Set(ids(t))],pinned:!!t.tabPinned}))})()`)
+  const rc23Check=async(order,pins)=>{
+   const expected=order.map(id=>({id,pinned:pins.includes(id),active:id==='B'}))
+   const observed=await wait('RC23 exact live root/pin order',async()=>{const value=await rc23Order();return JSON.stringify(value)===JSON.stringify(expected)?value:false})
+   const savedExpected=order.map(id=>({ids:['ssh:custom:wd-rc8-'+id],pinned:pins.includes(id)}))
+   const stored=await wait('RC23 real recovery token order/pins persisted',async()=>{const value=await rc23Recovery();return JSON.stringify(value)===JSON.stringify(savedExpected)?value:false})
+   await n(3,2);await focusS('B1')
+   assert.deepEqual(await connections(),rc22Peers)
+   for(const s of rc22Peers){assert.equal((await status()).sessions[s].closed,false);await exact(s,rc22Tx[s])}
+   assert.ok((await readFile(configFile)).equals(rc22Config),'tab order unexpectedly wrote saved profiles/config')
+   return {observed,stored,activeLeaf:await focused(),peerCount:rc22Peers.length}
+  }
+  const rc23OriginalOrder=rc23Before.map(x=>x.id)
+  const rc23Actions=[]
+  async function rc23NativeOrder(root,item,orderMenu,method,enabled,expectedOrder,pins){
+   const expr=`window.__wdRc23OrderRoots[${js(root)}]?.querySelector('.name')`
+   const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`)
+   const p=await wait('RC23 exact anchored header hit',hit)
+   await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none',buttons:0});await delay(180)
+   const stable=await wait('RC23 unchanged pointer hit before native menu',hit)
+   assert.ok(Math.abs(p.x-stable.x)<1&&Math.abs(p.y-stable.y)<1,'RC23 header moved during hover')
+   assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected)return false;window.__wdRc23OrderClick=null;e.addEventListener('contextmenu',event=>{const v={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),root:${js(root)},inactive:!e.closest('tab-header').classList.contains('active')};window.__wdRc23OrderClick=v;setTimeout(()=>{v.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
+   const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001)return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${stable.x}),y:b.y+Math.round(${stable.y})}),windowFocused:w.isFocused(),windowVisible:w.isVisible(),documentFocused:document.hasFocus()}})()`)
+   const point=nativeWindow?.point
+   assert.ok(point&&Number.isInteger(point.x)&&Number.isInteger(point.y)&&nativeWindow.windowFocused&&nativeWindow.windowVisible&&nativeWindow.documentFocused)
+   const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
+   const mouse=JSON.parse(mouseOut.trim());assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
+   const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
+   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root==='A',defaultPrevented:true})
+   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method],{windowsHide:true,timeout:40000})
+   const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
+   if(orderMenu!=='Any')assert.equal(native.orderMenuPresent,orderMenu==='Present')
+   if(enabled){assert.deepEqual(native.labels,[...['Move earlier','Move later','Move to first in section','Move to last in section'].map((label,i)=>({label,enabled:enabled[i]}))])}
+   if(method==='Keyboard')assert.deepEqual(native.keyEvents,['keydown','keyup'])
+   else assert.deepEqual(native.keyEvents,[])
+   const checked=await rc23Check(expectedOrder,pins)
+   rc23Actions.push({root,item,method,orderMenu,clickWitness,mouse,native,...checked})
+  }
+  await rc23Check(rc23OriginalOrder,[])
+  const rc23Reversed=[...rc23OriginalOrder].reverse()
+  const rc23AFirst=rc23OriginalOrder[0]==='A'
+  // Move the inactive root to opposite edge and return using adjacent action.
+  await rc23NativeOrder('A',rc23AFirst?'Move to last in section':'Move to first in section','Present','Invoke',rc23AFirst?[false,true,false,true]:[true,false,true,false],rc23Reversed,[])
+  await rc23NativeOrder('A',rc23AFirst?'Move earlier':'Move later','Present','Keyboard',rc23AFirst?[true,false,true,false]:[false,true,false,true],rc23OriginalOrder,[])
+  // Two singleton pin sections: no misleading (all-disabled) order submenu.
+  await rc23NativeOrder('A','Pin tab','Present','Invoke',null,['A','B'],['A'])
+  await rc23NativeOrder('B','Pin tab','Absent','Invoke',null,['A','B'],['A','B'])
+  await rc23NativeOrder('A','Move to last in section','Present','Invoke',[false,true,false,true],['B','A'],['A','B'])
+  await rc23NativeOrder('A','Move earlier','Present','Keyboard',[true,false,true,false],['A','B'],['A','B'])
+  await rc23NativeOrder('B','Pin tab','Present','Invoke',null,['A','B'],['A'])
+  await rc23NativeOrder('A','Pin tab','Absent','Invoke',null,['A','B'],[])
+  if(!rc23AFirst)await rc23NativeOrder('A','Move later','Present','Invoke',[false,true,false,true],rc23OriginalOrder,[])
+  await rc23Check(rc23OriginalOrder,[])
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,final:await rc23Order(),stored:await rc23Recovery(),activeLeaf:'B1',peerCount:rc22Peers.length,actualRecoveryTokens:true,nativeLiveProcessRestart:false}
+  evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
+  evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
+  await shot('rc23-native-tab-order-restored.png')
   await cycleTo('B','B1');await menuAction('Focus session');await focusS('A2')
   const connBefore=await connections(),allTX=Object.fromEntries(await Promise.all(connBefore.map(async s=>[s,await tx(s)])))
   await menuAction('Close session...');await confirmClose('Cancel');await n(3,2)
@@ -1083,7 +1256,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
 
 
    async function previewTarget(label){
-    const expr=text('log-tail-preview button',label)
+    const expr=`[...(${logPane(a)})?.querySelectorAll('log-tail-preview button')??[]].find(e=>(${visible})(e)&&e.textContent.trim()===${js(label)})`
     await wait('RC21 preview target scrolled into view '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest'});return !!e.getClientRects().length})()`))
     return expr
    }
@@ -1108,6 +1281,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const box=previewBox()
    await wait('RC21 preview box is pointer reachable',()=>cdp.eval(`(()=>{const e=${box};e?.scrollIntoView({block:'nearest'});return !!e})()`))
    await previewTrustedClick(box,'RC21 preview readonly focus')
+   await wait('RC22 exact preview textarea focus',()=>cdp.eval(`document.activeElement===${box}`))
+   await delay(350)
+   assert.equal(await cdp.eval(`document.activeElement===${box}`),true,'Preview lost focus to terminal before copy')
    await key('a','KeyA',65,2);await key('c','KeyC',67,2)
    const {stdout:clip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
    const clipboardText=Buffer.from(clip.trim(),'base64').toString('utf8')
@@ -1115,7 +1291,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await exact(a,withAlias);await exact(b,beforeB)
    await previewTrustedClick(await previewTarget('Hide text preview'),'RC21 collapse preview')
    await closeLogMenu(a)
-   evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true}
+   evidence.rc21LogPreview={initialLength:previewText.length,clipboardExact:true,readonly:true,focusBeforeCopy:true}
    evidence.checks.rc21ActualLogPreviewClipboardNoTX=true
 
    // Actual packaged SSH recording: freeze only A, force a valid UTF-8
@@ -1165,6 +1341,117 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await select('B',b);await command('Close focused pane');await wait('RC20 B closed',async()=>(await status()).sessions[b].closed);await exact(b,beforeB)
    assert.deepEqual((await connections()).sort(),[...prior,a,b].sort())
    await wait('RC20 fresh peers all closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+  }
+
+  // RC23 data-only QuickBar portability: run after all earlier peer and
+  // preview/Mark assertions; fresh disposable loopback peers only.
+  {
+   const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async k=>[k,await tx(k)])))
+   await click(launch('A'),2);const a=await wait('RC23 fresh A',async()=>{const x=(await connections()).filter(k=>!prior.includes(k));return x.length===1&&x[0].startsWith('A')?x[0]:null});await ready(a)
+   await click(launch('B'),2);const b=await wait('RC23 fresh B',async()=>{const x=(await connections()).filter(k=>!prior.includes(k)&&k!==a);return x.length===1&&x[0].startsWith('B')?x[0]:null});await ready(b)
+   await select('A',a)
+   const beforeA=await tx(a),beforeB=await tx(b),beforeConfig=await readFile(configFile)
+   const endpoint='127.0.0.1:'+(await status()).ports.A,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce
+   const importedName='Imported fixture '+nonce,importedTitle='Imported control'
+   const originalButton=q('button.quickbar-command[aria-label="Escape fixture: Control"]')
+   const groupSelector=q('select.quickbar-group-filter')
+   const importedButton=q('button.quickbar-command[aria-label="'+importedName+': '+importedTitle+'"]')
+   const modal='ngb-modal-window'
+   const button=label=>text(modal+' button',label)
+   const group=title=>`[...document.querySelectorAll(${js(modal+' .card')})].find(e=>e.querySelector('input[type="text"]')?.value===${js(title)})`
+   const exportButton=`[...(${group('Escape fixture')})?.querySelectorAll('button')??[]].find(e=>e.textContent.trim()==='Export group')`
+   const textarea=label=>`[...document.querySelectorAll(${js(modal+' label')})].find(e=>e.querySelector('span')?.textContent.trim()===${js(label)})?.querySelector('textarea')`
+   const exportBox=textarea('Exported group JSON (copy manually)'),importBox=textarea('QuickBar group JSON')
+   const clipboardRead=async()=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+    return Buffer.from(stdout.trim(),'base64').toString('utf8').replace(/\r\n/g,'\n')
+   }
+   async function modalClick(expr,label){
+    await wait('RC23 modal control scrolled '+label,()=>cdp.eval(`(()=>{const e=${expr};if(!e)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});return !!e.getClientRects().length})()`))
+    // The scroll can settle before the standard actual owned pointer check.
+    await delay(150);await dockTrustedClick(expr,'RC23 '+label)
+   }
+   async function openEditor(){
+    await command('Edit QuickBar')
+    await wait('actual QuickBar edit modal',()=>cdp.eval(`!!(${text(modal+' .modal-title','Edit QuickBar')})`))
+   }
+   async function fillImport(value){
+    await modalClick(importBox,'focus import text')
+    await key('a','KeyA',65,2)
+    await cdp.call('Input.insertText',{text:value})
+    await wait('exact imported draft textbox',()=>cdp.eval(`(${importBox})?.value===${js(value)}`))
+    await key('Home','Home',36);await key('End','End',35)
+   }
+   async function addImport(value){
+    await fillImport(value);await modalClick(button('Add to draft'),'add group to draft')
+   }
+   const noTransfer=async()=>{assert.deepEqual(await connections(),[...prior,a,b].sort());await exact(a,beforeA);await exact(b,beforeB)}
+   await openEditor()
+   const clipboardSentinel='WD_QB_CLIPBOARD_SENTINEL_'+nonce
+   await clipboard(clipboardSentinel)
+   await modalClick(exportButton,'Export one selected group')
+   const exported=await wait('read-only versioned export JSON',()=>cdp.eval(`(()=>{const e=${exportBox};return e?.readOnly&&e.value?e.value:null})()`))
+   assert.equal(await clipboardRead(),clipboardSentinel,'Export unexpectedly overwrote clipboard')
+   const parsed=JSON.parse(exported)
+   assert.deepEqual(Object.keys(parsed).sort(),['group','kind','version'])
+   assert.equal(parsed.kind,'winddeck.quickbar.group');assert.equal(parsed.version,1)
+   assert.deepEqual(parsed.group,{title:'Escape fixture',commands:[{title:'Control',text:marker+'\\x03',appendCR:false,escaped:true},{title:'Literal',text:marker+'\\x03',appendCR:false}]})
+   await modalClick(exportBox,'focus read-only export')
+   await key('a','KeyA',65,2);await key('c','KeyC',67,2)
+   assert.equal(await clipboardRead(),exported.replace(/\r\n/g,'\n'),'manual copy differs from exported JSON')
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig))
+   await modalClick(button('Hide export'),'hide export')
+   await modalClick(button('Import group'),'open import')
+   await addImport(exported)
+   await wait('duplicate name rejected visibly',()=>cdp.eval(`document.querySelector(${js(modal+' .text-danger')})?.textContent.includes('already exists')`))
+   assert.equal(await cdp.eval(`document.querySelectorAll(${js(modal+' .card')}).length`),2)
+   await addImport('{"kind":"winddeck.quickbar.group","version":2,"group":{"title":"Bad","commands":[]}}')
+   await wait('invalid version rejected visibly',()=>cdp.eval(`document.querySelector(${js(modal+' .text-danger')})?.textContent.includes('Invalid QuickBar group JSON')`))
+   assert.equal(await cdp.eval(`document.querySelectorAll(${js(modal+' .card')}).length`),2)
+   const valid={kind:parsed.kind,version:parsed.version,group:{title:importedName,commands:[{...parsed.group.commands[0],title:importedTitle}]}}
+   const encoded=JSON.stringify(valid)
+   await addImport(encoded)
+   await wait('new group exists only in editor draft',()=>cdp.eval(`!!(${group(importedName)})&&!(${importedButton})`))
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig))
+   await modalClick(button('Cancel'),'cancel imported draft')
+   await wait('editor closed without save',()=>cdp.eval(`!document.querySelector(${js(modal)})`))
+   await noTransfer();assert.ok((await readFile(configFile)).equals(beforeConfig));assert.equal(await cdp.eval(`!!(${importedButton})`),false)
+   evidence.checks.rc23QuickBarDataOnlyExportDuplicateInvalidCancelNoWriteOrTX=true
+   await openEditor();await modalClick(button('Import group'),'reopen import')
+   await addImport(encoded)
+   await wait('new group exists in second draft',()=>cdp.eval(`!!(${group(importedName)})`))
+   await modalClick(button('Save'),'explicit Save new imported group')
+   await wait('saved group appears with original group retained',()=>cdp.eval(`!!(${importedButton})&&!!(${originalButton})&&!document.querySelector(${js(modal)})`))
+   await wait('persistent group config committed',async()=>{const v=await readFile(configFile);return !v.equals(beforeConfig)&&v.toString().includes(importedName)&&v.toString().includes(importedTitle)})
+   const savedConfig=await readFile(configFile)
+   await noTransfer()
+   const native=async action=>{
+    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc20-quickbar-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Marker',marker,'-Endpoint',endpoint,'-Mode','Escaped','-Action',action],{windowsHide:true,timeout:25000})
+    const x=JSON.parse(stdout.trim());assert.ok(x.pass&&x.defaultCancel&&x.matchingCommandText&&x.matchingEndpoint);return x
+   }
+   await select('A',a);await wait('RC23 exact imported command target',()=>cdp.eval(`document.querySelector('.quickbar-target')?.innerText.includes(${js(endpoint)})`))
+   await modalClick(groupSelector,'select imported group filter');await key('End','End',35);await key('Enter','Enter',13)
+   await wait('isolated imported group visible',()=>cdp.eval(`(${groupSelector})?.value===${js(importedName)}&&!!(${importedButton})&&!(${originalButton})`))
+   await noTransfer()
+   await modalClick(importedButton,'imported command native Cancel')
+   const cancelled=await native('Cancel');await noTransfer()
+   await select('A',a);await modalClick(importedButton,'imported command native Send')
+   const approved=await native('Send'),afterA=Buffer.concat([beforeA,Buffer.from(marker),Buffer.of(3)])
+   await exact(a,afterA);await exact(b,beforeB)
+   await modalClick(groupSelector,'restore All groups');await key('Home','Home',36);await key('Enter','Enter',13)
+   await wait('all groups visible after explicit send',()=>cdp.eval(`(${groupSelector})?.value===''&&!!(${importedButton})&&!!(${originalButton})`))
+   await exact(a,afterA);await exact(b,beforeB)
+   assert.ok((await readFile(configFile)).equals(savedConfig),'sending imported command modified configuration')
+   for(const k of prior)await exact(k,priorTx[k])
+   await shot('rc23-quickbar-imported-group.png')
+   evidence.rc23QuickBarTransfer={kind:parsed.kind,version:parsed.version,importedName,importedTitle,exportReadonly:true,clipboardUnchangedUntilManualCopy:true,duplicateAndInvalidRejected:true,cancelConfigUnchanged:true,explicitSave:true,cancelled,approved,exactByteTail:afterA.subarray(-1).toString('hex'),otherPeerBytes:beforeB.length,configSha256:createHash('sha256').update(savedConfig).digest('hex')}
+   evidence.checks.rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX=true
+   await command('Close focused pane');await wait('RC23 A closed',async()=>(await status()).sessions[a].closed);await n(0,1);await exact(a,afterA)
+   await select('B',b);await command('Close focused pane');await wait('RC23 B closed',async()=>(await status()).sessions[b].closed);await n(0,0);await exact(b,beforeB)
+   assert.deepEqual(await connections(),[...prior,a,b].sort())
+   await wait('RC23 all synthetic peers closed',async()=>Object.values((await status()).sessions).every(x=>x.closed))
+   // Keep this saved fixture in the disposable portable config for the
+   // existing full-process restart gate, not in any live/user configuration.
   }
 
   const restartDock=await dockTo(true)
