@@ -5,11 +5,15 @@ import { normalizeQuickCommands, quickCommandTargetLabel } from '../quickCommand
 
 @Injectable({ providedIn: 'root' })
 export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
+    private groupSelection: string|null = null
     private cachedGroups: readonly WorkspaceQuickBarGroup[]|null = null
 
     constructor (private app: AppService, private config: ConfigService) {
         super()
-        this.config.changed$.subscribe(() => { this.cachedGroups = null })
+        this.config.changed$.subscribe(() => {
+            this.cachedGroups = null
+            if (this.groupSelection !== null && !this.selectedGroup) { this.groupSelection = null }
+        })
     }
 
     private get terminal (): BaseTerminalTabComponent<any>|null {
@@ -30,6 +34,19 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
         return this.cachedGroups
     }
 
+    get selectedGroup (): string|null {
+        return this.groups.some(group => group.title === this.groupSelection) ? this.groupSelection : null
+    }
+
+    selectGroup (title: string): void {
+        this.groupSelection = this.groups.some(group => group.title === title) ? title : null
+    }
+
+    get visibleGroups (): readonly WorkspaceQuickBarGroup[] {
+        const selection = this.selectedGroup
+        return selection === null ? this.groups : this.groups.filter(group => group.title === selection)
+    }
+
     get available (): boolean {
         const tab = this.terminal
         return !!tab?.workspaceQuickBarCommand && tab.canSendQuickCommand
@@ -45,6 +62,8 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
     }
 
     async activate (item: WorkspaceQuickBarItem): Promise<void> {
+        const selection = this.selectedGroup
+        if (selection !== null && item.group !== selection) { return }
         const tab = this.terminal
         if (tab?.canSendQuickCommand && tab.workspaceQuickBarCommand) {
             // The existing toolbar revalidates the configured item and captures the target

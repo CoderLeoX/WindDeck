@@ -542,3 +542,67 @@ test('editor reorders detached command and group objects using bounded up/down c
     editor.save();assert.equal(saved[0][1].commands[0].title,'Second')
     assert.equal(groups[0].commands[0].title,'First')
 })
+
+test('WindTerm-documented ASCII aliases remain opt-in and decode exactly; no high-bit meta/unicode escapes',()=>{
+    const make=(text,escaped=true)=>({group:'G',title:'C',text,appendCR:false,escaped})
+    for (const [text,expected] of [[String.raw`\003`,3],[String.raw`\x03`,3],[String.raw`\u0003`,3],[String.raw`\cc`,3],[String.raw`\c-C`,3],[String.raw`\c@`,0],[String.raw`\c?`,127],[String.raw`\0`,0],[String.raw`\a`,7],[String.raw`\b`,8],[String.raw`\v`,11],[String.raw`\f`,12],[String.raw`\177`,127],[String.raw`\u007f`,127]]) {
+       assert.deepEqual(Buffer.from(api.quickCommandPayload(make(text))),Buffer.from([expected]),text)
+       const {escaped,...literal}=make(text)
+       assert.equal(api.quickCommandPayload(literal),text)
+       assert.equal(/[\x00-\x1f\x7f]/.test(api.quickCommandPreview(make(text))),false)
+    }
+    // Three-digit octal outranks standalone NUL. Fixed-width escapes consume
+    // exactly their declared width; escaped backslash cannot open a second escape.
+    for (const [text,expected] of [[String.raw`\000A`,[0,65]],[String.raw`\0A`,[0,65]],[String.raw`\0034`,[3,52]],[String.raw`\x03ff`,[3,102,102]],[String.raw`\u00034`,[3,52]],[String.raw`\\003`,[92,48,48,51]],[String.raw`\c-[`,[27]],[String.raw`\c-?`,[127]]]) {
+        assert.deepEqual(Buffer.from(api.quickCommandPayload(make(text))),Buffer.from(expected),text)
+    }
+    for (const text of [String.raw`\08`,String.raw`\01`,String.raw`\200`,String.raw`\u0080`,String.raw`\u004`,String.raw`\c-0`,String.raw`\c-`,String.raw`\m-a`]) assert.equal(api.quickCommandPayload(make(text)),null,text)
+})
+
+test('group single/all filter is presentation only, stale hidden click rejects and removed group resets filter', async()=>{
+    class Provider {}
+    const {TerminalWorkspaceQuickBar}=loadTS('../src/services/workspaceQuickBar.service.ts',{
+        '@angular/core':{Injectable:decorator},'tabby-core':{WorkspaceQuickBarProvider:Provider,SplitTabComponent:Split},
+        '../api/baseTerminalTab.component':{BaseTerminalTabComponent:Tab},'../quickCommands':api
+    })
+    const x=setup(); x.toolbar.ngOnInit()
+    const panel=new TerminalWorkspaceQuickBar(x.app,x.config)
+    const stale=panel.groups[0].commands[0]
+    panel.selectGroup('Storage')
+    assert.equal(panel.selectedGroup,'Storage')
+    assert.deepEqual(panel.visibleGroups.map(g=>g.title),['Storage'])
+    assert.ok(panel.available);assert.equal(x.ui.confirmCalls,0);assert.deepEqual(x.a.sent,[])
+    await panel.activate(stale);assert.equal(x.ui.confirmCalls,0)
+    await panel.activate(panel.visibleGroups[0].commands[0])
+    assert.deepEqual(x.a.sent,['echo ${TEST}']);assert.deepEqual(x.b.sent,[])
+    x.config.store.terminal.quickCommands=[groups[0]];x.config.changed$.emit()
+    assert.equal(panel.selectedGroup,null);assert.deepEqual(panel.visibleGroups.map(g=>g.title),['Read-only'])
+    x.config.store.terminal.quickCommands=groups;x.config.changed$.emit()
+    assert.equal(panel.selectedGroup,null);assert.equal(panel.visibleGroups.length,2)
+    panel.selectGroup('missing');assert.equal(panel.selectedGroup,null)
+})
+
+test('escaped preview and UTF8 transport agree; reject isolated surrogates without reinterpreting legacy literals',async()=>{
+    for(const text of ['a\ud800','\udc00a','\ud800\ud800','x\udc00\ud800','\ud800x\udc00']){
+        const item={group:'G',title:'C',text,appendCR:false,escaped:true}
+        const cfg=[{title:'G',commands:[{title:'C',text,escaped:true}]}]
+        assert.equal(api.quickCommandPayload(item),null)
+        assert.deepEqual(normalizeQuickCommands(cfg),[])
+        assert.equal(api.parseEditableQuickCommandGroups(cfg),null)
+        const tab=new Tab('A'),target=captureQuickCommandTarget(tab,()=>tab)
+        assert.equal(target.send(item,true),false);assert.deepEqual(tab.sent,[])
+        const {escaped,...literal}=item
+        assert.equal(api.quickCommandPayload(literal),text,'legacy literal behavior stays unchanged')
+    }
+    const text='命令😀'+String.raw`\c-c\0\r`+'é'
+    const item={group:'G',title:'C',text,appendCR:true,escaped:true}
+    const preview=api.quickCommandPreview(item)
+    const decoded=JSON.parse(preview.slice(preview.indexOf('"')))
+    const expected=Buffer.concat([Buffer.from('命令😀'),Buffer.from([3,0,13]),Buffer.from('é'),Buffer.from([13])])
+    assert.deepEqual(Buffer.from(decoded,'utf8'),expected)
+    assert.deepEqual(Buffer.from(api.quickCommandPayload(item),'utf8'),expected)
+    const x=setup();x.config.store.terminal.quickCommands=[{title:'G',commands:[{title:'C',text,escaped:true,appendCR:true}]}]
+    x.platform.showMessageBox=async opts=>{assert.ok(opts.detail.includes(preview));assert.equal(opts.detail.includes('\x03'),false);return {response:1}}
+    await x.toolbar.openQuickBar(x.toolbar.quickCommands[0])
+    assert.deepEqual(Buffer.from(x.a.sent[0],'utf8'),expected);assert.deepEqual(x.b.sent,[])
+})

@@ -16,6 +16,8 @@ div.modal-body
         [placeholder]='"Search open sessions"|translate',
         [attr.aria-label]='"Search open sessions"|translate',
         (keydown.enter)='onSearchEnterDown($event)',
+        (keydown.arrowdown)='navigateResults($event)',
+        (keydown.arrowup)='navigateResults($event)',
         (keyup.enter)='onSearchEnterUp($event)'
     )
     p.small.text-muted.mt-2.mb-2(translate) Search live session names or endpoints. Enter selects a unique match; click to choose among multiple matches.
@@ -26,6 +28,8 @@ div.modal-body
                 type='button',
                 (click)='choose(entry)',
                 (keydown)='onButtonDown($event, entry)',
+                (keydown.arrowdown)='navigateResults($event)',
+                (keydown.arrowup)='navigateResults($event)',
                 (keyup)='onButtonUp($event, entry)',
                 [class.active]='entry.active',
                 [attr.aria-current]='entry.active ? "true" : null',

@@ -1,6 +1,6 @@
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { EditableQuickCommandGroup, parseEditableQuickCommandGroups } from '../quickCommands'
+import { EditableQuickCommand, EditableQuickCommandGroup, parseEditableQuickCommandGroups, quickCommandPayload, quickCommandPreview } from '../quickCommands'
 
 @Component({
     templateUrl: './quickBarEditorModal.component.pug',
@@ -45,6 +45,11 @@ export class QuickBarEditorModalComponent {
 
     moveCommand (group: EditableQuickCommandGroup, index: number, direction: -1|1): void {
         if (this.groups.includes(group)) { this.move(group.commands, index, direction) }
+    }
+
+    preview (command: EditableQuickCommand): string|null {
+        const item = { ...command, group: '', escaped: command.escaped ? true as const : undefined }
+        return quickCommandPayload(item) === null ? null : quickCommandPreview(item)
     }
 
     get valid (): boolean {

@@ -103,6 +103,29 @@ export class OpenSessionFinderModalComponent {
         }
     }
 
+    navigateResults (event: KeyboardEvent): void {
+        const current = event.currentTarget as HTMLElement|null
+        if (event.defaultPrevented || event.isComposing || !current || current !== document.activeElement ||
+            event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            !['ArrowDown', 'ArrowUp'].includes(event.key)) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        const rows = Array.from(current.closest('open-session-finder-modal')?.querySelectorAll<HTMLButtonElement>('.open-finder-row') ?? [])
+        const index = rows.indexOf(current as HTMLButtonElement)
+        const down = event.key === 'ArrowDown'
+        const next = index < 0 ? rows[down ? 0 : rows.length - 1] : rows[index + (down ? 1 : -1)]
+        // Move only DOM focus. Selection still requires an explicit click
+        // or the existing guarded Enter/Space release on this live row.
+        if (next) {
+            this.pendingEnter = null
+            this.pendingButton = null
+            next.focus()
+        } else if (index >= 0) {
+            this.pendingButton = null
+            this.searchInput?.nativeElement.focus()
+        }
+    }
+
     onButtonDown (event: KeyboardEvent, entry?: OpenSessionSearchEntry<BaseTabComponent>): void {
         const target = event.currentTarget as HTMLElement|null
         if (event.defaultPrevented || event.isComposing || !['Enter', ' '].includes(event.key) ||

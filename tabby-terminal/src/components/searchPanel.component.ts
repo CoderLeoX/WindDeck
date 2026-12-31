@@ -1,6 +1,7 @@
-import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges } from '@angular/core'
+import { Component, Input, Output, EventEmitter, NgZone, OnChanges, OnDestroy, SimpleChanges, HostListener } from '@angular/core'
 import { Subject, Subscription, debounceTime } from 'rxjs'
 import { Frontend, SearchOptions, SearchState } from '../frontends/frontend'
+import { wholeWordMarkPattern } from '../frontends/literalMarkPattern'
 import { ConfigService, NotificationsService, TranslateService } from 'tabby-core'
 
 @Component({
@@ -12,6 +13,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     query = ''
     multiMark = false
     invalidMark = false
+    pinned = false
     @Input() frontend: Frontend
     state: SearchState = { resultCount: 0 }
     options: SearchOptions = {
@@ -28,6 +30,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private resultsSubscription?: Subscription
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
+    private pendingButton: { target: HTMLButtonElement, key: string }|null = null
 
     private readonly HOLD_DELAY = 400
     private readonly REPEAT_INTERVAL = 100
@@ -60,6 +63,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     ngOnChanges (changes: SimpleChanges): void {
         if (!changes.frontend) { return }
         this.resultsSubscription?.unsubscribe()
+        this.pinned = !!this.frontend?.hasPinnedMarks?.()
         this.resultsSubscription = this.frontend?.searchResults$?.subscribe(state => {
             if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark) {
                 this.ngZone.run(() => { this.state = state })
@@ -88,8 +92,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
 
     // Multi-mark uses bounded literal alternatives, never user-supplied regex.
     // A pipe separates terms; backslash escapes a literal pipe or backslash.
-    private searchTerm (): string | null {
-        if (!this.multiMark) { return this.query }
+    private markTerms (): string[] | null {
         if (this.query.length > 1024) { return null }
         const terms: string[] = []
         let part = ''
@@ -109,8 +112,27 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         if (unique.length > 16 || unique.some(x => x.length > 128)) {
             return null
         }
-        return unique.sort((a, b) => b.length - a.length)
+        return unique
+    }
+
+    private searchTerm (): string | null {
+        if (!this.multiMark) { return this.query }
+        const terms = this.markTerms()
+        if (terms === null) { return null }
+        const pattern = terms.sort((a, b) => b.length - a.length)
             .map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+        return pattern && this.options.wholeWord ? wholeWordMarkPattern(pattern) : pattern
+    }
+
+    togglePinnedMarks (): void {
+        if (this.pinned) {
+            this.frontend.setPinnedMarks(null)
+        } else {
+            const terms = this.markTerms()
+            if (!this.multiMark || !terms?.length) { return }
+            this.frontend.setPinnedMarks({terms, caseSensitive: !!this.options.caseSensitive, wholeWord: !!this.options.wholeWord})
+        }
+        this.pinned = this.frontend.hasPinnedMarks()
     }
 
     onQueryChange (): void {
@@ -120,6 +142,50 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.state = { resultCount: 0 }
         if (!term) { this.frontend.cancelSearch(false) }
         this.queryChanged.next(this.query)
+    }
+
+    @HostListener('keydown', ['$event']) onButtonKeyDown (event: KeyboardEvent): void {
+        // Search controls are local UI, not terminal/multifocus input.
+        const target = event.target
+        if (!(target instanceof HTMLButtonElement)) { return }
+        event.stopPropagation()
+        if (!['Enter', ' '].includes(event.key)) { return }
+        if (event.defaultPrevented || event.isComposing) {
+            this.pendingButton = null
+            return
+        }
+        // In particular, Close must not activate on keydown and expose the
+        // terminal to a held/repeated Enter after the search panel disappears.
+        event.preventDefault()
+        if (event.repeat) { return }
+        this.pendingButton = event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+            target !== document.activeElement || target.disabled ? null : { target, key: event.key }
+    }
+
+    @HostListener('keyup', ['$event']) onButtonKeyUp (event: KeyboardEvent): void {
+        const target = event.target
+        if (!(target instanceof HTMLButtonElement)) { return }
+        event.stopPropagation()
+        if (!['Enter', ' '].includes(event.key)) { return }
+        const pending = this.pendingButton
+        this.pendingButton = null
+        if (event.defaultPrevented || event.isComposing) { return }
+        event.preventDefault()
+        if (pending?.target === target && pending.key === event.key && target === document.activeElement &&
+            target.isConnected && !target.disabled && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+            target.click()
+        }
+    }
+
+    @HostListener('focusout') onPanelFocusOut (): void {
+        this.pendingButton = null
+    }
+
+    onSearchEscape (event: KeyboardEvent): void {
+        event.stopPropagation()
+        if (event.isComposing) { return }
+        event.preventDefault()
+        if (event.type === 'keyup') { this.close.emit() }
     }
 
     onKeyDown (event: KeyboardEvent): void {
@@ -191,6 +257,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
 
     ngOnDestroy (): void {
         this.destroyed = true
+        this.pendingButton = null
         this.resultsSubscription?.unsubscribe()
         this.queryChanged.complete()
         this.stopRepeat()

@@ -22,8 +22,9 @@ function methodClass(text, name) {
     return loadClass('export class Methods {' + methods[0].getText(ast) + '}', 'Methods')
 }
 function suite(panelText, baseText, xtermText) {
-    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, EventEmitter: class {} }
-    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}})
+    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, HostListener: () => () => {}, EventEmitter: class {} }
+    const wholeWordMarkPattern=loadClass(source('frontends/literalMarkPattern.ts'),'wholeWordMarkPattern')
+    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}, '../frontends/literalMarkPattern': {wholeWordMarkPattern}})
     const Show = methodClass(baseText, 'showSearch')
     const Cancel = methodClass(xtermText, 'cancelSearch')
     const calls = []
@@ -142,4 +143,28 @@ test('live result updates are pane-local, ignored while editing, and unsubscribe
     s.panel.query='中文';s.panel.onQueryChange();await s.settle()
     b.next({resultCount:2});assert.equal(s.panel.state.resultCount,2)
     s.panel.ngOnDestroy();b.next({resultCount:3});assert.equal(s.panel.state.resultCount,2)
+})
+test('pin snapshots literal marks without changing search, and can clear a pane-local pin after reopening',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    let stored=null
+    s.frontend.setPinnedMarks=o=>{stored=o};s.frontend.hasPinnedMarks=()=>!!stored
+    s.panel.toggleMultiMark();s.panel.query=String.raw`a\|b|WARN`;s.panel.onQueryChange();await s.settle()
+    const before=s.panel.state;s.panel.togglePinnedMarks()
+    assert.deepEqual(stored,{terms:['a|b','WARN'],caseSensitive:false,wholeWord:false})
+    assert.equal(s.panel.state,before);assert.equal(s.panel.pinned,true);assert.equal(s.focus(),0)
+    s.panel.ngOnDestroy();assert.ok(stored)
+    const other=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    other.panel.frontend=s.frontend;other.panel.ngOnChanges({frontend:{firstChange:true}})
+    assert.equal(other.panel.pinned,true);other.panel.togglePinnedMarks();assert.equal(stored,null);assert.equal(other.panel.pinned,false)
+    other.panel.ngOnDestroy()
+})
+
+test('multi literal whole word backtracks to shorter valid term without changing raw regex mode',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    s.panel.toggleMultiMark();s.panel.options.wholeWord=true;s.panel.query='foo|foo bar';s.panel.findNext()
+    const q=s.calls.filter(x=>x[0]==='find').at(-1)[1]
+    assert.deepEqual('foo barz prefixfoo foo|foo 中文foo foo中文'.match(new RegExp(q,'g')),['foo','foo','foo'])
+    s.panel.toggleMultiMark();s.panel.options.regex=true;s.panel.query='foo|foo bar';s.panel.findNext()
+    assert.equal(s.calls.filter(x=>x[0]==='find').at(-1)[1],'foo|foo bar')
+    s.panel.ngOnDestroy()
 })

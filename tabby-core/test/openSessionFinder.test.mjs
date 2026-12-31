@@ -77,6 +77,28 @@ test('only a nonempty unique matching live identity is chosen on Enter release, 
     f.modal.onSearchEnterUp(f.evt());assert.deepEqual(f.calls,[f.c])
     f.modal.onSearchEnterDown(f.evt());f.modal.onSearchEnterUp(f.evt());assert.deepEqual(f.calls,[f.c])
 })
+test('arrow keys focus only rendered rows in the modal and never select a session',()=>{
+    const f=fixture()
+    const rows=[{focus(){document.activeElement=this}},{focus(){document.activeElement=this}}]
+    const modal={querySelectorAll:()=>rows}
+    for(const target of [f.target,...rows]){
+        target.closest=()=>modal
+    }
+    f.target.focus=()=>{document.activeElement=f.target}
+    f.modal.searchInput={nativeElement:f.target}
+    const arrow=(key,extra={})=>f.modal.navigateResults(f.evt({key,currentTarget:document.activeElement,...extra}))
+    arrow('ArrowDown',{ctrlKey:true});assert.equal(document.activeElement,f.target)
+    arrow('ArrowDown');assert.equal(document.activeElement,rows[0])
+    arrow('ArrowDown');assert.equal(document.activeElement,rows[1])
+    arrow('ArrowDown');assert.equal(document.activeElement,f.target)
+    arrow('ArrowUp');assert.equal(document.activeElement,rows[1])
+    arrow('ArrowUp');assert.equal(document.activeElement,rows[0])
+    arrow('ArrowUp');assert.equal(document.activeElement,f.target)
+    arrow('ArrowDown',{isComposing:true});assert.equal(document.activeElement,f.target)
+    modal.querySelectorAll=()=>[]
+    arrow('ArrowDown');assert.equal(document.activeElement,f.target)
+    assert.deepEqual(f.calls,[])
+})
 test('old clicks and a pending Enter cannot select a replacement leaf with the same title or endpoint',()=>{
     const f=fixture()
     f.query('COM47')
@@ -133,6 +155,7 @@ test('real Pug/Angular templates expose the standalone action even when the side
         const parsed=parseTemplate(html,file)
         assert.deepEqual(parsed.errors??[],[],parsed.errors?.map(x=>x.msg).join('\n'))
     }
+    assert.match(read('../src/components/appRoot.component.pug'),/workspace-tab-finder/ )
     assert.match(read('../src/components/appRoot.component.pug'),/runWorkspaceAction\("core:find-open-sessions"\)/)
     assert.match(read('../src/components/profileTree.component.pug'),/openUniqueSearchResult\(\$event\)/)
     assert.match(read('../src/components/profileTree.component.pug'),/findOpenSessions\(\)/)

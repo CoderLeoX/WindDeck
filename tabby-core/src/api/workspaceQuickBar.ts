@@ -14,6 +14,9 @@ export interface WorkspaceQuickBarGroup {
 
 export abstract class WorkspaceQuickBarProvider {
     abstract get groups (): readonly WorkspaceQuickBarGroup[]
+    abstract get visibleGroups (): readonly WorkspaceQuickBarGroup[]
+    abstract get selectedGroup (): string|null
+    abstract selectGroup (title: string): void
     abstract get target (): string|null
     abstract get available (): boolean
     abstract activate (item: WorkspaceQuickBarItem): Promise<void>

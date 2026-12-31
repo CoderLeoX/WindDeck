@@ -22,6 +22,9 @@ export function quickCommandPayload (command: Pick<QuickCommand, 'text'|'appendC
     }
     let payload = command.text
     if (command.escaped) {
+        // An unpaired UTF-16 surrogate would be silently replaced by the
+        // UTF-8 transport, making the decoded confirmation diverge from TX.
+        if (/[\ud800-\udfff]/u.test(command.text)) { return null }
         payload = ''
         for (let i = 0; i < command.text.length; i++) {
             const char = command.text[i]
@@ -35,15 +38,36 @@ export function quickCommandPayload (command: Pick<QuickCommand, 'text'|'appendC
                 case 'r': payload += '\r'; break
                 case 'n': payload += '\n'; break
                 case 't': payload += '\t'; break
+                case 'a': payload += '\x07'; break
+                case 'b': payload += '\b'; break
+                case 'v': payload += '\v'; break
+                case 'f': payload += '\f'; break
                 case 'e': payload += '\x1b'; break
-                case 'x': {
-                    const hex = command.text.slice(i + 1, i + 3)
-                    if (!/^[0-7][0-9a-f]$/i.test(hex)) { return null }
+                case 'x':
+                case 'u': {
+                    const width = escape === 'x' ? 2 : 4
+                    const hex = command.text.slice(i + 1, i + 1 + width)
+                    if (hex.length !== width || !/^[0-9a-f]+$/i.test(hex) || parseInt(hex, 16) > 0x7f) { return null }
                     payload += String.fromCharCode(parseInt(hex, 16))
-                    i += 2
+                    i += width
                     break
                 }
-                default: return null
+                case 'c': {
+                    if (command.text[i + 1] === '-') { i++ }
+                    const key = command.text[++i]
+                    if (!key || !/^[a-z@\[\\\]\^_?]$/i.test(key)) { return null }
+                    payload += String.fromCharCode(key === '?' ? 0x7f : key.toUpperCase().charCodeAt(0) & 0x1f)
+                    break
+                }
+                default: {
+                    const octal = command.text.slice(i, i + 3)
+                    if (/^[01][0-7]{2}$/.test(octal)) {
+                        payload += String.fromCharCode(parseInt(octal, 8))
+                        i += 2
+                    } else if (escape === '0' && !/^\d$/.test(command.text[i + 1] ?? '')) {
+                        payload += '\x00'
+                    } else { return null }
+                }
             }
         }
     }
