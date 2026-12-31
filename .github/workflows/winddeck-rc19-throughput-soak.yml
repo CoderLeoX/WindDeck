@@ -79,14 +79,14 @@ jobs:
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
             'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
             'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
-            'throughput-scan.mjs'='7132a30871a14414c481256e63656722e22c0ce8ed2464b17f5e4d83033dd3f1'
-            'throughput-scan.test.mjs'='1e998e52e1e554a3661d80ef0a60848d6629be7670e805d1dc12360336d9efac'
+            'throughput-scan.mjs'='540f390c91948bc4bd9ebeada3df2b50dbbac2fe2420d9d1aaaa3808cbda43fc'
+            'throughput-scan.test.mjs'='6eb8ec42e551ddc8115f5e9e993939e315e8ca17db05b62c38d053598a8cb31a'
           }
           foreach($n in $hashes.Keys){if((Get-FileHash -LiteralPath (Join-Path $m $n) -Algorithm SHA256).Hash -ne $hashes[$n]){throw "Fixture hash mismatch $n"}}
           & node.exe --test --test-reporter=tap (Join-Path $m 'throughput-scan.test.mjs') | Tee-Object (Join-Path $env:RUNNER_TEMP 'windterm-build-evidence\throughput-scanner-unit.log')
           if($LASTEXITCODE -ne 0){throw 'Independent RAW/text rotation scanner self-test failed'}
           $tap=Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windterm-build-evidence\throughput-scanner-unit.log') -Raw
-          foreach($line in '# tests 4','# pass 4','# fail 0','# skipped 0'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw 'Scanner self-test summary mismatch'}}
+          foreach($line in '# tests 5','# pass 5','# fail 0','# skipped 0'){if($tap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw 'Scanner self-test summary mismatch'}}
           $venv=Join-Path $env:RUNNER_TEMP 'wallclock-venv'
           & python.exe -m venv $venv
           if($LASTEXITCODE -ne 0){throw 'Python fixture venv failed'}

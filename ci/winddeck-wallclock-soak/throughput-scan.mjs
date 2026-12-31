@@ -15,20 +15,21 @@ export function frame(id,n,nonce){
  const h=Buffer.from('WD_SOAK_'+id+'_'+String(n).padStart(6,'0')+'_'+nonce+'_','ascii')
  return Buffer.concat([h,unicode,Buffer.alloc(FRAME_BYTES-h.length-unicode.length-2,46),Buffer.from('\r\n')])
 }
-const nameRE=/^(WD-SOAK-([ABC])-\d+)-(\d{4}-\d{2}-\d{2})-([a-f0-9]{16})-(\d{4})(?:-text-(\d{4}))?\.(raw|log)$/
+const nameRE=/^(WD-SOAK-([ABC])-127\.0\.0\.1_(\d{1,5}))-(\d{4}-\d{2}-\d{2})-([a-f0-9]{16})-(\d{4})(?:-text-(\d{4}))?\.(raw|log)$/
 const frameRE=/^WD_SOAK_([ABC][1-9])_(\d{6})_/
 const tsRE=/^\[(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}\.\d{3}) ([+-]\d{2}:\d{2})\] /
-function entries(names){
+function entries(names,ports){
  return names.filter(n=>/\.raw$|\.log$/.test(n)).map(name=>{
   const m=nameRE.exec(name);assert.ok(m,'unexpected capture filename '+name)
-  const [_,prefix,route,date,id,seg,extra,kind]=m,segment=Number(seg),part=Number(extra??1)
+  const [_,prefix,route,port,date,id,seg,extra,kind]=m,segment=Number(seg),part=Number(extra??1)
+  assert.ok(Number.isInteger(ports[route])&&ports[route]>0&&ports[route]<=65535&&port===String(ports[route]),'capture filename endpoint mismatch '+name)
   assert.ok(segment>=1&&part>=1&&(extra===undefined||kind==='log'&&part>=2),'invalid segment numbering '+name)
   return {name,sessionKey:prefix+'-'+id,route,date,segment,part,kind}
  }).sort((a,b)=>a.route.localeCompare(b.route)||a.segment-b.segment||a.part-b.part)
 }
 export async function scanThroughput(recordingDir,before,readStatus,nonce,{finalIds=[],freeze={}}={}){
- assert.ok(before?.sessions,'missing pre-scan peer witness')
- const finalSet=new Set(finalIds),files=entries(await readdir(recordingDir)),fileProof={},by={},calendar={},routeInfo={}
+ assert.ok(before?.sessions&&before?.ports,'missing pre-scan peer witness/ports')
+ const finalSet=new Set(finalIds),files=entries(await readdir(recordingDir),before.ports),fileProof={},by={},calendar={},routeInfo={}
  const item=id=>by[id]??={rawCount:0,textCount:0,rawHash:createHash('sha256'),textHash:createHash('sha256'),files:new Set(),pending:0,sessionKey:null}
  const isFinal=id=>finalSet.has(id)||Boolean(freeze[id])
  const mark=(id,f)=>{const v=item(id);assert.ok(!v.sessionKey||v.sessionKey===f.sessionKey);v.sessionKey=f.sessionKey;v.files.add(f.name)}
@@ -110,7 +111,7 @@ export async function scanThroughput(recordingDir,before,readStatus,nonce,{final
   const prefixCounts=Object.fromEntries(dates.map(date=>[date,prefixes.filter(p=>p.date===date).length]))
   calendar[route]={dates,dateBoundaries,prefixCounts,offsets:[...new Set(prefixes.map(p=>p.offset))],firstStamp:prefixes[0]?.stamp,lastStamp:prefixes.at(-1)?.stamp}
  }
- const after=await readStatus();assert.ok(after?.sessions,'missing post-scan peer witness')
+ const after=await readStatus();assert.ok(after?.sessions&&after?.ports,'missing post-scan peer witness/ports');assert.deepEqual(after.ports,before.ports,'peer endpoint changed during scan')
  const out={}
  for(const [id,v] of Object.entries(before.sessions)){
   const end=after.sessions[id];assert.ok(end&&end.rx>=v.rx,'invalid peer count progression '+id);assert.equal(end.txBytes,0,'unexpected peer TX '+id)

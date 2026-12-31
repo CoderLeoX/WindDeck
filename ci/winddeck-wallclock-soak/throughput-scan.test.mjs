@@ -1,16 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {mkdtemp,writeFile,rm} from 'node:fs/promises'
+import {mkdtemp,writeFile,rm,rename} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {StringDecoder} from 'node:string_decoder'
 import {scanThroughput,frame,CAP_BYTES} from './throughput-scan.mjs'
 const nonce='SMOKE_0123456789abcdef',ts='[2026-12-30 08:55:00.000 +00:00] '
-const stem='WD-SOAK-B-12345-2026-12-30-0123456789abcdef'
+const stem='WD-SOAK-B-127.0.0.1_12345-2026-12-30-0123456789abcdef'
 const sha=b=>createHash('sha256').update(b).digest('hex')
 const data=(id,n)=>Buffer.concat(Array.from({length:n},(_,i)=>frame(id,i+1,nonce)))
-const pre=1001,newCount=1200,old=data('B1',pre),fresh=data('B2',newCount),all=Buffer.concat([old,fresh]),st={sessions:{B1:{rx:pre,closed:true,paused:true,txBytes:0,events:[],sentSHA256:sha(old)},B2:{rx:newCount,paused:true,txBytes:0,events:[],sentSHA256:sha(fresh)}}}
+const pre=1001,newCount=1200,old=data('B1',pre),fresh=data('B2',newCount),all=Buffer.concat([old,fresh]),st={ports:{B:12345},sessions:{B1:{rx:pre,closed:true,paused:true,txBytes:0,events:[],sentSHA256:sha(old)},B2:{rx:newCount,paused:true,txBytes:0,events:[],sentSHA256:sha(fresh)}}}
 async function seed(d,{midnight=false}={}){
  const out=[],decoder=new StringDecoder('utf8');let i=0,seg=1
  const transition=midnight? 700*512+Buffer.from('WD_SOAK_B1_000701_'+nonce+'_').length+1:Infinity
@@ -37,7 +37,7 @@ test('independent text split inside a line + two RAW slices + same endpoint B1/B
  assert.equal(Object.values(x.fileProof).filter(y=>y.kind==='raw').length,2)
  assert.equal(Object.values(x.fileProof).filter(y=>y.kind==='log'&&y.part>1).length,1)
  const freeze={B1:{count:x.B1.count,sha:x.B1.rawSHA256,textSHA:x.B1.textSHA},B2:{count:x.B2.count,sha:x.B2.rawSHA256,textSHA:x.B2.textSHA}}
- const stopped={sessions:{...st.sessions,B2:{...st.sessions.B2,rx:newCount+1,postStopSent:true,sentSHA256:'different after post-stop'}}}
+ const stopped={...st,sessions:{...st.sessions,B2:{...st.sessions.B2,rx:newCount+1,postStopSent:true,sentSHA256:'different after post-stop'}}}
  const after=await scanThroughput(d,stopped,async()=>stopped,nonce,{freeze});assert.equal(after.B2.count,newCount)
  }finally{await rm(d,{recursive:true,force:true})}
 })
@@ -69,5 +69,16 @@ test('natural two-day fixture model: RAW boundary inside Unicode scalar and text
   const buf=await import('node:fs/promises').then(fs=>fs.readFile(join(d,n)))
   await writeFile(join(d,n),Buffer.from(buf.toString('utf8').replaceAll('2026-12-31','2026-12-30')))
   await assert.rejects(scanThroughput(d,st,async()=>st,nonce,{finalIds:['B1','B2']}),/timestamp\/filename day mismatch/)
+ }finally{await rm(d,{recursive:true,force:true})}
+})
+
+test('reject wrong actual endpoint host, port or route and peer endpoint change',async()=>{
+ const d=await mkdtemp(join(tmpdir(),'throughput-endpoint-audit-'))
+ try{
+  await seed(d);const good=stem+'-0001.raw'
+  for(const [bad,error] of [[good.replace('127.0.0.1','127.0.0.2'),/unexpected capture filename/],[good.replace('_12345','_12346'),/capture filename endpoint mismatch/],[good.replace('WD-SOAK-B-','WD-SOAK-A-'),/capture filename endpoint mismatch/]]){
+   await rename(join(d,good),join(d,bad));try{await assert.rejects(scanThroughput(d,st,async()=>st,nonce,{finalIds:['B1','B2']}),error)}finally{await rename(join(d,bad),join(d,good))}
+  }
+  await assert.rejects(scanThroughput(d,st,async()=>({...st,ports:{B:12346}}),nonce,{finalIds:['B1','B2']}),/peer endpoint changed during scan/)
  }finally{await rm(d,{recursive:true,force:true})}
 })
