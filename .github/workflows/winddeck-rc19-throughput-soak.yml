@@ -77,7 +77,7 @@ jobs:
             'soak-gui.mjs'='da2cc38da39f60423bbf9153cd7763f9033a06b4b66729a47d74edcbd7ab6061'
             'soak-smoke.mjs'='1ac73d26518150deb39508733110effc720dd267d268a2d5d164390300e156e0'
             'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-            'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+            'win-isolation.mjs'='cef6bf579c493ca96ee31e985d8c4b3cddada9d54b73651f43723c28be9ff101'
             'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
             'throughput-scan.mjs'='7132a30871a14414c481256e63656722e22c0ce8ed2464b17f5e4d83033dd3f1'
             'throughput-scan.test.mjs'='1e998e52e1e554a3661d80ef0a60848d6629be7670e805d1dc12360336d9efac'
