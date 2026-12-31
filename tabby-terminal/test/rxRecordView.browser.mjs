@@ -17,6 +17,7 @@ const cls=(a,n)=>a.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text===n
 const plain=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2016,experimentalDecorators:true}}).outputText
 const componentAST=ast('rxRecordView.component.ts')
 const componentClass=cls(componentAST,'RxRecordViewComponent').getText(componentAST).replace(/^@Component\([\s\S]*?\n\}\)\s*/,'').replace('export class','class')
+const keyGuards=componentAST.statements.filter(n=>ts.isFunctionDeclaration(n)||ts.isVariableStatement(n)).map(n=>n.getText(componentAST)).join('\n')
 const hs=ast('../../../tabby-core/src/services/hotkeys.service.ts')
 const hotkeys=cls(hs,'HotkeysService').getText(hs).replace(/^@Injectable[^\n]+\n/,'').replace('export class','class')
 const serialAST=ast('../../../tabby-serial/src/components/serialTab.component.ts')
@@ -44,12 +45,13 @@ const config={ready$:{toPromise:()=>Promise.resolve()},enabledServices:s=>s,stor
 const peerTX=[],terminalTX=[];const hk=new HotkeysService({run:f=>f()},config,[{provide:()=>[]}],{platform:'windows'})
 ${plain('class SerialAdapter{'+nav+' init(){'+hook+';'+baseHook+'}}')}
 const peer=Object.assign(new SerialAdapter(),{hotkeys:hk,hasFocus:true,subscribeUntilDestroyed(o,f){o.subscribe(f)},logBrowseMode:false,frontendIsReady:false,frontend:{getSelection:()=>''},forEachFocusedTerminalPane(f){f(this)},sendInput(s){peerTX.push(...new TextEncoder().encode(s))}});peer.init()
-${plain(componentClass)}
+${plain(keyGuards+"\n"+componentClass)}
 RxRecordViewComponent.ctorParameters=()=>[{type:NgZone},{type:ElementRef}]
 Component({selector:'rx-record-view',standalone:true,imports:[CommonModule],template:${JSON.stringify(template)},styles:[${JSON.stringify(styles)}]})(RxRecordViewComponent)
 class Pane {
  constructor(){this.showRxRecordView=false;this.output$=new Subject();this.sessionChanged$=new Subject();this.session={receivedOutput$:new Subject()};this.profile={type:'serial'};this.hasFocus=true;this.multifocus={cancel:()=>window.broadcastCancelled=(window.broadcastCancelled??0)+1};this.zone=inject(NgZone);this.element=inject(ElementRef)}
  ngAfterViewInit(){this.xterm=new Terminal({cols:40,rows:12,scrollback:80,allowProposedApi:true});this.xterm.open(this.term.nativeElement);this.frontend={element:this.term.nativeElement,xterm:this.xterm,focus:(${plain('class Proto{'+focus+'}').match(/focus\(\)\s*\{[\s\S]*\n    \}/)[0].replace(/^focus\(\)/,'function()')})};this.xterm.onData(s=>terminalTX.push({id:this.id,bytes:[...new TextEncoder().encode(s)]}));window[this.id]=this;window.ready=!!window.A&&!!window.B}
+ forceDestroyReader(){this.zone.run(()=>this.showRxRecordView=false)}
  rx(s){const bytes=typeof s==='string'?new TextEncoder().encode(s):s;const at=Date.now();this.session?.receivedOutput$.next({data:bytes,receivedAt:at,omittedPrefixBytes:0});return new Promise(r=>this.xterm.write(bytes,r))}
  local(s){this.output$.next(s);return new Promise(r=>this.xterm.write(s,r))}
  reconnect(){this.oldSession=this.session;this.session=null;this.sessionChanged$.next(null);this.session={receivedOutput$:new Subject()};this.sessionChanged$.next(this.session)}
@@ -110,9 +112,33 @@ try{
  const beforeLocal=await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()}));await box().click();await box().press('Home');await box().press('End');assert.deepEqual(await page.evaluate(()=>({viewport:A.xterm.buffer.active.viewportY,selection:A.xterm.getSelection()})),beforeLocal)
  const perf=await page.evaluate(async()=>{const start=performance.now();let total=0;for(let i=0;i<150;i++){const s=('IPC '+i+' 中文🙂\r\n').repeat(10);total+=s.length;A.session.receivedOutput$.next({data:new TextEncoder().encode(s),receivedAt:Date.now(),omittedPrefixBytes:0})}return {ms:performance.now()-start,units:total}})
  await page.keyboard.press('Tab');await page.waitForTimeout(700);assert.match(await view().getByRole('status').textContent(),/1024 retained records/);assert.ok((await box().inputValue()).length<400000);await noTX()
+ // Adversarial real held-key closure gates: all ordered pairs, a
+ // readonly text target, pointer Close, actual terminal focus, blur and
+ // external component destruction. No hidden terminal keystroke.
+ const crossKeys=[]
+ for(const first of ['Enter','Escape','Space'])for(const second of ['Enter','Escape','Space'])if(first!==second){
+  await btn('Close RX records').focus();await page.keyboard.down(first);await page.keyboard.down(second);await page.keyboard.up(second);assert.equal(await view().isVisible(),true)
+  await page.keyboard.down(first);assert.equal(await view().isVisible(),true);await page.keyboard.up(first);assert.equal(await view().isVisible(),true);await noTX();crossKeys.push(first+'→'+second)
+ }
+ for(const first of ['Enter','Space']){await box().click();await page.keyboard.down(first);await page.keyboard.press('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.down(first);await page.keyboard.up(first);assert.equal(await view().isVisible(),true);await noTX()}
+ await btn('Close RX records').focus();await page.keyboard.down('Enter');await btn('Close RX records').click();assert.equal(await view().isVisible(),true);await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await view().isVisible(),true);await noTX()
+ // Click actual terminal while an earlier local key is held. The capture
+ // guard must intercept the repeat before xterm sees it, not merely block Close.
+ await btn('Close RX records').focus();await page.keyboard.down('Enter');await active().locator('.xterm-screen').click({position:{x:12,y:10}});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea);await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await view().isVisible(),true);await noTX()
+ await btn('Close RX records').focus();await page.keyboard.down('Space');await page.evaluate(()=>switchPane('B'));await page.waitForFunction(()=>document.activeElement===B.xterm.textarea);await page.keyboard.down('Space');await page.keyboard.up('Space');await noTX();await page.evaluate(()=>switchPane('A'));await view().waitFor()
+ await btn('Close RX records').focus();await page.keyboard.down('Enter');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.press('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.down('Enter');await page.keyboard.up('Enter');await noTX()
+ // An external tab/reader destruction must not retain the component,
+ // while already-held local key repeats are still quarantined globally.
+ await btn('Close RX records').focus();await page.keyboard.down('Escape');await page.evaluate(()=>{A.forceDestroyReader();A.xterm.focus()});await view().waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement===A.xterm.textarea);await page.keyboard.down('Escape');await page.keyboard.up('Escape');await noTX();assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0])
+ await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor();assert.equal(await box().inputValue(),'')
+ // Simulate an OS-lost release: after blur, a fresh trusted SAME key
+ // stroke (not autoRepeat) can re-arm, and never clears another held key.
+ const cdp=await page.context().newCDPSession(page);await btn('Close RX records').focus();const down={type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:false};await cdp.send('Input.dispatchKeyEvent',down);await page.evaluate(()=>window.dispatchEvent(new Event('blur')));assert.equal(await view().isVisible(),true);await cdp.send('Input.dispatchKeyEvent',down);await cdp.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await view().waitFor({state:'detached'});await noTX();await cdp.detach()
+ await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ await btn('Close RX records').dispatchEvent('keydown',{key:'Enter',code:'Enter',bubbles:true});await btn('Close RX records').click();await view().waitFor({state:'detached'});await noTX();await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
  // Actual local Escape release closes and unsubscribes; reopen starts clean.
  await page.keyboard.down('Escape');assert.equal(await view().isVisible(),true);await page.keyboard.up('Escape');await view().waitFor({state:'detached'});assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0]);await noTX()
- await page.evaluate(()=>A.rx('closed hidden\r\n'));await active().getByRole('button',{name:'RX time',exact:true}).focus();await page.keyboard.down('Enter');await view().waitFor();await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await btn('Pause capture').isVisible(),true);assert.equal(await box().inputValue(),'');await btn('Close RX records').click();await view().waitFor({state:'detached'});await page.evaluate(()=>A.xterm.focus());await page.keyboard.press('q');assert.deepEqual(await page.evaluate(()=>terminalTX),[{id:'A',bytes:[113]}]);assert.deepEqual(errors,[])
+ await page.evaluate(()=>A.rx('closed hidden\r\n'));await active().getByRole('button',{name:'RX time',exact:true}).focus();await page.keyboard.down('Enter');await view().waitFor();await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.equal(await btn('Pause capture').isVisible(),true);assert.equal(await box().inputValue(),'');await btn('Close RX records').click();await view().waitFor({state:'detached'});await page.evaluate(()=>A.xterm.focus());await page.keyboard.press('q');await page.keyboard.press('Enter');assert.deepEqual(await page.evaluate(()=>terminalTX),[{id:'A',bytes:[113]},{id:'A',bytes:[13]}]);assert.deepEqual(errors,[])
  // DECSET 1004 intentionally requests terminal focus notifications. Viewer
  // does not change that existing VT contract; ensure only focus reports and
  // never accidental user key bytes while its controls own focus.
@@ -126,5 +152,5 @@ try{
  const focusProtocol=await page.evaluate(n=>terminalTX.slice(n),readerBaseline)
  assert.deepEqual(focusProtocol,baselineFocusProtocol);assert.deepEqual(focusProtocol,[{id:'A',bytes:[27,91,79]},{id:'A',bytes:[27,91,73]}]);assert.ok(focusProtocol.every(v=>v.id==='A'&&JSON.stringify(v.bytes)===JSON.stringify([27,91,v.bytes[2]])&&[73,79].includes(v.bytes[2])),JSON.stringify(focusProtocol))
  assert.deepEqual(await page.evaluate(()=>peerTX),[]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,focusProtocol,baselineFocusProtocol,sustained,perf,errors,state}))
+ console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,errors,state}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
