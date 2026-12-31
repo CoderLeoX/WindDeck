@@ -97,7 +97,7 @@ jobs:
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'pane-connection-ssh-smoke.mjs'='7bf6f46bc6370ae9fd1f3a1d5657284453c3264e6f6ca3c71adce2e327204f2a'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -180,7 +180,7 @@ jobs:
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
               'pane-connection-serial-smoke.mjs'='a471950c354dc28a001bca9fc53bc84e6aa2dca5007408776fca6a0d4a73c3c6'
               'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
@@ -312,7 +312,7 @@ jobs:
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'address-entry-smoke.mjs'='96f1d8aa73a7db0971482c28fc3fc14ae15b34a44489b3931a50e1e54425f5e6'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
-              'win-isolation.mjs'='b174fd676a826da3451bfd52341366aeb5261afa38a2be1f3c46493479cebb84'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
