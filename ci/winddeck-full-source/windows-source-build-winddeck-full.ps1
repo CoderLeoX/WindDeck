@@ -129,7 +129,7 @@ if (version !== '0.1.0-rc.22' || !semver.valid(version)) {
     Tool node-version node.exe @('--version')
     Tool rust-version rustc.exe @('-vV')
     $tools=Join-Path $env:RUNNER_TEMP 'windterm-ci-tools'
-    Tool tools npm.cmd @('install','--prefix',$tools,'--no-audit','--no-fund','yarn@1.22.22','node-gyp@10.2.0','playwright-core@1.66.1','esbuild@0.28.2')
+    Tool tools npm.cmd @('install','--prefix',$tools,'--no-audit','--no-fund','yarn@1.22.22','node-gyp@10.2.0','playwright-core@1.66.1','esbuild@0.28.2','bootstrap@5.3.8')
     $env:Path="$tools\node_modules\.bin;$env:Path"
     $env:npm_config_node_gyp="$tools\node_modules\node-gyp\bin\node-gyp.js"
     $yarn="$tools\node_modules\.bin\yarn.cmd"
@@ -346,11 +346,18 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       $env:CHROMIUM_EXECUTABLE=$browser
       $jitLinks=@()
       try {
-        foreach($name in 'esbuild','playwright-core'){
+        foreach($name in 'esbuild','playwright-core','bootstrap'){
           $link=Join-Path $work ('node_modules\'+$name)
           $target=Join-Path $tools ('node_modules\'+$name)
           if(Test-Path -LiteralPath $link){throw "Unexpected pre-existing source JIT tool path: $name"}
           if(!(Test-Path -LiteralPath $target -PathType Container)){throw "Missing pinned CI tool: $name"}
+          # Rename's actual JIT fixture reads CSS from root node_modules;
+          # product bootstrap lives in tabby-core's separate lock. Use that
+          # exact locked 5.3.8 as an isolated fixture dependency only.
+          if($name -eq 'bootstrap'){
+            $meta=Get-Content -LiteralPath (Join-Path $target 'package.json') -Raw | ConvertFrom-Json
+            if($meta.version -cne '5.3.8' -or !(Test-Path -LiteralPath (Join-Path $target 'dist\css\bootstrap.min.css') -PathType Leaf)){throw 'Wrong locked Bootstrap CSS dependency for the JIT fixture'}
+          }
           New-Item -ItemType Junction -Path $link -Target $target | Out-Null
           $jitLinks+=@($link)
         }
