@@ -1,3 +1,4 @@
+import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
 import {poll,delay} from './smoke-lib.mjs'
 import {writeFile,readFile,readdir} from 'node:fs/promises'
@@ -1823,6 +1824,12 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.rc24SavedLayout=await verifyRC24SavedLayout(cdp,{wait,click,key,keyLetter,command,status,connections,tx,rx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,password,nonce,progress:value=>{evidence.rc24SavedLayout=value}})
   evidence.checks.rc24LayoutCredentialGuardAndLocalKeysZeroTX=true
   evidence.checks.rc24LayoutSnapshotFolderAndExplicitRecoveryExact=true
+
+  // RC25 direct saved-command edit uses a nonce-isolated group and fresh
+  // real loopback peers after all RC24 gates. It does not touch old fixtures.
+  evidence.rc25QuickBarModify=await verifyRC25QuickBarModify(cdp,{wait,click,key,command,status,connections,tx,exact,focusS,focusTextarea,pane,focused,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX=true
+  evidence.checks.rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget=true
 
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)

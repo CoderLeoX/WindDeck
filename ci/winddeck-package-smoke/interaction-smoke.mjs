@@ -1,3 +1,4 @@
+import {verifyRC25QuickBarModifyAfterRestart} from './rc25-quickbar-modify-native.mjs'
 import {verifyInteractionGui} from './interaction-gui.mjs'
 import {seedRC24LayoutProfile,verifyRC24SavedLayoutAfterRestart} from './rc24-saved-layout-gui.mjs'
 /* Windows GitHub Runner prototype. Use only a disposable runner and newly unpacked/test-installed EXE. */
@@ -171,6 +172,11 @@ try{
 
  guiEvidence.rc24SavedLayout.restart=await verifyRC24SavedLayoutAfterRestart(cdp,{configFile:fixturePaths.configFile,password,evidence:guiEvidence.rc24SavedLayout,poll})
  guiEvidence.checks.rc24LayoutPersistenceActualProcessRestartWithoutSession=true
+
+ assert.equal(guiEvidence.checks.rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX,true)
+ assert.equal(guiEvidence.checks.rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget,true)
+ guiEvidence.rc25QuickBarModify.restart=await verifyRC25QuickBarModifyAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc25QuickBarModify})
+ guiEvidence.checks.rc25NativeQuickBarModifyPersistsActualRestartWithoutSession=true
 
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
