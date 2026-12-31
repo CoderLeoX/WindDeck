@@ -1,24 +1,50 @@
-import { Component, Input, ViewChild, ElementRef, HostListener } from '@angular/core'
+import { Component, Input, ViewChild, ElementRef, HostListener, OnInit, OnDestroy } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 
 export interface SaveLayoutFolder { id: string, name: string }
 export interface SaveLayoutSelection { name: string, group: string }
+
+// An external forced close can destroy the dialog before the user releases
+// a local closing key. Keep only bounded key names (no component references)
+// until that key's real release or a fresh same-key stroke is witnessed.
+const orphanedLayoutKeys = new Set<string>()
+function guardOrphanedLayoutKey (event: KeyboardEvent): void {
+    if (!orphanedLayoutKeys.has(event.key)) { return }
+    if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
+        orphanedLayoutKeys.delete(event.key)
+        if (!orphanedLayoutKeys.size) {
+            document.removeEventListener('keydown', guardOrphanedLayoutKey, true)
+            document.removeEventListener('keyup', guardOrphanedLayoutKey, true)
+        }
+        if (event.type === 'keydown') { return }
+    }
+    event.preventDefault()
+    event.stopImmediatePropagation()
+}
+
+function quarantineLayoutKeys (keys: Set<string>): void {
+    if (!keys.size) { return }
+    if (!orphanedLayoutKeys.size) {
+        document.addEventListener('keydown', guardOrphanedLayoutKey, true)
+        document.addEventListener('keyup', guardOrphanedLayoutKey, true)
+    }
+    keys.forEach(key => orphanedLayoutKeys.add(key))
+}
 
 /** @hidden */
 @Component({
     selector: 'save-layout-modal',
     templateUrl: './saveLayoutModal.component.pug',
 })
-export class SaveLayoutModalComponent {
+export class SaveLayoutModalComponent implements OnInit, OnDestroy {
     @Input() folders: SaveLayoutFolder[] = []
     name = ''
     group = ''
     @ViewChild('nameInput') nameInput: ElementRef<HTMLInputElement>
-    private heldClosingKeys = new Set<string>()
-    private releaseUncertain = false
+    private readonly heldClosingKeys = new Set<string>()
     private pendingKey: { target: HTMLElement, key: string }|null = null
 
-    constructor (private modal: NgbActiveModal) { }
+    constructor (private modal: NgbActiveModal, private host: ElementRef<HTMLElement>) { }
 
     get valid (): boolean {
         return this.name.trim().length > 0 && this.name.trim().length <= 128 &&
@@ -31,12 +57,9 @@ export class SaveLayoutModalComponent {
         const target = event.target as HTMLElement
         const closingKey = ['Escape', 'Enter', ' '].includes(event.key)
         if (!closingKey) { return }
-        // Track even native select Enter / text Space, but leave their normal
-        // editing behavior intact. No other action may close while they are held.
-        if (!event.repeat && this.releaseUncertain) {
-            this.heldClosingKeys.clear()
-            this.releaseUncertain = false
-        }
+        if (!event.isTrusted) { this.pendingKey = null; event.preventDefault(); return }
+        // A fresh stroke can re-arm only its own key. Another key's
+        // release may have been lost while the window was blurred.
         this.heldClosingKeys.add(event.key)
         const action = event.key === 'Escape' ||
             (event.key === 'Enter' && !target.matches('select')) ||
@@ -51,8 +74,8 @@ export class SaveLayoutModalComponent {
 
     @HostListener('keyup', ['$event']) onKeyUp (event: KeyboardEvent): void {
         event.stopPropagation()
+        if (!event.isTrusted && ['Escape', 'Enter', ' '].includes(event.key)) { this.pendingKey = null; event.preventDefault(); return }
         if (!this.heldClosingKeys.delete(event.key)) { return }
-        if (!this.heldClosingKeys.size) { this.releaseUncertain = false }
         const pending = this.pendingKey
         this.pendingKey = null
         if (!pending || pending.key !== event.key) { return }
@@ -70,18 +93,38 @@ export class SaveLayoutModalComponent {
         }
     }
 
-    @HostListener('document:keyup', ['$event']) onOutsideKeyUp (event: KeyboardEvent): void {
-        if (this.heldClosingKeys.delete(event.key)) {
-            if (!this.heldClosingKeys.size) { this.releaseUncertain = false }
-            this.pendingKey = null
-            event.preventDefault()
-            event.stopPropagation()
+    // Scope this capture listener to the dialog's lifetime. If the enclosing
+    // modal or a racing focus restoration takes focus, closing keys still
+    // belong to the dialog and must not reach the terminal before keyup.
+    private readonly outsideClosingKey = (event: KeyboardEvent): void => {
+        if (event.target instanceof Node && this.host.nativeElement.contains(event.target) ||
+            !['Escape', 'Enter', ' '].includes(event.key)) { return }
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        this.pendingKey = null
+        if (!event.isTrusted) { return }
+        if (event.type === 'keydown') {
+            this.heldClosingKeys.add(event.key)
+        } else {
+            this.heldClosingKeys.delete(event.key)
         }
     }
 
+    ngOnInit (): void {
+        document.addEventListener('keydown', this.outsideClosingKey, true)
+        document.addEventListener('keyup', this.outsideClosingKey, true)
+    }
+
+    ngOnDestroy (): void {
+        document.removeEventListener('keydown', this.outsideClosingKey, true)
+        document.removeEventListener('keyup', this.outsideClosingKey, true)
+        quarantineLayoutKeys(this.heldClosingKeys)
+    }
+
     @HostListener('window:blur') onWindowBlur (): void {
+        // Only a witnessed release or fresh stroke of the SAME key can
+        // retire its state. Never clear other held keys after window blur.
         this.pendingKey = null
-        this.releaseUncertain = this.heldClosingKeys.size > 0
     }
 
     @HostListener('focusout') onFocusOut (): void { this.pendingKey = null }

@@ -16,6 +16,7 @@ const cls=(a,n)=>a.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text===n
 const extract=(p,n,methods)=>{const a=ast(p),nodes=cls(a,n).members.filter(m=>methods.includes(m.name?.getText(a)));assert.equal(nodes.length,methods.length);return nodes.map(m=>m.getText(a)).join('\n')}
 const plain=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2016,experimentalDecorators:true}}).outputText
 const modalAST=ast('components/saveLayoutModal.component.ts')
+const orphanGuard=modalAST.statements.filter(n=>ts.isFunctionDeclaration(n)||ts.isVariableStatement(n)).map(n=>n.getText(modalAST)).join('\n')
 const dialog=cls(modalAST,'SaveLayoutModalComponent').getText(modalAST).replace(/^@Component\([\s\S]*?\n\}\)\s*/,'').replace('export class','class')
 const hs=ast('services/hotkeys.service.ts')
 const hotkeys=cls(hs,'HotkeysService').getText(hs).replace(/^@Injectable[^\n]+\n/,'').replace('export class','class')
@@ -48,7 +49,7 @@ visit(x);assert.ok(keyboard&&action)
 const keyboardSetup=plain('function attach(frontend){(function(){const keyboardEventHandler='+keyboard+';this.xterm.attachCustomKeyEventHandler('+action+')}).call(frontend)}')
 const entry=`
 import 'zone.js';import '@angular/localize/init';import '@angular/compiler'
-import {Component,Pipe,Input,Output,ViewChild,HostListener,Inject,NgZone,EventEmitter,inject} from '@angular/core'
+import {Component,Pipe,Input,Output,ViewChild,ElementRef,HostListener,Inject,NgZone,EventEmitter,inject} from '@angular/core'
 import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms'
 import {bootstrapApplication} from '@angular/platform-browser';import {NgbModule,NgbModal,NgbActiveModal} from '@ng-bootstrap/ng-bootstrap'
 import {Subject,filter} from 'rxjs';import {Terminal} from '@xterm/xterm'
@@ -62,8 +63,8 @@ ${plain(methods)}
 ${keyboardSetup}
 ${configProxy}
 class Translate{transform(v){return v}};Pipe({name:'translate',standalone:true})(Translate)
-${plain(dialog)}
-SaveLayoutModalComponent.ctorParameters=()=>[{type:NgbActiveModal}]
+${plain(orphanGuard+'\n'+dialog)}
+SaveLayoutModalComponent.ctorParameters=()=>[{type:NgbActiveModal},{type:ElementRef}]
 Component({selector:'save-layout-modal',standalone:true,imports:[CommonModule,FormsModule,Translate],template:${JSON.stringify(template)}})(SaveLayoutModalComponent)
 const folders=()=>[{id:'parent',name:'Servers'},{id:'dest',name:'Lab',parentGroupId:'parent'},{id:'other',name:'QA'}]
 let saved=Number(localStorage.layoutSaves||0),created=0,tx=[],notices=[],history=0,waitCapture=null,releaseCapture=null,captureStarted=false,tokenReads=[],restoreOrderAfterSecond=false
@@ -85,13 +86,13 @@ const initialRatios=[.35,.65],initialInner=[.4,.6]
 const app=Object.assign(new ActualApp(),{tabs:[a,b],activeTab:b})
 const layouts=Object.assign(new ActualLayout(),{id:'split-layout',config,notifications:{error:t=>notices.push(t)},translate:{instant:x=>x},splitTabRecoveryProvider:new ActualSplitProvider()})
 const peer=Object.assign(new SerialAdapter(),{hotkeys,hasFocus:true,subscribeUntilDestroyed(o,f){o.subscribe(f)},logBrowseMode:false,frontendIsReady:false,frontend:{getSelection:()=>''},forEachFocusedTerminalPane(f){f(this)},sendInput(s){tx.push(...new TextEncoder().encode(s))}});peer.init()
-let queuedFront,command,modal
+let queuedFront,command,modal,lastRef
 class Fixture{
- constructor(){const zone=inject(NgZone);modal=inject(NgbModal);const core=Object.assign(new ActualCore(),{app,profilesService:profileService,splitLayoutProfilesService:layouts,ngbModal:modal,translate:{instant:x=>x},hostApp:{platform:'windows'}})
+ constructor(){const zone=inject(NgZone);modal=inject(NgbModal);const core=Object.assign(new ActualCore(),{app,profilesService:profileService,splitLayoutProfilesService:layouts,ngbModal:{open:(...args)=>lastRef=modal.open(...args)},translate:{instant:x=>x},hostApp:{platform:'windows'}})
  this.capture=async()=>{command=(await core.provide({tab:a})).find(c=>c.id==='core:save-split-tab-as-profile');if(!command)throw Error('layout command missing');return true}
  this.open=async()=>{await this.capture();return zone.run(()=>command.run())}
  window.capture=()=>this.capture();window.runCaptured=()=>zone.run(()=>command.run())
- window.queuedFocus=()=>queuedFront.focus()
+ window.queuedFocus=()=>queuedFront.focus();window.forceModalClose=()=>zone.run(()=>lastRef.close(null))
  window.reset=()=>zone.run(()=>{app.tabs=[a,b];a.root.children=[a.leaves[0],inner];a.root.ratios=initialRatios.slice();inner.ratios=initialInner.slice();inner.children=a.leaves.slice(1);for(const leaf of a.leaves){leaf.parent=a;leaf.unrecoverable=false}config.store.groups=folders();waitCapture=null;releaseCapture=null;captureStarted=false;tokenReads=[];restoreOrderAfterSecond=false;for(const leaf of a.leaves){leaf.profile.options.password=null;leaf.profile.options.port=22}})
  window.mutate=kind=>zone.run(()=>{if(kind==='root')app.tabs=[b];if(kind==='ratio')a.root.ratios[0]=.2;if(kind==='leaf'){inner.children=[a.leaves[2],a.leaves[1]]}if(kind==='folder'){config.store.groups[1]={...config.store.groups[1]}}if(kind==='ancestor')config.store.groups[0].name='Changed';if(kind==='deleteFolder')config.store.groups.splice(1,1);if(kind==='cycle')config.store.groups[0].parentGroupId='dest';if(kind==='duplicateFolder')config.store.groups.push({...config.store.groups[1]});if(kind==='profile')a.leaves[0].profile=new ConfigProxy({id:'saved-A1',type:'ssh',options:{host:'synthetic-A1',input:{mode:'text'}}},{id:'',type:'ssh',options:{host:'default',port:22,password:null,input:{mode:'text',echo:false}}});if(kind==='unrecoverable')a.leaves[1].unrecoverable=true;if(kind==='profileEdit'){a.leaves[0].profile.options.host='live-edited';a.leaves[0].profile.options.input.mode='binary'};if(kind==='transientOrder'){a.root.children.splice(0,2,inner,a.leaves[0]);a.root.ratios=[.2,.8];restoreOrderAfterSecond=true};if(kind==='inlinePassword')a.leaves[0].profile.options.password='synthetic-legacy-password';if(kind==='nonfinite')a.leaves[0].profile.options.port=Infinity})
  window.holdCapture=()=>{waitCapture=new Promise(r=>releaseCapture=r);captureStarted=false;tokenReads=[]}
@@ -181,15 +182,39 @@ try{
  // enclosing modal window. A fresh stroke remains functional.
  await openFromTerm();await name.focus();await page.keyboard.down('Enter');await page.locator('ngb-modal-window').focus();await page.keyboard.up('Enter');await expectOpen();await doCancel();await noChange(0)
  await openFromTerm();await name.focus();await page.keyboard.down('Escape');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.down('Escape');await page.keyboard.up('Escape');await expectOpen();await doCancel();await noChange(0)
- // Outside release lost on blur: no mouse dismissal; a fresh non-repeat
- // keydown (simulated lost OS release) retires uncertainty.
+ // Cross-key blur: a fresh different closing key cannot retire the
+ // first held key even after blur. Test trusted CDP keyboard events.
+ for(const [first,second,button] of [['Enter','Escape',false],['Escape','Enter',false],['Space','Escape',true],['Escape','Space',true]]){
+  await openFromTerm();if(button)await save.focus()
+  await page.keyboard.down(first);await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+  await page.keyboard.down(second);await page.keyboard.up(second);await expectOpen()
+  await page.keyboard.down(first);await page.keyboard.up(first);await expectOpen();await doCancel();await noChange(0)
+ }
+ // A lost OS release may be recovered by a trusted fresh stroke of the
+ // SAME key. Neither a synthetic release nor different key closes.
+ const cdp=await page.context().newCDPSession(page)
  await openFromTerm();await page.keyboard.down('Escape');await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await cancel.click();await expectOpen()
- await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})));await page.keyboard.up('Enter');await name.waitFor({state:'detached'});await page.keyboard.up('Escape');await noChange(0)
+ await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keyup',{key:'Escape',bubbles:true,cancelable:true})));await expectOpen()
+ await cancel.click();await expectOpen()
+ await page.evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})))
+ await page.keyboard.up('Enter');await expectOpen()
+ await name.focus();await cdp.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,autoRepeat:false})
+ await page.keyboard.up('Escape');await name.waitFor({state:'detached'});await noChange(0)
+ // Force real terminal focus while the modal exists. Its scoped capture
+ // must intercept held closing-key repeats before xterm receives them.
+ await openFromTerm();await page.keyboard.down('Enter');await page.evaluate(()=>window.focusTerminal())
+ assert.equal(await page.evaluate(()=>document.activeElement?.matches('.xterm-helper-textarea')),true)
+ await page.keyboard.down('Enter');await page.keyboard.up('Enter');await expectOpen()
+ await doCancel();await noChange(0)
  // Normal Space typing, Enter and mouse cancel still work.
  await openFromTerm();await name.fill('');await name.press('a');await name.press('Space');await name.press('b');assert.equal(await name.inputValue(),'a b');await name.press('Enter');await name.waitFor({state:'detached'});await noChange(1)
  await openFromTerm();await cancel.click();await name.waitFor({state:'detached'});await noChange(1)
  await openFromTerm();await page.locator('ngb-modal-window').click({position:{x:8,y:8}});await name.waitFor({state:'detached'});await noChange(1)
+ // External forced close while Enter is down; component teardown must
+ // preserve only the held-key quarantine until the actual release.
+ await openFromTerm();await page.keyboard.down('Enter');await page.evaluate(()=>window.forceModalClose());await name.waitFor({state:'detached'});await page.waitForFunction(()=>document.activeElement?.matches('.xterm-helper-textarea'))
+ await page.keyboard.down('Enter');await page.keyboard.up('Enter');await noChange(1)
  await page.evaluate(()=>window.focusTerminal());await page.keyboard.press('Escape');await page.keyboard.press('Enter');await page.keyboard.press('Space');assert.deepEqual((await snap()).tx,[27,13,32]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({pass:true,actualNgbModalXterm:true,crossClosingChords:5,heldClickGuard:3,focusBlurRelease:true,positive:(await snap()).tx}))
+ console.log(JSON.stringify({pass:true,actualNgbModalXterm:true,crossClosingChords:5,heldClickGuard:3,focusBlurRelease:true,crossBlurChords:4,realOutsideXtermFocus:true,syntheticReleaseRejected:true,sameKeyRecovery:true,forcedCloseQuarantine:true,positive:(await snap()).tx}))
 
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
