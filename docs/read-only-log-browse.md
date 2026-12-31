@@ -10,3 +10,11 @@ Open the terminal context menu or command palette and choose **Browse logs with 
 - This mode is unavailable during an active XMODEM/blocked transfer or alternate-screen application; start an XMODEM transfer only after resuming normal input. It is a read-only diagnostic feature for ordinary log output, not a full-screen application's interactive mode or a complete Vim-style local editor. Terminal input protocol replies are gated as well while browsing.
 
 Reference for the interaction goal: WindTerm's publicly documented [Remote Mode and Local Mode](https://kingtoolbox.github.io/2020/06/21/keyboard-modes/). This implementation uses WindDeck's own terminal and input paths.
+
+### Find in the persisted text-log tail
+
+In the SSH or Serial recording panel, choose **Preview latest text log**, then **Find in snapshot**. Enter a literal query (up to 128 UTF-16 code units); **Match case**, **Previous match**, and **Next match** operate only on the displayed, read-only snapshot. Next/Previous wrap and select the matching text for native copy. A `4096+` count means the first 4096 non-overlapping matches are available in this snapshot.
+
+- Search does not read any additional files, modify recorded data, or send terminal commands. It searches only the latest 64 KiB of the current writer-owned text-log slice, not the entire log/directory or terminal history. Unicode case-insensitive matching uses literal Unicode simple folding (not a regex query); CRLF/CR are displayed using the native textarea's LF representation.
+- **Refresh preview**, slice rotation, changing recording controller, or hiding the preview clears the Find query and results. Refresh explicitly reads the current bounded tail. A query is pane-local and not saved to profiles or history.
+- To examine earlier slices or bytes, use **Open log directory** and an external text editor. No automatic filesystem scan or arbitrary filename input is added.

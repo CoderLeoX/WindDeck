@@ -1,7 +1,7 @@
-div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation()', (contextmenu)='$event.stopPropagation()', (wheel)='$event.stopPropagation()', (mouseup)='$event.stopPropagation()', (auxclick)='$event.stopPropagation()', (keydown)='$event.stopPropagation()', (keyup)='$event.stopPropagation()')
+div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation()', (contextmenu)='$event.stopPropagation()', (wheel)='$event.stopPropagation()', (mouseup)='$event.stopPropagation()', (auxclick)='$event.stopPropagation()')
     button.btn.btn-sm.btn-link(type='button', *ngIf='p.available || expanded', (click)='toggle()', [attr.aria-expanded]='expanded') {{expanded ? "Hide text preview" : "Preview latest text log"}}
     ng-container(*ngIf='expanded')
-        button.btn.btn-sm.btn-secondary.me-2(type='button', (click)='p.refresh()', [attr.aria-disabled]='!p.available || p.opening') {{p.opening ? "Reading…" : "Refresh preview"}}
+        button.btn.btn-sm.btn-secondary.me-2(type='button', (click)='refresh()', [attr.aria-disabled]='!p.available || p.opening') {{p.opening ? "Reading…" : "Refresh preview"}}
         .small.text-muted Read-only snapshot of the latest 64 KiB in the current text slice only; not terminal screen timestamps. Refresh after rotation; earlier slices are available via Open log directory. No automatic reads.
         .small.text-warning(role='status', *ngIf='!p.result && !p.opening && !p.error') No current text snapshot. Refresh after the next logged data or rotation.
         .small.text-warning(role='alert', *ngIf='p.error') {{p.error}}
@@ -11,4 +11,13 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
             .small.text-warning(*ngIf='result.pendingUTF8') Incomplete trailing UTF-8 omitted; refresh after more data.
         //- Keep the focused read-only control mounted even when rotation
         //- invalidates the displayed snapshot. Do not send a reader back to xterm.
-        textarea.form-control.form-control-sm(readonly, [value]='p.result?.text || ""', aria-label='Read-only text log preview', spellcheck='false', wrap='off')
+        button.btn.btn-sm.btn-secondary.me-2(*ngIf='p.result', type='button', (click)='toggleFind()', [attr.aria-expanded]='findOpen') {{findOpen ? "Hide log Find" : "Find in snapshot"}}
+        .log-find-controls(*ngIf='findOpen && p.result')
+            input.form-control.form-control-sm(type='text', #findInput, aria-label='Find literal in log snapshot', maxlength='128', autocomplete='off', [value]='findQuery', (input)='setFindQuery($any($event.target).value)')
+            label.small
+                input(type='checkbox', [checked]='findMatchCase', (change)='setFindMatchCase($any($event.target).checked)')
+                |  Match case
+            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(-1)', [disabled]='!findMatches.length') Previous match
+            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(1)', [disabled]='!findMatches.length') Next match
+            .small(role='status') {{findQuery ? (findMatches.length + (findCapped ? "+" : "") + " matches" + (findIndex >= 0 ? " · " + (findIndex+1) : "")) : "Literal search of this snapshot only"}}
+        textarea.form-control.form-control-sm(readonly, #textPreview, [value]='p.result?.text || ""', aria-label='Read-only text log preview', spellcheck='false', wrap='off')

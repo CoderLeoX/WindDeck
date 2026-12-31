@@ -154,3 +154,20 @@ test('preview does not fabricate a replacement character for concurrently incomp
     await writeFile(path,Buffer.from('tail中'));await p.refresh()
     assert.equal(p.result?.text,'tail中');assert.equal(p.result?.pendingUTF8,false)
 }))
+
+test('literal Find uses native textarea UTF-16 offsets, case and bounded matches', async () => {
+    const {findLogTailMatches}=await import('../../tabby-terminal/src/recording/logTailFind')
+    const text='x\r\n中文🙂 a.B a.b\rK K ß ss'
+    const normalized=text.replace(/\r\n?/g,'\n')
+    const selected=(q:string, matchCase=false)=>findLogTailMatches(text,q,matchCase).matches.map(({start,end})=>normalized.slice(start,end))
+    assert.deepEqual(selected('中文🙂'),['中文🙂'])
+    assert.deepEqual(selected('a.b'),['a.B','a.b'])
+    assert.deepEqual(selected('a.b',true),['a.b'])
+    assert.deepEqual(selected('k'),['K','K'])
+    assert.deepEqual(selected('ss'),['ss'])
+    assert.deepEqual(selected('.*'),[])
+    for (const q of ['', 'x\n','x'.repeat(129),'\ud800','\udfff'])assert.equal(findLogTailMatches(text,q).matches.length,0)
+    const capped=findLogTailMatches('a'.repeat(logPreviewLimit),'a')
+    assert.equal(capped.matches.length,4096);assert.equal(capped.capped,true)
+    assert.equal(findLogTailMatches('a'.repeat(4096),'a').capped,false)
+})

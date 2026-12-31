@@ -831,5 +831,18 @@ test('direct Modify matches exact unique raw command and saves only approved dra
     x.config.store.terminal.quickCommands.push({title:'read-only',commands:[{title:'other',text:'x'}]})
     x.config.changed$.emit();await panel.modify(panel.groups[0].commands[0]);assert.equal(opens,5)
     assert.ok(notifications.length>=5)
+    // Direct removal uses the same exact snapshot and no other write path.
+    x.config.store.terminal.quickCommands.pop();x.config.changed$.emit()
+    const beforeRemove=JSON.parse(JSON.stringify(x.config.store.terminal.quickCommands))
+    p=panel.modify(current);reject(new Error('cancel removal'));await p
+    p=panel.modify(current);x.config.store.commandBlacklist=['terminal:manage-quickbar'];resolve('remove');await p
+    assert.equal(saves,1);delete x.config.store.commandBlacklist
+    p=panel.modify(current);x.config.store.terminal.quickCommands[1].commands[0].text='newer';resolve('remove');await p
+    assert.equal(saves,1);assert.equal(x.config.store.terminal.quickCommands[0].commands[0].title,'New')
+    x.config.store.terminal.quickCommands[1].commands[0].text=beforeRemove[1].commands[0].text
+    p=panel.modify(current);resolve('remove');await p
+    beforeRemove[0].commands.splice(0,1)
+    assert.equal(saves,2);assert.deepEqual(x.config.store.terminal.quickCommands,beforeRemove)
+    await panel.modify(current);assert.equal(saves,2)
     assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
 })

@@ -72,6 +72,7 @@ export class AppService {
     private tabRemoved = new Subject<BaseTabComponent>()
     private tabClosed = new Subject<BaseTabComponent>()
     private tabDragActive = new BehaviorSubject<BaseTabComponent|null>(null)
+    private rootTabDrag?: { tab: BaseTabComponent, roots: BaseTabComponent[], pins: boolean[] }
     private ready = new AsyncSubject<void>()
     private recoveryStateChangedHint = new Subject<void>()
 
@@ -99,6 +100,7 @@ export class AppService {
         @Inject(BOOTSTRAP_DATA) private bootstrapData: BootstrapData,
     ) {
         this.tabsChanged$.subscribe(() => {
+            this.rootTabDrag = undefined
             this.recoveryStateChangedHint.next()
         })
 
@@ -484,6 +486,21 @@ export class AppService {
         this.tabsChanged.next()
     }
 
+    /** Same-strip drag only: never use a stale root order or pin section. */
+    moveDraggedRootTabToIndex (tab: BaseTabComponent, from: number, to: number): void {
+        const drag = this.rootTabDrag
+        this.rootTabDrag = undefined
+        if (!drag || drag.tab !== tab || tab.parent || !Number.isInteger(from) || !Number.isInteger(to) ||
+            drag.roots[from] !== tab || to < 0 || to >= drag.roots.length ||
+            this.tabs.length !== drag.roots.length ||
+            this.tabs.some((root, i) => root !== drag.roots[i] || root.pinned !== drag.pins[i])) { return }
+        const bounds = this.getTabReorderBounds(tab)
+        if (from < bounds.min || from > bounds.max ||
+            this.tabs.slice(bounds.min, bounds.max + 1).some(root => root.pinned !== tab.pinned)) { return }
+        const target = this.clampTabIndexToBounds(tab, to)
+        if (target !== from) { this.moveTabToIndex(tab, target) }
+    }
+
     renameTab (tab: BaseTabComponent, isCurrent: () => boolean = () => true): void {
         const modal = this.ngbModal.open(RenameTabModalComponent, { keyboard: false })
         modal.componentInstance.value = tab.customTitle || tab.title
@@ -621,11 +638,14 @@ export class AppService {
 
     /** @hidden */
     emitTabDragStarted (tab: BaseTabComponent): void {
+        this.rootTabDrag = !tab.parent && this.tabs.includes(tab)
+            ? { tab, roots: [...this.tabs], pins: this.tabs.map(root => root.pinned) } : undefined
         this.tabDragActive.next(tab)
     }
 
     /** @hidden */
     emitTabDragEnded (): void {
+        this.rootTabDrag = undefined
         this.tabDragActive.next(null)
     }
 

@@ -241,6 +241,12 @@ export class AppRootComponent implements OnDestroy {
 
     onTabsReordered (event: CdkDragDrop<BaseTabComponent[]>) {
         const tab: BaseTabComponent = event.item.data
+        if (event.previousContainer === event.container) {
+            if (event.isPointerOverContainer) {
+                this.app.moveDraggedRootTabToIndex(tab, event.previousIndex, event.currentIndex)
+            }
+            return
+        }
         if (!this.app.tabs.includes(tab)) {
             if (tab.parent instanceof SplitTabComponent) {
                 tab.parent.removeTab(tab)

@@ -127,5 +127,32 @@ try{
  await p.reload();await p.waitForFunction(()=>window.ready);await zero();assert.equal((await snap()).config[0].commands[0].title,'Updated')
  const send=p.getByRole('button',{name:'Storage: Updated',exact:true});p.once('dialog',d=>d.dismiss());await send.click();await zero();assert.equal((await snap()).confirms[0].defaultId,0)
  p.once('dialog',d=>d.accept());await send.click();const final=await snap();assert.deepEqual(final.a,[...new TextEncoder().encode('echo NEW\r')]);assert.deepEqual(final.b,[]);assert.equal(final.confirms.length,2)
- assert.deepEqual(errors,[]);console.log(JSON.stringify({pass:true,heldCopyZero:true,offlineEdit:true,heldMouseCancel:true,crossBlurOutside:true,sameKeyRecovery:true,forcedCloseGuard:true,seededOpenerGuard:true,pencilAllKeysTransferred:true,pencilOutsideFreshNative:true,failedOpenRetainsOwnership:true,syntheticReleaseRejected:true,trustedEvents:saved.keys.filter(k=>k.trusted).length,persisted:true,explicitBytes:final.a,otherPeer:final.b}))
+ // Direct Remove is a local draft, targeting the original title even if edited.
+ await p.reload();await p.waitForFunction(()=>window.ready);await zero()
+ const beforeRemove=await snap(), removeBox=modal.getByLabel('Remove this saved command')
+ const removePencil=p.getByRole('button',{name:'Modify saved command: Storage: Updated',exact:true})
+ const openRemove=async()=>{await removePencil.click();await modal.waitFor({state:'visible'});await removeBox.check();assert.match(await modal.innerText(),/Save will remove the original command:\s*Updated/);assert.equal(await title.isDisabled(),true)}
+ const unchangedRemove=async()=>{await zero();const s=await snap();assert.equal(s.saves,0);assert.equal(s.confirms.length,0);assert.deepEqual(s.config,beforeRemove.config)}
+ await p.locator('#offline').click();await openRemove();await unchangedRemove();await modal.getByRole('button',{name:'Cancel'}).click();await closed();await unchangedRemove()
+ await openRemove();await removeBox.focus();await p.keyboard.press('Escape');await closed();await unchangedRemove()
+ // Opening with held keys, stale browser focus and explicit pointer Save.
+ await removePencil.focus();await p.keyboard.down('x');await p.keyboard.down('Enter');await modal.waitFor({state:'visible'});await p.keyboard.up('Enter');await removeBox.check();await modal.getByRole('button',{name:'Save'}).click();await modal.waitFor({state:'visible'})
+ await p.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.fixture.a.term.focus()});await p.keyboard.down('x');await p.keyboard.up('x');await unchangedRemove();await modal.getByRole('button',{name:'Cancel'}).click();await closed();await unchangedRemove()
+ // Checkbox held while forced destruction: orphan guard consumes its repeat.
+ await openRemove();await removeBox.focus();await p.keyboard.down('Space');await p.evaluate(()=>window.fixture.ref.close(null));await closed();await p.evaluate(()=>window.fixture.b.term.focus());await p.keyboard.down('Space');await p.keyboard.up('Space');await unchangedRemove()
+ // Concurrent raw config mutation prevents removal; no sibling is lost.
+ await openRemove();await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[1].commands[0].text='new concurrent');await modal.getByRole('button',{name:'Save'}).click();await closed();await zero()
+ const concurrentRemove=await snap();assert.equal(concurrentRemove.saves,0);assert.equal(concurrentRemove.config[0].commands[0].title,'Updated');assert.equal(concurrentRemove.config[1].commands[0].text,'new concurrent');assert.match(concurrentRemove.notices.at(-1),/changed while editing/)
+ await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[1].commands[0].text='show state');await unchangedRemove()
+ // Toggle intent off restores exact edit draft; intent alone never saves.
+ await removePencil.click();await modal.waitFor({state:'visible'});await title.fill('not original');await removeBox.check();assert.match(await modal.innerText(),/Save will remove the original command:\s*Updated/);await removeBox.uncheck();assert.equal(await title.inputValue(),'not original');await unchangedRemove();await modal.getByRole('button',{name:'Cancel'}).click();await closed()
+ // Explicit Save, only the exact original is removed; peer TX unchanged.
+ await openRemove();await unchangedRemove();await modal.getByRole('button',{name:'Save'}).click();await closed();await zero()
+ const removed=await snap(),expected=structuredClone(beforeRemove.config);expected[0].commands.splice(0,1);assert.equal(removed.saves,1);assert.deepEqual(removed.config,expected);assert.equal(removed.confirms.length,0);const removeTrustedEvents=removed.keys.filter(k=>k.trusted).length;assert.ok(removeTrustedEvents>=10);assert.ok(removed.keys.some(k=>k.trusted&&k.repeat&&k.key==='x'));assert.ok(removed.keys.some(k=>k.trusted&&k.repeat&&k.key===' '));assert.ok(removed.keys.some(k=>k.trusted&&k.type==='keyup'&&k.key==='Enter'))
+ await p.reload();await p.waitForFunction(()=>window.ready);await zero();assert.deepEqual((await snap()).config,expected);assert.equal(await removePencil.count(),0)
+ // Removing the last command preserves the explicitly configured group itself.
+ await p.getByRole('button',{name:'Modify saved command: Inspect: Status',exact:true}).click();await modal.waitFor({state:'visible'});await removeBox.check();await modal.getByRole('button',{name:'Save'}).click();await closed();expected[1].commands=[];await zero();assert.deepEqual((await snap()).config,expected)
+ // Remaining commands stay subject to explicit exact-target confirmation.
+ const survivor=p.getByRole('button',{name:'Storage: Other',exact:true});p.once('dialog',d=>d.dismiss());await survivor.click();await zero();p.once('dialog',d=>d.accept());await survivor.click();assert.deepEqual((await snap()).a,[...new TextEncoder().encode('echo OTHER')]);assert.deepEqual((await snap()).b,[])
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({pass:true,removeDraftCancel:true,removeHeldOutsideZero:true,removeForcedCloseZero:true,removeStaleRejected:true,removePersists:true,emptyGroupPreserved:true,removeTrustedEvents,heldCopyZero:true,offlineEdit:true,heldMouseCancel:true,crossBlurOutside:true,sameKeyRecovery:true,forcedCloseGuard:true,seededOpenerGuard:true,pencilAllKeysTransferred:true,pencilOutsideFreshNative:true,failedOpenRetainsOwnership:true,syntheticReleaseRejected:true,trustedEvents:saved.keys.filter(k=>k.trusted).length,persisted:true,explicitBytes:final.a,otherPeer:final.b}))
 }finally{if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));rmSync(temp,{recursive:true,force:true})}

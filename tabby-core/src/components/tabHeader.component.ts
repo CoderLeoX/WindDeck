@@ -70,7 +70,9 @@ export class TabHeaderComponent extends BaseComponent {
     onTabDragEnd () {
         setTimeout(() => {
             this.app.emitTabDragEnded()
-            this.app.emitTabsChanged()
+            // Same-strip reorder already notifies on a real move. Preserve
+            // the original notification for a root adopted by another split.
+            if (!this.app.tabs.includes(this.tab)) { this.app.emitTabsChanged() }
         })
     }
 
