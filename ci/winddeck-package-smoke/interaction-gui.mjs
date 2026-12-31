@@ -1076,17 +1076,46 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    return {observed,stored,activeLeaf:await focused(),peerCount:rc22Peers.length}
   }
   const rc23OriginalOrder=rc23Before.map(x=>x.id)
-  const rc23Actions=[],rc23Attempts=[]
-  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,activeLeaf:'B1',peerCount:rc22Peers.length}
+  const rc23Actions=[],rc23Attempts=[],rc23HitDiagnostics=[]
+  evidence.rc23TabOrder={initial:rc23Before,actions:rc23Actions,attempts:rc23Attempts,hitDiagnostics:rc23HitDiagnostics,activeLeaf:'B1',peerCount:rc22Peers.length}
   async function rc23NativeOrder(root,item,orderMenu,method,enabled,expectedOrder,pins){
-   const expr=`window.__wdRc23OrderRoots[${js(root)}]?.querySelector('.name')`
+   // At the physically fitted viewport a flex-shrunk .name can be obscured
+   // by the hover-only action buttons. The actual tab index is a stable
+   // normal user context-menu hit on the same identity-anchored header.
+   const expr=`window.__wdRc23OrderRoots[${js(root)}]`
    const screenProbe=await rc23NativeScreen(),safe=rc23SafePhysical(screenProbe)
-   const hit=()=>cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected||!(${visible})(e))return null;const remote=require('@electron/remote'),w=remote.getCurrentWindow(),content=w.getContentBounds(),rect=e.getBoundingClientRect(),safe=${js(safe)};const a=remote.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=remote.screen.screenToDipPoint({x:safe.right,y:safe.bottom});const l=Math.max(rect.left,a.x-content.x+1),r=Math.min(rect.right,b.x-content.x-1),t=Math.max(rect.top,a.y-content.y+1),bot=Math.min(rect.bottom,b.y-content.y-1);if(r-l<3||bot-t<3)return null;const x=(l+r)/2,y=(t+bot)/2,physical=remote.screen.dipToScreenPoint({x:content.x+Math.round(x),y:content.y+Math.round(y)});return physical.x>=safe.left&&physical.x<safe.right&&physical.y>=safe.top&&physical.y<safe.bottom&&e.contains(document.elementFromPoint(x,y))?{x,y,physical,visibleRect:{left:l,right:r,top:t,bottom:bot}}:null})()`)
-   const p=await wait('RC23 exact anchored header hit',hit)
-   await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none',buttons:0});await delay(180)
-   const stable=await wait('RC23 unchanged pointer hit before native menu',hit)
-   assert.ok(Math.abs(p.x-stable.x)<1&&Math.abs(p.y-stable.y)<1,'RC23 header moved during hover')
-   assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e?.isConnected)return false;window.__wdRc23OrderClick=null;e.addEventListener('contextmenu',event=>{const v={trusted:event.isTrusted,button:event.button,within:e.contains(event.target),root:${js(root)},inactive:!e.closest('tab-header').classList.contains('active')};window.__wdRc23OrderClick=v;setTimeout(()=>{v.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
+   const hitJournal={root,item,samples:0,last:null};rc23HitDiagnostics.push(hitJournal)
+   const hit=async()=>{
+    const sample=await cdp.eval(`(()=>{const header=${expr},tabs=[...document.querySelectorAll('tab-header')];if(!header?.isConnected)return {reason:'anchored-header-unmounted'};
+     const i=header.querySelector('.index'),ordinal=tabs.indexOf(header)+1,actualOrdinal=Number(i?.textContent.trim());const domRect=e=>{const r=e?.getBoundingClientRect();return r?{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}:null};
+     const strip=header.parentElement,rect=domRect(header),idxRect=domRect(i),diagnostic={ordinal,actualOrdinal,header:rect,index:idxRect,name:domRect(header.querySelector('.name')),buttons:domRect(header.querySelector('.buttons')),strip:{clientWidth:strip?.clientWidth,scrollWidth:strip?.scrollWidth,scrollLeft:strip?.scrollLeft},viewport:{width:innerWidth,height:innerHeight},candidates:[]};
+     if(ordinal<1||!i||actualOrdinal!==ordinal)return {reason:'index-identity-mismatch',diagnostic};
+     const remote=require('@electron/remote'),w=remote.getCurrentWindow(),content=w.getContentBounds(),safe=${js(safe)},a=remote.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=remote.screen.screenToDipPoint({x:safe.right,y:safe.bottom});
+     const physicalRect={left:a.x-content.x+1,right:b.x-content.x-1,top:a.y-content.y+1,bottom:b.y-content.y-1};
+     // Prefer the visible fixed-size index, then an actual non-button hit
+     // on the same root header (padding/name) if the index is clipped.
+     for(const [kind,target] of [['index',i],['header',header]]){
+      if(!(${visible})(target))continue;const r=domRect(target),l=Math.max(r.left,rect.left,physicalRect.left,1),right=Math.min(r.right,rect.right,physicalRect.right,innerWidth-1),t=Math.max(r.top,rect.top,physicalRect.top,1),bot=Math.min(r.bottom,rect.bottom,physicalRect.bottom,innerHeight-1);if(right-l<3||bot-t<3){diagnostic.candidates.push({kind,reason:'empty-physical-intersection',l,right,t,bot});continue}
+      for(const frac of [0.5,0.2,0.35,0.65,0.8]){
+       const x=l+(right-l)*frac,y=(t+bot)/2,h=document.elementFromPoint(x,y);const actualRoot=h?.closest('tab-header'),isControl=!!h?.closest('.buttons,button,[role=button]');const physical=remote.screen.dipToScreenPoint({x:content.x+Math.round(x),y:content.y+Math.round(y)});
+       diagnostic.candidates.push({kind,x,y,hit:h?.tagName,hitClass:String(h?.className??''),sameRoot:actualRoot===header,isControl,physical});
+       if(actualRoot===header&&target.contains(h)&&!isControl&&physical.x>=safe.left&&physical.x<safe.right&&physical.y>=safe.top&&physical.y<safe.bottom)return {point:{x,y,physical,kind,ordinal,visibleRect:{left:l,right,top:t,bottom:bot}},diagnostic}
+      }
+     }
+     return {reason:'no-actual-nonbutton-header-hit',diagnostic}})()`)
+    hitJournal.samples++;hitJournal.last=sample
+    return sample.point??null
+   }
+   let stable=null;const deadline=Date.now()+20000
+   const sameHit=(a,b)=>!!a&&!!b&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1&&a.kind===b.kind&&a.ordinal===b.ordinal
+   for(let n=0;n<80&&Date.now()<deadline;n++){
+    const p=await hit();if(!p){await delay(120);continue}
+    await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none',buttons:0});await delay(180)
+    const q=await hit();if(!sameHit(p,q))continue
+    await delay(80);const r=await hit();if(sameHit(q,r)){stable=r;break}
+   }
+   assert.ok(stable,'RC23 physical anchored nonbutton header hit did not settle before any click')
+   assert.equal(await cdp.eval(`(()=>{const e=${expr},target=${js(stable.kind)}==='index'?e?.querySelector('.index'):e;const ordinal=[...document.querySelectorAll('tab-header')].indexOf(e)+1;if(!e?.isConnected||!target||ordinal!==${stable.ordinal}||Number(e.querySelector('.index')?.textContent.trim())!==ordinal)return false;const hit=document.elementFromPoint(${stable.x},${stable.y});if(!target.contains(hit)||hit?.closest('tab-header')!==e||hit?.closest('.buttons,button,[role=button]'))return false;window.__wdRc23OrderClick=null;e.addEventListener('contextmenu',event=>{const v={trusted:event.isTrusted,button:event.button,within:target.contains(event.target)&&event.target?.closest('tab-header')===e&&!event.target?.closest('.buttons,button,[role=button]'),root:${js(root)},inactive:!e.classList.contains('active'),kind:${js(stable.kind)},ordinal};window.__wdRc23OrderClick=v;setTimeout(()=>{v.defaultPrevented=event.defaultPrevented},0)},{capture:true,once:true});return true})()`),true)
    const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001)return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${stable.x}),y:b.y+Math.round(${stable.y})}),windowFocused:w.isFocused(),windowVisible:w.isVisible(),documentFocused:document.hasFocus()}})()`)
    const point=nativeWindow?.point
    assert.ok(point&&Number.isInteger(point.x)&&Number.isInteger(point.y)&&nativeWindow.windowFocused&&nativeWindow.windowVisible&&nativeWindow.documentFocused)
@@ -1098,7 +1127,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const {stdout:mouseOut}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(point.x),'-Y',String(point.y)],{windowsHide:true,timeout:15000})
    const mouse=JSON.parse(mouseOut.trim());attempt.mouse=mouse;assert.equal(mouse.pass,true);assert.equal(mouse.nativeRightClick,true);assert.equal(mouse.exactForeground,true);assert.equal(mouse.exactWindowFromPoint,true)
    const clickWitness=await wait('RC23 trusted exact contextmenu on anchored header',()=>cdp.eval('window.__wdRc23OrderClick?.defaultPrevented!==undefined?window.__wdRc23OrderClick:null'))
-   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',defaultPrevented:true});attempt.clickWitness=clickWitness
+   assert.deepEqual(clickWitness,{trusted:true,button:2,within:true,root,inactive:root!=='B',kind:stable.kind,ordinal:stable.ordinal,defaultPrevented:true});attempt.clickWitness=clickWitness
    const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./tab-order-native-menu.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Item',item,'-OrderMenu',orderMenu,'-Method',method,'-ExpectedPinned',expectedPinned],{windowsHide:true,timeout:50000})
    const native=JSON.parse(stdout.trim());assert.equal(native.pass,true);assert.equal(native.item,item);assert.equal(native.method,method);assert.equal(native.ownedNativeMenu,true)
    attempt.native=native

@@ -91,7 +91,7 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'interaction-peer.py'='66b0e4a7bc516d55e358c2a2a16692aada7bf1db0cb118608ed812acabc42870'
-              'interaction-gui.mjs'='465ed10948219fde37ffb08ecc731d7650806b8f75a36e37d34d19994291f7bf'
+              'interaction-gui.mjs'='9b204620d98be62da30c247a17b575004f70a4428195856393acb92deb3cd695'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='c3e60e29f27841f89f7204bee32f1dad1797b6b558c56c0e7ed3bfce05d39bd3'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -156,6 +156,9 @@ jobs:
           if(!$rc23display.initialProbe.probe -or !$rc23display.fitted -or !$rc23display.restored -or !$rc23display.after){throw 'RC23 disposable physical-display fit/restore witness missing'}
           $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
           $rc23attempts=@($rc23order.attempts)
+          $hits=@($rc23order.hitDiagnostics)
+          if($hits.Count -ne $rc23attempts.Count){throw 'RC23 exact native header hit diagnostics count differs'}
+          for($i=0;$i -lt $hits.Count;$i++){if($hits[$i].root -cne $rc23attempts[$i].root -or $hits[$i].last.point.kind -cnotin @('index','header') -or $hits[$i].last.point.ordinal -ne $rc23attempts[$i].clickWitness.ordinal -or $hits[$i].last.point.kind -cne $rc23attempts[$i].clickWitness.kind -or $hits[$i].last.diagnostic.ordinal -ne $hits[$i].last.diagnostic.actualOrdinal){throw 'RC23 exact ordinal/nonbutton header hit proof missing'}}
           if($rc23attempts.Count -ne $rc23actions.Count){throw 'RC23 native pointer failed or duplicated before completed action'}
           foreach($a in $rc23attempts){if(!$a.screenProbe.probe -or !$a.mouse.exactForeground -or !$a.mouse.exactWindowFromPoint -or $a.nativeWindow.point.x -lt $a.safe.left -or $a.nativeWindow.point.x -ge $a.safe.right -or $a.nativeWindow.point.y -lt $a.safe.top -or $a.nativeWindow.point.y -ge $a.safe.bottom -or $a.mouse.x -ne $a.nativeWindow.point.x -or $a.mouse.y -ne $a.nativeWindow.point.y){throw 'RC23 exact visible owned physical header point missing'}}
 
