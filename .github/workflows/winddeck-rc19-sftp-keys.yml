@@ -1,7 +1,7 @@
-name: WindDeck RC24 exact Windows SFTP keyboard isolation and navigation acceptance
+name: WindDeck RC25 exact Windows SFTP keyboard isolation and navigation acceptance
 on:
   push:
-    branches: [rc24-sftp-keys-qa]
+    branches: [rc25-sftp-keys-qa]
     paths:
       - '.github/workflows/winddeck-rc19-sftp-keys.yml'
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          WD_BINDING_SHA256: 'd1a06d25b90e75c5d2f528fbad829218030eeee7a6c94144540eecc46415e296'
+          WD_BINDING_SHA256: '1a05d68bd49b85a8d338230c65ba37279731e5e89aa6bf50de023def7f653b23'
         run: |
           $ErrorActionPreference='Stop'
           $base=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
