@@ -111,9 +111,9 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
     @HostListener('focusout') onFocusOut (): void { this.pending = null }
     @HostListener('window:blur') onWindowBlur (): void { this.pending = null }
 
-    retainOpeningKey (key: string): void {
-        // Only the explicit accessible pencil opener may seed this guard.
-        if (['Enter', 'NumpadEnter', 'Space', ' '].includes(key)) this.heldKeys.add(key)
+    retainOpeningKeys (keys: ReadonlySet<string>): void {
+        // Ownership is transferred synchronously from the local pencil.
+        keys.forEach(key => { if (key) this.heldKeys.add(key) })
     }
 
     canDismiss (): boolean {

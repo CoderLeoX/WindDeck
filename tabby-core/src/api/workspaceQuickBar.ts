@@ -21,4 +21,5 @@ export abstract class WorkspaceQuickBarProvider {
     abstract get available (): boolean
     abstract activate (item: WorkspaceQuickBarItem): Promise<void>
     modify? (item: WorkspaceQuickBarItem, heldOpeningKey?: string): Promise<void>
+    trackModifyKeyDown? (event: KeyboardEvent): void
 }

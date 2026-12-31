@@ -373,6 +373,7 @@ export class AppRootComponent {
 
     async onQuickBarModifyKeyDown (item: WorkspaceQuickBarItem, event: KeyboardEvent): Promise<void> {
         event.stopPropagation()
+        this.quickBarProvider?.trackModifyKeyDown?.(event)
         if (event.key === 'Enter' || event.key === ' ') {
             // Consume the opening key before native button activation. The
             // dialog retains that physical key until its actual release.

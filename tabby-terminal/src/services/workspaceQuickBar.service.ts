@@ -10,6 +10,47 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
     private groupSelection: string|null = null
     private cachedGroups: readonly WorkspaceQuickBarGroup[]|null = null
     private modifying = false
+    private readonly heldPencilKeys = new Set<string>()
+
+    private pencilKeyIdentity (event: KeyboardEvent): string {
+        return event.code && event.code !== 'Unidentified' ? event.code : event.key
+    }
+
+    // Ownership starts on the local pencil, not only the opening Enter/Space.
+    // Before the dialog opens, guard its physically held keys if focus moves
+    // away. A fresh same-key stroke outside is deliberate new input.
+    private readonly pencilKeyGuard = (event: KeyboardEvent): void => {
+        const id = this.pencilKeyIdentity(event)
+        if (!this.heldPencilKeys.has(id)) { return }
+        const local = event.target instanceof Element && !!event.target.closest('.quickbar-modify')
+        if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
+            if (event.type === 'keydown' && local) { return }
+            this.heldPencilKeys.delete(id)
+            if (!this.heldPencilKeys.size) this.releasePencilKeys()
+            if (event.type === 'keydown') { return }
+        }
+        if (!local) {
+            event.preventDefault()
+            event.stopImmediatePropagation()
+        }
+    }
+
+    private releasePencilKeys (): void {
+        document.removeEventListener('keydown', this.pencilKeyGuard, true)
+        document.removeEventListener('keyup', this.pencilKeyGuard, true)
+        this.heldPencilKeys.clear()
+    }
+
+    trackModifyKeyDown (event: KeyboardEvent): void {
+        if (!event.isTrusted || !(event.target instanceof Element) || !event.target.matches('.quickbar-modify')) { return }
+        const id = this.pencilKeyIdentity(event)
+        if (!id) { return }
+        if (!this.heldPencilKeys.size) {
+            document.addEventListener('keydown', this.pencilKeyGuard, true)
+            document.addEventListener('keyup', this.pencilKeyGuard, true)
+        }
+        this.heldPencilKeys.add(id)
+    }
 
     constructor (private app: AppService, private config: ConfigService, private injector: Injector) {
         super()
@@ -92,7 +133,14 @@ export class TerminalWorkspaceQuickBar extends WorkspaceQuickBarProvider {
             dialog = editor
             editor.groupTitle = group.title
             editor.command = { ...command }
-            if (heldOpeningKey) editor.retainOpeningKey(heldOpeningKey)
+            // Transfer every locally held pencil key atomically to the actual
+            // editor. If validation/open failed, the pencil guard stays active.
+            const held = new Set(this.heldPencilKeys)
+            if (heldOpeningKey) held.add(heldOpeningKey)
+            if (held.size) {
+                editor.retainOpeningKeys(held)
+                this.releasePencilKeys()
+            }
             const result = await modal.result.catch(() => null)
             if (!result) { return }
             const approved = parseEditableQuickCommandGroups([{ title: group.title, commands: [result] }])?.[0]?.commands[0]
