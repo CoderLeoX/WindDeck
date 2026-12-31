@@ -15,9 +15,10 @@ import {parseArgs} from 'node:util'
 import {poll,delay,fixtureConfig,snapshot,CDP,samePath,inside,SSH_EVENTS,checkEventPrefix,validatePage,watchChild,stopOwned,portableFixturePaths} from './smoke-lib.mjs'
 import {openGuiSsh,waitRenderedText,layoutErrorCount} from './gui-smoke-lib.mjs'
 import {discoverPrograms,installOutboundGate,removeOutboundGate,checkListener,artifactProcesses} from './win-isolation.mjs'
-const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},evidence:{type:'string'},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
+const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},'receiver-only':{type:'boolean',default:false},evidence:{type:'string'},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
 assert.equal(process.platform,'win32','Only run installed-package smoke on disposable Windows runner')
 assert.ok(process.env.GITHUB_ACTIONS==='true'||process.env.ALLOW_DISPOSABLE_SMOKE==='yes','Require isolated runner acknowledgement')
+if(a['receiver-only'])assert.ok(a.gui&&process.env.GITHUB_ACTIONS==='true','Receiver-only rerun is explicit GUI mode on disposable Windows CI only')
 for(const k of ['exe','expected-name','config-env'])assert.ok(a[k],k+' required')
 assert.notEqual(a['config-env'],'TABBY_CONFIG_DIRECTORY','New product config env must not be legacy override')
 assert.match(a['config-env'],/^[A-Z][A-Z0-9_]+$/)
@@ -215,13 +216,19 @@ try{
    }
    phase='actual-received-log-close-drain';guiEvidence.receivedLog=await verifyActualRecording(cdp,info);
    phase='actual-serial-profile-gui';guiEvidence.serialProfile=await verifySerialProfileGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence});assert.ok(guiEvidence.serialProfile.pass);
-   phase='actual-xmodem-1k-gui';guiEvidence.xmodem1k=await verifyXmodem1kGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run});assert.ok(guiEvidence.xmodem1k.pass);
+   if(a['receiver-only']){
+     // This separate same-package rerun isolates the new receiver gate; legacy upload/serial logging must be proven by independent artifact evidence.
+     guiEvidence.xmodem1k=null
+     guiEvidence.xmodem1kSkipped={reason:'receiver-only rerun; require separate immutable same-package legacy upload/serial logging evidence',pass:false}
+   }else{
+     phase='actual-xmodem-1k-gui';guiEvidence.xmodem1k=await verifyXmodem1kGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run});assert.ok(guiEvidence.xmodem1k.pass)
+   }
    phase='actual-rc22-xmodem-receive-gui';guiEvidence.xmodemReceive=await verifyXmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.xmodemReceive.pass);
    guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
- report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
+ report={pass:true,suiteSelection:a['receiver-only']?'receiver-only':'full',identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
   if(a.evidence)await writeFile(join(a.evidence,'package-feature-evidence.json'),JSON.stringify(report,null,2))
  }catch(err){
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
