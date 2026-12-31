@@ -50,6 +50,33 @@ public static class WdYUploadOwned {
  public static bool Owned(IntPtr h,uint pid){for(int i=0;h!=IntPtr.Zero&&i<12;i++,h=GetWindow(h,4))if(Pid(h)==pid)return true;return false;}
 }
 "@
+# Each safety-critical preview field is an entire native text field, never a
+# substring (which could accept a different filename/hash with an appended suffix).
+function Match-ExactYField([object[]]$Names,[string]$Label,[string]$Next,[string]$Expected,[bool]$HashField){
+ $values=@()
+ $start=[regex]::Escape($Label)+':[ \t]*'
+ $following=[regex]::Escape($Next)+':'
+ foreach($datum in $Names){
+  if($null -eq $datum){continue}
+  $s=[string]$datum
+  $complete=[regex]::Matches($s,'(?s)(?:\A|\r?\n)'+$start+'(?<value>.*?)(?=\r?\n'+$following+')')
+  if($complete.Count -gt 0){
+   foreach($m in $complete){
+    $value=$m.Groups['value'].Value
+    $replacement=if($HashField){''}else{' '}
+    $values+=@([regex]::Replace($value,'[ \t]*\r?\n[ \t]*',$replacement))
+   }
+  }else{
+   $single=[regex]::Matches($s,'(?m)^'+$start+'(?<value>[^\r\n]+)\r?$')
+   foreach($m in $single){$values+=@($m.Groups['value'].Value)}
+  }
+ }
+ $values=@($values|Select-Object -Unique)
+ $exact=$values.Count -gt 0
+ $comparison=if($HashField){[StringComparison]::OrdinalIgnoreCase}else{[StringComparison]::Ordinal}
+ foreach($value in $values){if(![string]::Equals($value,$Expected,$comparison)){$exact=$false}}
+ return [pscustomobject]@{exact=$exact;values=$values}
+}
 $deadline=(Get-Date).AddSeconds(15)
 $dialog=$null;$last=@()
 do{
@@ -69,11 +96,18 @@ do{
    foreach($el in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){try{$names+=@($el.Current.Name)}catch{}}
   }catch{}
   $all=$names -join "`n"
-  $endpoint=$all.Contains('Session: Serial open port: COM295 at 115200 baud')
-  $file=$all.Contains('Upload file: synthetic.bin (1025 bytes)')
-  $hash=$all.IndexOf(('SHA-256: '+$Sha256),[StringComparison]::OrdinalIgnoreCase) -ge 0
+  $endpointField=Match-ExactYField $names 'Session' 'Upload file' 'Serial open port: COM295 at 115200 baud' $false
+  $fileField=Match-ExactYField $names 'Upload file' 'SHA-256' 'synthetic.bin (1025 bytes)' $false
+  $hashField=Match-ExactYField $names 'SHA-256' 'Mode' $Sha256 $true
+  $endpoint=$endpointField.exact;$file=$fileField.exact;$hash=$hashField.exact
   $prompt=$all.Contains('Upload one file over YMODEM?') -and $all.Contains('Mode: YMODEM CRC, single file.') -and $all.Contains('No boot or flash command is sent.')
-  $last+=@([ordered]@{class=$class;pid=[WdYUploadOwned]::Pid($h);endpoint=$endpoint;file=$file;hash=$hash;prompt=$prompt})
+  $row=[ordered]@{class=$class;pid=[WdYUploadOwned]::Pid($h);endpoint=$endpoint;file=$file;hash=$hash;prompt=$prompt}
+  if($prompt -and !($endpoint -and $file -and $hash)){
+   # Synthetic CI fixture only; diagnose exact owned preview rather than accept an ambiguous value.
+   $row['endpointFields']=$endpointField.values;$row['fileFields']=$fileField.values;$row['hashFields']=$hashField.values
+   $row['previewText']=@($names|Where-Object {$_ -and ([string]$_ -match 'Session:|Upload file:|SHA-256:')}|Select-Object -Unique -First 4)
+  }
+  $last+=@($row)
   if($endpoint -and $file -and $hash -and $prompt){$matches+=@([pscustomobject]@{Handle=$h;Automation=$w;ExactEndpoint=$endpoint;ExactFile=$file;ExactHash=$hash;ExactPrompt=$prompt})}
  }
  if($matches.Count -eq 1){$dialog=$matches[0];break}

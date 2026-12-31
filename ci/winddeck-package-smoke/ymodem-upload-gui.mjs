@@ -67,15 +67,47 @@ export function installYmodemPeer(key,path,frames){
 }
 const fixture=(cdp,expr)=>cdp.eval(`(()=>{const f=window[${js(key)}];if(!f)throw Error('Missing YMODEM fixture');return ${expr}})()`)
 const stats=cdp=>fixture(cdp,'f.snapshot()')
-const shown=(sel,text)=>`[...document.querySelectorAll(${js(sel)})].find(e=>e.getClientRects().length&&e.textContent.trim()===${js(text)})`
 async function wait(label,fn,ms=20000){try{return await poll(fn,ms)}catch{throw Error('RC23 YMODEM GUI: timeout '+label)}}
-async function click(cdp,selector,text){
-    const expr=text===undefined?`document.querySelector(${js(selector)})`:shown(selector,text)
-    const locate=()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled||!e.getClientRects().length)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return h&&e.contains(h)?{x,y}:null})()`)
-    const p=await wait(text??selector,locate);await cdp.call('Input.dispatchMouseEvent',{...p,type:'mouseMoved',button:'none'});await delay(100);const q=await wait('stable hit '+(text??selector),locate);assert.ok(Math.abs(p.x-q.x)<1&&Math.abs(p.y-q.y)<1)
-    assert.ok(await cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return false;window.__wdRc23Click=null;e.addEventListener('click',x=>{window.__wdRc23Click={trusted:x.isTrusted,within:e.contains(x.target)}},{capture:true,once:true});return true})()`))
-    await cdp.call('Input.dispatchMouseEvent',{...q,type:'mousePressed',button:'left',clickCount:1});await cdp.call('Input.dispatchMouseEvent',{...q,type:'mouseReleased',button:'left',clickCount:1})
-    assert.deepEqual(await wait('trusted target click '+(text??selector),()=>cdp.eval('window.__wdRc23Click')),{trusted:true,within:true})
+// Pre-click geometry may move on hover or in a layout transition. Re-sample
+// the exact unique visible target and actual hit without sending any click
+// until the same DOM node has settled; never retry a dispatched click.
+async function click(cdp,selector,text,trace){
+    const label=text??selector
+    const filter=text===undefined?'true':"e.textContent.trim()==="+js(text)
+    const resolve="[...document.querySelectorAll("+js(selector)+")].filter(e=>e.isConnected&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&e.getClientRects().length&&("+filter+"))"
+    const locate=(mode,point)=>cdp.eval("(()=>{const a="+resolve+";if(a.length!==1)return {state:'not-unique',count:a.length};const e=a[0];"
+        +(mode==='start'?"e.scrollIntoView({block:'center'});window.__wdRc23YCandidate=e;":"if(window.__wdRc23YCandidate!==e)return {state:'changed-node'};")
+        +"const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);if(!h||!e.contains(h))return {state:'not-hit',x,y};"
+        +(mode==='arm'?"const q="+js(point)+";if(Math.abs(x-q.x)>=1||Math.abs(y-q.y)>=1)return {state:'moved',x,y};const hit=document.elementFromPoint(q.x,q.y);if(!hit||!e.contains(hit))return {state:'old-point-not-hit',x,y};window.__wdRc23YClick=null;e.addEventListener('click',ev=>{window.__wdRc23YClick={trusted:ev.isTrusted,within:e.contains(ev.target)}},{capture:true,once:true});":"")
+        +"return {state:'hit',x,y}})()")
+    const stable=(a,b)=>a?.state==='hit'&&b?.state==='hit'&&Math.abs(a.x-b.x)<1&&Math.abs(a.y-b.y)<1
+    const row={label,attempts:[],dispatched:false}
+    trace.push(row)
+    const deadline=Date.now()+20000
+    let point=null
+    for(let n=1;n<=80&&Date.now()<deadline;n++){
+        const p=await locate('start')
+        const attempt={n,p};row.attempts.push(attempt)
+        if(p.state!=='hit'){await delay(120);continue}
+        await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseMoved',button:'none'})
+        await delay(120)
+        const q=attempt.q=await locate('sample')
+        if(!stable(p,q)){await delay(120);continue}
+        await delay(80)
+        const r=attempt.r=await locate('sample')
+        if(!stable(q,r)){await delay(120);continue}
+        const a=attempt.arm=await locate('arm',{x:r.x,y:r.y})
+        if(!stable(r,a)){await delay(120);continue}
+        point={x:r.x,y:r.y};break
+    }
+    assert.ok(point,'RC23 YMODEM GUI: exact pointer target did not settle before click '+label)
+    // One trusted physical-like press/release only. No retry past this point.
+    row.dispatched=true;row.point=point
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1})
+    const proof=await wait('actual trusted click '+label,()=>cdp.eval('window.__wdRc23YClick'))
+    row.proof=proof
+    assert.deepEqual(proof,{trusted:true,within:true})
 }
 async function shot(cdp,dir,name){if(!dir)return;const {data}=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});const b=Buffer.from(data,'base64');assert.ok(b.length>1000&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));await writeFile(join(dir,name),b)}
 const status=cdp=>cdp.eval(`document.querySelector(${js(panel+' [role="status"]')})?.textContent.trim()??''`)
@@ -87,35 +119,36 @@ export async function verifyYmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
     assert.ok(configFile&&samePath(dirname(configFile),await cdp.eval("require('@electron/remote').app.getPath('userData')")));assert.match(dirname(configFile),/[\\/]data-winddeck$/i)
     const initial=await readFile(configFile,'utf8');assert.ok(initial.includes(profile)&&!initial.includes(port),'Existing exact Ask profile and new synthetic port required')
     const root=join(dirname(configFile),'WD-RC23-YMODEM-'+randomBytes(8).toString('hex'));await mkdir(root);const source=join(root,'synthetic.bin'),vectors=await independentVectors(run,python),hash=sha(vectors.payload);await writeFile(source,vectors.payload,{flag:'wx'})
-    const evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,independentPythonCrc:true,nativeDialogs:[],checks:{},source:{bytes:vectors.payload.length,sha256:hash}}
+    const evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,independentPythonCrc:true,nativeDialogs:[],clickAttempts:[],checks:{},source:{bytes:vectors.payload.length,sha256:hash}}
+    const guiClick=(selector,text)=>click(cdp,selector,text,evidence.clickAttempts)
     const clean=async()=>{const s=await stats(cdp);assert.deepEqual(s.faults,[]);assert.deepEqual(s.unexpectedTx,[]);return s}
     const scenario=async name=>(await stats(cdp)).scenarios.find(t=>t.name===name)
     const native=async action=>{let stdout;try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc23-ymodem-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Root',root,'-Source',source,'-Sha256',hash,'-Action',action],{windowsHide:true,timeout:30000}))}catch(e){console.error('RC23_NATIVE_CONFIRM '+String(e.stderr??'').slice(0,3000));throw e}const z=JSON.parse(stdout.trim());assert.ok(z.pass&&z.owned&&z.exactEndpoint&&z.exactFile&&z.exactHash&&z.exactPrompt&&z.defaultCancel&&z.action===action);evidence.nativeDialogs.push(z);return z}
     async function selectFile(){const {root}=await cdp.call('DOM.getDocument',{depth:0}),{nodeId}=await cdp.call('DOM.querySelector',{nodeId:root.nodeId,selector:fileSelector});assert.ok(nodeId);await cdp.call('DOM.setFileInputFiles',{nodeId,files:[source]});await wait('upload button enabled',()=>uploadEnabled(cdp))}
-    const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(panel)})`))await click(cdp,toolbar,'XMODEM');await selectFile()}
-    const start=async(name,hold)=>{await fixture(cdp,`(f.arm(${js(name)},${js(hold)}),true)`);await click(cdp,buttons,'Upload with YMODEM');await native('ConfirmUpload');await wait('explicit CRC receiver wait',async()=>/Waiting for YMODEM CRC receiver/.test(await status(cdp)));await fixture(cdp,'(f.start(),true)')}
+    const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(panel)})`))await guiClick(toolbar,'XMODEM');await selectFile()}
+    const start=async(name,hold)=>{await fixture(cdp,`(f.arm(${js(name)},${js(hold)}),true)`);await guiClick(buttons,'Upload with YMODEM');await native('ConfirmUpload');await wait('explicit CRC receiver wait',async()=>/Waiting for YMODEM CRC receiver/.test(await status(cdp)));await fixture(cdp,'(f.start(),true)')}
     try{
         assert.ok(await cdp.eval('('+installYmodemPeer.toString()+')('+[key,port,vectors.frames].map(js).join(',')+')'))
-        await click(cdp,'.workspace-toolbar button.workspace-action','Serial');await click(cdp,'selector-modal a.list-group-item .title',profile)
-        await wait('synthetic list',async()=>(await stats(cdp)).listCalls>0);await wait('baud choices',()=>cdp.eval(`[...document.querySelectorAll('selector-modal input')].some(e=>e.getClientRects().length&&e.getAttribute('placeholder')==='Baud rate')`));await click(cdp,'selector-modal a.list-group-item .title','115200')
+        await guiClick('.workspace-toolbar button.workspace-action','Serial');await guiClick('selector-modal a.list-group-item:has(profile-icon i.fa-microchip):not(:has(profile-icon i.fa-history)) .title',profile)
+        await wait('synthetic list',async()=>(await stats(cdp)).listCalls>0);await wait('baud choices',()=>cdp.eval(`[...document.querySelectorAll('selector-modal input')].some(e=>e.getClientRects().length&&e.getAttribute('placeholder')==='Baud rate')`));await guiClick('selector-modal a.list-group-item .title','115200')
         await wait('synthetic port opened',async()=>(await stats(cdp)).opens.length===1);await openPanel()
-        await click(cdp,buttons,'Upload with YMODEM');await native('Probe');await fixture(cdp,'(f.probeUnarmed(),true)');await wait('pre-confirm RX C delivered',async()=>(await stats(cdp)).unarmedDelivered===1);await clean();await native('ConfirmCancel');await wait('cancelled upload idle',()=>uploadEnabled(cdp));assert.equal((await clean()).scenarios.length,0);evidence.checks.unarmedAndDefaultCancelZeroTX=true
+        await guiClick(buttons,'Upload with YMODEM');await native('Probe');await fixture(cdp,'(f.probeUnarmed(),true)');await wait('pre-confirm RX C delivered',async()=>(await stats(cdp)).unarmedDelivered===1);await clean();await native('ConfirmCancel');await wait('cancelled upload idle',()=>uploadEnabled(cdp));assert.equal((await clean()).scenarios.length,0);evidence.checks.unarmedAndDefaultCancelZeroTX=true
         // Native remote loss while the real confirmation remains outstanding.
         // A late intentional Upload must not start on the dead or replacement session.
-        await click(cdp,buttons,'Upload with YMODEM');await native('Probe');await fixture(cdp,'(f.disconnectUnarmed(),true)')
+        await guiClick(buttons,'Upload with YMODEM');await native('Probe');await fixture(cdp,'(f.disconnectUnarmed(),true)')
         await wait('remote disconnected while modal pending',async()=>!(await stats(cdp)).active);await native('ConfirmUpload')
         await wait('stale confirmation cancelled',async()=>!await cancelEnabled(cdp));const stale=await clean();assert.equal(stale.remoteDisconnects,1);assert.equal(stale.scenarios.length,0)
-        await click(cdp,toolbar,'Connect');await wait('reopened after stale confirmation',async()=>(await stats(cdp)).opens.length===2&&(await stats(cdp)).active);await openPanel();evidence.checks.staleConfirmationAfterRemoteDisconnectZeroTX=true
+        await guiClick(toolbar,'Connect');await wait('reopened after stale confirmation',async()=>(await stats(cdp)).opens.length===2&&(await stats(cdp)).active);await openPanel();evidence.checks.staleConfirmationAfterRemoteDisconnectZeroTX=true
         await start('success',false);await wait('explicit upload acknowledged',async()=>/YMODEM upload acknowledged by receiver/.test(await status(cdp)));await wait('ordinary prompt visible',()=>cdp.eval(`document.querySelector('serial-tab .xterm-rows')?.textContent.includes('WD_RC23_Y_END')??false`));const success=await scenario('success');assert.deepEqual(success.tx,[133,1029,133,1,1,133]);assert.deepEqual(success.controls,[67,6,67,6,6,21,6,67,6]);assert.ok(success.finalAck);await fixture(cdp,'(f.end(),true)');await clean();await shot(cdp,evidenceDir,'rc23-ymodem-upload-success.png');evidence.checks.independentMetadataLengthAndCRC=true
         for(const name of ['cancel-button','cancel-ctrlc']){
-            if(name==='cancel-ctrlc'){await click(cdp,toolbar,'Connect');await wait('same port reopened',async()=>(await stats(cdp)).opens.length===3&&(await stats(cdp)).active);await openPanel()}
+            if(name==='cancel-ctrlc'){await guiClick(toolbar,'Connect');await wait('same port reopened',async()=>(await stats(cdp)).opens.length===3&&(await stats(cdp)).active);await openPanel()}
             await start(name,true);await wait('final ACK drain held',async()=>(await scenario(name))?.heldDrain===true);assert.ok(await cancelEnabled(cdp))
-            if(name==='cancel-button')await click(cdp,buttons,'Cancel');else{await click(cdp,'serial-tab .xterm-screen');await wait('terminal textarea focused',()=>cdp.eval(`document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true`));await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})}
+            if(name==='cancel-button')await guiClick(buttons,'Cancel');else{await guiClick('serial-tab .xterm-screen');await wait('terminal textarea focused',()=>cdp.eval(`document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true`));await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})}
             if(name==='cancel-button')await wait('visible cancelling status',async()=>/Cancelling/.test(await status(cdp)))
             await delay(100);await fixture(cdp,'(f.injectLate(),true)');await wait('late native binary delivered while drain held',async()=>{const t=await scenario(name);return t.lateBytes>0&&t.lateDelivered===t.lateBytes&&!t.released});await delay(100);assert.equal(await cdp.eval(`document.querySelector('serial-tab .xterm')?.textContent.includes('WD_RC23_Y_LATE_BINARY')??false`),false)
             await fixture(cdp,'(f.release(),true)');await wait('quarantined serial lease closed',async()=>!(await stats(cdp)).active);const t=await scenario(name);assert.deepEqual(t.tx,[133,1029,133,1,1,133]);assert.ok(t.closed&&t.released&&t.lateDelivered===t.lateBytes);assert.doesNotMatch(await status(cdp),/acknowledged by receiver/);await clean();evidence.checks[name==='cancel-button'?'buttonFinalAckCancelZeroExtraTX':'ctrlCFinalAckCancelZeroExtraTX']=true
         }
-        await click(cdp,'tab-header.active .buttons button','×');await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
+        await guiClick('tab-header.active .buttons button','×');await wait('serial tab closed',()=>cdp.eval('!document.querySelector("serial-tab")'))
         assert.deepEqual(await readdir(root),['synthetic.bin']);assert.ok((await readFile(source)).equals(vectors.payload));const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$f=[IO.File]::Open($env:WD_RC23_SOURCE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);try{$f.Length}finally{$f.Dispose()}"],{env:{...process.env,WD_RC23_SOURCE:source},windowsHide:true,timeout:10000});assert.equal(Number(stdout.trim()),vectors.payload.length)
         const final=await clean();assert.deepEqual(final.opens,[{path:port,baudRate:115200},{path:port,baudRate:115200},{path:port,baudRate:115200}]);await rm(source);await rmdir(root);await fixture(cdp,'(f.dispose(),true)');evidence.peer=final;evidence.checks.sourceReadOnlyAndNoLeakedHandles=true;evidence.pass=true
         if(evidenceDir)await writeFile(join(evidenceDir,'rc23-ymodem-upload-gui.json'),JSON.stringify(evidence,null,2));return evidence
