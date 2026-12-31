@@ -121,10 +121,12 @@ jobs:
             if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
           }
           $rc22menus=@($r.gui.rc22ExplorerMenus)
-          if($rc22menus.Count -ne 8 -or ($rc22menus.item -join '|') -ne 'Rename session...|Rename session...|Rename session...|Rename session...|Locate saved session|Focus session|Close session...|Close session...'){throw 'Exact RC22 native Explorer menu action witnesses missing'}
+          $rc22MenuItemNames=@($rc22menus | ForEach-Object { $_.PSObject.Properties['item'].Value })
+          if($rc22menus.Count -ne 8 -or ($rc22MenuItemNames -join '|') -cne 'Rename session...|Rename session...|Rename session...|Rename session...|Locate saved session|Focus session|Close session...|Close session...'){throw 'Exact RC22 native Explorer menu action witnesses missing'}
           foreach($menu in $rc22menus){if(($menu.labels -join '|') -ne 'Focus session|Rename session...|Close session...|Locate saved session' -or !$menu.witness.trusted -or !$menu.witness.within -or $menu.witness.button -ne 2 -or !$menu.witness.defaultPrevented){throw 'Wrong owned RC22 native menu identity/order'}}
           $rc22keys=@($r.gui.rc22RenameKeys)
-          if($rc22keys.Count -ne 4 -or ($rc22keys.key -join '|') -ne 'Escape| |Enter|Enter'){throw 'Exact RC22 release-only rename key sequence missing'}
+          $rc22KeyNames=@($rc22keys | ForEach-Object { $_.PSObject.Properties['key'].Value })
+          if($rc22keys.Count -ne 4 -or ($rc22KeyNames -join '|') -cne 'Escape| |Enter|Enter'){throw 'Exact RC22 release-only rename key sequence missing'}
           foreach($w in $rc22keys){if($w.events.Count -ne 2 -or ($w.events.type -join ',') -ne 'keydown,keyup'){throw 'RC22 rename keydown/up witness incomplete'};foreach($k in $w.events){if(!$k.trusted -or !$k.exact -or !$k.focused -or $k.repeat){throw 'RC22 rename key was not trusted exact focus'}}}
           if($r.gui.rc22Locate.id -ne 'ssh:custom:wd-rc8-A' -or $r.gui.rc22Locate.type -ne 'ssh' -or !$r.gui.rc22Locate.bStillExpanded -or !$r.gui.rc22Locate.inactiveA -or $r.gui.rc22Locate.active -ne 'B1'){throw 'Exact RC22 inactive saved-session Locate witness missing'}
           if(!$r.gui.rc20PaneMaximize.maximized.a.max -or !$r.gui.rc20PaneMaximize.maximized.b.min -or $r.gui.rc20PaneMaximize.restored.a.max -or $r.gui.rc20PaneMaximize.restored.b.min){throw 'Missing real maximize/restore witness'}
