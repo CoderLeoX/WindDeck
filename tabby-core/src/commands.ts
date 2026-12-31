@@ -92,6 +92,42 @@ export class CoreCommandProvider extends CommandProvider {
         }
     }
 
+    private tabOrderCommands (tab: BaseTabComponent): Command[] {
+        const roots = [...this.app.tabs]
+        const index = roots.indexOf(tab)
+        if (tab.parent || index < 0) { return [] }
+        const bounds = this.app.getTabReorderBounds(tab)
+        if (bounds.min >= bounds.max || index < bounds.min || index > bounds.max ||
+            roots.slice(bounds.min, bounds.max + 1).some(root => root.pinned !== tab.pinned)) { return [] }
+        const pins = roots.map(root => root.pinned)
+        const title = tab.displayTitle
+        const parent = 'core:tab-order'
+        const action = (id: string, label: string, target: number): Command => ({
+            id: parent + '-' + id,
+            parent,
+            label,
+            locations: [CommandLocation.TabHeaderMenu],
+            run: target === index ? undefined : async () => {
+                // Menu may have been opened over an inactive tab. Never
+                // substitute the active tab, or use a stale order/pin section.
+                if (tab.parent || tab.displayTitle !== title || this.app.tabs.length !== roots.length ||
+                    this.app.tabs.some((root, i) => root !== roots[i] || root.pinned !== pins[i])) { return }
+                this.app.moveTabToIndex(tab, target)
+            },
+        })
+        return [{
+            id: parent,
+            label: this.translate.instant('Move tab within pin section'),
+            locations: [CommandLocation.TabHeaderMenu],
+            group: 'core:common',
+            weight: -1.35,
+        },
+        action('earlier', this.translate.instant('Move earlier'), Math.max(index - 1, bounds.min)),
+        action('later', this.translate.instant('Move later'), Math.min(index + 1, bounds.max)),
+        action('first', this.translate.instant('Move to first in section'), bounds.min),
+        action('last', this.translate.instant('Move to last in section'), bounds.max)]
+    }
+
     async provide (context: CommandContext): Promise<Command[]> {
         const commands: Command[] = [
             {
@@ -237,6 +273,7 @@ export class CoreCommandProvider extends CommandProvider {
             }
 
             if (!tab.parent) {
+                commands.push(...this.tabOrderCommands(tab))
                 // Act on the app's tab list, so only offered for the active top-level tab
                 const tabActions: [string, string, () => any][] = [
                     ['restart-tab', this.translate.instant('Restart tab'), () => this.app.restartTab(tab)],
