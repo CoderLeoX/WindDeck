@@ -1,5 +1,6 @@
 import {verifyXmodem1kGui} from './xmodem-1k-gui.mjs'
 import {verifySerialProfileGui} from './serial-profile-gui.mjs'
+import {verifyXmodemReceiveGui} from './xmodem-receive-gui.mjs'
 /* Windows GitHub Runner prototype. Use only a disposable runner and newly unpacked/test-installed EXE. */
 import assert from 'node:assert/strict'
 import {spawn,execFile} from 'node:child_process'
@@ -77,7 +78,7 @@ async function actualQuickBarAndRx(cdp,info){
  const prefix=[...SSH_EVENTS,'tx-only-received','rx-proof-sent']
  const exact=async expected=>{const value=await status();return value&&JSON.stringify(value.events)===JSON.stringify(expected)?value:null}
  await poll(()=>exact(prefix),15000)
- await waitRenderedText(cdp,'WD_RX_RAW_PROOF:')
+ await waitRenderedText(cdp,'WD_RX_RAW_PROOF:');await waitRenderedText(cdp,'WD_ZMODEM_UNARMED_END')
  const target=await poll(()=>cdp.eval(`(()=>{const e=document.querySelector('.quickbar-target');const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');return e?.innerText.includes('127.0.0.1:'+ ${JSON.stringify(info.port)})&&b?.getClientRects().length&&!b.disabled?e.innerText:false})()`),15000)
  const click=async()=>{
   const position=await poll(()=>cdp.eval(`(()=>{const b=document.querySelector('button.quickbar-command[aria-label="WD-SMOKE-DIRECT: Send fixture"]');if(!b?.getClientRects().length||b.disabled)return false;const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`),15000)
@@ -95,12 +96,12 @@ async function actualQuickBarAndRx(cdp,info){
  await click();const sent=await native('Send')
  const extended=[...prefix,'quickbar-nonce-received','quickbar-echo-sent','quickbar-no-duplicate']
  await poll(()=>exact(extended),15000);await waitRenderedText(cdp,'ECHO:'+quickbarNonce)
- return {targetMatches:true,cancelledWithoutSending:true,confirmedSendExactlyOnce:true,renderedEcho:true,nativeCancel:cancelled,nativeSend:sent,extendedEvents:extended}
+ return {targetMatches:true,cancelledWithoutSending:true,confirmedSendExactlyOnce:true,renderedEcho:true,unarmedZmodemSshZeroTX:true,nativeCancel:cancelled,nativeSend:sent,extendedEvents:extended}
 }
 
 
 async function verifyActualRecording(cdp,info){
- const expected=Buffer.concat([Buffer.from('SYNTHETIC-SSH-READY\r\n'),Buffer.from('ECHO:'+nonce+'\r\n'),Buffer.from('WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n','latin1'),Buffer.from('ECHO:'+quickbarNonce+'\r\n')])
+ const expected=Buffer.concat([Buffer.from('SYNTHETIC-SSH-READY\r\n'),Buffer.from('ECHO:'+nonce+'\r\n'),Buffer.from('WD_RX_RAW_PROOF:\x00\xff\x1b[31mEND\x1b[0m\r\n','latin1'),Buffer.from('2a2a184230303030303030303030303030300d0a11','hex'),Buffer.from('C'),Buffer.from('2a2a184230303030303030303030303030300d0a11','hex'),Buffer.from('WD_ZMODEM_UNARMED_END\r\n'),Buffer.from('ECHO:'+quickbarNonce+'\r\n')])
  // RC9 has an inline recording panel, not the old SSH Log dropdown.
  // Trusted pointer events target the actual toolbar button only after a
  // hit-test (no adjacent Ports/SFTP control, no test-only Angular calls).
@@ -215,6 +216,7 @@ try{
    phase='actual-received-log-close-drain';guiEvidence.receivedLog=await verifyActualRecording(cdp,info);
    phase='actual-serial-profile-gui';guiEvidence.serialProfile=await verifySerialProfileGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence});assert.ok(guiEvidence.serialProfile.pass);
    phase='actual-xmodem-1k-gui';guiEvidence.xmodem1k=await verifyXmodem1kGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run});assert.ok(guiEvidence.xmodem1k.pass);
+   phase='actual-rc22-xmodem-receive-gui';guiEvidence.xmodemReceive=await verifyXmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.xmodemReceive.pass);
    guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
@@ -242,3 +244,4 @@ try{
 }
 
 console.log(JSON.stringify(report))
+
