@@ -10,7 +10,7 @@ import {samePath} from './smoke-lib.mjs'
 const execute=promisify(execFile)
 export const externalIPv4=['0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255']
 export const externalIPv6=['::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
-async function ps(script,vars={},timeout=15000){
+async function ps(script,vars={},timeout=90000){
  const {stdout}=await execute('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop'; "+script],{timeout,windowsHide:true,env:{...process.env,...vars}})
  return stdout.trim()
 }
