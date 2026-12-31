@@ -22,9 +22,10 @@ function methodClass(text, name) {
     return loadClass('export class Methods {' + methods[0].getText(ast) + '}', 'Methods')
 }
 function suite(panelText, baseText, xtermText) {
-    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, HostListener: () => () => {}, EventEmitter: class {} }
+    const angular = { Component: () => x => x, Input: () => () => {}, Output: () => () => {}, HostListener: () => () => {}, ViewChild: () => () => {}, EventEmitter: class {} }
     const wholeWordMarkPattern=loadClass(source('frontends/literalMarkPattern.ts'),'wholeWordMarkPattern')
-    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}, '../frontends/literalMarkPattern': {wholeWordMarkPattern}})
+    const PINNED_MARK_PALETTE=loadClass(source('frontends/literalMarkPattern.ts'),'PINNED_MARK_PALETTE')
+    const SearchPanel = loadClass(panelText, 'SearchPanelComponent', {'@angular/core': angular, rxjs: require('rxjs'), 'tabby-core': {}, '../frontends/frontend': {}, '../frontends/literalMarkPattern': {wholeWordMarkPattern,PINNED_MARK_PALETTE}})
     const Show = methodClass(baseText, 'showSearch')
     const Cancel = methodClass(xtermText, 'cancelSearch')
     const calls = []
@@ -167,4 +168,20 @@ test('multi literal whole word backtracks to shorter valid term without changing
     s.panel.toggleMultiMark();s.panel.options.regex=true;s.panel.query='foo|foo bar';s.panel.findNext()
     assert.equal(s.calls.filter(x=>x[0]==='find').at(-1)[1],'foo|foo bar')
     s.panel.ngOnDestroy()
+})
+test('per-pattern management preserves pane options/colors, validates add limits and unsubscribes old pane',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    const updates=new (require('rxjs').Subject)();let snapshot={patterns:[{text:'WARN',color:'#a33131',enabled:true,matches:3},{text:'ERR',color:'#255c9e',enabled:true,matches:1}],caseSensitive:true,wholeWord:true,scannedRows:5,limited:false}
+    s.frontend.pinnedMarkResults$=updates;s.frontend.hasPinnedMarks=()=>!!snapshot;s.frontend.getPinnedMarkSnapshot=()=>snapshot
+    s.frontend.setPinnedMarks=options=>{snapshot=options&&{...options,patterns:options.patterns.map(p=>({...p,matches:0})),scannedRows:0,limited:false};updates.next(snapshot)}
+    s.panel.ngOnChanges({frontend:{firstChange:true}});assert.equal(s.panel.showPinnedPatterns,false);s.panel.togglePinnedManager();assert.equal(s.panel.showPinnedPatterns,true)
+    s.panel.togglePinnedPattern('WARN');assert.equal(snapshot.patterns[0].enabled,false);assert.equal(snapshot.patterns[1].color,'#255c9e')
+    s.panel.recolorPinnedPattern('ERR','#006f77');assert.equal(snapshot.patterns[1].color,'#006f77');s.panel.recolorPinnedPattern('ERR','url(bad)');assert.equal(snapshot.patterns[1].color,'#006f77')
+    s.panel.multiMark=true;s.panel.query='WARN|TAIL';assert.equal(s.panel.canAddPinnedTerms,true);s.panel.addPinnedTerms();assert.deepEqual(snapshot.patterns.map(p=>p.text),['WARN','ERR','TAIL'])
+    assert.equal(snapshot.patterns[0].enabled,false);assert.equal(snapshot.caseSensitive,true);assert.equal(snapshot.wholeWord,true)
+    s.panel.query=Array.from({length:15},(_,i)=>'n'+i).join('|');assert.equal(s.panel.canAddPinnedTerms,false);s.panel.addPinnedTerms();assert.equal(snapshot.patterns.length,3)
+    s.panel.removePinnedPattern('ERR');assert.deepEqual(snapshot.patterns.map(p=>p.text),['WARN','TAIL'])
+    const otherUpdates=new (require('rxjs').Subject)();s.panel.frontend={...s.frontend,pinnedMarkResults$:otherUpdates,hasPinnedMarks:()=>false,getPinnedMarkSnapshot:()=>null};s.panel.ngOnChanges({frontend:{firstChange:false}})
+    assert.equal(s.panel.showPinnedPatterns,false);assert.equal(s.panel.pinnedState,null);updates.next(snapshot);assert.equal(s.panel.pinnedState,null)
+    s.panel.ngOnDestroy();otherUpdates.next(snapshot);assert.equal(s.panel.pinnedState,null)
 })
