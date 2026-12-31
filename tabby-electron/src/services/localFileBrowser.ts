@@ -1,6 +1,6 @@
 import * as path from 'path'
 import * as fs from 'fs/promises'
-import type { LocalDirectoryListing, LocalFileEntry } from 'tabby-core'
+import type { LocalDirectoryListing, LocalFileEntry, LocalAtomicDestination } from 'tabby-core'
 
 /** Local selections are explicit absolute desktop paths. Remote names never
  * become paths, device names, alternate data streams or relative traversal. */
@@ -71,4 +71,80 @@ export async function verifyLocalDownload (filePath: string, directoryIdentity: 
     await unchangedDirectory(path.dirname(filePath), directoryIdentity)
     const stat = await fs.lstat(filePath, { bigint: true })
     if (!stat.isFile() || localFileIdentity(stat) !== fileIdentity) throw new Error('Local destination changed. Check the possible empty file.')
+}
+
+
+async function requireNewPath (file: string): Promise<void> {
+    try {
+        await fs.lstat(file)
+    } catch (error) {
+        if (error.code === 'ENOENT') return
+        throw error
+    }
+    throw new Error('Destination already exists. Choose a new filename.')
+}
+
+/** The user has explicitly chosen this path through a native dialog. Resolve
+ * the parent and bind its identity before starting the serial transfer. */
+export async function prepareLocalAtomicDestination (file: string): Promise<LocalAtomicDestination> {
+    if (!path.isAbsolute(file)) throw new Error('Choose an absolute local destination')
+    const name = path.basename(file)
+    validateLocalFilename(name)
+    const directory = await resolveDirectory(path.dirname(file))
+    const identity = localFileIdentity(await fs.lstat(directory, { bigint: true }))
+    const target = await resolveLocalDownload(directory, name, identity)
+    await requireNewPath(target)
+    return { directory, name, identity, path: target }
+}
+
+/** Stage the entire verified binary in the selected directory, then use a
+ * hard link for atomic create-only commit (rename may replace on Windows).
+ * No fallback to an overwrite or partial final file on unsupported FS. */
+export async function saveLocalAtomicFile (destination: LocalAtomicDestination, bytes: Uint8Array, isCurrent: () => boolean): Promise<void> {
+    if (bytes.length > 64 * 1024 * 1024) throw new Error('Local receive exceeds 64 MiB')
+    const guard = () => { if (!isCurrent()) throw new Error('Local receive cancelled before save') }
+    guard()
+    const target = await resolveLocalDownload(destination.directory, destination.name, destination.identity)
+    if (target !== destination.path) throw new Error('Local destination changed')
+    await requireNewPath(target)
+    guard()
+    const stagingDir = await fs.mkdtemp(path.join(destination.directory, '.winddeck-receive-'))
+    const stagingIdentity = localFileIdentity(await fs.lstat(stagingDir, { bigint: true }))
+    const stagedFile = path.join(stagingDir, 'payload')
+    let file: fs.FileHandle | undefined
+    let stagedIdentity: string | undefined
+    try {
+        await unchangedDirectory(destination.directory, destination.identity)
+        await unchangedDirectory(stagingDir, stagingIdentity)
+        guard()
+        file = await fs.open(stagedFile, 'wx', 0o600)
+        stagedIdentity = localFileIdentity(await file.stat({ bigint: true }))
+        await verifyLocalDownload(stagedFile, stagingIdentity, stagedIdentity)
+        guard()
+        await file.writeFile(bytes)
+        await file.sync()
+        if (Number((await file.stat()).size) !== bytes.length) throw new Error('Local receive write incomplete')
+        await file.close()
+        file = undefined
+        await unchangedDirectory(destination.directory, destination.identity)
+        await verifyLocalDownload(stagedFile, stagingIdentity, stagedIdentity)
+        guard()
+        // Commit point: link cannot replace any existing target, including
+        // one created while staging. Do not remove the final path afterward.
+        await fs.link(stagedFile, target)
+        await verifyLocalDownload(target, destination.identity, stagedIdentity)
+    } finally {
+        await file?.close().catch(() => undefined)
+        // Remove only the staging directory/path we created and verified.
+        // Never remove a substituted path or an existing final file.
+        try {
+            await unchangedDirectory(destination.directory, destination.identity)
+            await unchangedDirectory(stagingDir, stagingIdentity)
+            if (stagedIdentity) {
+                await verifyLocalDownload(stagedFile, stagingIdentity, stagedIdentity)
+                await fs.unlink(stagedFile)
+            }
+            await fs.rmdir(stagingDir)
+        } catch { /* If a local path changed, leave it alone rather than delete unrelated data. */ }
+    }
 }

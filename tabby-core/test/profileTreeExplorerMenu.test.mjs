@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import pug from 'pug'
 import { parseTemplate } from '@angular/compiler'
-import { getOpenSessions } from '../src/components/profileTreeOpenSessions.ts'
+import { getOpenSessions, savedProfileKey } from '../src/components/profileTreeOpenSessions.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const source = read('../src/components/profileTree.component.ts')
@@ -13,13 +13,13 @@ const names = ['currentOpenSession','openSessionContextMenu','closeOpenSession']
 const cls=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.getText(ast)==='ProfileTreeComponent')
 const methods=cls.members.filter(n=>names.includes(n.name?.getText(ast))).map(n=>n.getText(ast))
 assert.equal(methods.length,names.length)
-const Actual=new Function(ts.transpileModule('class Actual{'+methods.join('\n')+'}; return Actual',{
+const Actual=new Function('savedProfileKey',ts.transpileModule('class Actual{'+methods.join('\n')+'}; return Actual',{
     compilerOptions:{target:ts.ScriptTarget.ES2020},
-}).outputText)()
+}).outputText)(savedProfileKey)
 function fixture() {
     const tree=new Actual()
     const split={}, another={}
-    const tab={effectivelyPinned:false}, sibling={effectivelyPinned:false}, third={effectivelyPinned:false}
+    const tab={effectivelyPinned:false,profile:{id:'a',type:'ssh'}}, sibling={effectivelyPinned:false,profile:{id:'b',type:'serial'}}, third={effectivelyPinned:false}
     const a={tab,root:split,title:'Board',ordinal:1,duplicateCount:3},
         b={tab:sibling,root:split,title:'Board',ordinal:2,duplicateCount:3},
         c={tab:third,root:another,title:'Board',ordinal:3,duplicateCount:3}
@@ -34,7 +34,10 @@ function fixture() {
         return new Promise(resolve=>pending.push(resolve))
     }}
     tree.activateOpenSession=entry=>calls.push(['focus',entry])
-    tree.app={closeTab:async(...args)=>{calls.push(['close',...args])}}
+    tree.canRevealSavedProfile=profile=>!tree.filter && !!savedProfileKey(profile)
+    tree.revealSavedProfile=(...args)=>calls.push(['locate',...args])
+    tree.config={store:{commandBlacklist:[]}}
+    tree.app={closeTab:async(...args)=>{calls.push(['close',...args])},renameTab:(...args)=>calls.push(['rename',...args])}
     const event={preventDefault(){calls.push(['prevent'])},stopPropagation(){calls.push(['stop'])}}
     const menu=entry=>{
         tree.openSessionContextMenu(entry,event)
@@ -46,17 +49,50 @@ function fixture() {
 }
 test('native context focus exact same-name pane; stale moved or removed identity is inert',()=>{
     const f=fixture(),menu=f.menu(f.b)
-    assert.deepEqual(menu.map(x=>x.label),['Focus session','Close session...'])
+    assert.deepEqual(menu.map(x=>x.label),['Focus session','Rename session...','Close session...','Locate saved session'])
     menu[0].click()
     assert.deepEqual(f.sideEffects(),[['focus',f.b]])
     f.tree.openSessions=[f.a,{...f.b,root:f.another},f.c]
     menu[0].click()
-    menu[1].click()
+    menu[2].click()
     assert.equal(f.sideEffects().length,1)
     assert.equal(f.pending.length,0)
     f.tree.openSessions=[]
     f.tree.openSessionContextMenu(f.a,f.event)
     assert.equal(f.calls.filter(x=>x[0]==='menu').length,1)
+})
+test('rename targets only the exact live row; late move/removal or policy change invalidates pending dialog',()=>{
+    for(const change of [
+        f=>{f.tree.openSessions=[f.a,{...f.b,root:f.another},f.c]},
+        f=>{f.tree.openSessions=[f.a,f.c,{...f.b,tab:{}}]},
+        f=>{f.tree.config.store.commandBlacklist=['core:rename-pane']},
+    ]){
+        const f=fixture(),menu=f.menu(f.b)
+        assert.equal(menu[1].enabled,true)
+        menu[1].click()
+        const [,tab,current]=f.calls.find(x=>x[0]==='rename')
+        assert.equal(tab,f.b.tab);assert.equal(current(),true)
+        change(f)
+        assert.equal(current(),false)
+        menu[1].click()
+        assert.equal(f.calls.filter(x=>x[0]==='rename').length,1)
+    }
+    const f=fixture();f.tree.config.store.commandBlacklist=['core:rename-pane']
+    const menu=f.menu(f.b);assert.equal(menu[1].enabled,false)
+    menu[1].click();assert.equal(f.calls.filter(x=>x[0]==='rename').length,0)
+})
+test('locate is exact saved profile-only, no focus, launch or rename; stale row and changed filter/profile invalidate it',()=>{
+    const f=fixture(),menu=f.menu(f.b)
+    assert.equal(menu[3].enabled,true)
+    menu[3].click()
+    const [,profile,current]=f.calls.find(x=>x[0]==='locate')
+    assert.equal(profile,f.b.tab.profile);assert.equal(current(),true)
+    f.tree.filter='filter';assert.equal(current(),false);menu[3].click()
+    f.tree.filter='';f.b.tab.profile={id:'changed',type:'serial'}
+    assert.equal(current(),false);menu[3].click()
+    assert.equal(f.calls.filter(x=>x[0]==='locate').length,1)
+    assert.deepEqual(f.sideEffects(),[])
+    assert.equal(f.menu(f.c)[3].enabled,false)
 })
 test('native cancel is default, neither split root nor same-name siblings affected',async()=>{
     const f=fixture(),p=f.tree.closeOpenSession(f.b)
@@ -91,8 +127,8 @@ test('newly pinned, moved or vanished pane during confirmation cannot close',asy
 })
 test('already pinned close disabled and action inert; repeated requests do not open multiple dialogs',async()=>{
     const f=fixture();f.b.tab.effectivelyPinned=true
-    const menu=f.menu(f.b);assert.equal(menu[1].enabled,false)
-    menu[1].click();assert.equal(f.pending.length,0)
+    const menu=f.menu(f.b);assert.equal(menu[2].enabled,false)
+    menu[2].click();assert.equal(f.pending.length,0)
     const p=f.tree.closeOpenSession(f.a)
     await f.tree.closeOpenSession(f.c)
     assert.equal(f.pending.length,1)
@@ -112,7 +148,7 @@ test('destroyed/non-Windows tree invalidates menu callbacks and outstanding conf
         const current=f.tree.openSessions.find(x=>x.tab===f.b.tab)
         const menu=f.menu(current),p=f.tree.closeOpenSession(current)
         Object.assign(f.tree,stale)
-        menu[0].click();menu[1].click()
+        menu[0].click();menu[2].click()
         f.decide(0);await p
         assert.deepEqual(f.sideEffects(),[])
         assert.equal(f.calls.filter(x=>x[0]==='dialog').length,1)

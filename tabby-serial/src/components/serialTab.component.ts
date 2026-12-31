@@ -9,7 +9,7 @@ import { SerialRecordingPanelComponent } from './serialRecordingPanel.component'
 import { recoverCH340 as recoverCH340Port } from '../services/ch340Recovery'
 import { waitForSerialOperation } from '../services/serialDeadline'
 import { SerialSession, BAUD_RATES, SerialProfile } from '../api'
-import type { XModemBlockSize } from '../xmodemSender'
+import type { XModemBlockSize, XModemMode } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
 import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture, splitPacedText } from '../serialPayload'
 
@@ -111,6 +111,9 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     private changingBaud = false
     xmodemPanelOpen = false
     xmodemBlockSize: XModemBlockSize = 128
+    xmodemReceiveMode: XModemMode = 'crc'
+    xmodemSaving = false
+    get xmodemReceiveAvailable (): boolean { return this.platform.supportsLocalFileBrowser }
     xmodemFile: File | null = null
     xmodemStatus = ''
     xmodemSent = 0
@@ -588,7 +591,83 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         }
     }
 
+    async startXmodemReceive (): Promise<void> {
+        const session = this.session
+        const endpoint = this.quickCommandEndpoint
+        const generation = this.sessionGeneration
+        if (!this.platform.supportsLocalFileBrowser || !endpoint || !session?.ordinaryInputAvailable ||
+            this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
+        this.cancelPacedSend('XMODEM receiving')
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        const mode: XModemMode = this.xmodemReceiveMode === 'checksum' ? 'checksum' : 'crc'
+        this.xmodemSent = 0
+        this.xmodemTotal = 0
+        this.xmodemStatus = 'Choose a new local file…'
+        const ownsReceiveUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsOperation = () => ownsReceiveUI() && generation === this.sessionGeneration &&
+            this.session === session && this.quickCommandEndpoint === endpoint
+        const current = () => ownsOperation() && session.open
+        try {
+            const selected = await this.platform.pickLocalAtomicDestination('received-xmodem.bin')
+            if (!current()) return
+            if (!selected) {
+                this.xmodemStatus = 'Receive cancelled; no serial data sent.'
+                return
+            }
+            const destination = Object.freeze({ ...selected })
+            if (/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(destination.path)) throw new Error('Choose an unambiguous local destination')
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning',
+                message: 'Receive a file over XMODEM?',
+                detail: `Session: ${endpoint}
+Destination: ${destination.path}
+Mode: ${mode}
+Start the remote sender manually before receiving. This sends protocol control bytes to this serial session. Received bytes include any padding. Existing files are never overwritten. Cancelling an active receive closes this serial session for safety.`,
+                buttons: ['Cancel', 'Receive'],
+                defaultId: 0,
+                cancelId: 0,
+            })
+            if (!current() || !session.ordinaryInputAvailable) return
+            if (confirmation.response !== 1) {
+                this.xmodemStatus = 'Receive cancelled; no serial data sent.'
+                return
+            }
+            this.xmodemStatus = 'Waiting for XMODEM sender…'
+            const result = await session.receiveXmodem(mode, paddedBytes => {
+                if (current()) {
+                    this.xmodemSent = paddedBytes
+                    this.xmodemStatus = 'Receiving (includes protocol padding)…'
+                }
+            })
+            if (!current()) {
+                if (ownsReceiveUI()) this.xmodemStatus = 'Receive interrupted; no local file saved.'
+                return
+            }
+            if (result.status !== 'success') {
+                this.xmodemStatus = result.status + ': ' + result.error + (result.requiresClose ? ' Reconnect before retrying.' : '')
+                return
+            }
+            this.xmodemSent = result.bytes.length
+            this.xmodemTotal = result.bytes.length
+            // After successful protocol completion, cancel is disabled during
+            // local atomic commit; the ownership guard still rejects stale
+            // destination/session changes before the commit point.
+            this.xmodemSaving = true
+            this.xmodemStatus = 'Saving received bytes (includes padding)…'
+            try {
+                await this.platform.saveLocalAtomicFile(destination, result.bytes, current)
+                if (ownsReceiveUI()) this.xmodemStatus = 'Received file saved. Byte count includes padding.'
+            } finally { this.xmodemSaving = false }
+        } catch (error) {
+            if (ownsReceiveUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
     cancelXmodem (): void {
+        if (this.xmodemSaving) return
         const session = this.xmodemSession
         if (!session) return
         if (session.isTransferActive) {

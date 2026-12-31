@@ -22,7 +22,7 @@ const ast=ts.createSourceFile('profileTree.component.ts',source,ts.ScriptTarget.
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='ProfileTreeComponent')
 assert.ok(cls)
 const names=['openSessions','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
-    'focusOpenProfileSession','isWindowsProfileTree','navigateTree','launchProfile','currentOpenSession','openSessionContextMenu','closeOpenSession']
+    'focusOpenProfileSession','isWindowsProfileTree','navigateTree','launchProfile','currentOpenSession','openSessionContextMenu','closeOpenSession','canRevealSavedProfile','revealSavedProfile']
 const actual=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(actual.length,names.length)
 const body=ts.transpileModule('class Actual { '+actual.join('\n')+' }',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
@@ -58,6 +58,8 @@ const active={tabs:[split,b2,same],activeTab:same,selectTab(root){this.activeTab
         if(tab!==b1)throw Error('wrong exact pane')
         await new Promise(resolve=>{finishClose=()=>{split.tabs=split.tabs.filter(t=>t!==tab);resolve()}})
     }}
+const scrolls=[]
+HTMLElement.prototype.scrollIntoView=function(){if(this.dataset?.savedProfileId)scrolls.push([this.dataset.savedProfileType,this.dataset.savedProfileId])}
 let menuItems
 const overlay=()=>document.getElementById('overlay')
 const closeOverlay=()=>overlay().replaceChildren()
@@ -82,10 +84,11 @@ class Fixture extends Actual{
         this.hostApp={platform:'windows'}
         this.translate={instant:(x,values={})=>x.replace(/\\{(\\w+)\\}/g,(_,key)=>String(values[key]??''))}
         this.app=active
+        this.config={store:{commandBlacklist:[]}}
         this.closingOpenSession=false
         this.platform={popupContextMenu:renderMenu,showMessageBox:renderDialog}
         this.filter=''
-        this.profileTreeDestroyed=false
+        this.profileTreeDestroyed=false;this.treeGeneration=0
         this.openSessionsCollapsed=false
         this.canQuickConnect=false
         this.canManageProfiles=false
@@ -98,8 +101,8 @@ class Fixture extends Actual{
             selected:active.activeTab===split?split.focused?.displayTitle:active.activeTab?.displayTitle,launched:[...launched],
             exactSelected:active.activeTab===split?split.focused===b1?'b1':'board':active.activeTab===b2?'b2':'same',
             openCount:document.querySelectorAll('.open-session-row').length,
-            splitCount:split.tabs.length,closeCalls,checkedClose,pendingDialog,
-            blocked:menuItems?.[1]?.enabled===false,
+            splitCount:split.tabs.length,closeCalls,checkedClose,pendingDialog,scrolls:[...scrolls],
+            blocked:menuItems?.[2]?.enabled===false,
             menuLabels:menuItems?.map(x=>x.label)??[],
             rows:[...document.querySelectorAll('.profile-row')].map(row=>({
                 name:row.querySelector('a.tree-item').textContent.trim(),
@@ -110,6 +113,7 @@ class Fixture extends Actual{
             focus:document.activeElement?.textContent.trim(),
         })
     }
+    managedProfile(profile){return [build,other,consoleProfile,closed].find(p=>savedProfileKey(p)===savedProfileKey(profile))}
     canCreateProfile(){return false}
     toggleGroupCollapse(group){group.collapsed=!group.collapsed}
     openConnectionSelector(){}
@@ -128,7 +132,7 @@ Input()(Icon.prototype,'icon');Input()(Icon.prototype,'color')
 Component({standalone:true,selector:'profile-icon',template:'<span aria-hidden="true">◈</span>'})(Icon)
 class Translate {transform(value){return value}}
 Pipe({standalone:true,name:'translate'})(Translate)
-Component({selector:'test-tree',standalone:true,imports:[CommonModule,FormsModule,Icon,Translate],template:${JSON.stringify(template)},styles:[${JSON.stringify(style)}]})(Fixture)
+Component({selector:'profile-tree',standalone:true,imports:[CommonModule,FormsModule,Icon,Translate],template:${JSON.stringify(template)},styles:[${JSON.stringify(style)}]})(Fixture)
 bootstrapApplication(Fixture).then(ref=>{
     const zone=ref.injector.get(NgZone)
     window.removeBuildPanes=()=>zone.run(()=>{split.tabs=[board]; active.tabs=[split,same]})
@@ -148,10 +152,10 @@ const html=`<!doctype html><html><head><meta charset="utf-8"><style>
 .p-2{padding:8px}.mb-2{margin-bottom:8px}.mb-1{margin-bottom:4px}.ms-1{margin-left:4px}.ms-2{margin-left:8px}.me-auto{margin-right:auto}.w-100{width:100%}.h-100{height:100%}
 .no-wrap{white-space:nowrap}.btn{font:inherit;color:inherit;background:transparent;border:0;cursor:pointer}.form-control{background:#171b21;color:inherit;padding:6px;border-radius:3px}.fw-semibold{font-weight:600}
 .fa{display:inline-block;width:1em}.fa-circle-check:before{content:'✓'}.fa-window-restore:before{content:'▣'}.fa-chevron-right:before{content:'▸'}.fa-chevron-down:before{content:'▾'}
-.layout{height:100vh;display:grid;grid-template-columns:320px 1fr}test-tree{display:block;min-width:0}.terminal-mock{padding:20px;color:#a7b4c0;border-left:1px solid #384857}
+.layout{height:100vh;display:grid;grid-template-columns:320px 1fr}profile-tree{display:block;min-width:0}.terminal-mock{padding:20px;color:#a7b4c0;border-left:1px solid #384857}
 
 #overlay{position:fixed;top:100px;left:200px;z-index:5;background:#344351;display:flex;flex-direction:column} #overlay button{padding:9px;border:1px solid #8193a2;background:#344351;color:white}
-</style></head><body><main class="layout"><test-tree></test-tree><div class="terminal-mock"><strong>WindDeck source-template fixture</strong><p>Stub tabs; no real endpoint, serial or TX.</p></div></main>
+</style></head><body><main class="layout"><profile-tree></profile-tree><div class="terminal-mock"><strong>WindDeck source-template fixture</strong><p>Stub tabs; no real endpoint, serial or TX.</p></div></main>
 <div id="overlay"></div><script src="/fixture.js"></script></body></html>`
 const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(bundle.outputFiles[0].contents)}else{res.setHeader('Content-Type','text/html');res.end(html)}})
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
@@ -191,7 +195,7 @@ try{
         return snapshot()
     }
     let snap=await snapshot()
-    if(!snap.rows.length) console.error(await evaluate('document.querySelector("test-tree").innerHTML'))
+    if(!snap.rows.length) console.error(await evaluate('document.querySelector("profile-tree").innerHTML'))
     assert.deepEqual(snap.rows.map(x=>[x.count,x.active]),[['2',false],['1',true],[null,false],['1',false],[null,false]])
     snap=await click(0,'.profile-open-switch')
     assert.equal(snap.selected,'build pane 1')
@@ -225,9 +229,16 @@ try{
     const rightFirst=()=>clickTarget('document.querySelectorAll(".open-session-row")[0]','right')
     const choose=text=>clickTarget('[...document.querySelectorAll("#overlay button")].find(x=>x.textContent==='+JSON.stringify(text)+')')
     // Focus exact first split leaf, all three names currently identical.
-    await rightFirst();await poll(async()=> (await snapshot()).menuLabels.length===2)
+    await rightFirst();await poll(async()=> (await snapshot()).menuLabels.length===4)
     await choose('Focus session')
     assert.equal((await snapshot()).exactSelected,'b1')
+    // Locate saved configuration does not focus the opened row or launch.
+    await clickTarget('document.querySelectorAll(".open-session-row")[1]','right')
+    await choose('Locate saved session');await poll(async()=> (await snapshot()).scrolls.length===1)
+    snap=await snapshot();assert.deepEqual(snap.scrolls,[['serial','board']]);assert.equal(snap.exactSelected,'b1')
+    await rightFirst();await evaluate('moveFirstPane();true');await choose('Locate saved session')
+    assert.equal((await snapshot()).scrolls.length,1);await evaluate('restoreFirstPane();true')
+
     // Close cancellation is native adapter's focused default.
     await rightFirst();await choose('Close session...')
     await poll(async()=> (await snapshot()).pendingDialog)

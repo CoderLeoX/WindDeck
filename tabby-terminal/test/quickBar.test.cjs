@@ -158,26 +158,58 @@ test('actual toolbar Pug and Angular parser gate',async()=>{
     assert.deepEqual(parseTemplate(html,'toolbar.html').errors??[],[])
     assert.match(html,/\(click\)="openQuickBar\(\)"/);assert.match(html,/\[disabled\]="!quickBarAvailable"/)
 })
-test('actual ZMODEM detection and transfer block QuickBar, completion and reject release', async () => {
-    let onDetect,answer,finishTransfer
-    class ZSentry{constructor(o){onDetect=o.on_detect}}
-    class Middleware{outputToSession$={pipe:()=>({})};outputToTerminal={next(){}}}
-    const logs={create:()=>({debug(){},warn(){},info(){},error(){}})}
-    const platform={showMessageBox:()=>new Promise(resolve=>{answer=resolve})}
-    class LogService{};class PlatformService{};class TranslateService{};class EnvironmentInjector{}
-    const inject=k=>new Map([[LogService,logs],[PlatformService,platform],[TranslateService,{instant:x=>x}],[EnvironmentInjector,{runInContext:fn=>fn()}]]).get(k)
-    const {ZModemDecorator}=loadTS('../src/features/zmodem.ts',{
-        'ansi-colors':{bgRed:{black:x=>x}},'zmodem.js':{Sentry:ZSentry},rxjs:{filter:()=>()=>{},first:()=>()=>{}},
-        '@angular/core':{Injectable:decorator,inject,EnvironmentInjector},'../api/decorator':{TerminalDecorator:class{}},
-        '../api/middleware':{SessionMiddleware:Middleware},'tabby-core':{LogService,PlatformService,TranslateService}
-    })
-    let middleware
-    new ZModemDecorator().attachToSession({session:{middleware:{unshift:m=>{middleware=m}}}})
-    assert.equal(middleware.blocksQuickCommands,false)
-    const d={confirm:()=>({abort(){}})}
-    const rejected=onDetect(d);assert.equal(middleware.blocksQuickCommands,true);answer({response:1});await rejected;assert.equal(middleware.blocksQuickCommands,false)
-    middleware.process=()=>new Promise(resolve=>{finishTransfer=resolve})
-    const accepted=onDetect(d);answer({response:0});await Promise.resolve();assert.equal(middleware.blocksQuickCommands,true);finishTransfer();await accepted;assert.equal(middleware.blocksQuickCommands,false)
+test('automatic ZMODEM is not registered; real middleware passes unsolicited markers through without TX', async () => {
+    // Inspect the actual Angular module, not a hand-written provider list.
+    const index = readFileSync(resolve(__dirname, '../src/index.ts'), 'utf8')
+    const ast = ts.createSourceFile('index.ts', index, ts.ScriptTarget.Latest, true)
+    const sources = ast.statements.filter(ts.isImportDeclaration).map(x => x.moduleSpecifier.text)
+    assert.ok(!sources.includes('./features/zmodem'))
+    let providers
+    function visit (node) {
+        if (ts.isPropertyAssignment(node) && node.name.getText(ast) === 'providers' && ts.isArrayLiteralExpression(node.initializer)) {
+            providers = node.initializer.elements.filter(ts.isObjectLiteralExpression).filter(x => x.properties.some(p => ts.isPropertyAssignment(p) && p.name.getText(ast) === 'provide' && p.initializer.getText(ast) === 'TerminalDecorator'))
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(ast)
+    assert.deepEqual(providers.map(x => x.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText(ast) === 'useClass').initializer.getText(ast)), ['DebugDecorator'])
+
+    const rxjs = require('rxjs')
+    class SubscriptionContainer {
+        subscriptions = []
+        subscribe (observable, fn) { this.subscriptions.push(observable.subscribe(fn)) }
+        cancelAll () { this.subscriptions.splice(0).forEach(x => x.unsubscribe()) }
+    }
+    const middleware = loadTS('../src/api/middleware.ts', { rxjs, 'tabby-core': { SubscriptionContainer } })
+    const osc = loadTS('../src/middleware/oscProcessing.ts', { rxjs, os: require('os'), '../api/middleware': middleware })
+    const { BaseSession } = loadTS('../src/session.ts', { rxjs, './api/middleware': middleware, './middleware/oscProcessing': osc, './middleware/loginScriptProcessing': { LoginScriptProcessor: class { constructor () { throw new Error('Unexpected login scripts') } } } })
+    class Session extends BaseSession {
+        sent = []
+        write (data) { this.sent.push(Buffer.from(data)) }
+        receive (data) { this.emitOutput(data) }
+        async gracefullyKillProcess () {}
+    }
+    // ZMODEM initial header-shaped bytes, split/repeated, followed by a C
+    // (the old detector's downgrade path), then ordinary output.
+    const marker = Buffer.from('2a2a184230303030303030303030303030300d0a11', 'hex')
+    const chunks = [marker.subarray(0, 3), marker.subarray(3), Buffer.from('C'), marker, Buffer.from('shell prompt\r\n')]
+    for (const route of ['SSH', 'serial']) {
+        const session = new Session({ info () {}, warn () {} })
+        const output = []
+        session.binaryOutput$.subscribe(data => output.push(Buffer.from(data)))
+        session.open = true
+        // Initial data, foreground live data, and repeat detection must have
+        // no hidden consumer and must leave local terminal input available.
+        session.receive(chunks[0]); session.releaseInitialDataBuffer()
+        for (const bytes of chunks.slice(1)) session.receive(bytes)
+        assert.deepEqual(Buffer.concat(output), Buffer.concat(chunks), route)
+        assert.deepEqual(session.sent, [], route)
+        assert.equal(session.middleware.blocksQuickCommands, false, route)
+        const input = Buffer.from('local user input\r')
+        session.feedFromTerminal(input)
+        assert.deepEqual(session.sent, [input], route)
+        await session.destroy()
+    }
 })
 test('actual base gate and serial native/transfer/baud/recovery/close guards',()=>{
     const A=actualGetter('../src/api/baseTerminalTab.component.ts','canSendQuickCommand')

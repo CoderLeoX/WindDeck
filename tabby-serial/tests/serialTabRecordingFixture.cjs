@@ -7,7 +7,8 @@ module.exports = (load, { logCore, recordingCore, deadline, Dummy, identity }) =
     const manual = load(prefix + 'manualRecordingStart.ts', { './serialRecording': recordingCore })
     const opener = load(prefix + 'currentLogOpener.ts', { './serialDeadline': deadline })
     const settings = load(prefix + 'profileRecordingSettings.ts', { './dailySessionLog': logCore, './serialRecording': recordingCore })
-    const terminal = { ...manual, ...opener, ...settings }
+    const quickCommands = load('../../tabby-terminal/src/quickCommands.ts')
+    const terminal = { ...manual, ...opener, ...settings, ...quickCommands }
     const decorator = () => () => undefined
     const angular = { Injector: Dummy, Component: () => identity, ViewChild: decorator, Input: decorator, Output: decorator, EventEmitter: Dummy }
     const panel = load('components/serialRecordingPanel.component.ts', {

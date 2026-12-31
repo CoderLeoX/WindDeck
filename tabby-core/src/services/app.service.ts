@@ -484,10 +484,11 @@ export class AppService {
         this.tabsChanged.next()
     }
 
-    renameTab (tab: BaseTabComponent): void {
-        const modal = this.ngbModal.open(RenameTabModalComponent)
+    renameTab (tab: BaseTabComponent, isCurrent: () => boolean = () => true): void {
+        const modal = this.ngbModal.open(RenameTabModalComponent, { keyboard: false })
         modal.componentInstance.value = tab.customTitle || tab.title
         modal.result.then(result => {
+            if (!isCurrent()) { return }
             tab.setCustomTitle(result)
             if (tab === this._activeTab) {
                 this.hostWindow.setTitle(tab.customTitle || tab.title)
