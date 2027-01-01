@@ -623,7 +623,7 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       $captureModel='scripts/test-capture-health.mjs'
       $captureOverlay=Join-Path $ci 'ci/winddeck-full-source/capture-health-model-fixed-clock.mjs'
       Pin (Join-Path $work $captureModel) 'f4cd877bea2019bdada1418cae14578b2b19cf0007e56f9af17675d1d63bfee1'
-      Pin $captureOverlay '2eef7e3e1db9f8d77baa947c21f9211c8219d7a829a64716da6e5aa0a1e596c8'
+      Pin $captureOverlay 'dae1198561945ef7aa754fd220040e3c84b360b18719f3f90506a30e8cb40e53'
       Copy-Item -LiteralPath $captureOverlay -Destination (Join-Path $work $captureModel) -Force
       (git.exe diff -- $captureModel) | Set-Content -LiteralPath "$logs\build-only-capture-fixed-clock.diff" -Encoding UTF8
       Tool capture-health-model node.exe @('scripts/test-capture-health.mjs')

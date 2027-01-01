@@ -102,10 +102,14 @@ if (argc === 'producer') {
     const dir = await mkdtemp(join(tmpdir(), 'wd-rc7-capture-health-'))
     const childOptions = { stdio: ['ignore', 'ignore', 'inherit', 'ipc'], serialization: 'advanced', env: process.env }
     const children = []
-    const observer = new CaptureHealth(400)
+    // Allow CI scheduling jitter without modifying CaptureHealth semantics.
+    // The production watcher defaults to 30 seconds; a 3 second contract test
+    // still detects a stopped collector promptly and independently.
+    const heartbeatDeadlineMs = 3000
+    const observer = new CaptureHealth(heartbeatDeadlineMs)
     const start = performance.now()
     const now = () => performance.now() - start
-    const sent = [], delivered = new Map(), unexpected = [], stale = []
+    const sent = [], delivered = new Map(), unexpected = [], stale = [], heartbeatMetrics = new Map()
     let collector, producerReady = false, txCount, producerAck, collectorReady, closed, pausedAck = false
     const producer = fork(script, ['producer'], childOptions)
     children.push(producer)
@@ -134,11 +138,22 @@ if (argc === 'producer') {
         child.on('message', m => {
             if (m.kind === 'ready') {
                 assert.equal(m.generation, generation)
-                observer.start(generation, now())
+                const admittedAt = now()
+                observer.start(generation, admittedAt)
+                heartbeatMetrics.set(generation, { count: 0, last: admittedAt, maxGapMs: 0 })
+                current.startSnapshot = observer.snapshot()
                 current.ready = true
                 collectorReady = true
             } else if (m.kind === 'heartbeat') {
-                if (!observer.heartbeat(m.generation, now(), m.rawOffset)) stale.push(m)
+                const at = now()
+                if (!observer.heartbeat(m.generation, at, m.rawOffset)) stale.push(m)
+                else {
+                    const metric = heartbeatMetrics.get(m.generation)
+                    assert(metric)
+                    metric.count++
+                    metric.maxGapMs = Math.max(metric.maxGapMs, at - metric.last)
+                    metric.last = at
+                }
             } else if (m.kind === 'closed') { closed = m }
             else {
                 unexpected.push(m.kind)
@@ -174,18 +189,30 @@ if (argc === 'producer') {
         assert.equal(pausedAck, true)
         const countAtIdle = sent.length
         const exp0 = observer.snapshot().exposureMs
-        await delay(1000) // longer than 2 heartbeat deadlines
+        const idleHeartbeatsBefore = heartbeatMetrics.get('before-stop').count
+        // Demand at least two full heartbeat deadlines of confirmed idle
+        // exposure, not a fixed timer that can overrun on a busy CI host.
+        await until(() => {
+            const s = observer.snapshot()
+            assert.equal(s.healthy, true, 'collector heartbeat expired while producer idle')
+            return s.exposureMs - exp0 >= 2 * heartbeatDeadlineMs
+        }, 'confirmed no-RX idle exposure', 4 * heartbeatDeadlineMs)
         const idle = observer.snapshot()
         assert.equal(sent.length, countAtIdle)
         assert.equal(idle.healthy, true)
         assert.equal(idle.gaps.length, 0)
-        assert(idle.exposureMs - exp0 >= 800)
+        assert(idle.exposureMs - exp0 >= 2 * heartbeatDeadlineMs)
+        const idleHeartbeats = heartbeatMetrics.get('before-stop').count - idleHeartbeatsBefore
+        assert(idleHeartbeats > 0)
         await sendProducer('resume', 3)
         await until(() => sent.length >= countAtIdle + 10, 'producer resumed')
         // Keep the producer running. Remove only collector admission and kill
         // its process. Ignore the OS exit event to exercise heartbeat timeout.
         collector.ready = false
-        const beforeKill = observer.snapshot().exposures[0].through
+        const liveBeforeKill = observer.snapshot()
+        assert.equal(liveBeforeKill.healthy, true)
+        assert.equal(liveBeforeKill.gaps.length, 0)
+        const beforeKill = liveBeforeKill.exposures[0].through
         const killAt = now(), killSeq = sent.length
         const exit = once(old, 'exit')
         old.kill('SIGKILL')
@@ -195,7 +222,8 @@ if (argc === 'producer') {
         let failed = observer.snapshot()
         assert.equal(failed.gaps.length, 1)
         assert.equal(failed.gaps[0].reason, 'heartbeat-timeout')
-        assert(failed.gaps[0].detectedAtMs - failed.gaps[0].lastConfirmed.atMs >= 400)
+        assert(failed.gaps[0].detectedAtMs >= killAt)
+        assert(failed.gaps[0].detectedAtMs - failed.gaps[0].lastConfirmed.atMs >= heartbeatDeadlineMs)
         assert.equal(failed.gaps[0].restart, undefined)
         assert(failed.gaps[0].lastConfirmed.rawOffset >= beforeKill.rawOffset)
         // Missing RX is proven by SYNTHETIC producer sequence; the observer
@@ -207,11 +235,12 @@ if (argc === 'producer') {
         const oldHashes = Object.fromEntries(await Promise.all(oldNames.map(async n => [n, sha(await readFile(join(dir, n)))])))
         const oldExposure = failed.exposureMs
         const next = await open('after-stop')
-        const restart = observer.snapshot().gaps[0].restart
+        const startSnapshot = collector.startSnapshot
+        const restart = startSnapshot.gaps[0].restart
         assert.equal(restart.generation, 'after-stop')
         assert.equal(restart.rawOffset, 0)
         assert(restart.atMs > failed.gaps[0].detectedAtMs)
-        assert(Math.abs(observer.snapshot().exposureMs - oldExposure) < 1e-6) // missing interval never credited
+        assert(Math.abs(startSnapshot.exposureMs - oldExposure) < 1e-6) // missing interval never credited
         assert.equal(observer.heartbeat('before-stop', now(), beforeData.length), false)
         await until(() => delivered.get('after-stop').length >= 20, 'post-restart data')
         await sendProducer('pause', 4)
@@ -220,7 +249,7 @@ if (argc === 'producer') {
         const previousThrough = finalLive.exposures[0].through
         const resumedFrom = finalLive.exposures[1].from
         const excluded = resumedFrom.atMs - previousThrough.atMs
-        assert(excluded >= 400)
+        assert(excluded >= heartbeatDeadlineMs)
         const entire = finalLive.exposures[1].through.atMs - finalLive.exposures[0].from.atMs
         assert(Math.abs(entire - excluded - finalLive.exposureMs) < 1e-6)
         collector.ready = false
@@ -244,6 +273,15 @@ if (argc === 'producer') {
         assert.deepEqual(unexpected, [])
         // Pure API abuse cases: a stale heartbeat never reopens a gap, offset
         // regression is rejected, and no resume can bypass a fresh generation.
+        // Keep the original 400ms exact transition contract deterministic,
+        // independent of Windows CI child-process scheduling jitter.
+        const boundary = new CaptureHealth(400)
+        boundary.start('deadline-400', 0)
+        assert.equal(boundary.heartbeat('deadline-400', 40, 0), true)
+        assert.equal(boundary.poll(439), true)
+        assert.equal(boundary.poll(440), false)
+        assert.equal(boundary.snapshot().gaps[0].detectedAtMs - boundary.snapshot().gaps[0].lastConfirmed.atMs, 400)
+        assert.equal(boundary.heartbeat('deadline-400', 441, 0), false)
         const unit = new CaptureHealth(10)
         unit.start('g1', 0)
         assert(unit.heartbeat('g1', 5, 8))
@@ -261,7 +299,9 @@ if (argc === 'producer') {
         result = {
             status: 'PASS', syntheticOnly: true, physicalCOM: false, productWiring: false,
             sourceSHA256: Object.fromEntries(paths.map((p, i) => [p, sha(source[i])])),
-            idleControl: { durationMs: Math.round(idle.exposureMs - exp0), noRX: true, noGap: true },
+            heartbeatDeadlineMs, strict400Boundary: true,
+            actualHeartbeatWitness: Object.fromEntries([...heartbeatMetrics].map(([g,m]) => [g,{count:m.count,maxGapMs:m.maxGapMs}])),
+            idleControl: { durationMs: Math.round(idle.exposureMs - exp0), heartbeatCount: idleHeartbeats, noRX: true, noGap: true },
             stop: { generation: 'before-stop', wallMs: Math.round(killAt), producerSequenceAtKill: killSeq, detectedAtMs: Math.round(failed.gaps[0].detectedAtMs), lastDurableRawOffset: failed.gaps[0].lastConfirmed.rawOffset, recoveredRawBytes: beforeData.length, unconfirmedTailBytes: beforeData.length - failed.gaps[0].lastConfirmed.rawOffset, partialFinalFrameBytes: beforeData.length % frameSize, confirmedTailPreserved: true, rawSHA256: sha(beforeData) },
             restart: { generation: restart.generation, localRawOffset: 0, rawBytes: afterData.length, rawSHA256: sha(afterData), missingProducerSequences, firstSeq: afterSeqs[0], previousLastSeq: beforeSeqs.at(-1), oldRawSHAUnchanged: true, unexpectedTX: 0 },
             measuredExposureMs: Math.round(finalLive.exposureMs), excludedGapMs: Math.round(excluded), gapLedger: finalLive.gaps, staleHeartbeatCount: stale.length,
