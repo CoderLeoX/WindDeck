@@ -116,6 +116,7 @@ button.btn.btn-link(
         button.btn.btn-sm.btn-link.pinned-mark-toggle(type='button', [attr.aria-pressed]='pattern.enabled', [attr.aria-label]='(pattern.enabled ? "Disable mark " : "Enable mark ") + pattern.text', (click)='togglePinnedPattern(pattern.text)') {{pattern.enabled ? 'On' : 'Off'}}
         select.form-select.form-select-sm.pinned-mark-color([ngModel]='pattern.color', (ngModelChange)='recolorPinnedPattern(pattern.text, $event)', [attr.aria-label]='"Color for " + pattern.text')
             option(*ngFor='let choice of markPalette', [ngValue]='choice.color') {{choice.name}}
+        button.btn.btn-sm.btn-link.pinned-mark-find(type='button', [disabled]='!pattern.enabled', [attr.aria-label]='"Find mark " + pattern.text', (click)='findPinnedPattern(pattern)', title='Use this literal as the current Mark query; all pins stay enabled as before') Find
         button.btn.btn-sm.btn-link.pinned-mark-remove(type='button', [attr.aria-label]='"Remove mark " + pattern.text', (click)='removePinnedPattern(pattern.text); queryInput.focus()') Remove
     .pinned-mark-actions
         button.btn.btn-sm.btn-link(type='button', [disabled]='!canAddPinnedTerms', (click)='addPinnedTerms(); queryInput.focus()', title='Add new literal terms from the current Mark query; existing settings remain') Add from query

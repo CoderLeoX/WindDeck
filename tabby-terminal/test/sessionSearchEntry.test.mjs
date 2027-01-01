@@ -185,3 +185,26 @@ test('per-pattern management preserves pane options/colors, validates add limits
     assert.equal(s.panel.showPinnedPatterns,false);assert.equal(s.panel.pinnedState,null);updates.next(snapshot);assert.equal(s.panel.pinnedState,null)
     s.panel.ngOnDestroy();otherUpdates.next(snapshot);assert.equal(s.panel.pinnedState,null)
 })
+
+test('pane-local Find mark uses exact enabled literal and existing search without saving or changing pins',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    const pattern={text:String.raw`a|b\中`,color:'#a33131',enabled:true,matches:1}
+    const disabled={text:'disabled',color:'#255c9e',enabled:false,matches:0}
+    const snapshot={patterns:[pattern,disabled],caseSensitive:true,wholeWord:false,scannedRows:10,limited:false}
+    s.frontend.getPinnedMarkSnapshot=()=>({...snapshot,patterns:snapshot.patterns.map(p=>({...p}))})
+    s.frontend.setPinnedMarks=()=>assert.fail('Find rewrote pins')
+    s.panel.pinnedState=snapshot;s.panel.showPinnedPatterns=true;s.panel.queryInput={nativeElement:s.input}
+    s.panel.query='original';s.panel.options.regex=true
+    for(const stale of [{...pattern},disabled])s.panel.findPinnedPattern(stale)
+    assert.equal(s.panel.query,'original');assert.equal(s.calls.length,0)
+    s.frontend.getPinnedMarkSnapshot=()=>({...snapshot,patterns:[]});s.panel.findPinnedPattern(pattern)
+    assert.equal(s.panel.query,'original')
+    s.frontend.getPinnedMarkSnapshot=()=>({...snapshot,patterns:snapshot.patterns.map(p=>({...p}))})
+    s.panel.findPinnedPattern(pattern);await s.settle()
+    assert.equal(s.panel.multiMark,true);assert.equal(s.panel.query,String.raw`a\|b\\中`)
+    const call=s.calls.filter(c=>c[0]==='find').at(-1);assert.equal(call[2].regex,true);assert.equal(call[2].caseSensitive,true)
+    const regexp=new RegExp(call[1],'g');assert.deepEqual(String.raw`a|b\中 ab中 axb中`.match(regexp),[pattern.text])
+    assert.deepEqual(snapshot.patterns,[pattern,disabled]);assert.equal(s.calls.filter(c=>c[0]==='save').length,0);assert.equal(s.focus(),0);assert.equal(s.inputFocus(),1)
+    s.panel.toggleMultiMark();assert.equal(s.panel.query,'original')
+    s.panel.ngOnDestroy()
+})

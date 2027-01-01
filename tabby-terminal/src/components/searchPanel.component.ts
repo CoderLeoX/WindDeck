@@ -37,6 +37,28 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
     private pendingButton: { target: HTMLButtonElement, key: string }|null = null
+    // Only keys born on the new Find action need custody outside this view.
+    // Keep key identifiers, never a DOM/view or frontend reference.
+    private static findHeldKeys = new Set<string>()
+    private static findPhysicalKey (event: KeyboardEvent): string {
+        return event.code && event.code !== 'Unidentified' ? event.code : event.key
+    }
+    private static guardFindKeys = (event: KeyboardEvent): void => {
+        const key = SearchPanelComponent.findPhysicalKey(event)
+        const held = SearchPanelComponent.findHeldKeys
+        if (!held.has(key)) { return }
+        const local = event.target instanceof HTMLButtonElement && event.target.classList.contains('pinned-mark-find')
+        if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
+            held.delete(key)
+            if (!held.size) {
+                document.removeEventListener('keydown', SearchPanelComponent.guardFindKeys, true)
+                document.removeEventListener('keyup', SearchPanelComponent.guardFindKeys, true)
+            }
+            if (event.type === 'keydown' || local) { return }
+        }
+        if (!local) { event.preventDefault(); event.stopImmediatePropagation() }
+    }
+
 
     private readonly HOLD_DELAY = 400
     private readonly REPEAT_INTERVAL = 100
@@ -215,6 +237,25 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.savePinnedPatterns(this.pinnedState.patterns.map(p => p.text === text ? {...p, color} : p))
     }
 
+    findPinnedPattern (pattern: PinnedMarkPattern): void {
+        // Use only the currently rendered, enabled pin in this pane. A
+        // replaced drawer row or externally disabled pin must not act.
+        const state = this.pinnedState
+        const current = this.frontend?.getPinnedMarkSnapshot?.()
+        if (this.destroyed || !this.showPinnedPatterns || !pattern.enabled || !state?.patterns.includes(pattern) ||
+            !current?.patterns.some(p => p.text === pattern.text && p.enabled) || pattern.text.trim() !== pattern.text) { return }
+        this.stopRepeat()
+        if (!this.multiMark) { this.normalQuery = this.query }
+        this.multiMark = true
+        this.query = pattern.text.replace(/[\\|]/g, '\\$&')
+        // These options are local until the user explicitly changes/saves
+        // ordinary search options. Never change the stored pins or colors.
+        this.options = { ...this.options, caseSensitive: current.caseSensitive, wholeWord: current.wholeWord }
+        this.frontend.cancelSearch(false)
+        this.onQueryChange()
+        this.queryInput?.nativeElement.focus()
+    }
+
     removePinnedPattern (text: string): void {
         if (this.pinnedState?.patterns.some(p => p.text === text)) {
             this.savePinnedPatterns(this.pinnedState.patterns.filter(p => p.text !== text))
@@ -261,6 +302,15 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         if (!(target instanceof HTMLButtonElement)) { return }
         event.stopPropagation()
         if (!['Enter', ' '].includes(event.key)) { return }
+        if (target.classList.contains('pinned-mark-find')) {
+            if (!event.isTrusted) { event.preventDefault(); this.pendingButton = null; return }
+            const held = SearchPanelComponent.findHeldKeys
+            if (!held.size) {
+                document.addEventListener('keydown', SearchPanelComponent.guardFindKeys, true)
+                document.addEventListener('keyup', SearchPanelComponent.guardFindKeys, true)
+            }
+            held.add(SearchPanelComponent.findPhysicalKey(event))
+        }
         if (event.defaultPrevented || event.isComposing) {
             this.pendingButton = null
             return
@@ -280,6 +330,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         if (!['Enter', ' '].includes(event.key)) { return }
         const pending = this.pendingButton
         this.pendingButton = null
+        if (target.classList.contains('pinned-mark-find') && !event.isTrusted) { event.preventDefault(); return }
         if (event.defaultPrevented || event.isComposing) { return }
         event.preventDefault()
         if (pending?.target === target && pending.key === event.key && target === document.activeElement &&
