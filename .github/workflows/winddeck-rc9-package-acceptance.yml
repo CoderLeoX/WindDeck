@@ -91,14 +91,14 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc26-quickbar-remove-native.mjs'='bcfe73adb54262bf5c1d0ed779dd093aaa57f9d300f4da028f5ec5c7ca2621ce'
-              'rc28-quickbar-multiline-native.mjs'='ac2680eeecd4ababf068a7d5368dafb85e7505cf7fab252e401affef2eb2449d'
+              'rc28-quickbar-multiline-native.mjs'='353a8bd6e6e1785376a80bd0f0184a124c406c694f89b8a6545f7f4349953864'
               'rc28-windterm-import-native.mjs'='a126ceb9fe245dc7434e3d868d46d4f26afc0c0f8be5858c02aef1d0721e3397'
               'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='b1d3351410408dacc5c5e7d808df8f0fb5ba579fb062a86c70cce96c2ee85eb7'
+              'interaction-gui.mjs'='59c16d12adb2c8e4291632feb2bb6c3bf280873465434d5f86e6a38c3cc6ab7b'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -167,6 +167,8 @@ jobs:
           foreach($name in 'offlineCancelNoWrite','actualTextareaEnter','explicitCRLFPreviewExact','heldDraftNoTX','applyNoWriteOrTX','explicitSaveZeroTX','exportExact','otherPeerZero','priorPeersUnchanged'){if($multi.$name -ne $true){throw "Missing RC28 multiline witness: $name"}}
           $heldMulti=@($multi.heldWitness)
           if($heldMulti.Count -ne 6 -or @($heldMulti|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($heldMulti.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($heldMulti.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($heldMulti.target -join ',') -cne 'local,local,terminal,terminal,terminal,terminal' -or $heldMulti[0].repeat -or $heldMulti[1].repeat -or !$heldMulti[2].repeat -or $heldMulti[3].repeat -or !$heldMulti[4].repeat -or $heldMulti[5].repeat){throw 'RC28 multiline native trusted held key ownership incomplete'}
+          $multiDiag=$r.gui.rc28QuickBarMultilineDiagnostic
+          if(!$multiDiag.configUnchanged -or !$multiDiag.connectionsExact -or $multiDiag.configBeforeSha256 -cnotmatch '^[0-9a-f]{64}$' -or $multiDiag.configBeforeSha256 -cne $multiDiag.configAfterSha256 -or @($multiDiag.rows).Count -ne 6 -or @($multiDiag.rows|Where-Object {!$_.trusted -or !$_.focused}).Count -or @($multiDiag.peerTX).Count -lt 2 -or @($multiDiag.peerTX|Where-Object {!$_.exact -or $_.expected -cne $_.actual}).Count){throw 'RC28 trusted multiline held-key peer/config trace missing'}
           foreach($modal in @($multi.cancelled,$multi.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC28 native multiline exact decoded target/default Cancel missing'}}
           $expectedMultiHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$multi.marker)).Replace('-','').ToLowerInvariant()+'206c69746572616c205c6e0d0ae4b8ade69687f09f99820d0a6c6173745c0d0a'
           if(!$multi.marker -or $multi.exactTargetHex -cne $expectedMultiHex -or ([string]$multi.hex).Replace(' ','').ToLowerInvariant() -cne $expectedMultiHex -or $multi.byteLength -ne ($expectedMultiHex.Length/2) -or $multi.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC28 actual multiline exact UTF-8/CRLF target or config hash missing'}

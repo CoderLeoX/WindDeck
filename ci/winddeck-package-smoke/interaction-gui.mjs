@@ -2056,7 +2056,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
   evidence.rc26TabDrag=await verifyRC26TabDrag(cdp,{wait,click,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,progress:value=>{evidence.rc26TabDrag=value}})
   evidence.checks.rc26NativeTabDragCancelAndRecoveryExact=true
-  evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress:value=>{evidence.rc28QuickBarMultilineDiagnostic=value}})
   evidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX=true
   evidence.checks.rc28NativeQuickBarMultilineExactTarget=true
   evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})

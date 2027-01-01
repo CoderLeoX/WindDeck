@@ -8,7 +8,7 @@ const js=JSON.stringify
 // Isolated nonce-only command group and fresh true loopback SSH peers.
 // Existing 83 native checks, fixtures, and peer streams remain untouched.
 export async function verifyRC28QuickBarMultiline(cdp,ctx){
- const {wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n}=ctx
+ const {wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress}=ctx
  const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async id=>[id,await tx(id)])))
  assert.ok(Object.values((await status()).sessions).every(s=>s.closed))
  const group='RC28 Multiline fixture '+nonce,titleValue='Literal lines',otherTitle='Untouched RC28'
@@ -52,18 +52,34 @@ export async function verifyRC28QuickBarMultiline(cdp,ctx){
  await select('A',a);await open();await preview();const liveBaseline=await readFile(configFile);await noTX()
  const down=(k,code,num,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:k,code,windowsVirtualKeyCode:num,autoRepeat:repeat})
  const up=(k,code,num)=>cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:k,code,windowsVirtualKeyCode:num})
- const stop=()=>cdp.eval(`(()=>{const w=window.__wdRC28Keys;if(w){for(const t of w.types)document.removeEventListener(t,w.observe,true);delete window.__wdRC28Keys}return true})()`)
+ const stop=()=>cdp.eval(`(()=>{const w=window.__wdRC28Keys;if(w){for(const t of w.types)window.removeEventListener(t,w.observe,true);delete window.__wdRC28Keys}return true})()`)
  await actualFocus(area,'multiline textarea for held-key challenge');await stop()
- assert.equal(await cdp.eval(`(()=>{const local=${area},peer=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!local||!peer)return false;const w={types:['keydown','keyup'],rows:[]};w.observe=e=>{if(['Enter','KeyX'].includes(e.code))w.rows.push({type:e.type,code:e.code,trusted:e.isTrusted,repeat:e.repeat,target:e.target===local?'local':e.target===peer?'terminal':'other',focused:e.target===document.activeElement})};window.__wdRC28Keys=w;for(const t of w.types)document.addEventListener(t,w.observe,true);return true})()`),true)
+ assert.equal(await cdp.eval(`(()=>{const local=${area},peer=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!local||!peer)return false;const w={types:['keydown','keyup'],rows:[]};w.observe=e=>{if(['Enter','KeyX'].includes(e.code))w.rows.push({type:e.type,code:e.code,trusted:e.isTrusted,repeat:e.repeat,target:e.target===local?'local':e.target===peer?'terminal':'other',focused:e.target===document.activeElement})};window.__wdRC28Keys=w;for(const t of w.types)window.addEventListener(t,w.observe,true);return true})()`),true)
  let heldWitness
+ // The production editor installs a document capture guard at ngOnInit.
+ // A late document observer cannot see its stopImmediatePropagation events;
+ // an ancestor window capture observer sees the same real physical event
+ // without changing its default action or weakening the target assertions.
+ const heldDiagnostic={rows:[],peerTX:[],configUnchanged:false,configBeforeSha256:createHash('sha256').update(liveBaseline).digest('hex')}
+ progress(heldDiagnostic)
+ const snapshotHeld=async()=>{
+  heldWitness=await cdp.eval('window.__wdRC28Keys.rows')
+  heldDiagnostic.rows=heldWitness
+  const raw=await readFile(configFile);heldDiagnostic.configAfterSha256=createHash('sha256').update(raw).digest('hex');heldDiagnostic.configUnchanged=raw.equals(liveBaseline)
+  heldDiagnostic.connectionsExact=JSON.stringify(await connections())===JSON.stringify([...prior,a,b].sort())
+  heldDiagnostic.peerTX=[]
+  for(const [id,want] of [[a,baseA],[b,baseB],...prior.map(id=>[id,priorTx[id]])]){const actual=await tx(id);heldDiagnostic.peerTX.push({peer:id,expected:want.toString('hex'),actual:actual.toString('hex'),exact:actual.equals(want)})}
+  progress(heldDiagnostic)
+ }
  try{
   await down('x','KeyX',88);await down('Enter','Enter',13);await visible()
   await sc(button('Apply multiline to draft'),'held keys block Apply');assert.equal(await cdp.eval(`!!(${area})`),true)
   await focusTextarea(a);await wait('RC28 actual xterm focus',()=>cdp.eval(`document.activeElement===(${pane(a)})?.querySelector('.xterm-helper-textarea')`));await down('Enter','Enter',13,true);await up('Enter','Enter',13)
   await sc(button('Discard multiline draft'),'earlier held key blocks Discard');assert.equal(await cdp.eval(`!!(${area})`),true)
-  await focusTextarea(a);await down('x','KeyX',88,true);await up('x','KeyX',88);await noTX();assert.equal(await cdp.eval(`!!(${area})`),true)
-  heldWitness=await cdp.eval('window.__wdRC28Keys.rows');assert.deepEqual(heldWitness,[{type:'keydown',code:'KeyX',trusted:true,repeat:false,target:'local',focused:true},{type:'keydown',code:'Enter',trusted:true,repeat:false,target:'local',focused:true},{type:'keydown',code:'Enter',trusted:true,repeat:true,target:'terminal',focused:true},{type:'keyup',code:'Enter',trusted:true,repeat:false,target:'terminal',focused:true},{type:'keydown',code:'KeyX',trusted:true,repeat:true,target:'terminal',focused:true},{type:'keyup',code:'KeyX',trusted:true,repeat:false,target:'terminal',focused:true}])
- }finally{await stop()}
+  await focusTextarea(a);await wait('RC28 second actual xterm focus',()=>cdp.eval(`document.activeElement===(${pane(a)})?.querySelector('.xterm-helper-textarea')`));await down('x','KeyX',88,true);await up('x','KeyX',88)
+  await snapshotHeld();await noTX();assert.ok(heldDiagnostic.configUnchanged&&heldDiagnostic.connectionsExact&&heldDiagnostic.peerTX.every(x=>x.exact));assert.equal(await cdp.eval(`!!(${area})`),true)
+  assert.deepEqual(heldWitness,[{type:'keydown',code:'KeyX',trusted:true,repeat:false,target:'local',focused:true},{type:'keydown',code:'Enter',trusted:true,repeat:false,target:'local',focused:true},{type:'keydown',code:'Enter',trusted:true,repeat:true,target:'terminal',focused:true},{type:'keyup',code:'Enter',trusted:true,repeat:false,target:'terminal',focused:true},{type:'keydown',code:'KeyX',trusted:true,repeat:true,target:'terminal',focused:true},{type:'keyup',code:'KeyX',trusted:true,repeat:false,target:'terminal',focused:true}])
+ }finally{try{await snapshotHeld()}finally{await stop()}}
  await sc(button('Cancel'),'cancel held local composer');await closed();await noTX();assert.ok((await readFile(configFile)).equals(liveBaseline))
  // Reopen, exact preview, Apply only changes local draft; separate Save.
  await open();await preview();await noTX();await shot('rc28-quickbar-exact-multiline-preview.png')
