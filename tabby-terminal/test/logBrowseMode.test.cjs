@@ -128,7 +128,7 @@ test('actual xterm custom-key handler gives only plain browse navigation precede
 
 test('actual broadcast service refuses a browsing pane and keeps other panes independent',()=>{
     const f=fixture(),other=fixture();const app={activeTab:f.tab,tabs:[f.tab,other.tab]}
-    const M=classFrom('class M {inputSubscription=null;currentTab=null; '+methods('../src/services/multifocus.service.ts',['start','focusAllTabs'],'MultifocusService')+'} return M',{BaseTerminalTabComponent:T,SplitTabComponent:class{},document:{querySelector:()=>({style:{}})}})
+    const M=classFrom('class M {inputSubscription=null;currentTab=null; '+methods('../src/services/multifocus.service.ts',['start','focusAllTabs'],'MultifocusService')+'} return M',{BaseTerminalTabComponent:T,SplitTabComponent:class{},document:{querySelector: () => ({ classList: { add () {}, remove () {} } })}})
     const m=new M();m.app=app;m.warningElement={style:{}}
     f.tab.toggleLogBrowseMode();m.focusAllTabs();assert.equal(m.inputSubscription,null)
     app.activeTab=other.tab;m.focusAllTabs();assert.ok(m.inputSubscription)

@@ -15,6 +15,16 @@
     --side-tab-width: calc(200px * var(--spaciness));
 }
 
+// The broadcast indicator must not resize xterm or clear its selection.
+:host(.workspace-broadcast-active)::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    border: 5px solid red;
+    pointer-events: none;
+    z-index: 1000;
+}
+
 $tab-border-radius: 4px;
 
 .wrap {

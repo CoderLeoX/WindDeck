@@ -101,7 +101,7 @@ test('navigation input shares the ordinary multifocus stream exactly once across
         methods('../src/api/baseTerminalTab.component.ts', 'BaseTerminalTabComponent', ['sendInput', 'sendNavigationHotkey']) + ' }; return Probe', { Buffer })
     class SplitTabComponent { _allFocusMode = false; layout () {} }
     const Multifocus = compile('class Probe { ' +
-        methods('../src/services/multifocus.service.ts', 'MultifocusService', ['start', 'cancel']) + ' }; return Probe', { SplitTabComponent, document: { querySelector: () => ({ style: {} }) } })
+        methods('../src/services/multifocus.service.ts', 'MultifocusService', ['start', 'cancel']) + ' }; return Probe', { SplitTabComponent, document: { querySelector: () => ({ classList: { add () {}, remove () {} } }) } })
     const probe = () => {
         const bytes = [], pane = Object.assign(new Pane(), {
             frontend: new Frontend(), frontendIsReady: true, logBrowseMode: false,

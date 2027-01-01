@@ -43,7 +43,7 @@ export class MultifocusService {
 
     cancel (): void {
         this.warningElement.style.display = 'none'
-        document.querySelector('app-root')!['style'].border = 'none'
+        document.querySelector('app-root')!.classList.remove('workspace-broadcast-active')
 
         if (!this.inputSubscription) {
             return
@@ -80,7 +80,7 @@ export class MultifocusService {
         this.start(currentTab, tabs)
 
         this.warningElement.style.display = 'block'
-        document.querySelector('app-root')!['style'].border = '5px solid red'
+        document.querySelector('app-root')!.classList.add('workspace-broadcast-active')
     }
 
     focusAllPanes (): void {
