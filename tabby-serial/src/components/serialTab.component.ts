@@ -13,6 +13,40 @@ import type { XModemBlockSize, XModemMode } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
 import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture, splitPacedText } from '../serialPayload'
 
+// Only keys physically born on the YMODEM receive launcher belong here.
+// Native pickers may return focus to xterm before a held key is released.
+const yReceiveHeldKeys = new Set<string>()
+const yReceiveKeyTarget = new WeakMap<EventTarget, symbol>()
+const yReceiveActivateOnRelease = new WeakSet<KeyboardEvent>()
+let yReceivePending: { id: string, token: symbol }|undefined
+const yReceiveUnmodified = (event: KeyboardEvent) => !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing
+const yReceiveKeyId = (event: KeyboardEvent) => event.code && event.code !== 'Unidentified' ? event.code : event.key
+function invalidateYReceiveKey (): void { yReceivePending = undefined }
+function guardYReceiveKey (event: KeyboardEvent): void {
+    const id = yReceiveKeyId(event)
+    if (!yReceiveHeldKeys.has(id)) return
+    if (event.isTrusted && (event.type === 'keyup' || !event.repeat)) {
+        const activate = event.type === 'keyup' && yReceiveUnmodified(event) && yReceiveHeldKeys.size === 1 && yReceivePending?.id === id &&
+            event.target === document.activeElement && event.target instanceof HTMLButtonElement && event.target.isConnected && !event.target.disabled && yReceiveKeyTarget.get(event.target) === yReceivePending.token
+        yReceiveHeldKeys.delete(id)
+        invalidateYReceiveKey()
+        if (!yReceiveHeldKeys.size) {
+            document.removeEventListener('keydown', guardYReceiveKey, true)
+            document.removeEventListener('keyup', guardYReceiveKey, true)
+            document.removeEventListener('focusout', invalidateYReceiveKey, true)
+            window.removeEventListener('blur', invalidateYReceiveKey, true)
+        }
+        if (event.type === 'keydown') return
+        if (activate) {
+            event.preventDefault()
+            yReceiveActivateOnRelease.add(event)
+            return
+        }
+    }
+    event.preventDefault()
+    event.stopImmediatePropagation()
+}
+
 /** @hidden */
 @Component({
     selector: 'serial-tab',
@@ -123,6 +157,10 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     get xmodemBusy (): boolean { return !!this.xmodemSession }
     get ymodemUploadAvailable (): boolean {
         return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable && !!this.xmodemFile &&
+            !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
+    }
+    get ymodemReceiveAvailable (): boolean {
+        return this.platform.supportsLocalFileBrowser && this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
             !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
     payloadPanelOpen = false
@@ -736,6 +774,116 @@ Start the remote sender manually before receiving. This sends protocol control b
         }
     }
 
+    yReceiveLauncherKey (event: KeyboardEvent): void {
+        const activation = event.key === 'Enter' || event.key === ' '
+        if (event.type === 'keyup') {
+            if (yReceiveActivateOnRelease.has(event)) {
+                yReceiveActivateOnRelease.delete(event)
+                event.stopPropagation()
+                void this.startYmodemReceive()
+            }
+            return
+        }
+        if (!event.isTrusted) { if (activation) event.preventDefault(); return }
+        event.stopPropagation()
+        if (event.key !== 'Tab') event.preventDefault()
+        if (event.repeat) return
+        if (!yReceiveHeldKeys.size) {
+            document.addEventListener('keydown', guardYReceiveKey, true)
+            document.addEventListener('keyup', guardYReceiveKey, true)
+            document.addEventListener('focusout', invalidateYReceiveKey, true)
+            window.addEventListener('blur', invalidateYReceiveKey, true)
+        }
+        const id = yReceiveKeyId(event)
+        yReceiveHeldKeys.add(id)
+        invalidateYReceiveKey()
+        if (activation && yReceiveUnmodified(event) && yReceiveHeldKeys.size === 1 && event.currentTarget) {
+            const token = Symbol()
+            yReceiveKeyTarget.set(event.currentTarget, token)
+            yReceivePending = { id, token }
+        }
+    }
+    yReceiveLauncherClick (): void {
+        if (!yReceiveHeldKeys.size) void this.startYmodemReceive()
+    }
+
+    async startYmodemReceive (): Promise<void> {
+        const session = this.session, endpoint = this.quickCommandEndpoint
+        if (!session || !endpoint || !this.ymodemReceiveAvailable) return
+        const generation = this.sessionGeneration, safety = this.inputSafetyGeneration
+        this.cancelPacedSend('YMODEM receive preparing')
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        this.xmodemSent = 0
+        this.xmodemTotal = 0
+        this.xmodemStatus = 'Choose a new local file…'
+        const ownsUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsSession = () => ownsUI() && this.session === session && this.sessionGeneration === generation && this.quickCommandEndpoint === endpoint && session.open
+        let lease: ReturnType<SerialSession['reserveYmodemReceive']> | undefined
+        let received: Uint8Array | undefined
+        let invalidated = false, armed = false
+        const blur = this.blurred$.subscribe(() => { if (!armed) { invalidated = true; lease?.release() } })
+        const canArm = () => ownsSession() && this.hasFocus && !invalidated && !this.logBrowseMode && !this.alternateScreenActive &&
+            this.inputSafetyGeneration === safety && lease?.isCurrent() === true
+        try {
+            lease = session.reserveYmodemReceive()
+            const selected = await this.platform.pickLocalAtomicDestination('received-ymodem.bin')
+            if (!canArm() || !selected) {
+                if (ownsUI()) this.xmodemStatus = 'YMODEM receive cancelled; no bytes sent.'
+                return
+            }
+            const destination = Object.freeze({ ...selected })
+            if (/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(destination.path)) {
+                throw new Error('Choose an unambiguous local destination')
+            }
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning', message: 'Receive one file over YMODEM?',
+                detail: `Session: ${endpoint} at ${lease.baudRate} baud
+Destination: ${destination.path}
+Mode: YMODEM CRC, single file, exact declared length (1 byte to 64 MiB, maximum 2 hours).
+Start the remote sender manually before receiving. This sends protocol control bytes only to this serial session. The remote filename is not used as a local path. Existing files are never overwritten. Cancelling an active receive closes this serial session for safety.`,
+                buttons: ['Cancel', 'Receive'], defaultId: 0, cancelId: 0,
+            })
+            if (!canArm() || confirmation.response !== 1) {
+                if (ownsUI()) this.xmodemStatus = 'YMODEM receive cancelled; no bytes sent.'
+                return
+            }
+            // Synchronous reservation-to-transfer transition on the confirmed port.
+            armed = true
+            this.xmodemStatus = 'Waiting for YMODEM CRC sender…'
+            const result = await lease.receive((count, total) => {
+                if (ownsSession()) {
+                    this.xmodemSent = count; this.xmodemTotal = total
+                    this.xmodemStatus = 'Receiving YMODEM (exact declared bytes)…'
+                }
+            })
+            if (result.status !== 'success') {
+                if (ownsUI()) this.xmodemStatus = result.status + ': ' + result.error + (result.requiresClose ? ' Reconnect before retrying.' : '')
+                return
+            }
+            received = result.bytes
+            if (!ownsSession()) {
+                if (ownsUI()) this.xmodemStatus = 'Receive interrupted; no local file saved.'
+                return
+            }
+            this.xmodemSent = result.bytes.length
+            this.xmodemTotal = result.bytes.length
+            this.xmodemSaving = true
+            this.xmodemStatus = 'Saving received bytes (exact length)…'
+            try {
+                await this.platform.saveLocalAtomicFile(destination, result.bytes, ownsSession)
+                if (ownsUI()) this.xmodemStatus = 'YMODEM received file saved. Exact declared byte count.'
+            } finally { this.xmodemSaving = false }
+        } catch (error) {
+            if (ownsUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            blur.unsubscribe()
+            lease?.release()
+            received?.fill(0)
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
     cancelXmodem (): void {
         if (this.xmodemSaving) return
         const session = this.xmodemSession
@@ -744,7 +892,7 @@ Start the remote sender manually before receiving. This sends protocol control b
             session.cancelXmodem()
             this.xmodemStatus = 'Cancelling…'
         } else {
-            session.cancelXmodem() // Releases a pending explicit upload lease, if any.
+            session.cancelXmodem() // Releases a pending explicit YMODEM lease, if any.
             ++this.xmodemGeneration
             this.xmodemSession = null
             this.xmodemBlockSize = 128

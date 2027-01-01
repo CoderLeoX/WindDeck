@@ -110,6 +110,10 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
                 option([ngValue]="'checksum'") Checksum (128)
             button.btn.btn-sm.btn-outline-primary((click)='startXmodemReceive()', [disabled]='!session?.open || xmodemBusy || logBrowseMode') Receive file
         .text-muted(*ngIf='xmodemReceiveAvailable') Receive selects a new local file and confirms the serial session before sending any protocol bytes. Received length includes padding. Existing files are never overwritten. Cancelling an active receive closes the serial session; reconnect before retrying.
+        .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
+            strong YMODEM receive (single file, CRC)
+            button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event)', (keyup)='yReceiveLauncherKey($event)', (click)='yReceiveLauncherClick()', [disabled]='!ymodemReceiveAvailable') Receive with YMODEM
+        .text-muted(*ngIf='xmodemReceiveAvailable') YMODEM uses the declared length, not padding. Select a new local destination, then confirm the exact serial session. No remote filename is used as a local path.
         .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; last block padded with 0x1A)
         progress.w-100(*ngIf='xmodemTotal', [value]='xmodemSent', [max]='xmodemTotal')
         .serial-payload-feedback(role='status') {{xmodemStatus}} {{xmodemSent}} / {{xmodemTotal}}
