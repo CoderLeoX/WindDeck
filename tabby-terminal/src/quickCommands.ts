@@ -82,6 +82,26 @@ export function quickCommandPreview (command: QuickCommand): string {
         : command.text
 }
 
+export type QuickBarLineEnding = 'lf'|'crlf'|'cr'
+
+/** Convert an explicit local multiline literal into the existing escaped
+ * command format. This is authoring only, never a send or a macro. */
+export function encodeQuickBarMultiline (source: string, ending: QuickBarLineEnding|''): { text: string, preview: string, hex: string, byteLength: number, lines: number }|null {
+    if (!['lf', 'crlf', 'cr'].includes(ending) || typeof source !== 'string' || source.length > 1024) { return null }
+    const normalized = source.replace(/\r\n?/g, '\n')
+    const lines = normalized.split('\n').length
+    if (lines < 2 || lines > 20 || !normalized.trim() ||
+        unsafeText.test(normalized.replace(/\n/g, '')) || /[\ud800-\udfff]/u.test(normalized)) { return null }
+    const separator = ending === 'lf' ? '\n' : ending === 'crlf' ? '\r\n' : '\r'
+    const escapedSeparator = ending === 'lf' ? '\\n' : ending === 'crlf' ? '\\r\\n' : '\\r'
+    const text = normalized.replace(/\\/g, '\\\\').replace(/\n/g, escapedSeparator)
+    const payload = normalized.replace(/\n/g, separator)
+    const bytes = new TextEncoder().encode(payload)
+    const byteLength = bytes.length
+    if (byteLength > 1024 || quickCommandPayload({text, appendCR: false, escaped: true}) !== payload) { return null }
+    return { text, preview: JSON.stringify(payload), hex: Array.from(bytes, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(' '), byteLength, lines }
+}
+
 export interface EditableQuickCommand {
     title: string
     text: string

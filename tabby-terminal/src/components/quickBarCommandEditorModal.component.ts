@@ -1,6 +1,6 @@
 import { Component, ElementRef, HostListener, OnInit, OnDestroy } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { EditableQuickCommand, parseEditableQuickCommandGroups, quickCommandPreview } from '../quickCommands'
+import { EditableQuickCommand, encodeQuickBarMultiline, parseEditableQuickCommandGroups, quickCommandPreview, QuickBarLineEnding } from '../quickCommands'
 
 // A forced modal destruction must not hand held local keys to xterm.
 // Retire each physical key only on its own trusted release/new press.
@@ -29,6 +29,9 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
     groupTitle = ''
     originalTitle = ''
     removeRequested = false
+    multilineOpen = false
+    multilineText = ''
+    multilineEnding: QuickBarLineEnding|'' = ''
     command: EditableQuickCommand = { title: '', text: '', appendCR: false }
     private readonly heldKeys = new Set<string>()
     private pending: { id: string, key: string, target: HTMLElement }|null = null
@@ -45,6 +48,26 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
     get preview (): string {
         const command = this.approved
         return command ? quickCommandPreview({ ...command, group: this.groupTitle, escaped: command.escaped ? true : undefined }) : ''
+    }
+
+    get multilineDraft (): ReturnType<typeof encodeQuickBarMultiline> {
+        return encodeQuickBarMultiline(this.multilineText, this.multilineEnding)
+    }
+
+    toggleMultiline (): void {
+        if (!this.canDismiss() || this.removeRequested) { return }
+        this.multilineOpen = !this.multilineOpen
+        this.multilineText = ''
+        this.multilineEnding = ''
+    }
+
+    applyMultiline (): void {
+        const draft = this.multilineDraft
+        if (!this.multilineOpen || this.removeRequested || !draft || !this.canDismiss()) { return }
+        this.command.text = draft.text
+        this.command.escaped = true
+        this.command.appendCR = false
+        this.toggleMultiline()
     }
 
     // Track all physically held editing keys. A button click must not remove
@@ -80,7 +103,8 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
         event.stopPropagation()
         const target = event.target
         const button = target instanceof HTMLButtonElement
-        const action = event.key === 'Escape' || event.key === 'Enter' || event.key === ' ' && button
+        const multilineControl = this.multilineOpen && (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)
+        const action = event.key === 'Escape' || event.key === 'Enter' && !multilineControl || event.key === ' ' && button
         if (!event.isTrusted) {
             this.pending = null
             if (action) event.preventDefault()
@@ -127,7 +151,7 @@ export class QuickBarCommandEditorModalComponent implements OnInit, OnDestroy {
 
     save (): void {
         const approved = this.approved
-        if (!this.canDismiss()) { return }
+        if (!this.canDismiss() || this.multilineOpen) { return }
         if (this.removeRequested) this.modal.close('remove')
         else if (approved) this.modal.close(approved)
     }

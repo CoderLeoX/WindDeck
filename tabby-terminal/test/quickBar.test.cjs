@@ -846,3 +846,30 @@ test('direct Modify matches exact unique raw command and saves only approved dra
     await panel.modify(current);assert.equal(saves,2)
     assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
 })
+
+
+test('multiline literal authoring uses explicit line endings and old escaped storage without interpreting input', () => {
+    const source='echo \\n\r\n中文🙂\rfinal\\\n'
+    const lines=['echo \\n','中文🙂','final\\','']
+    for(const [mode,separator] of [['lf','\n'],['crlf','\r\n'],['cr','\r']]){
+        const draft=api.encodeQuickBarMultiline(source,mode),expected=lines.join(separator)
+        assert.ok(draft)
+        assert.equal(draft.lines,4)
+        assert.equal(draft.byteLength,Buffer.byteLength(expected))
+        assert.equal(JSON.parse(draft.preview),expected)
+        assert.equal(draft.hex,Buffer.from(expected).toString('hex').toUpperCase().match(/../g).join(' '))
+        assert.equal(api.quickCommandPayload({text:draft.text,appendCR:false,escaped:true}),expected)
+        // Existing data-only config and version1 transfer retain exact wire
+        // representation, no new command mode or implicit final Enter.
+        const group={title:'G',commands:[{title:'M',text:draft.text,appendCR:false,escaped:true}]}
+        assert.deepEqual(api.parseQuickBarGroupTransfer(api.serializeQuickBarGroupTransfer(group)),group)
+    }
+    for(const bad of ['', 'one', ' \n ', 'a\n\t', 'a\n\x00', 'a\n\x1b', 'a\n\x7f', 'a\n\x85', 'a\n\u202e', 'a\n\ud800',
+        '中文'.repeat(300)+'\nB', '\\'.repeat(600)+'\nB', 'x\n'.repeat(20)+'y', 'a'.repeat(1024)+'\nb']) {
+        assert.equal(api.encodeQuickBarMultiline(bad,'lf'),null,JSON.stringify(bad).slice(0,40))
+    }
+    for(const bad of ['', 'auto', undefined, null])assert.equal(api.encodeQuickBarMultiline('a\nb',bad),null)
+    assert.ok(api.encodeQuickBarMultiline('a\n'.repeat(19)+'b','lf'))
+    assert.equal(api.encodeQuickBarMultiline('a'.repeat(1022)+'\nb','lf'),null) // encoded size >1024
+    assert.ok(api.encodeQuickBarMultiline('a'.repeat(1021)+'\nb','lf')) // exact encoded size
+})
