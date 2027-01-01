@@ -332,7 +332,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       # harness has the same Windows drive-qualified import issue as identity:
       # normalize ONLY its module URL on the runner, preserve every assertion.
       $quickTest='tabby-terminal/test/quickBar.test.cjs'
-      Pin (Join-Path $work $quickTest) 'a540ae2200dba9368d06ff9645281acc39acfcfb552cd57ad0b971cda7c17e81'
+      Pin (Join-Path $work $quickTest) '55c624bc153372023ec3520be5008b01a13027c0465c0a3730f56bed11ea6d61'
       $quickBefore=[IO.File]::ReadAllText((Join-Path $work $quickTest),[Text.UTF8Encoding]::new($false))
       $quickOld="await import(require.resolve('@angular/compiler'))"
       $quickNew="await import(require('node:url').pathToFileURL(require.resolve('@angular/compiler')).href)"
