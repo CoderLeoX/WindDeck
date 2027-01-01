@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '25824e6bf475c7d340719b69678ed809f5d11ee6'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '38189353ad76416c2bb917582f8bf1a5d8949524'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'dd430bb179d93f71644d466c7a484eb8d753ff9d'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'ed453aae73322cc90fd29a9dccacb2dbd96c4b6b'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'd4009f0fbfa0bce8b11f6dc7fda1b9af6cbfc72cca226332332991df432c6bf2'
+    Pin $manifest 'd79a125c373948cb67408049ea682d21740faecfc1139b8e64d65a86a613c2c9'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -124,7 +124,7 @@ try {
     Pin (Join-Path $work 'tabby-settings/src/components/profilesSettingsTab.component.ts') '7fe405649765af93789185d6416620ade264f719928a36449df8b6ec3260ba1a'
     Pin (Join-Path $work 'tabby-terminal/test/quickBar.test.cjs') '55c624bc153372023ec3520be5008b01a13027c0465c0a3730f56bed11ea6d61'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=d4009f0fbfa0bce8b11f6dc7fda1b9af6cbfc72cca226332332991df432c6bf2" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=d79a125c373948cb67408049ea682d21740faecfc1139b8e64d65a86a613c2c9" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
