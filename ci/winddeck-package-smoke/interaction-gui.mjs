@@ -776,6 +776,31 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await dockTrustedClick(managerButton,'RC23 open manager drawer')
    const managerInitial=await managerState('exact initial two mark rows',baseRows)
    assert.match(managerInitial.caption,/scanned rows/);assert.match(managerInitial.caption,/Maximum 512 colored spans/)
+   // RC31 pinned literal Find: compare the exact existing two owned rows,
+   // then leave both colors and enable flags as before.
+   const findPin=drawerControl('button','Find mark '+markers[0])
+   await wait('RC31 exact enabled Find mark row',()=>cdp.eval(`(()=>{const e=${findPin};if(!e||e.disabled)return false;e.focus();return document.activeElement===e})()`))
+   const markFindTerminal=inner(pane('A1'),'.xterm-helper-textarea')
+   assert.equal(await cdp.eval(`(()=>{const button=${findPin},terminal=${markFindTerminal};if(button!==document.activeElement||!terminal)return false;window.__wdFindMarkKeys=[];const f=e=>{if(e.code==='Enter')window.__wdFindMarkKeys.push({type:e.type,trusted:e.isTrusted,repeat:e.repeat,target:e.target===button?'find':e.target===terminal?'terminal':'other'})};window.__wdFindMarkKeysCleanup=()=>{window.removeEventListener('keydown',f,true);window.removeEventListener('keyup',f,true)};window.addEventListener('keydown',f,true);window.addEventListener('keyup',f,true);return true})()`),true)
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:false})
+   await focusTextarea('A1')
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:true})
+   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+   const findMarkKeys=await cdp.eval('window.__wdFindMarkKeysCleanup();window.__wdFindMarkKeys')
+   assert.deepEqual(findMarkKeys.map(e=>[e.type,e.target,e.repeat]),[['keydown','find',false],['keydown','terminal',true],['keyup','terminal',false]])
+   assert.ok(findMarkKeys.every(e=>e.trusted));await managerPeers()
+   assert.equal(await cdp.eval(`(${searchInput})?.value`),'');await managerState('RC31 held crossing kept exact pins',baseRows)
+   await dockTrustedClick(findPin,'RC31 actual owned Find mark row')
+   await wait('RC31 exact selected pin query and local input focus',()=>cdp.eval(`(${searchInput})?.value===${js(markers[0])}&&document.activeElement===${searchInput}`))
+   await wait('RC31 actual selected terminal match',async()=>(await selectionState()).length>0)
+   await managerState('RC31 Find preserved other pins, enabled flags and colors',baseRows);await managerPeers()
+   // Return to precisely the original empty transient query and deselection
+   // state; store this extra independent pointer witness separately.
+   await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await wait('RC31 reset transient query',()=>cdp.eval(`(${searchInput})?.value===''&&!(${counter})`))
+   await clearManagerSelection('rc31-find-reset');const markFindReset=clearPointerHits.pop();assert.equal(markFindReset.label,'rc31-find-reset')
+   await managerState('RC31 reset retained exact pins',baseRows)
+   evidence.rc31MarkFind={query:markers[0],heldKeys:findMarkKeys,matchSelected:true,pinsUnchanged:true,zeroTX:true,reset:markFindReset}
+   evidence.checks.rc31NativePinnedMarkFindExactNoTX=true
    const copyTarget=drawerControl('input','Mark text '+markers[0])
    await clipboard('RC23_CLEAR_CLIPBOARD_'+nonce)
    await dockTrustedClick(copyTarget,'RC23 readonly mark text focus')
@@ -791,6 +816,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('Enter','Enter',13)
    const disabledRows=[managerRow(0,false),managerRow(1)]
    const managerDisabled=await managerState('keyboard disable exact pattern',disabledRows)
+   assert.equal(await cdp.eval(`(${findPin})?.disabled`),true);evidence.rc31MarkFind.disabledCannotFind=true
    const disabledPainted=await wait('RC23 disabled actual red decoration disappears only',async()=>{const r=await observedColors('A1');return r.some(v=>v.marker===markers[0]&&!v.colors.includes(palette[0]))&&r.some(v=>v.marker===markers[1]&&v.colors.includes(palette[1]))?r:null})
    assert.deepEqual(await viewport('A1'),disableViewport,'RC23 local controls shifted terminal viewport');await managerPeers()
    await wait('RC23 local toggle kept focus',()=>cdp.eval(`document.activeElement===${drawerControl('button','Enable mark '+markers[0])}`))
@@ -799,7 +825,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const enabledPainted=await wait('RC23 re-enabled actual red decoration returns',async()=>{const r=await observedColors('A1');return matchingRows(r)?r:null})
    const color=drawerControl('select','Color for '+markers[1])
    await dockTrustedClick(copyTarget,'RC23 tab to color selector from readonly field')
-   for(let i=0;i<6;i++)await key('Tab','Tab',9)
+   for(let i=0;i<7;i++)await key('Tab','Tab',9)
    await wait('RC23 native Tab exact color selector',()=>cdp.eval(`document.activeElement===${color}`))
    await key('Home','Home',36)
    for(let i=0;i<5;i++)await key('ArrowDown','ArrowDown',40)
@@ -1342,9 +1368,34 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
     const aligned=g=>{if(!g||g.roots!==1)return false;const a=g.base,b=g.new;if(Math.min(a.width,b.width,a.height,b.height)<50)return false;return dir==='r'?b.cx>a.cx+50&&Math.abs(b.cy-a.cy)<10:dir==='l'?b.cx<a.cx-50&&Math.abs(b.cy-a.cy)<10:dir==='b'?b.cy>a.cy+50&&Math.abs(b.cx-a.cx)<10:b.cy<a.cy-50&&Math.abs(b.cx-a.cx)<10}
     const rects=await wait('actual split geometry '+dir,async()=>{const g=await boxes();if(!aligned(g))return null;await delay(200);const stable=await boxes();return aligned(stable)&&Math.abs(stable.new.cx-g.new.cx)<1&&Math.abs(stable.new.cy-g.new.cy)<1?stable:null})
     geometry.push({direction:dir,peer:next,...rects});await shot('rc16-split-'+dir+'.png')
+    // RC31 actual directional navigation reuses the same freshly split
+    // leaves and measured geometry, never opens another connection.
+    const spatialNames={r:'Focus the pane on the right',l:'Focus the pane on the left',b:'Focus the pane below',t:'Focus the pane above'},reverse={r:'l',l:'r',b:'t',t:'b'}[dir]
+    const spatialBefore=await connections(),cfgBeforeSpatial=await readFile(configFile)
+    await openMenu('View');await assertDisabled(spatialNames[dir]);await click(rootMenu('View'))
+    if(dir==='r'){
+     await openMenu('View');const candidate=menuItem(spatialNames[reverse]),terminal=inner(pane(next),'.xterm-helper-textarea')
+     await wait('RC31 exact enabled directional row focus',()=>cdp.eval(`(()=>{const e=${candidate};if(!e||e.disabled)return false;e.focus();return document.activeElement===e})()`))
+     assert.equal(await cdp.eval(`(()=>{const item=${candidate},terminal=${terminal};if(item!==document.activeElement||!terminal)return false;window.__wdSpatialKeys=[];const f=e=>{if(e.code==='Enter')window.__wdSpatialKeys.push({type:e.type,trusted:e.isTrusted,repeat:e.repeat,target:e.target===item?'menu':e.target===terminal?'terminal':'other'})};window.__wdSpatialKeysCleanup=()=>{window.removeEventListener('keydown',f,true);window.removeEventListener('keyup',f,true)};window.addEventListener('keydown',f,true);window.addEventListener('keyup',f,true);return true})()`),true)
+     await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:false})
+     await focusTextarea(next)
+     await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:true})
+     await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+     const spatialKeys=await cdp.eval('window.__wdSpatialKeysCleanup();window.__wdSpatialKeys')
+     assert.deepEqual(spatialKeys.map(e=>[e.type,e.target,e.repeat]),[['keydown','menu',false],['keydown','terminal',true],['keyup','terminal',false]])
+     assert.ok(spatialKeys.every(e=>e.trusted));await focusS(next);await noUnexpectedTx();await exact(next,nextTX)
+     if(await cdp.eval("!!document.querySelector('.workspace-menubar .dropdown-menu.show')"))await click(rootMenu('View'))
+     evidence.rc31SpatialHeldKeys=spatialKeys
+    }
+    await action('View',spatialNames[reverse]);await focusS(base)
+    await openMenu('View');await assertDisabled(spatialNames[reverse]);await click(rootMenu('View'))
+    await action('View',spatialNames[dir]);await focusS(next)
+    assert.deepEqual(await connections(),spatialBefore);assert.ok((await readFile(configFile)).equals(cfgBeforeSpatial));await noUnexpectedTx();await exact(next,nextTX)
+    evidence.rc31SpatialPanes??=[];evidence.rc31SpatialPanes.push({direction:dir,reverse,base,next,edgeDisabledBoth:true,exactReverseAndForward:true,geometry:rects,zeroTX:true,configUnchanged:true,peersUnchanged:true})
     await noUnexpectedTx();await exact(next,nextTX);await command('Close focused pane');await n(0,1);await wait('closed new split leaf only '+next,async()=> (await status())?.sessions?.[next]?.closed===true);await focusS(base);await exact(next,nextTX);await noUnexpectedTx()
    }
    evidence.rc16SplitGeometry=geometry;evidence.checks.rc16FourWaySplitActualGeometryNoUnexpectedTx=true
+   evidence.checks.rc31NativeSpatialFourDirectionsExactNoTX=true
    await action('Session','Close tab');await n(0,0);await wait('base closed by menu',async()=> (await status())?.sessions?.[base]?.closed===true);await exact(base,baseTX)
    await wait('all RC16 loopback sessions closed',async()=>Object.values((await status())?.sessions??{}).every(s=>s.closed===true))
    const all=await connections();for(const k of beforePeers)await exact(k,beforeTX[k]);assert.equal(all.length,beforePeers.length+6)

@@ -1,7 +1,7 @@
-name: WindDeck RC30 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC31 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc30-workbench-parity-acceptance]
+    branches: [rc31-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -98,7 +98,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='0fb967da6233b7787a964f02609ce80e459766a5309ceaf2f03f913ac9217d37'
+              'interaction-gui.mjs'='a5a47db9ca76eb852b13f79e117cd386f4a850db6a79404e8baa46ecd89e24ea'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -248,6 +248,11 @@ jobs:
           $fresh=$r.gui.rc23FreshSearch
           if(!$fresh.before.a -or $fresh.before.b -or !$fresh.before.textarea -or @($fresh.before.panels).Count -ne 0 -or @($fresh.keys).Count -ne 6 -or ($fresh.keys.key -join ',') -cne 'Control,Shift,F,F,Shift,Control' -or ($fresh.keys.type -join ',') -cne 'keydown,keydown,keydown,keyup,keyup,keyup' -or !$fresh.after.a -or $fresh.after.b -or @($fresh.after.panels).Count -ne 1 -or $fresh.after.panels[0].peer -cne 'A1' -or !$fresh.after.panels[0].visible -or !$fresh.after.panels[0].focused){throw 'Missing exact RC23 fresh actual Search shortcut witness'}
           foreach($k in $fresh.keys){if(!$k.trusted -or !$k.a -or $k.repeat -or $k.alt -or $k.meta){throw 'RC23 fresh Search shortcut wrong key target'}}
+          if($r.gui.checks.rc31NativePinnedMarkFindExactNoTX -ne $true -or $r.gui.checks.rc31NativeSpatialFourDirectionsExactNoTX -ne $true){throw 'Missing RC31 actual Mark Find and spatial navigation gates'}
+          $mf=$r.gui.rc31MarkFind
+          if($mf.query -cne $r.gui.rc23MarkManager.initial.rows[0].text -or !$mf.matchSelected -or !$mf.pinsUnchanged -or !$mf.zeroTX -or !$mf.disabledCannotFind -or $mf.reset.label -cne 'rc31-find-reset' -or !$mf.reset.witness.trusted -or !$mf.reset.witness.within -or ($mf.heldKeys.type -join ',') -cne 'keydown,keydown,keyup' -or ($mf.heldKeys.target -join ',') -cne 'find,terminal,terminal' -or $mf.heldKeys[0].repeat -or !$mf.heldKeys[1].repeat -or $mf.heldKeys[2].repeat -or @($mf.heldKeys | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing RC31 actual owned Mark Find/disabled/held zero-TX evidence'}
+          $sp=@($r.gui.rc31SpatialPanes);$sk=@($r.gui.rc31SpatialHeldKeys)
+          if($sp.Count -ne 4 -or ($sp.direction -join ',') -cne 'r,b,l,t' -or ($sp.reverse -join ',') -cne 'l,t,r,b' -or @($sp | Where-Object { !$_.edgeDisabledBoth -or !$_.exactReverseAndForward -or !$_.zeroTX -or !$_.configUnchanged -or !$_.peersUnchanged -or $_.base -ceq $_.next }).Count -ne 0 -or ($sk.type -join ',') -cne 'keydown,keydown,keyup' -or ($sk.target -join ',') -cne 'menu,terminal,terminal' -or $sk[0].repeat -or !$sk[1].repeat -or $sk[2].repeat -or @($sk | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing RC31 exact four-way spatial geometry/focus/held zero-TX evidence'}
           $mark=$r.gui.rc23MarkManager
           $markHits=@($mark.clearPointerHits)
           if($markHits.Count -ne 2 -or ($markHits.label -join ',') -cne 'initial,recolored'){throw 'Missing exact RC23 trusted terminal deselection pointer witnesses'}
