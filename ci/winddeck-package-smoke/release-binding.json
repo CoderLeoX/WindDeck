@@ -1,33 +1,33 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.26",
+  "version": "0.1.0-rc.27",
   "source": {
-    "commit": "749c2703dda0b512201f114c3fcb704ea771cc49",
-    "tree": "f7544d2c34034d35fdfc0cd63317b998a4137fc0",
-    "projection": "e857a8908102c82d453b1612a1e8b1a34405eefa948d3122a84726aab50c2d8f"
+    "commit": "a5087d805efca99e8757aa29544eb40f909afea2",
+    "tree": "49fbd557f763f5831504f6e70b55a5eb05e7f361",
+    "projection": "fd276b050d8cc4aeefac9eb393203dc6d69d9021f047e56f3bfd27da348af008"
   },
   "build": {
-    "run_id": 53054011492,
-    "ci_commit": "46ec37f60c178bea90d9ab085bb43fe830412e0a"
+    "run_id": 53062240254,
+    "ci_commit": "17fbb8729fab0d38f347130f7895ef5573c66192"
   },
   "artifacts": {
     "candidate": {
-      "id": 18367801771,
-      "sha256": "e754a9a6298aac73bdaea7640a3b663c700b96dbc8ad3529319b22ac0cacf219",
-      "bytes": 356030845,
-      "name": "winddeck-windows-v0.1-rc26-windterm-parity-candidate-unverified"
+      "id": 18371650584,
+      "sha256": "271f4251a2c5ee1fff8d18d302cfe02643ff55f91eecbb43c7be423162478d34",
+      "bytes": 356094041,
+      "name": "winddeck-windows-v0.1-rc27-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18367262125,
-      "sha256": "f6767ca0df141b0b4754a60da1e11c2e3e827a5f26a1f73c16e02f66e52a0c39",
-      "bytes": 95938,
-      "name": "winddeck-rc26-windterm-parity-source-build-evidence"
+      "id": 18371800037,
+      "sha256": "e1aec6507a128e8e5f0291c04826626c056357b595aa5247d021c44a78b418a3",
+      "bytes": 102050,
+      "name": "winddeck-rc27-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
-    "candidate-tests.log": 194,
+    "candidate-tests.log": 212,
     "next-enhancements.log": 114,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
@@ -49,7 +49,8 @@
     "rc23-tab-order-tests.log": 6,
     "rc24-layout-rx-source-tests.log": 27,
     "rc24-selector-startup-di-test.log": 2,
-    "rc25-workspace-navigator-source.log": 4
+    "rc25-workspace-navigator-source.log": 4,
+    "rc27-ymodem-receive-protocol-tests.log": 18
   },
   "scripts": {
     "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",
