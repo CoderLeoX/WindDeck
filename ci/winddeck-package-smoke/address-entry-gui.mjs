@@ -27,6 +27,7 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
  const address=q('button[aria-label="Enter SSH address"]'),input=q('input[aria-label="SSH host address"]'),go=q('button[aria-label="Connect address"]'),cancel=q('button[aria-label="Cancel address editing"]')
  const endpoint='ssh://127.0.0.1:'+info.ports.B
  async function open(){await click(address,1,'Address');await wait('actual focused address input',()=>cdp.eval(`document.activeElement===(${input})`))}
+ async function prefill(expected){const observed=await wait('actual fully selected current SSH endpoint',()=>cdp.eval(`(()=>{const e=${input};return e&&document.activeElement===e&&e.value===${js(expected)}&&e.selectionStart===0&&e.selectionEnd===e.value.length?{value:e.value,start:e.selectionStart,end:e.selectionEnd}:null})()`));assert.deepEqual(observed,{value:expected,start:0,end:expected.length});return {exact:observed.value===expected,allSelected:true}}
  async function fill(value){await click(input);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value});await wait('input reflects exact fixture draft',()=>cdp.eval(`(${input})?.value===${js(value)}`))}
  async function native(action){
   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./address-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',endpoint,'-Action',action],{windowsHide:true,timeout:25000})
@@ -59,7 +60,13 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   const row=`(()=>{const g=${text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-A')};return g?.nextElementSibling?.querySelector('a.tree-item')})()`
   await click(row,2,'Saved A');await wait('old peer A1 ready',async()=>{const a=(await snapshot()).A1;return a?.events.includes('ready-sent')&&a.rx>=3})
   const before=await readFile(configFile),beforeRecent=await recent(),beforeRX=(await snapshot()).A1.rx
-  await noNew();await open();await fill(endpoint)
+  await noNew();await open()
+  const addressPrefillA=await prefill('ssh://127.0.0.1:'+info.ports.A)
+  await cdp.call('Input.insertText',{text:endpoint})
+  await wait('current SSH prefill selection replaced by typing',()=>cdp.eval(`(${input})?.value===${js(endpoint)}`))
+  await noNew();assert.equal(await recent(),beforeRecent);assert.ok((await readFile(configFile)).equals(before))
+  ev.rc30AddressPrefill={A:addressPrefillA,typingReplacesSelected:true,AZeroTX:true,noNewSession:true,configUnchanged:true,recentUnchanged:true}
+  await fill(endpoint)
   for(const k of [['Home','Home',36],['End','End',35],['ArrowLeft','ArrowLeft',37],['ArrowRight','ArrowRight',39],['Enter','Enter',13,1],['Enter','Enter',13,2]])await key(...k)
   await noNew();assert.equal(await recent(),beforeRecent);await fill('ssh://synthetic:address-secret@127.0.0.1');await click(go,1,'Reject credentials');await wait('invalid credential cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
   await fill('127.0.0.1:65536');await click(go,1,'Reject invalid port');await wait('invalid port cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
@@ -93,7 +100,14 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   await wait('real B shell and RX',async()=>{const b=(await snapshot()).B1;return b?.events.includes('ready-sent')&&b.rx>=3})
   await noTX();assert.deepEqual(await ids(),['A1','B1'])
   const bPane=`[...document.querySelectorAll('tab-body.active ssh-tab')].find(e=>e.querySelector('.xterm-rows')?.textContent.includes('WD_RX_B1_'))`
-  await wait('real rendered B marker',()=>cdp.eval(`!!(${bPane})`));const bFocusedOnConnect=await activeTerminal(bPane);await click(`(${bPane})?.querySelector('.xterm-screen')`,1,'Deliberate B terminal click');await wait('B focus',()=>activeTerminal(bPane))
+  await wait('real rendered B marker',()=>cdp.eval(`!!(${bPane})`));const bFocusedOnConnect=await activeTerminal(bPane);
+  const bRecent=await recent(),bConfig=await readFile(configFile)
+  await open();const addressPrefillB=await prefill(endpoint)
+  await noTX();assert.deepEqual(await ids(),['A1','B1'])
+  await click(cancel,1,'RC30 Cancel current B prefill');await wait('B prefill Cancel closes editor',()=>cdp.eval(`!(${input})`))
+  await noTX();assert.deepEqual(await ids(),['A1','B1']);assert.equal(await recent(),bRecent);assert.ok((await readFile(configFile)).equals(bConfig))
+  Object.assign(ev.rc30AddressPrefill,{B:addressPrefillB,BZeroTX:true,cancelNoConnect:true,BConfigUnchanged:true,BRecentUnchanged:true})
+await click(`(${bPane})?.querySelector('.xterm-screen')`,1,'Deliberate B terminal click');await wait('B focus',()=>activeTerminal(bPane))
   await cdp.call('Input.insertText',{text:nonce});await wait('exact deliberate B nonce echoed',async()=>{const b=(await snapshot()).B1;return b?.events.includes('explicit-nonce-echo')&&tx(b).equals(Buffer.from(nonce))})
   await wait('visible B echo',()=>cdp.eval(`(${bPane})?.querySelector('.xterm-rows')?.textContent.includes(${js('WD_ECHO:'+nonce)})`))
   await delay(350);const after=await snapshot();assert.ok(tx(after.A1).equals(expectedA1));assert.ok(tx(after.B1).equals(Buffer.from(nonce)));assert.ok(after.A1.rx>beforeRX&&!after.A1.closed)

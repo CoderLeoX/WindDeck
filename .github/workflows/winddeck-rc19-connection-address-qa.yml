@@ -1,7 +1,7 @@
-name: WindDeck RC29 immutable Windows pane and address acceptance
+name: WindDeck RC30 immutable Windows pane and address acceptance
 on:
   push:
-    branches: [rc29-connection-address-qa]
+    branches: [rc30-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -306,7 +306,7 @@ jobs:
           $fixtureHashes=[ordered]@{
               'address-native-confirm.ps1'='6a12aa15a7a9b26d540311975012ea2d97a123aeaa5a39310e3c474d2547c511'
               'address-entry-peer.py'='602383670bfdcf3591d650a6a7f4b529c029ff19b82f1a188c6848e637c1d3e1'
-              'address-entry-gui.mjs'='fb72a2098da9f46c52b51410959115b69f804b86588e3fe0ad2aa7ef3516711b'
+              'address-entry-gui.mjs'='52ed128254d411550aeea550aee20f5915e0ac55a2d3a97a74131015532a2ada'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
@@ -323,6 +323,8 @@ jobs:
           $r=Get-Content -LiteralPath "$evidence\address-entry-package-evidence.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged address interaction evidence missing'}
           if(!$r.gui.zeroUnexpectedTX -or $r.gui.steps.Count -ne 5 -or !$r.gui.steps[0].noConnect -or !$r.gui.steps[4].approvedExactOne -or !$r.gui.steps[4].hostKeyPrompt -or !$r.gui.steps[4].passwordPrompt -or !$r.gui.steps[4].oldPeerLive -or $r.gui.steps[4].oldPeerTX -ne 0 -or $r.gui.steps[4].oldPeerTotalTX -ne 1 -or $r.gui.steps[4].deliberateOldPeerTXHex -cne '1b' -or !$r.gui.steps[4].bFocusedOnConnect -or $r.gui.steps[4].explicitNonceBytes -ne 22 -or !$r.gui.steps[4].exactEcho -or !$r.gui.steps[4].recentSanitized -or !$r.gui.steps[4].configUnchanged){throw 'Missing exact actual address confirmation and SSH peer evidence'}
+          $prefill=$r.gui.rc30AddressPrefill
+          if(!$prefill.A.exact -or !$prefill.A.allSelected -or !$prefill.B.exact -or !$prefill.B.allSelected -or !$prefill.typingReplacesSelected -or !$prefill.AZeroTX -or !$prefill.BZeroTX -or !$prefill.noNewSession -or !$prefill.cancelNoConnect -or !$prefill.configUnchanged -or !$prefill.recentUnchanged -or !$prefill.BConfigUnchanged -or !$prefill.BRecentUnchanged){throw 'Missing actual selected current SSH address prefill/replace/Cancel evidence'}
           $focus=$r.gui.steps[1]
           if($focus.nativeCancelFocus -cne 'Double submit' -or !$focus.B0 -or !$focus.A1TX0 -or $focus.captures.Count -ne 3 -or (($focus.captures.atMs -join ',') -cne '0,100,300')){throw 'Missing exact native Cancel focus timings and zero network activity'}
           foreach($f in $focus.captures){if(!$f.input -or !$f.form -or $f.terminal -ne $false){throw 'Native Cancel did not retain real editor focus'}}
