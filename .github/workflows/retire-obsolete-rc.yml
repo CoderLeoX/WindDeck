@@ -1,0 +1,32 @@
+name: Retire exactly reviewed archived RC branches
+on:
+  push:
+    branches: [archive/retire-rc-cleanup-run]
+    paths:
+      - '.github/workflows/retire-obsolete-rc.yml'
+permissions:
+  contents: write
+concurrency:
+  group: winddeck-exact-retired-rc-cleanup
+  cancel-in-progress: false
+jobs:
+  retire:
+    if: github.repository == 'CoderLeoX/WindDeck' && github.ref == 'refs/heads/archive/retire-rc-cleanup-run' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Retire only exact leased and archived obsolete heads
+        shell: bash
+        run: python3 ci/retire-exact-rc.py
+      - name: Preserve exact branch cleanup evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-retired-rc-exact-cleanup-evidence
+          path: ${{ runner.temp }}/winddeck-rc-retirement.json
+          if-no-files-found: error
+          retention-days: 7
