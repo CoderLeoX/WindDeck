@@ -1,3 +1,4 @@
+import {verifyRC28QuickBarMultiline} from './rc28-quickbar-multiline-native.mjs'
 import {verifyRC26QuickBarRemove} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
@@ -9,6 +10,7 @@ import {createHash} from 'node:crypto'
 import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
 import {prepareRC25NavigatorCatalog,verifyRC25Navigator} from './rc25-navigator-gui.mjs'
 import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
+import {verifyRC28WindTermImport} from './rc28-windterm-import-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -1486,6 +1488,43 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const largeSnapshot=await wait('RC26 current readonly 64KiB tail',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes('WD_LOG_FIND_中文🙂')?e.value:null})()`))
    assert.ok(Buffer.byteLength(largeSnapshot)<=65536&&Buffer.byteLength(largeSnapshot)>65000)
    assert.equal(await cdp.eval(`(${logPane(a)})?.querySelector('log-tail-preview')?.innerText.includes('preceding bytes omitted.')`),true)
+
+   // RC28 additional native bounded page navigation: independently decode the
+   // writer-created .log ranges; preserve original RC26 tail Find gates below.
+   const pageRangeExpr=()=>inner(logPane(a),'log-tail-preview [aria-label="Text log page range"]')
+   const pageRange=async()=>{const v=await cdp.eval(`(${pageRangeExpr()})?.textContent.trim()??''`),m=/^Page (\d+) \/ (\d+) \(tail first\), bytes \[(\d+), (\d+)\) of (\d+) anchored bytes\.$/.exec(v);return m?{page:Number(m[1]),count:Number(m[2]),start:Number(m[3]),end:Number(m[4]),anchor:Number(m[5])}:null}
+   const getPage=async(wanted)=>wait('RC28 exact displayed page '+wanted,async()=>{const r=await pageRange();return r?.page===wanted?r:null})
+   const ownedTextPath=join(recordingDir,firstRaw.name.replace(/\.raw$/,'.log'))
+   const ownedText=await readFile(ownedTextPath)
+   const normalizedWindow=(r)=>{assert.ok(r.end-r.start<=65536&&r.start>=0&&r.end<=r.anchor&&r.anchor===ownedText.length);const bytes=ownedText.subarray(r.start,r.end);let offset=0;if(r.start)while(offset<Math.min(3,bytes.length)&&(bytes[offset]&0xc0)===0x80)offset++;return new TextDecoder('utf-8',{ignoreBOM:true}).decode(bytes.subarray(offset),{stream:true}).replace(/\r\n?/g,'\n')}
+   const tailRange=await getPage(1);assert.ok(tailRange.count>=2);assert.equal(tailRange.end,tailRange.anchor);assert.equal(tailRange.end-tailRange.start,65536);assert.equal(largeSnapshot,normalizedWindow(tailRange))
+   const olderTarget=await previewTarget('Older page')
+   await previewTrustedClick(await previewTarget('Find in snapshot'),'RC28 open page-local Find')
+   await setLogQuery(logNeedle);await logFindCount(/^0 matches$/)
+   await previewTrustedClick(await previewTarget('Older page'),'RC28 actual Older page')
+   const olderRange=await getPage(2),olderSnapshot=await cdp.eval(`(${previewBox()})?.value`)
+   assert.equal(olderRange.anchor,tailRange.anchor);assert.equal(olderRange.count,tailRange.count);assert.equal(tailRange.end-olderRange.end,65024);assert.equal(olderRange.end-tailRange.start,512);assert.equal(olderSnapshot,normalizedWindow(olderRange))
+   assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^[1-9]\d* matches/)
+   // Actual held Enter is born on the page button, then moved to the query.
+   // It cannot trigger another page or submit a Find after focus moves.
+   await wait('RC28 exact older button focus',()=>cdp.eval(`document.activeElement===${olderTarget}`))
+   assert.equal(await cdp.eval(`(()=>{const page=${olderTarget},input=${logFindInput()};if(page!==document.activeElement||!input)return false;window.__wdLogPageHeld=[];const capture=v=>{if(v.code==='Enter')window.__wdLogPageHeld.push({type:v.type,trusted:v.isTrusted,repeat:v.repeat,code:v.code,target:v.target===page?'page':v.target===input?'query':'other'})};window.__wdLogPageHeldCleanup=()=>{document.removeEventListener('keydown',capture,true);document.removeEventListener('keyup',capture,true)};document.addEventListener('keydown',capture,true);document.addEventListener('keyup',capture,true);return true})()`),true)
+   const heldPageKey={type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:false}
+   await cdp.call('Input.dispatchKeyEvent',heldPageKey)
+   await logFindPointer(logFindInput(),'RC28 query focus while page key held')
+   await cdp.call('Input.dispatchKeyEvent',{...heldPageKey,autoRepeat:true});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+   const heldPageKeys=await cdp.eval('window.__wdLogPageHeldCleanup();window.__wdLogPageHeld')
+   assert.deepEqual(heldPageKeys.map(v=>[v.type,v.target,v.repeat]),[['keydown','page',false],['keydown','query',true],['keyup','query',false]])
+   assert.ok(heldPageKeys.every(v=>v.trusted&&v.code==='Enter'));assert.deepEqual(await pageRange(),olderRange);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle)
+   await previewTrustedClick(await previewTarget('Next match'),'RC28 select old-file marker');assert.equal(await logFindSelection(),logNeedle);await nativeLogCopy(logNeedle)
+   await previewTrustedClick(await previewTarget('Newer page'),'RC28 actual Newer page');assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^0 matches$/)
+   await previewTrustedClick(await previewTarget('Older page'),'RC28 older exact repeat');assert.deepEqual(await getPage(2),olderRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),olderSnapshot)
+   await previewTrustedClick(await previewTarget('Tail page'),'RC28 explicit Tail page');assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle)
+   await previewTrustedClick(await previewTarget('Hide log Find'),'RC28 clear only page-local query')
+   await exact(a,withAlias);await exact(b,beforeB)
+   assert.ok((await readFile(ownedTextPath)).equals(ownedText));assert.ok((await readFile(join(recordingDir,firstRaw.name))).equals(Buffer.concat([beforeFindRaw,findPayload])))
+   evidence.rc28LogPages={tailRange,olderRange,overlap:512,step:65024,olderClipboard:true,exactReadWindows:true,retainedQuery:true,tailAndNewerExact:true,heldPageKeys,rawAndTextUnchanged:true,zeroTX:true}
+   evidence.checks.rc28NativePersistedLogPagesExactAnchoredLocalNoTX=true
    await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 find on large tail')
    await setLogQuery('A');await logFindCount(/^4096\+ matches$/)
    await setLogQuery('中文🙂');await logFindCount(/^1 matches$/)
@@ -1531,6 +1570,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await previewTrustedClick(await previewTarget('Preview latest text log'),'RC21 open current rotated preview')
    const rotatedText=await wait('RC21 preview uses current rotated Unicode text',()=>cdp.eval(`(()=>{const e=${previewBox()};return e?.readOnly&&e.value.includes('中文🙂')?e.value:null})()`))
    assert.ok(!rotatedText.includes('\ufffd')&&!rotatedText.includes('P'.repeat(32)))
+   const rotatedPageRange=await getPage(1);assert.equal(rotatedPageRange.count,1);assert.equal(rotatedPageRange.start,0);assert.equal(rotatedPageRange.end,rotatedPageRange.anchor);assert.notEqual(rotatedPageRange.anchor,tailRange.anchor)
+   evidence.rc28LogPages.rotationReset=true
+
    await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 rotated new-slice Find')
    assert.equal(await cdp.eval(`(${logFindInput()})?.value`),'')
    await setLogQuery('中文🙂');await logFindCount(/^1 matches$/)
@@ -1981,6 +2023,11 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
   evidence.rc26TabDrag=await verifyRC26TabDrag(cdp,{wait,click,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,progress:value=>{evidence.rc26TabDrag=value}})
   evidence.checks.rc26NativeTabDragCancelAndRecoveryExact=true
+  evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX=true
+  evidence.checks.rc28NativeQuickBarMultilineExactTarget=true
+  evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
+  evidence.checks.rc28NativeWindTermImportExactNoTX=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

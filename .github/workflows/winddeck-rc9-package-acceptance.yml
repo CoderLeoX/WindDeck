@@ -1,7 +1,7 @@
-name: WindDeck RC27 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC28 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc27-workbench-parity-acceptance]
+    branches: [rc28-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -91,18 +91,20 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc26-quickbar-remove-native.mjs'='bcfe73adb54262bf5c1d0ed779dd093aaa57f9d300f4da028f5ec5c7ca2621ce'
+              'rc28-quickbar-multiline-native.mjs'='ac2680eeecd4ababf068a7d5368dafb85e7505cf7fab252e401affef2eb2449d'
+              'rc28-windterm-import-native.mjs'='a126ceb9fe245dc7434e3d868d46d4f26afc0c0f8be5858c02aef1d0721e3397'
               'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='547e94bb6efe8be208188e8cb55d9babbb9bb98c4c55c02ab6274531386edd72'
+              'interaction-gui.mjs'='92e7e7f9efb83911cfbec23f15bf6c466325c6648d6697ed61177d91a1b83440'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='d8504ca2987b6d012f9121c7f36c43f26101e2527b5cb6fdca9c0ac65d3e58ef'
-              'rc20-quickbar-native-confirm.ps1'='cfe8ee8aff6664c5f1ded678ca68d1522b76abafbaa89139d2d49a0b17bcf398'
+              'interaction-smoke.mjs'='6cb5003fc3197549b1fbb8dc805e8c55cc8f78f5800dffe9182d3224b18b19ec'
+              'rc20-quickbar-native-confirm.ps1'='60bb0cee0de8a2f2e4d3ba2d07b9738a6f92afcc31404ea1c9de56cd1a3badd7'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -113,6 +115,10 @@ jobs:
           $tokens=$null;$parseErrors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'tab-order-native-menu.ps1'),[ref]$tokens,[ref]$parseErrors)
           if($parseErrors.Count -ne 0){throw 'Native tab order UIA helper syntax failed'}
+          $tokens=$null;$parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc20-quickbar-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count -ne 0){throw 'Native exact multiline confirmation helper syntax failed'}
+
           & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
           $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
@@ -148,6 +154,23 @@ jobs:
           $expectedRemoveHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$rm.newMarker)).Replace('-','').ToLowerInvariant()+'03'
           if(!$rm.newMarker -or $rm.exactTargetHex -cne $expectedRemoveHex -or $rm.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC26 direct Remove exact TX/config hash evidence missing'}
           foreach($name in 'actualNewProcess','editableOffline','removedAbsent','otherRetained','noAutoSession'){if($rm.restart.$name -ne $true){throw "Missing RC26 direct Remove process restart witness: $name"}}
+          $migration=$r.gui.rc28WindTermImport
+          if($r.gui.checks.rc28NativeWindTermImportExactNoTX -ne $true -or $r.gui.checks.rc28WindTermImportActualRestartExact -ne $true){throw 'Missing RC28 actual WindTerm local import/restart gates'}
+          foreach($name in 'heldCancelZero','invalidRefused','explicitExactSave','repeatZero','noUnintendedTX','noDuplicateConnections','closed'){if($migration.checks.$name -ne $true){throw "Missing RC28 migration witness: $name"}}
+          if($migration.preview.source -ne 6 -or $migration.preview.ready -ne 2 -or $migration.preview.skipped -ne 4 -or $migration.preview.conflicts -ne 2 -or @($migration.keyboard).Count -lt 5 -or @($migration.keyboard|Where-Object {!$_.trusted}).Count){throw 'RC28 exact migration preview or trusted keyboard witness missing'}
+          $ssh=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SSH'});$serial=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SERIAL'})
+          if($ssh.Count -ne 1 -or $serial.Count -ne 1 -or $ssh[0].type -cne 'ssh' -or $ssh[0].host -cne '127.0.0.1' -or $ssh[0].user -cne 'migration_fixture' -or $serial[0].type -cne 'serial' -or $serial[0].port -cne 'COM192' -or $serial[0].baudrate -ne 115200 -or @($ssh[0].path).Count -ne 3 -or @($serial[0].path).Count -ne 2){throw 'RC28 exact imported profile identity/path/coordinates missing'}
+          foreach($p in $migration.saved.profiles){if(!$p.scriptsEmpty -or !$p.credentialFree -or !$p.recordingOff -or $p.hasSourceMarker){throw 'RC28 unsafe imported source value/default'}}
+          if($migration.deliberate.peer -cnotmatch '^A[0-9]+$' -or $migration.deliberate.hex -cne '76' -or !$migration.restart.actualNewProcess -or !$migration.restart.profilesPersistedExact -or !$migration.restart.noRecoveredSessions){throw 'RC28 deliberate peer or actual isolated process persistence missing'}
+          foreach($name in 'rc28NativeQuickBarMultilineDraftPreviewHeldNoTX','rc28NativeQuickBarMultilineExactTarget','rc28NativeQuickBarMultilinePersistsActualRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing RC28 native multiline gate: $name"}}
+          $multi=$r.gui.rc28QuickBarMultiline
+          foreach($name in 'offlineCancelNoWrite','actualTextareaEnter','explicitCRLFPreviewExact','heldDraftNoTX','applyNoWriteOrTX','explicitSaveZeroTX','exportExact','otherPeerZero','priorPeersUnchanged'){if($multi.$name -ne $true){throw "Missing RC28 multiline witness: $name"}}
+          $heldMulti=@($multi.heldWitness)
+          if($heldMulti.Count -ne 6 -or @($heldMulti|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($heldMulti.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($heldMulti.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($heldMulti.target -join ',') -cne 'local,local,terminal,terminal,terminal,terminal' -or $heldMulti[0].repeat -or $heldMulti[1].repeat -or !$heldMulti[2].repeat -or $heldMulti[3].repeat -or !$heldMulti[4].repeat -or $heldMulti[5].repeat){throw 'RC28 multiline native trusted held key ownership incomplete'}
+          foreach($modal in @($multi.cancelled,$multi.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC28 native multiline exact decoded target/default Cancel missing'}}
+          $expectedMultiHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$multi.marker)).Replace('-','').ToLowerInvariant()+'206c69746572616c205c6e0d0ae4b8ade69687f09f99820d0a6c6173745c0d0a'
+          if(!$multi.marker -or $multi.exactTargetHex -cne $expectedMultiHex -or ([string]$multi.hex).Replace(' ','').ToLowerInvariant() -cne $expectedMultiHex -or $multi.byteLength -ne ($expectedMultiHex.Length/2) -or $multi.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC28 actual multiline exact UTF-8/CRLF target or config hash missing'}
+          foreach($name in 'actualNewProcess','commandOffline','editableOffline','otherRetained','noAutoSession'){if($multi.restart.$name -ne $true){throw "Missing RC28 multiline actual restart witness: $name"}}
           $drag=$r.gui.rc26TabDrag
           if($r.gui.checks.rc26NativeTabDragCancelAndRecoveryExact -ne $true){throw 'Missing actual tab drag gate'}
           foreach($name in 'horizontal','outside','noop','pinnedBoundary','vertical','noUnintendedTX','noDuplicateConnections','exactRecovery','closed'){if($drag.checks.$name -ne $true){throw "Missing RC26 drag witness: $name"}}
@@ -184,6 +207,11 @@ jobs:
           $lf=$r.gui.rc26LogFind
           foreach($k in 'literalCase','exactClipboard','wrap','noAdditionalTX','omittedPrefix','unicodeClipboard','refreshClears','exactRaw','zeroTX','rotationClears'){if($lf.$k -ne $true){throw "Missing RC26 persisted log Find proof: $k"}}
           if($lf.cap -ne 4096 -or $lf.boundedBytes -le 65000 -or $lf.boundedBytes -gt 65536 -or @($lf.heldLogKeys).Count -ne 3 -or @($lf.heldLogKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($lf.heldLogKeys.target -join ',') -cne 'query,terminal,terminal' -or ($lf.heldLogKeys.type -join ',') -cne 'keydown,keydown,keyup' -or $lf.heldLogKeys[0].repeat -or !$lf.heldLogKeys[1].repeat -or $lf.heldLogKeys[2].repeat){throw 'RC26 log Find bounded or held-key native witness invalid'}
+          if($r.gui.checks.rc28NativePersistedLogPagesExactAnchoredLocalNoTX -ne $true){throw 'Missing RC28 actual persisted log pages native gate'}
+          $lp=$r.gui.rc28LogPages
+          foreach($k in 'olderClipboard','exactReadWindows','retainedQuery','tailAndNewerExact','rawAndTextUnchanged','zeroTX','rotationReset'){if($lp.$k -ne $true){throw "Missing RC28 log page witness: $k"}}
+          if($lp.overlap -ne 512 -or $lp.step -ne 65024 -or $lp.tailRange.page -ne 1 -or $lp.olderRange.page -ne 2 -or $lp.tailRange.count -lt 2 -or $lp.olderRange.count -ne $lp.tailRange.count -or $lp.olderRange.anchor -ne $lp.tailRange.anchor -or $lp.tailRange.end -ne $lp.tailRange.anchor -or ($lp.tailRange.end-$lp.tailRange.start) -ne 65536 -or ($lp.tailRange.end-$lp.olderRange.end) -ne 65024 -or ($lp.olderRange.end-$lp.tailRange.start) -ne 512){throw 'RC28 exact anchored overlapping byte ranges invalid'}
+          if(@($lp.heldPageKeys).Count -ne 3 -or @($lp.heldPageKeys|Where-Object {!$_.trusted -or $_.code -cne 'Enter'}).Count -or ($lp.heldPageKeys.target -join ',') -cne 'page,query,query' -or !$lp.heldPageKeys[1].repeat){throw 'RC28 held page key witness invalid'}
           $cc=$r.gui.rc24IntelligentCtrlC
           foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
           if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
