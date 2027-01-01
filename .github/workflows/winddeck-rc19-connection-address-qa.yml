@@ -1,7 +1,7 @@
-name: WindDeck RC30 immutable Windows pane and address acceptance
+name: WindDeck RC31 immutable Windows pane and address acceptance
 on:
   push:
-    branches: [rc30-connection-address-qa]
+    branches: [rc31-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -186,7 +186,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'pane-connection-serial-gui.mjs'='a7d8e30a69acc27a4acc0aa9907c148c6ab4adf4675d628da0748c9febbda7ec'
+              'pane-connection-serial-gui.mjs'='f303550e8234f2f844c183e25800ff9136ddc68ea0a3bfb429025f260e75c4e1'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
