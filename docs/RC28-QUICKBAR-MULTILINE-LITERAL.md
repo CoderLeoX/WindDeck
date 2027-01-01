@@ -1,0 +1,12 @@
+# Local multiline literal authoring for QuickBar
+
+WindTerm's public 2.2 release notes [document multiline QuickBar carriage-return behavior](https://github.com/kingToolbox/WindTerm/discussions/204). WindDeck previously supported manual ASCII escape authoring but did not provide a literal multiline editor. This narrowly adds a local composer to the existing guarded direct editor; it does not implement macros, unattended replay, automatic Enter, or multiple target execution.
+
+1. Right-click an existing saved command or open its pencil, then choose **Compose multiline literal**. To create a new entry, first use the existing Edit QuickBar Add command workflow.
+2. Type/paste 2–20 lines, then explicitly choose LF (0A), CRLF (0D 0A), or CR (0D). Input CRLF/CR is normalized to the editor's LF line breaks before applying the chosen separator. Empty interior rows and a trailing newline are retained. Other control characters (including tab), bidi controls and malformed UTF-16 are rejected. Source and stored encoding are limited to 1024 characters and wire text to 1024 UTF-8 bytes.
+3. Review the complete escaped stored text, decoded JSON representation, line count, byte count, and full UTF-8 hex bytes. **Apply multiline to draft** creates the existing escaped command representation with `appendCR: false` (no extra Enter). Apply does not modify saved config or transmit. The normal **Save** is separate; it uses the existing unique exact snapshot and stale/blacklist checks. Cancel discards the draft.
+4. After saving, explicit activation still goes through the existing exact selected SSH/serial target and default-Cancel warning. Review before sending: remote terminal behavior may execute lines as command input. There is no command scheduling, hidden control execution, or automatic send.
+
+No persistent schema version change; existing escaped and literal storage, import/export and explicit target validation are unchanged. The helper uses the direct editor's existing all-physical-key ownership and orphan protection, including typing multiline Enter without making it a Save action.
+
+Verification: 44/44 source checks, actual Angular/NgbModal/xterm browser retained existing edit/remove tests and added local typing, explicit mode selection, bounded validation, held Apply/Discard/forced close/blur and stale config rejection, persisted reload, default Cancel and exact 35-byte CRLF payload to the selected synthetic peer only. Actual installed Windows package and physical serial remain separate acceptance gates.

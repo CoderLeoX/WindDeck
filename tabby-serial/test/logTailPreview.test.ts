@@ -171,3 +171,90 @@ test('literal Find uses native textarea UTF-16 offsets, case and bounded matches
     assert.equal(capped.matches.length,4096);assert.equal(capped.capped,true)
     assert.equal(findLogTailMatches('a'.repeat(4096),'a').capped,false)
 })
+
+test('anchored older/newer/tail pages read only current 64KiB windows with UTF-8 literal overlap and no extra flush',()=>temp(async dir=>{
+    const {logPreviewOverlap}=await import('../../tabby-terminal/src/recording/logTailPreview')
+    const {findLogTailMatches}=await import('../../tabby-terminal/src/recording/logTailFind')
+    const {appendFile,stat}=await import('node:fs/promises')
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'pages','port'));c.append(Buffer.from('seed'));await c.stop()
+    const path=c.currentLogPath!,step=logPreviewLimit-logPreviewOverlap,size=logPreviewLimit+step*2+100
+    const bytes=Buffer.alloc(size,0x41),literal='中'.repeat(128),encoded=Buffer.from(literal)
+    const tailStart=size-logPreviewLimit,markerOffset=tailStart-190
+    encoded.copy(bytes,markerOffset);bytes.write('EARLIEST',0);bytes.write('TAIL',size-4)
+    // The older page's right edge cuts a four-byte scalar. The overlapping
+    // tail page carries it intact, without an invented replacement character.
+    Buffer.from('🙂').copy(bytes,size-step-2)
+    await writeFile(path,bytes)
+    let flushes=0;const flush=c.flush.bind(c);c.flush=()=>{flushes++;return flush()}
+    const p=new LogTailPreview(c);await p.refresh();const anchor=p.result!.anchor
+    assert.equal(flushes,1);assert.equal(p.result!.page,0);assert.equal(p.result!.lastPage,3)
+    assert.deepEqual([p.result!.readStart,p.result!.readEnd],[tailStart,size])
+    assert.ok(!p.result!.text.includes('\ufffd'));assert.equal(findLogTailMatches(p.result!.text,literal,true).matches.length,0)
+    assert.ok(p.result!.text.includes('🙂'));assert.ok(p.result!.text.endsWith('TAIL'))
+    const oldRead=p.page('older');await p.page('older');await oldRead
+    assert.equal(p.result!.page,1);assert.equal(p.result!.anchor,anchor)
+    assert.deepEqual([p.result!.readStart,p.result!.readEnd],[Math.max(0,size-step-logPreviewLimit),size-step])
+    assert.equal(p.result!.pendingUTF8,true);assert.ok(!p.result!.text.includes('\ufffd'))
+    const found=findLogTailMatches(p.result!.text,literal,true).matches
+    assert.equal(found.length,1);assert.equal(p.result!.text.slice(found[0].start,found[0].end),literal)
+    await appendFile(path,'APPENDED')
+    await p.page('older');assert.equal(p.result!.page,2);assert.equal(p.result!.anchor,anchor)
+    await p.page('older');assert.equal(p.result!.page,3);assert.equal(p.result!.readStart,0)
+    assert.ok(p.result!.text.startsWith('EARLIEST'));const first=p.result
+    await p.page('older');assert.equal(p.result,first);await p.page('newer');assert.equal(p.result!.page,2)
+    await p.page('tail');assert.equal(p.result!.page,0);assert.equal(p.result!.anchor,anchor)
+    assert.ok(p.result!.text.endsWith('TAIL'));assert.ok(!p.result!.text.includes('APPENDED'));assert.equal(flushes,1)
+    await p.refresh();assert.notEqual(p.result!.anchor,anchor);assert.ok(p.result!.text.endsWith('TAILAPPENDED'));assert.equal(flushes,2)
+    assert.equal((await stat(path)).size,size+8);assert.deepEqual(await readFile(path),Buffer.concat([bytes,Buffer.from('APPENDED')]))
+}))
+
+test('paging refuses replaced file, same-size edit, shrink and shrink after observed append',()=>temp(async dir=>{
+    const {appendFile,open,truncate,utimes}=await import('node:fs/promises')
+    for(const [i,kind] of ['replacement','same-size','shrink','append-shrink'].entries()){
+        const c=new SerialRecordingController()
+        assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'changed-'+i,'port'));c.append(Buffer.from('seed'));await c.stop()
+        const path=c.currentLogPath!,bytes=Buffer.alloc(logPreviewLimit*3,0x41)
+        await writeFile(path,bytes)
+        const p=new LogTailPreview(c);await p.refresh();assert.ok(p.result)
+        if(kind==='replacement'){await rename(path,path+'.old');await writeFile(path,Buffer.alloc(bytes.length,0x42))}
+        if(kind==='same-size'){const file=await open(path,'r+');try{await file.write(Buffer.of(0x42),0,1,0)}finally{await file.close()};await utimes(path,new Date(2000,0,1),new Date(2000,0,1))}
+        if(kind==='shrink')await truncate(path,bytes.length-1)
+        if(kind==='append-shrink'){await appendFile(path,'new bytes');await p.page('older');assert.ok(p.result);await truncate(path,bytes.length+1)}
+        await p.page('older');assert.equal(p.result,undefined);assert.match(p.error!,/Could not preview/)
+        p.close()
+    }
+}))
+
+test('paging a large sparse writer-owned slice is bounded and close during pending page discards stale result',()=>temp(async dir=>{
+    const {open,stat}=await import('node:fs/promises')
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'sparse','port'));c.append(Buffer.from('seed'));await c.stop()
+    const path=c.currentLogPath!,size=process.platform==='linux'?4*1024*1024*1024+19:1024*1024+19
+    const file=await open(path,'r+')
+    try{await file.truncate(size);await file.write(Buffer.from('TAIL'),0,4,size-4);await file.write(Buffer.from('OLDER'),0,5,size-logPreviewLimit-20)}finally{await file.close()}
+    const p=new LogTailPreview(c);await p.refresh();assert.equal(p.result!.anchor.size,size)
+    assert.ok(p.result!.text.endsWith('TAIL'));assert.equal(p.result!.readEnd-p.result!.readStart,logPreviewLimit)
+    await p.page('older');assert.ok(p.result!.text.includes('OLDER'));assert.equal(p.result!.readEnd-p.result!.readStart,logPreviewLimit)
+    const pending=p.page('older');assert.equal(p.opening,true);p.close()
+    const reopened=new LogTailPreview(c);assert.equal(reopened.opening,true);await reopened.refresh();assert.equal(reopened.result,undefined)
+    await pending;assert.equal(p.result,undefined);assert.equal(reopened.opening,false)
+    await reopened.refresh();assert.equal(reopened.result!.page,0);assert.equal(reopened.result!.anchor.size,size)
+    const st=await stat(path);assert.equal(st.size,size)
+    if(process.platform==='linux')assert.ok(st.blocks*512<1024*1024,'sparse fixture must not physically occupy 4GiB')
+}))
+
+test('rotation during an outstanding page invalidates the old file/generation and never falls back to new path',()=>temp(async dir=>{
+    const {appendFile}=await import('node:fs/promises')
+    const c=new SerialRecordingController(undefined,(opt,notify)=>new DailySessionLog(opt,notify,{now:()=>before}))
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'rotate-pages','port'))
+    c.append(Buffer.alloc(logPreviewLimit*2,0x41),false,before);await c.flush()
+    const p=new LogTailPreview(c);await p.refresh();const path=p.result!.path
+    const reading=p.page('older')
+    c.append(Buffer.from('rotated-new-file\n'),false,after);await c.flush();await reading
+    assert.notEqual(c.currentLogPath,path);assert.equal(p.result,undefined)
+    await p.page('older');assert.equal(p.result,undefined)
+    await p.refresh();assert.equal(p.result!.text,'rotated-new-file\n');assert.equal(p.result!.page,0)
+    await c.stop();await appendFile(path,'unrelated old append')
+    assert.equal(p.result!.text,'rotated-new-file\n')
+}))

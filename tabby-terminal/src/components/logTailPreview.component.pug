@@ -2,13 +2,18 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
     button.btn.btn-sm.btn-link(type='button', *ngIf='p.available || expanded', (click)='toggle()', [attr.aria-expanded]='expanded') {{expanded ? "Hide text preview" : "Preview latest text log"}}
     ng-container(*ngIf='expanded')
         button.btn.btn-sm.btn-secondary.me-2(type='button', (click)='refresh()', [attr.aria-disabled]='!p.available || p.opening') {{p.opening ? "Reading…" : "Refresh preview"}}
-        .small.text-muted Read-only snapshot of the latest 64 KiB in the current text slice only; not terminal screen timestamps. Refresh after rotation; earlier slices are available via Open log directory. No automatic reads.
+        .small.text-muted Read-only pages of up to 64 KiB in the current text slice only; not a whole-file search or terminal screen timestamps. Pages overlap 512 bytes. Refresh to include recent writes or after rotation; earlier slices are available via Open log directory. No automatic reads.
         .small.text-warning(role='status', *ngIf='!p.result && !p.opening && !p.error') No current text snapshot. Refresh after the next logged data or rotation.
         .small.text-warning(role='alert', *ngIf='p.error') {{p.error}}
         ng-container(*ngIf='p.result as result')
             .small(style='overflow-wrap:anywhere') {{result.path}}
             .small.text-muted(*ngIf='result.omittedBytes') {{result.omittedBytes}} preceding bytes omitted.
-            .small.text-warning(*ngIf='result.pendingUTF8') Incomplete trailing UTF-8 omitted; refresh after more data.
+            .small(role='status', aria-label='Text log page range') Page {{result.page+1}} / {{result.lastPage+1}} (tail first), bytes [{{result.readStart}}, {{result.readEnd}}) of {{result.anchor.size}} anchored bytes.
+            div.d-flex.flex-wrap.gap-1
+                button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("older")', [attr.aria-disabled]='p.opening || result.page>=result.lastPage') Older page
+                button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("newer")', [attr.aria-disabled]='p.opening || result.page===0') Newer page
+                button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("tail")', [attr.aria-disabled]='p.opening || result.page===0') Tail page
+            .small.text-warning(*ngIf='result.pendingUTF8') {{result.page ? "Incomplete UTF-8 at page edge omitted; see the overlapping page." : "Incomplete trailing UTF-8 omitted; refresh after more data."}}
         //- Keep the focused read-only control mounted even when rotation
         //- invalidates the displayed snapshot. Do not send a reader back to xterm.
         button.btn.btn-sm.btn-secondary.me-2(*ngIf='p.result', type='button', (click)='toggleFind()', [attr.aria-expanded]='findOpen') {{findOpen ? "Hide log Find" : "Find in snapshot"}}
@@ -19,5 +24,5 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
                 |  Match case
             button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(-1)', [disabled]='!findMatches.length') Previous match
             button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(1)', [disabled]='!findMatches.length') Next match
-            .small(role='status') {{findQuery ? (findMatches.length + (findCapped ? "+" : "") + " matches" + (findIndex >= 0 ? " · " + (findIndex+1) : "")) : "Literal search of this snapshot only"}}
+            .small(role='status') {{findQuery ? (findMatches.length + (findCapped ? "+" : "") + " matches" + (findIndex >= 0 ? " · " + (findIndex+1) : "")) : "Literal search of this page only; overlapping pages may repeat matches"}}
         textarea.form-control.form-control-sm(readonly, #textPreview, [value]='p.result?.text || ""', aria-label='Read-only text log preview', spellcheck='false', wrap='off')

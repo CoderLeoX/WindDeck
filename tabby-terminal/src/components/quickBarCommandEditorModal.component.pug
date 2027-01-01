@@ -7,17 +7,43 @@
         input.form-control(type='text', [(ngModel)]='command.title', [disabled]='removeRequested', maxlength='80', autofocus)
     label.w-100.mt-2
         span(translate) Command text (single line)
-        input.form-control(type='text', [(ngModel)]='command.text', [disabled]='removeRequested', maxlength='1024', autocomplete='off')
+        input.form-control(type='text', [(ngModel)]='command.text', [disabled]='removeRequested || multilineOpen', maxlength='1024', autocomplete='off')
     label.form-check.mt-2
-        input.form-check-input(type='checkbox', [(ngModel)]='command.escaped', [disabled]='removeRequested')
+        input.form-check-input(type='checkbox', [(ngModel)]='command.escaped', [disabled]='removeRequested || multilineOpen')
         span.form-check-label(translate) Interpret escape sequences
     label.form-check.mt-2
-        input.form-check-input(type='checkbox', [(ngModel)]='command.appendCR', [disabled]='removeRequested')
+        input.form-check-input(type='checkbox', [(ngModel)]='command.appendCR', [disabled]='removeRequested || multilineOpen')
         span.form-check-label(translate) Append Enter
-    code.text-break.d-block(*ngIf='!removeRequested') {{preview}}
+    code.text-break.d-block(*ngIf='!removeRequested', style='white-space: pre-wrap') {{preview}}
     p.text-danger(*ngIf='!valid && !removeRequested', translate) Enter a valid single-line command.
+    button.btn.btn-outline-secondary.mt-2(type='button', (click)='toggleMultiline()', [disabled]='removeRequested') {{multilineOpen ? "Discard multiline draft" : "Compose multiline literal"}}
+    .border.rounded.p-2.mt-2(*ngIf='multilineOpen')
+        label.w-100
+            span(translate) Multiline literal text
+            textarea.form-control(rows='4', [(ngModel)]='multilineText', maxlength='1024', spellcheck='false', autocomplete='off')
+        label.w-100.mt-2
+            span(translate) Line ending for every newline
+            select.form-select([(ngModel)]='multilineEnding')
+                option(value='') Choose line ending
+                option(value='lf') LF (0A)
+                option(value='crlf') CRLF (0D 0A)
+                option(value='cr') CR (0D)
+        p.small.text-muted(translate) 2–20 lines, at most 1024 UTF-8 bytes and 1024 stored characters. No control characters except line breaks. A trailing line break is retained; no extra Enter is appended.
+        ng-container(*ngIf='multilineDraft as draft')
+            p.small {{draft.lines}} lines · {{draft.byteLength}} UTF-8 bytes
+            label.d-block
+                span(translate) Stored escaped text
+                code.text-break.d-block(style='white-space: pre-wrap') {{draft.text}}
+            label.d-block
+                span(translate) Decoded bytes as escaped text
+                code.text-break.d-block(style='white-space: pre-wrap') {{draft.preview}}
+            label.d-block
+                span(translate) Exact UTF-8 hex bytes
+                code.text-break.d-block(style='white-space: pre-wrap; max-height: 6rem; overflow: auto') {{draft.hex}}
+        p.text-danger(*ngIf='!multilineDraft', translate) Enter valid multiline literal text and choose a line ending.
+        button.btn.btn-outline-primary(type='button', [disabled]='!multilineDraft', (click)='applyMultiline()', translate) Apply multiline to draft
     label.form-check.mt-3
-        input.form-check-input(type='checkbox', [(ngModel)]='removeRequested')
+        input.form-check-input(type='checkbox', [(ngModel)]='removeRequested', [disabled]='multilineOpen')
         span.form-check-label(translate) Remove this saved command
     p.text-danger(*ngIf='removeRequested')
         span(translate) Save will remove the original command:
@@ -25,4 +51,4 @@
     small.text-muted(translate) Save changes only. No command will be sent.
 .modal-footer
     button.btn.btn-secondary(type='button', (click)='cancel()', translate) Cancel
-    button.btn.btn-primary(type='button', [disabled]='!valid && !removeRequested', (click)='save()', translate) Save
+    button.btn.btn-primary(type='button', [disabled]='multilineOpen || !valid && !removeRequested', (click)='save()', translate) Save

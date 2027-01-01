@@ -31,7 +31,7 @@ import 'zone.js';import '@angular/localize/init';import '@angular/compiler';
 import {Component,Directive,ElementRef,Input,CUSTOM_ELEMENTS_SCHEMA,HostListener,inject,NgZone,Pipe} from '@angular/core';
 import {CommonModule} from '@angular/common';import {FormsModule} from '@angular/forms';import {bootstrapApplication} from '@angular/platform-browser';
 import {NgbModal,NgbActiveModal,NgbModule} from '@ng-bootstrap/ng-bootstrap';import {Terminal} from '@xterm/xterm';
-import {parseEditableQuickCommandGroups,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
+import {encodeQuickBarMultiline,parseEditableQuickCommandGroups,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
 const NotificationsService=class{};
 class Event{listeners=new Set();subscribe(fn){this.listeners.add(fn);return{unsubscribe:()=>this.listeners.delete(fn)}}emit(){this.listeners.forEach(fn=>fn())}}
 class BaseTerminalTabComponent{constructor(type,name){this.profile={type,name};this.displayTitle=name;this.session={open:true,supportsWorkingDirectory:()=>false};this.canSendQuickCommand=true;this.quickCommandEndpoint=type==='ssh'?'SSH configured destination at shell creation: a.invalid:22':'Serial open port: COMTEST';this.sent=[];this.blurred$=new Event();this.sessionChanged$=new Event();this.destroyed$=new Event()}sendInput(s){this.sent.push(...new TextEncoder().encode(s))}}
@@ -154,5 +154,49 @@ try{
  await p.getByRole('button',{name:'Modify saved command: Inspect: Status',exact:true}).click();await modal.waitFor({state:'visible'});await removeBox.check();await modal.getByRole('button',{name:'Save'}).click();await closed();expected[1].commands=[];await zero();assert.deepEqual((await snap()).config,expected)
  // Remaining commands stay subject to explicit exact-target confirmation.
  const survivor=p.getByRole('button',{name:'Storage: Other',exact:true});p.once('dialog',d=>d.dismiss());await survivor.click();await zero();p.once('dialog',d=>d.accept());await survivor.click();assert.deepEqual((await snap()).a,[...new TextEncoder().encode('echo OTHER')]);assert.deepEqual((await snap()).b,[])
- assert.deepEqual(errors,[]);console.log(JSON.stringify({pass:true,removeDraftCancel:true,removeHeldOutsideZero:true,removeForcedCloseZero:true,removeStaleRejected:true,removePersists:true,emptyGroupPreserved:true,removeTrustedEvents,heldCopyZero:true,offlineEdit:true,heldMouseCancel:true,crossBlurOutside:true,sameKeyRecovery:true,forcedCloseGuard:true,seededOpenerGuard:true,pencilAllKeysTransferred:true,pencilOutsideFreshNative:true,failedOpenRetainsOwnership:true,syntheticReleaseRejected:true,trustedEvents:saved.keys.filter(k=>k.trusted).length,persisted:true,explicitBytes:final.a,otherPeer:final.b}))
+
+ // Multiline composer is local-only, nested in the guarded direct editor.
+ await p.reload();await p.waitForFunction(()=>window.ready);await zero()
+ const beforeMulti=await snap(),multiPencil=p.getByRole('button',{name:'Modify saved command: Storage: Other',exact:true})
+ const startMulti=modal.getByRole('button',{name:'Compose multiline literal',exact:true}),discardMulti=modal.getByRole('button',{name:'Discard multiline draft',exact:true})
+ const area=modal.getByLabel('Multiline literal text'),ending=modal.getByLabel('Line ending for every newline'),apply=modal.getByRole('button',{name:'Apply multiline to draft',exact:true})
+ const multiSave=modal.getByRole('button',{name:'Save',exact:true}),multiCancel=modal.getByRole('button',{name:'Cancel',exact:true})
+ const unchangedMulti=async()=>{await zero();const s=await snap();assert.equal(s.saves,0);assert.equal(s.confirms.length,0);assert.deepEqual(s.config,beforeMulti.config)}
+ const openMulti=async()=>{await multiPencil.click();await modal.waitFor({state:'visible'});assert.equal(await command.inputValue(),'echo OTHER');await startMulti.click();await area.waitFor();assert.equal(await multiSave.isDisabled(),true);assert.equal(await apply.isDisabled(),true)}
+ await p.locator('#offline').click();await openMulti();await area.focus();await p.keyboard.type('first');await p.keyboard.press('Enter');await p.keyboard.type('second');assert.equal(await area.inputValue(),'first\nsecond');assert.equal(await apply.isDisabled(),true)
+ await ending.selectOption('lf');assert.equal(await apply.isDisabled(),false);await area.fill('first\n\tsecond');assert.equal(await apply.isDisabled(),true);await area.fill('first\nsecond')
+ // Held real textarea key blocks Apply; after outside focus/blur repeat,
+ // releasing it does not transmit or remove the local composer.
+ await area.focus();await p.keyboard.down('x');await apply.click();await area.waitFor()
+ await p.evaluate(()=>{window.dispatchEvent(new Event('blur'));window.fixture.a.term.focus()});await p.keyboard.down('x');await p.keyboard.up('x');await unchangedMulti()
+ // Held Enter in the actual textarea may edit a newline but not discard
+ // the draft or commit it via a simultaneous mouse click.
+ await area.focus();await p.keyboard.down('Enter');await discardMulti.click();await area.waitFor();await p.keyboard.up('Enter');await discardMulti.click();await area.waitFor({state:'detached'});assert.equal(await command.inputValue(),'echo OTHER');await unchangedMulti()
+ await multiCancel.click();await closed();await unchangedMulti()
+ // Forced teardown while two local keys remain held never leaks to either
+ // actual xterm; the next independent command stays unchanged.
+ await openMulti();await ending.selectOption('cr');await area.fill('a\nb');await area.focus();await p.keyboard.down('x');await p.keyboard.down('Enter');await p.evaluate(()=>window.fixture.ref.close(null));await closed()
+ await p.evaluate(()=>window.fixture.a.term.focus());await p.keyboard.down('Enter');await p.keyboard.up('Enter');await p.evaluate(()=>window.fixture.b.term.focus());await p.keyboard.down('x');await p.keyboard.up('x');await unchangedMulti()
+ const multiline='echo literal \\n\n中文🙂\nlast\\\n',wire='echo literal \\n\r\n中文🙂\r\nlast\\\r\n'
+ // Exact encoded and decoded preview, no implicit trailing Enter.
+ await openMulti();await area.fill(multiline);await ending.selectOption('crlf')
+ const draftPreview=modal.getByText('Decoded bytes as escaped text', {exact:true}).locator('..').locator('code')
+ const storedPreview=modal.getByText('Stored escaped text',{exact:true}).locator('..').locator('code')
+ const encoded=await storedPreview.innerText();assert.equal(JSON.parse(await draftPreview.innerText()),wire);assert.equal(await modal.getByText('Exact UTF-8 hex bytes',{exact:true}).locator('..').locator('code').innerText(),[...new TextEncoder().encode(wire)].map(b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' '));assert.match(await modal.innerText(),new RegExp('4 lines · '+new TextEncoder().encode(wire).length+' UTF-8 bytes'))
+ await unchangedMulti();await apply.click();await area.waitFor({state:'detached'});assert.equal(await command.inputValue(),encoded);assert.equal(await modal.getByLabel('Interpret escape sequences').isChecked(),true);assert.equal(await modal.getByLabel('Append Enter').isChecked(),false);await unchangedMulti()
+ await multiCancel.click();await closed();await unchangedMulti()
+ // Only explicit Apply+Save commits, existing concurrent config guard still
+ // prevents replacing newer values.
+ await openMulti();await area.fill(multiline);await ending.selectOption('crlf');await apply.click()
+ await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[0].commands[0].text='concurrent replacement');await multiSave.click();await closed();await zero()
+ const staleMulti=await snap();assert.equal(staleMulti.saves,0);assert.equal(staleMulti.config[0].commands[0].text,'concurrent replacement');assert.match(staleMulti.notices.at(-1),/changed while editing/)
+ await p.evaluate(()=>window.fixture.config.store.terminal.quickCommands[0].commands[0].text='echo OTHER');await unchangedMulti()
+ await openMulti();await area.fill(multiline);await ending.selectOption('crlf');await apply.click();await unchangedMulti();await multiSave.click();await closed();await zero()
+ const multiSaved=await snap();assert.equal(multiSaved.saves,1);assert.deepEqual(multiSaved.config[0].commands[0],{title:'Other',text:encoded,appendCR:false,escaped:true});assert.deepEqual(multiSaved.config[1],beforeMulti.config[1]);assert.equal(multiSaved.confirms.length,0)
+ const multilineTrustedEvents=multiSaved.keys.filter(k=>k.trusted).length;assert.ok(multilineTrustedEvents>=20)
+ await p.reload();await p.waitForFunction(()=>window.ready);await zero();assert.deepEqual((await snap()).config,multiSaved.config)
+ await p.locator('#a').click();p.once('dialog',d=>d.dismiss());await survivor.click();await zero()
+ const mc=(await snap()).confirms[0];assert.equal(mc.defaultId,0);assert.match(mc.message,/interpreted escape sequence/);assert.ok(mc.detail.includes(JSON.stringify(wire)));assert.ok(mc.detail.includes('a.invalid:22'))
+ p.once('dialog',d=>d.accept());await survivor.click();const multiFinal=await snap();assert.deepEqual(multiFinal.a,[...new TextEncoder().encode(wire)]);assert.deepEqual(multiFinal.b,[]);assert.equal(multiFinal.confirms.length,2)
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({pass:true,multilineLocalDraft:true,multilineHeldOutsideZero:true,multilineForcedCloseZero:true,multilineStaleRejected:true,multilinePersists:true,multilineTrustedEvents,multilineExactBytes:multiFinal.a,multilineOtherPeer:multiFinal.b,removeDraftCancel:true,removeHeldOutsideZero:true,removeForcedCloseZero:true,removeStaleRejected:true,removePersists:true,emptyGroupPreserved:true,removeTrustedEvents,heldCopyZero:true,offlineEdit:true,heldMouseCancel:true,crossBlurOutside:true,sameKeyRecovery:true,forcedCloseGuard:true,seededOpenerGuard:true,pencilAllKeysTransferred:true,pencilOutsideFreshNative:true,failedOpenRetainsOwnership:true,syntheticReleaseRejected:true,trustedEvents:saved.keys.filter(k=>k.trusted).length,persisted:true,explicitBytes:final.a,otherPeer:final.b}))
 }finally{if(browser)await browser.close();if(server)await new Promise(r=>server.close(r));rmSync(temp,{recursive:true,force:true})}

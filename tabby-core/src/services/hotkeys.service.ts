@@ -40,9 +40,9 @@ export class HotkeysService {
         return this._hotkey.pipe(filter(hotkey => {
             // A visible opt-in terminal selector owns all local controls,
             // including a modal button or enclosing window after focus moves.
-            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel, quickbar-command-editor')).some(picker =>
+            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel, quickbar-command-editor, windterm-session-import-modal')).some(picker =>
                 picker.getClientRects().length > 0 && getComputedStyle(picker).visibility === 'visible')
-            if (terminalPickerVisible || document.activeElement?.closest('.quickbar-modify')) return false
+            if (terminalPickerVisible || document.activeElement?.closest('.quickbar-modify, .windterm-import-launcher')) return false
             // QuickBar is a terminal-local picker, not a global shortcut from
             // an editor, modal button, SFTP browser or other non-terminal UI.
             if (hotkey === 'quickbar-picker' && !document.activeElement?.matches('.xterm-helper-textarea')) return false

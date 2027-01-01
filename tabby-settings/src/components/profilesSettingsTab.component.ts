@@ -1,9 +1,10 @@
 import { marker as _ } from '@biesbjerg/ngx-translate-extract-marker'
 import deepClone from 'clone-deep'
 import { Component, Inject } from '@angular/core'
-import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
-import { ConfigService, HostAppService, Profile, SelectorService, ProfilesService, PlatformService, BaseComponent, PartialProfile, ProfileProvider, TranslateService, Platform, ProfileGroup, PartialProfileGroup, QuickConnectProfileProvider } from 'tabby-core'
+import { NgbModal, NgbModalRef } from '@ng-bootstrap/ng-bootstrap'
+import { ConfigService, HostAppService, Profile, SelectorService, ProfilesService, PlatformService, BaseComponent, PartialProfile, ProfileProvider, TranslateService, Platform, ProfileGroup, PartialProfileGroup, QuickConnectProfileProvider, WorkspaceNavigatorKeyboard, WindTermImportParsed, windTermImportContext, planWindTermImport, materializeWindTermImport } from 'tabby-core'
 import { EditProfileModalComponent } from './editProfileModal.component'
+import { WindTermImportModalComponent } from './windTermImportModal.component'
 import { EditProfileGroupModalComponent, EditProfileGroupModalComponentResult } from './editProfileGroupModal.component'
 
 _('Filter')
@@ -30,6 +31,10 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
     filter = ''
     Platform = Platform
     private descriptionCache = new Map<string, string|null>()
+    private windTermLauncher?: WorkspaceNavigatorKeyboard
+    private windTermDialog?: NgbModalRef
+    private windTermImporting = false
+    private windTermDisposed = false
 
     constructor (
         public config: ConfigService,
@@ -63,6 +68,94 @@ export class ProfilesSettingsTabComponent extends BaseComponent {
             if (p.id) {
                 this.descriptionCache.set(p.id, this.profilesService.getDescription(p))
             }
+        }
+    }
+
+    get canImportWindTerm (): boolean {
+        return !this.windTermImporting && !this.windTermDisposed && this.windTermProviders().length > 0
+    }
+
+    private windTermProviders (): string[] {
+        return this.config.enabledServices(this.profilesService.getProviders()).map(provider => provider.id)
+            .filter(id => id === 'ssh' || id === 'serial')
+    }
+
+    windTermLauncherDown (event: KeyboardEvent): void {
+        if (!(event.currentTarget instanceof HTMLElement)) { return }
+        if (this.windTermLauncher && !this.windTermLauncher.owns(event.currentTarget)) { this.windTermLauncherBlur() }
+        if (!this.windTermLauncher) {
+            this.windTermLauncher = new WorkspaceNavigatorKeyboard(event.currentTarget, false)
+            this.windTermLauncher.attach()
+        }
+        this.windTermLauncher.down(event)
+        if (this.windTermLauncher.idle) { this.windTermLauncherBlur() }
+    }
+
+    windTermLauncherUp (event: KeyboardEvent): void {
+        event.stopPropagation()
+        const button = this.windTermLauncher?.up(event)
+        if (this.windTermLauncher?.idle) { this.windTermLauncherBlur() }
+        if (button instanceof HTMLButtonElement && event.key !== 'Escape' && !button.disabled) { button.click() }
+    }
+
+    windTermLauncherBlur (): void { this.windTermLauncher?.destroy(); this.windTermLauncher = undefined }
+
+    ngOnDestroy (): void {
+        this.windTermDisposed = true
+        this.windTermLauncherBlur()
+        this.windTermDialog?.close(null)
+        super.ngOnDestroy()
+    }
+
+    async importWindTermSessions (): Promise<void> {
+        if (!this.canImportWindTerm || this.windTermLauncher && !this.windTermLauncher.idle) { return }
+        const context = (): ReturnType<typeof windTermImportContext> => windTermImportContext(
+            this.config.store.profiles ?? [], this.config.store.groups ?? [], this.windTermProviders())
+        const initial = context()
+        let stale = false
+        const subscription = this.config.changed$.subscribe(() => { stale = true })
+        this.windTermImporting = true
+        let dialog: WindTermImportModalComponent|undefined
+        try {
+            const ref = this.ngbModal.open(WindTermImportModalComponent, {
+                size: 'lg', keyboard: false, backdrop: 'static', ariaLabelledBy: 'windterm-import-title',
+                beforeDismiss: () => dialog?.canDismiss() ?? true,
+            })
+            this.windTermDialog = ref
+            dialog = ref.componentInstance as WindTermImportModalComponent
+            dialog.context = initial
+            const parsed = await ref.result.catch(() => null) as WindTermImportParsed|null
+            if (!parsed || this.windTermDisposed) { return }
+            const current = context()
+            if (stale || current.signature !== initial.signature) {
+                await this.platform.showMessageBox({
+                    type: 'warning', message: this.translate.instant('Profiles changed while importing. Open the import again.'), buttons: [this.translate.instant('OK')],
+                })
+                return
+            }
+            const plan = planWindTermImport(parsed, current)
+            const beforeProfiles = this.config.store.profiles ?? []
+            const beforeGroups = this.config.store.groups ?? []
+            const batch = plan && materializeWindTermImport(plan, [...beforeProfiles, ...beforeGroups].map(item => item.id).filter((id): id is string => !!id))
+            if (!batch) { return }
+            // Complete the detached batch before publishing either array. No
+            // existing object is overwritten and no session/provider is opened.
+            try {
+                this.config.store.groups = [...beforeGroups, ...batch.groups]
+                this.config.store.profiles = [...beforeProfiles, ...batch.profiles]
+                await this.config.save()
+            } catch {
+                // Remove only these new objects, preserving unrelated edits.
+                this.config.store.groups = this.config.store.groups.filter(group => !batch.groups.includes(group))
+                this.config.store.profiles = this.config.store.profiles.filter(profile => !batch.profiles.includes(profile))
+                await this.platform.showMessageBox({
+                    type: 'warning', message: this.translate.instant('Could not save the imported profiles. The uncommitted additions were removed where still present. Check the configuration before retrying.'), buttons: [this.translate.instant('OK')],
+                })
+            }
+        } finally {
+            this.windTermDialog = undefined
+            this.windTermImporting = false
+            subscription.unsubscribe()
         }
     }
 
