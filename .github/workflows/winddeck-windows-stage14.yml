@@ -1,3 +1,4 @@
+# Activate one immutable RC29 source build.
 name: WindDeck Windows — RC29 session migration, log pages and multiline QuickBar integrated source and binary build (unverified until package acceptance)
 on:
   push:
