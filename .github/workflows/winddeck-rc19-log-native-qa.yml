@@ -1,7 +1,7 @@
-name: WindDeck RC29 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
+name: WindDeck RC30 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
 on:
   push:
-    branches: [rc29-log-native-exact-qa]
+    branches: [rc30-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -102,13 +102,13 @@ jobs:
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'intelligent-ctrlc-native-gui.mjs'='020c96d50c761a55f727c36a81ef2e0ca6d84c4fbafc9407b28ab908d0d7f940'
-              'xmodem-1k-gui.mjs'='6c723c4f108e2fdbd73b0d16b45025561ca8ac0e3d2f545e5d4933834c9ea123'
+              'xmodem-1k-gui.mjs'='45ab4f57fd40a735c0a25cbe7dc6dd516b9e3312dde4730f176b4dfb270037de'
               'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
-              'ymodem-receive-gui.mjs'='54c08a469ca7d4d17904d3f2f36b8e906401761cba4c3968e19c76695e0794e1'
+              'ymodem-receive-gui.mjs'='6342f27780d8996f1cfaa9b35250052b0ddbb2ccca4b55dd80e19b8b9e9faaa5'
               'ymodem-receive-gui.test.mjs'='504986f9ef2633f05e78b2aeac8206fb4276ef558a13bdb35945c3503dc4d8a6'
               'rc27-ymodem-receive-native-dialog.ps1'='f10d637295869f907e4d5146e605fab1837acfcdd6da2f83396c16f9b0168040'
-              'zmodem-upload-gui.mjs'='4f3fe0fef2b15d5c40933320535dec9baac4a5f864c0d5e3db5ad4ad767af944'
+              'zmodem-upload-gui.mjs'='7ebd9a147bca2021e0b629cfead294daf5df7bc9e3262c3c5d25cc41cf353bac'
               'zmodem-upload-gui.test.mjs'='5804c8fbb98e274d04d71f6fd3745fc27c779aee19eed5d8baad9c49fb2e4eed'
               'rc29-zmodem-peer.py'='db77ca0b5e2a4fec9c3deca2c6e72e539acf7944ba6082f5f8441f1df6468e38'
               'rc29-zmodem-native-confirm.ps1'='b2735c31ce1f769d726d8d6772ddbd34c8e80a20f8d1d4900e6289f00bb333ca'

@@ -198,7 +198,7 @@ export async function verifyZmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
         const sel='serial-recording-panel input[aria-label="Log directory"]'
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return document.activeElement===e})()`))
         await cdp.call('Input.insertText',{text:logDir});await wait('exact isolated logging directory',()=>cdp.eval(`document.querySelector(${js(sel)})?.value===${js(logDir)}`))
-        await setBox('Timestamped text alongside raw',true);await setBox('Include XMODEM RX in raw log',false)
+        await setBox('Timestamped text alongside raw',true);await setBox('Include file-transfer protocol RX in raw log',false)
         const stamp='serial-recording-panel input[aria-label="Log timestamp format"]',pattern='[%Y-%m-%d %H:%M:%S.%e] %v'
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(stamp)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return document.activeElement===e})()`))
         await cdp.call('Input.insertText',{text:pattern});await wait('exact timestamp format',()=>cdp.eval(`document.querySelector(${js(stamp)})?.value===${js(pattern)}`))
@@ -209,7 +209,7 @@ export async function verifyZmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
     const endLog=async(expected,expectedExcluded)=>{
         if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
         await guiClick(toolbar,'Logs (recording)')
-        assert.equal((await checkbox('Include XMODEM RX in raw log'))?.checked,false)
+        assert.equal((await checkbox('Include file-transfer protocol RX in raw log'))?.checked,false)
         const count=await cdp.eval(`(()=>{const text=document.querySelector('serial-recording-panel')?.textContent??'';const m=text.match(/Protocol RX excluded: (\\d+) bytes/);return m?Number(m[1]):0})()`)
         assert.equal(count,expectedExcluded,'Exact actual protocol exclusion counter')
         await guiClick(logPane+' button','Stop recording and flush')
