@@ -290,7 +290,7 @@ async function verifyPacedGui(cdp,file,evidenceDir) {
     await click(cdp,toolbar,'Connect');await wait('paced disconnect/reconnect opened same synthetic peer',async()=> (await stats(cdp)).opens.length===2&& (await stats(cdp)).active)
     out.disconnect=await checkPause('disconnect',3200)
     // Opening XMODEM file picker must not transmit; actual Start takes ownership and stops pacing.
-    await click(cdp,toolbar,'XMODEM');await selectFile(cdp,file)
+    await click(cdp,toolbar,'File transfer');await selectFile(cdp,file)
     await start('xmodem',[expected[0]],4000);await click(cdp,xmodemPanelButtons,'Start')
     await wait('XMODEM owns session and waits for receiver',async()=>/Waiting for receiver/.test((await controls(cdp))?.status??''));await waitStopped()
     await click(cdp,xmodemPanelButtons,'Cancel');await wait('XMODEM cancellation clears busy controls',async()=> (await controls(cdp))?.cancelDisabled===true)
@@ -304,7 +304,7 @@ async function verifyPacedGui(cdp,file,evidenceDir) {
     // DOM input/change events so Angular receives the same cleared FileList.
     assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(fileSelector)});if(!e||e.disabled)return false;e.value='';e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value===''&&e.files.length===0})()`))
     await wait('XMODEM selected-file state cleared',async()=> (await controls(cdp))?.startDisabled===true)
-    await click(cdp,toolbar,'XMODEM');await click(cdp,toolbar,'Send bytes')
+    await click(cdp,toolbar,'File transfer');await click(cdp,toolbar,'Send bytes')
     assert.deepEqual((await stats(cdp)).faults,[]);assert.equal((await stats(cdp)).transfers.length,0)
     out.pass=true;return out
 }
@@ -450,7 +450,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         for(const k of ['body','host','panel','toolbar']){assert.ok(g[k].client>0,`${label}: missing width ${k}`);assert.ok(g[k].scroll<=g[k].client+1,`${label}: ${k} horizontal overflow ${g[k].scroll}/${g[k].client}`);assert.equal(g[k].left,0,`${label}: ${k} unexpectedly scrolled horizontally`)}
         assert.ok(g.fields.every(r=>r.left>=g.body.rect.left-1&&r.right<=g.body.rect.right+1),`${label}: panel field clipped horizontally`)
         assert.ok(g.buttons.every(r=>r.contained&&r.reachable),`${label}: toolbar clipped ${JSON.stringify(g.buttons.filter(x=>!x.contained||!x.reachable))}`)
-        for(const required of ['Send bytes','XMODEM','RX hex'])assert.ok(g.buttons.some(r=>r.name===required&&r.reachable),`${label}: missing ${required}`)
+        for(const required of ['Send bytes','File transfer','RX hex'])assert.ok(g.buttons.some(r=>r.name===required&&r.reachable),`${label}: missing ${required}`)
         assert.ok(g.buttons.some(r=>r.name.startsWith('Logs (')&&r.reachable),`${label}: Logs unavailable`)
     }
     const assertFieldsReachable=async()=>{
@@ -489,7 +489,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
     }
     try{
         if(!pinInitially){await move(`document.querySelector('serial-tab .toolbar-pin-button')`);await wait('toolbar revealed to pin',async()=>{const s=await pinState();return revealedReady(s)});await click(cdp,toolbar,'Pin');await wait('toolbar pinned',async()=>{const s=await pinState();return s.pinned&&Math.abs(s.ty)<.5&&Math.abs(s.toolbarTop-s.hostTop)<=1})}
-        await click(cdp,toolbar,'Send bytes');await click(cdp,toolbar,'XMODEM');await selectFile(cdp,file)
+        await click(cdp,toolbar,'Send bytes');await click(cdp,toolbar,'File transfer');await selectFile(cdp,file)
         evidence.preflight=[]
         for(const [width,height] of [[1280,762],[1024,762],[840,762],[800,762],[800,600]]){
             await size(width,height);const g=await geometry(),xterm=await cdp.eval(`(()=>{const h=document.querySelector('serial-tab');return [...h.querySelectorAll('.xterm,.xterm-screen,.xterm-viewport,canvas')].map(e=>{const r=e.getBoundingClientRect(),cs=getComputedStyle(e);return{tag:e.tagName,cls:e.className,rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height},attrWidth:e.width,attrHeight:e.height,clientWidth:e.clientWidth,scrollWidth:e.scrollWidth,overflowX:cs.overflowX,position:cs.position}})})()`)
@@ -510,7 +510,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
             await click(cdp,toolbar,'RX hex');await wait('actual RX hex panel shown',()=>cdp.eval(`!!document.querySelector('serial-tab .serial-rx-hex-panel')`));await click(cdp,toolbar,'RX hex');await wait('actual RX hex panel hidden',()=>cdp.eval(`!document.querySelector('serial-tab .serial-rx-hex-panel')`))
             await click(cdp,toolbar,'Logs (closed)');await wait('actual Logs panel shown',()=>cdp.eval(`!!document.querySelector('serial-recording-panel')`));assert.ok(await cdp.eval(`(()=>{const e=${visible(serialPane+' button','Start recording')};if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});return true})()`));await point(visible(serialPane+' button','Start recording'));await click(cdp,toolbar,'Logs (closed)');await wait('actual Logs panel hidden',()=>cdp.eval(`!document.querySelector('serial-recording-panel')`))
             await click(cdp,toolbar,'Send bytes');await wait('actual Sender closed',()=>cdp.eval(`!document.querySelector(${js(senderPanel)})`));await click(cdp,toolbar,'Send bytes');await wait('actual Sender opened',()=>cdp.eval(`!!document.querySelector(${js(senderPanel)})`))
-            await click(cdp,toolbar,'XMODEM');await wait('actual XMODEM closed',()=>cdp.eval(`!document.querySelector(${js(fileSelector)})`));await click(cdp,toolbar,'XMODEM');await wait('actual XMODEM opened',()=>cdp.eval(`!!document.querySelector(${js(fileSelector)})`));await selectFile(cdp,file)
+            await click(cdp,toolbar,'File transfer');await wait('actual XMODEM closed',()=>cdp.eval(`!document.querySelector(${js(fileSelector)})`));await click(cdp,toolbar,'File transfer');await wait('actual XMODEM opened',()=>cdp.eval(`!!document.querySelector(${js(fileSelector)})`));await selectFile(cdp,file)
             const final=await geometry();assertHorizontal(final,`${width} after all toolbar actions`)
             evidence.sizes.push({width,height,before,after,revealed,hover,final,fieldHits});await shot(cdp,evidenceDir,`rc12-serial-narrow-${width}.png`)
         }
@@ -583,7 +583,7 @@ async function verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir}) {
         const rawPath=await wait('narrow real zero-RX file',async()=>{try{const nn=(await readdir(directory)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(directory,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
         const rx=Buffer.from('WD_RC12_NARROW_RX\r\n');await fixture(cdp,`(f.active.inject(${js([...rx])}),true)`);await wait('narrow real raw exact bytes',async()=> (await readFile(rawPath)).equals(rx))
         evidence.narrowLogStop=await scrollLog('Stop recording and flush');await click(cdp,serialPane+' button','Stop recording and flush');await wait('narrow Stop status',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`));await fixture(cdp,`(f.active.inject([90,90]),true)`);await delay(250);assert.ok((await readFile(rawPath)).equals(rx));evidence.narrowRecording={sha256:sha(rx),bytes:rx.length,noFurtherWritesAfterStop:true}
-        await shot(cdp,evidenceDir,'rc12-narrow-serial-stop.png');await click(cdp,toolbar,'Logs (closed)');await click(cdp,toolbar,'XMODEM');await click(cdp,toolbar,'Send bytes')
+        await shot(cdp,evidenceDir,'rc12-narrow-serial-stop.png');await click(cdp,toolbar,'Logs (closed)');await click(cdp,toolbar,'File transfer');await click(cdp,toolbar,'Send bytes')
         assert.ok(await cdp.eval(`!document.querySelector(${js(workbench)})&&!document.querySelector('serial-recording-panel')`), 'layout gates did not restore closed panels')
         assert.ok((await cdp.eval(`document.querySelector('.serial-traffic-status')?.textContent`)).includes('TX queued 0 B'),'narrow layout gates transmitted bytes')
         const final=await stats(cdp);assert.deepEqual(final.opens,prior.opens);assert.deepEqual(final.transfers,prior.transfers);assert.deepEqual(final.manualPhases,prior.manualPhases);assert.deepEqual(final.faults,prior.faults);assert.equal(final.manualActive,false)
@@ -784,7 +784,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         evidence.draftTextareaSafety=await verifyDraftTextareaSafety(cdp,evidenceDir)
         evidence.narrowSerial=await verifyNarrowSerialGui(cdp,{configFile,file,evidenceDir})
         evidence.pacedSerial=await verifyPacedGui(cdp,file,evidenceDir)
-        await click(cdp,toolbar,'XMODEM')
+        await click(cdp,toolbar,'File transfer')
         let c=await wait('default XMODEM controls',()=>controls(cdp))
         assert.equal(c.index,0); assert.deepEqual(c.options,['128 bytes (compatible default)','1K (CRC receiver only)'])
         assert.equal(c.disabled,false); assert.equal(c.startDisabled,true);assert.equal(c.cancelDisabled,true)
@@ -820,7 +820,7 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         // normal terminal key sequences after the existing XMODEM tests.
         const priorManual=(await stats(cdp)).manualPhases
         assert.equal(priorManual.length,5);assert.ok(priorManual.every(m=>m.complete))
-        await click(cdp,toolbar,'XMODEM')
+        await click(cdp,toolbar,'File transfer')
         await wait('normal focused serial textarea',()=>cdp.eval(`(()=>{const e=document.querySelector('serial-tab .xterm-helper-textarea');if(!e)return false;e.focus();return document.activeElement===e})()`))
         await fixture(cdp,`(f.beginManual('home-end',[[27,91,72],[27,91,70]]),true)`)
         for(const [i,k,v] of [[1,'Home',36],[2,'End',35]]){

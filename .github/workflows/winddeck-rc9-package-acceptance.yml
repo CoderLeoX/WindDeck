@@ -1,7 +1,7 @@
-name: WindDeck RC30 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC31 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc30-windterm-parity-acceptance]
+    branches: [rc31-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -1216,7 +1216,7 @@ jobs:
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
               'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='0cd29107379cbb50660e2ebc7a27327bab5e85a0be80146dc99468be2dc4375c'
+              'xmodem-1k-gui.mjs'='df5ff6eb8a40b588f03e10ae6e30425f5906efebdf4f016f5d07094537f382c9'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
