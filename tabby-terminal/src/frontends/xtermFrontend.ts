@@ -655,7 +655,7 @@ export class XTermFrontend extends Frontend {
             // focus event would otherwise land right after the user clicks into one
             const active = document.activeElement
             // The terminal picker owns even its non-input/modal-window focus.
-            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel, quickbar-command-editor')).some(picker =>
+            const terminalPickerVisible = Array.from(document.querySelectorAll('selector-modal .terminal-picker-cancel, quickbar-command-editor, windterm-session-import-modal')).some(picker =>
                 picker.getClientRects().length > 0 && getComputedStyle(picker).visibility === 'visible')
             const workspaceNavigator = document.querySelector('workspace-session-navigator-modal')
             if (terminalPickerVisible || (workspaceNavigator?.getClientRects().length && getComputedStyle(workspaceNavigator).visibility === 'visible')) { return }
@@ -663,6 +663,7 @@ export class XTermFrontend extends Frontend {
             // restored focus. Preserve explicit visible address/QuickBar focus.
             if (active instanceof HTMLElement && (active.closest('.workspace-address-form')?.getClientRects().length ||
                 active.closest('.workspace-address-navigator')?.getClientRects().length ||
+                active.closest('.windterm-import-launcher')?.getClientRects().length ||
                 active.closest('.quickbar-group-filter')?.getClientRects().length ||
                 active.closest('.quickbar-modify')?.getClientRects().length ||
                 active.closest('.log-tail-preview')?.getClientRects().length ||

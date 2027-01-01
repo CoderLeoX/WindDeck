@@ -29,6 +29,16 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
                         i.fas.fa-fw.fa-search
                     input.form-control(type='search', [placeholder]='"Filter"|translate', [(ngModel)]='filter')
 
+                button.btn.btn-secondary.ms-3.flex-shrink-0.windterm-import-launcher(
+                    type='button',
+                    [disabled]='!canImportWindTerm',
+                    (click)='importWindTermSessions()',
+                    (keydown)='windTermLauncherDown($event)',
+                    (keyup)='windTermLauncherUp($event)',
+                    (blur)='windTermLauncherBlur()',
+                    translate
+                ) Import WindTerm sessions
+
                 div(ngbDropdown).d-inline-block.flex-shrink-0.ms-3
                     button.btn.btn-primary(ngbDropdownToggle)
                         i.fas.fa-fw.fa-plus

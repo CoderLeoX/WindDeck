@@ -277,3 +277,6 @@ export { HotkeyDescription as IHotkeyDescription } from './api'
 
 export { ClosePreparationOwnership } from './closePreparation'
 export type { ClosePreparationOwner } from './closePreparation'
+
+export { WorkspaceNavigatorKeyboard } from './components/workspaceNavigatorKeyboard'
+export * from './components/windTermSessionImport'

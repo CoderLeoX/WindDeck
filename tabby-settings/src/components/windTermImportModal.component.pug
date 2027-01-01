@@ -1,0 +1,32 @@
+.modal-header
+    h5.modal-title#windterm-import-title(translate) Import WindTerm sessions
+    button.btn-close(type='button', [attr.aria-label]='"Close"|translate', (click)='cancel()')
+.modal-body
+    p(translate) Select a local WindTerm user.sessions JSON file. No session will be opened or connected.
+    p.small.text-muted(translate) Only supported SSH and serial addresses, names, folders and serial settings are copied. Passwords, login scripts, private keys, commands, proxy and log paths are never imported.
+    input(type='file', hidden, #fileInput='', accept='.sessions,.json,.txt', (change)='readFile($event)')
+    button.btn.btn-secondary(type='button', (click)='chooseFile()', [disabled]='loading', ngbAutofocus, translate) Choose session file
+    p.mt-2(*ngIf='loading', role='status', translate) Reading sessions…
+    p.text-danger.mt-2(*ngIf='error', role='alert', translate) Invalid session file. Choose a UTF-8 JSON array or JSON records, up to 2 MiB and 500 sessions.
+    ng-container(*ngIf='plan as preview')
+        p.mt-3(role='status')
+            strong {{preview.rows.length}}
+            |  {{"ready to import"|translate}} · {{sshCount}} SSH · {{serialCount}} Serial · {{preview.total}} {{"source rows"|translate}}
+        p
+            | {{"New folder"|translate}}:
+            strong.ms-1 {{preview.rootName}}
+        p(*ngIf='preview.issues.length')
+            | {{preview.issues.length}} {{"skipped"|translate}} ({{conflictCount}} {{"conflicts"|translate}})
+        .border.rounded.p-2(style='max-height:38vh; overflow:auto')
+            div.mb-2(*ngFor='let row of preview.rows')
+                strong {{row.name}}
+                span.badge.text-bg-secondary.ms-2 {{row.type}}
+                .small.text-muted {{preview.rootName}} {{row.folders.length ? " / " + row.folders.join(" / ") : ""}}
+                .small.text-break {{row.endpoint}}
+            p.small.text-muted(*ngFor='let issue of preview.issues')
+                | {{"Source row"|translate}} {{issue.row}} · {{issue.reason|translate}}
+        p.small.text-muted.mt-2(translate) Duplicate names within a folder or existing exact saved name and explicit endpoint pairs are skipped. Existing profiles are never overwritten.
+.modal-footer
+    button.btn.btn-secondary(type='button', (click)='cancel()', translate) Cancel
+    button.btn.btn-primary(type='button', (click)='confirm()', [disabled]='loading || !plan?.rows?.length')
+        | {{"Import"|translate}} {{plan?.rows?.length || 0}} {{"sessions"|translate}}
