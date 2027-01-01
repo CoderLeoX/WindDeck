@@ -240,7 +240,7 @@ export async function verifyXmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await native(approve?'ConfirmReceive':'ConfirmCancel',paths[name])
     }
     const openPanel=async()=>{
-        if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
+        if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer')
         await wait('receive control available',()=>enabled(cdp))
         const mode=await cdp.eval(`(()=>{const e=document.querySelector('select[aria-label="XMODEM receive mode"]');return {index:e?.selectedIndex,label:e?.options[0]?.textContent.trim()}})()`)
         assert.equal(mode.index,0);assert.match(mode.label,/CRC/)

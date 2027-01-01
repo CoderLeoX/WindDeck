@@ -161,7 +161,7 @@ export async function verifyZmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
   const z=JSON.parse(stdout.trim());assert.ok(z.pass&&z.owned&&z.exactEndpoint&&z.exactFile&&z.exactHash&&z.exactPrompt&&z.defaultCancel&&z.action===action);evidence.nativeDialogs.push(z)
  }
  const selectFile=async()=>{const {root}=await cdp.call('DOM.getDocument',{depth:0}),{nodeId}=await cdp.call('DOM.querySelector',{nodeId:root.nodeId,selector:fileSelector});assert.ok(nodeId);await cdp.call('DOM.setFileInputFiles',{nodeId,files:[source]});await wait('Z upload enabled',()=>enabled(cdp))}
- const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM');await selectFile()}
+ const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer');await selectFile()}
  const keyEvent=(type,key,code,vk,autoRepeat=false)=>cdp.call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,autoRepeat,...(type==='keyDown'&&key.length===1?{text:key,unmodifiedText:key}:{})})
  const focusButton=()=>cdp.eval(`(()=>{const b=[...document.querySelectorAll(${js(receiveButtons)})].filter(e=>!e.disabled&&e.getClientRects().length&&e.textContent.trim()==='Upload with ZMODEM');if(b.length!==1)return false;b[0].scrollIntoView({block:'center'});b[0].focus();return document.activeElement===b[0]})()`)
  const focusTerminal=async()=>{await guiClick('serial-tab .xterm-screen');await wait('native terminal focus',()=>cdp.eval("document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true"))}
@@ -193,7 +193,7 @@ export async function verifyZmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
     const readLogs=async suffix=>Buffer.concat(await Promise.all((await readdir(logDir)).filter(n=>n.endsWith(suffix)).sort().map(n=>readFile(join(logDir,n)))))
     const startLog=async()=>{
         await mkdir(logDir)
-        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
+        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer')
         await guiClick(toolbar,'Logs (idle)')
         const sel='serial-recording-panel input[aria-label="Log directory"]'
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return document.activeElement===e})()`))
@@ -207,7 +207,7 @@ export async function verifyZmodemUploadGui(cdp,{configFile,evidenceDir,appPid,e
         await guiClick(toolbar,'Logs (recording)');await openPanel()
     }
     const endLog=async(expected,expectedExcluded)=>{
-        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
+        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer')
         await guiClick(toolbar,'Logs (recording)')
         assert.equal((await checkbox('Include file-transfer protocol RX in raw log'))?.checked,false)
         const count=await cdp.eval(`(()=>{const text=document.querySelector('serial-recording-panel')?.textContent??'';const m=text.match(/Protocol RX excluded: (\\d+) bytes/);return m?Number(m[1]):0})()`)

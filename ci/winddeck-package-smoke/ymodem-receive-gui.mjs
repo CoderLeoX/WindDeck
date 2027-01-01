@@ -178,7 +178,7 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         evidence.nativeDialogs.push(r)
     }
     const choose=async(name,approve=true)=>{await guiClick(receiveButtons,'Receive with YMODEM');await native('SaveSelect',paths[name]);await native(approve?'ConfirmReceive':'ConfirmCancel',paths[name])}
-    const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM');await wait('YMODEM receive control enabled',()=>enabled(cdp))}
+    const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer');await wait('YMODEM receive control enabled',()=>enabled(cdp))}
     // Observe real trusted DOM key events before the dynamically installed
     // product custody guard. Never synthesize DOM key events, clear custody,
     // or retry any dispatched key. Focus re-acquisition is pre-key only.
@@ -254,7 +254,7 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     const readLogs=async suffix=>Buffer.concat(await Promise.all((await readdir(logDir)).filter(n=>n.endsWith(suffix)).sort().map(n=>readFile(join(logDir,n)))))
     const startLog=async()=>{
         await mkdir(logDir)
-        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
+        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer')
         await guiClick(toolbar,'Logs (idle)')
         const sel='serial-recording-panel input[aria-label="Log directory"]'
         assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(sel)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return document.activeElement===e})()`))
@@ -268,7 +268,7 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await guiClick(toolbar,'Logs (recording)');await openPanel()
     }
     const endLog=async expected=>{
-        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM')
+        if(await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'File transfer')
         await guiClick(toolbar,'Logs (recording)')
         assert.equal((await checkbox('Include file-transfer protocol RX in raw log'))?.checked,false)
         const count=await cdp.eval(`(()=>{const text=document.querySelector('serial-recording-panel')?.textContent??'';const m=text.match(/Protocol RX excluded: (\\d+) bytes/);return m?Number(m[1]):0})()`)
