@@ -356,3 +356,5 @@ jobs:
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
+
+# Activate exact same-package serial-only native confirmation witness retry.
