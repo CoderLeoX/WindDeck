@@ -13,6 +13,10 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
                 button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("older")', [attr.aria-disabled]='p.opening || result.page>=result.lastPage') Older page
                 button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("newer")', [attr.aria-disabled]='p.opening || result.page===0') Newer page
                 button.btn.btn-sm.btn-secondary(type='button', (click)='p.page("tail")', [attr.aria-disabled]='p.opening || result.page===0') Tail page
+                label.d-flex.align-items-center.gap-1
+                    span.small Go to page
+                    input.form-control.form-control-sm(type='text', inputmode='numeric', maxlength='16', aria-label='Go to log page number', autocomplete='off', style='width:8rem; max-width:100%', [value]='jumpValue', (input)='setJumpValue($any($event.target).value)')
+                button.btn.btn-sm.btn-secondary(type='button', (click)='p.jump(jumpValue, result.anchor)', [attr.aria-disabled]='!p.canJump(jumpValue, result.anchor)') Go to page
             .small.text-warning(*ngIf='result.pendingUTF8') {{result.page ? "Incomplete UTF-8 at page edge omitted; see the overlapping page." : "Incomplete trailing UTF-8 omitted; refresh after more data."}}
         //- Keep the focused read-only control mounted even when rotation
         //- invalidates the displayed snapshot. Do not send a reader back to xterm.

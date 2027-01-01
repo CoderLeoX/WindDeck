@@ -44,6 +44,6 @@
     input.form-control.form-control-sm(*ngIf='config.timestampText', type='number', min='0', max='4096', step='1', [ngModel]='config.maxTextFileSizeMiB || 0', (ngModelChange)='update("maxTextFileSizeMiB", $event)', [disabled]='disabled', aria-label='Maximum text log size in MiB')
 .form-line
     .header
-        .title Include XMODEM RX in raw log
-        .description Text never contains XMODEM protocol bytes. Excluding them from raw is intentional.
+        .title Include file-transfer protocol RX in raw log
+        .description Text never contains XMODEM, YMODEM or ZMODEM protocol bytes. Excluding them from raw is intentional.
     input.form-check-input(type='checkbox', [ngModel]='config.recordProtocolRx', (ngModelChange)='update("recordProtocolRx", $event)', [disabled]='disabled')

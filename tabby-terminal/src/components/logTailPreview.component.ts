@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, Input, ViewChild, inject } from '@angular/core'
+import { Component, ChangeDetectorRef, ElementRef, HostListener, Input, ViewChild, inject } from '@angular/core'
 import { SerialRecordingController } from '../recording/serialRecording'
 import { LogTailPreview } from '../recording/logTailPreview'
 import { findLogTailMatches, LogTailMatch } from '../recording/logTailFind'
@@ -29,6 +29,7 @@ function guardOrphans (event: KeyboardEvent): void {
 })
 export class LogTailPreviewComponent {
     private element = inject(ElementRef<HTMLElement>)
+    private changeDetector = inject(ChangeDetectorRef)
     @ViewChild('textPreview') private textPreview?: ElementRef<HTMLTextAreaElement>
     @ViewChild('findInput') private findInput?: ElementRef<HTMLInputElement>
     preview?: LogTailPreview
@@ -39,6 +40,7 @@ export class LogTailPreviewComponent {
     findMatches: LogTailMatch[] = []
     findCapped = false
     findIndex = -1
+    jumpValue = ''
     private currentRecording?: SerialRecordingController
     private snapshot?: LogTailPreview['result']
     private heldKeys = new Map<string, EventTarget>()
@@ -66,6 +68,7 @@ export class LogTailPreviewComponent {
     ngDoCheck (): void {
         const result = this.preview?.result
         if (this.snapshot !== result) {
+            this.jumpValue = result ? String(result.page+1) : ''
             if (this.snapshot && result && this.snapshot.anchor === result.anchor) {
                 // An explicit adjacent page uses the same anchored current
                 // file. Keep the local query, but never its previous offsets.
@@ -115,6 +118,11 @@ export class LogTailPreviewComponent {
             this.snapshot = this.preview.result
             this.findOpen = true
         }
+    }
+
+    setJumpValue (value: string): void {
+        this.jumpValue = value
+        this.changeDetector.detectChanges()
     }
 
     setFindQuery (value: string): void {
