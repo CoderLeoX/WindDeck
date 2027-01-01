@@ -179,11 +179,11 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     const callbacks=[], focusCalls=[], pickerNodes=[]
     let navigatorNode=null
     const document={activeElement:null,
-        querySelectorAll:selector=>{assert.equal(selector,'selector-modal .terminal-picker-cancel, quickbar-command-editor');return pickerNodes},
+        querySelectorAll:selector=>{assert.equal(selector,'selector-modal .terminal-picker-cancel, quickbar-command-editor, windterm-session-import-modal');return pickerNodes},
         querySelector:selector=>{assert.equal(selector,'workspace-session-navigator-modal');return navigatorNode}}
     class HTMLElement {
-        constructor({address=null,modal=null,formControl=false}={}){Object.assign(this,{address,modal,formControl})}
-        closest(s){return s==='.workspace-address-form'?this.address:s==='ngb-modal-window'?this.modal:null}
+        constructor({address=null,modal=null,formControl=false,importLauncher=null}={}){Object.assign(this,{address,modal,formControl,importLauncher})}
+        closest(s){return s==='.workspace-address-form'?this.address:s==='ngb-modal-window'?this.modal:s==='.windterm-import-launcher'?this.importLauncher:null}
         matches(s){return s==='input, textarea, select'&&this.formControl}
     }
     const Actual=new Function('document','HTMLElement','setTimeout','getComputedStyle',ts.transpileModule('class Actual{'+method+'} return Actual',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText)(document,HTMLElement,fn=>callbacks.push(fn),node=>({visibility:node.visibility}))
@@ -217,6 +217,14 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     navigatorNode.visibility='hidden';run(null);assert.equal(focusCalls.length,8)
     navigatorNode={visibility:'visible',getClientRects:()=>[]};run(terminal);assert.equal(focusCalls.length,9)
     navigatorNode=null;run(null);assert.equal(focusCalls.length,10)
+    // A visible migration modal owns body and terminal focus just like Picker;
+    // hidden/unmounted migration and the import launcher's visible control differ.
+    pickerNodes.push({visibility:'visible',getClientRects:()=>[{}]})
+    run(null);run(terminal);assert.equal(focusCalls.length,10)
+    pickerNodes[2].visibility='hidden';run(terminal);assert.equal(focusCalls.length,11)
+    pickerNodes[2].visibility='visible';pickerNodes[2].getClientRects=()=>[];run(null);assert.equal(focusCalls.length,12)
+    run(new HTMLElement({importLauncher:visible}));assert.equal(focusCalls.length,12)
+    run(new HTMLElement({importLauncher:hidden}));assert.equal(focusCalls.length,13)
 })
 
 test('modified, repeated or IME Enter does not submit; only ordinary Enter or explicit Go can submit',()=>{

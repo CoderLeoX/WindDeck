@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'a5087d805efca99e8757aa29544eb40f909afea2'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '25824e6bf475c7d340719b69678ed809f5d11ee6'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne '49fbd557f763f5831504f6e70b55a5eb05e7f361'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'dd430bb179d93f71644d466c7a484eb8d753ff9d'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'fd276b050d8cc4aeefac9eb393203dc6d69d9021f047e56f3bfd27da348af008'
+    Pin $manifest 'd4009f0fbfa0bce8b11f6dc7fda1b9af6cbfc72cca226332332991df432c6bf2'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -60,13 +60,13 @@ try {
     Write-Host "FUNCTIONAL SOURCE PASS: $($projected.Count) tracked mode/blob/path entries, exact reviewed projection"
     # Standalone snapshot has no inherited upstream tags. Keep the official
     # vars.mjs git-describe mechanism using a local-only version tag. This is
-    # not pushed, signed or treated as a release; the artifact remains RC27.
-    $tag='v0.1.0-rc.27'
+    # not pushed, signed or treated as a release; the artifact remains RC28.
+    $tag='v0.1.0-rc.28'
     $existingTags=@(git.exe tag --list)
     if($LASTEXITCODE -ne 0 -or $existingTags.Count){throw 'Unexpected pre-existing version tags in exact source checkout'}
     Tool local-ci-version git.exe @('tag',$tag,$sourceCommit)
     $describe=(git.exe describe --tags).Trim()
-    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC27 build version tag'}
+    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC28 build version tag'}
     $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
     $checkpoint=$sourceCommit
     Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '3bd76b5ce01315d534f20eb014e18e76e59d3f60cac80d5bc3f87827db8497fe'
@@ -99,9 +99,9 @@ try {
     Pin (Join-Path $work 'tabby-core/test/saveLayoutFolder.test.mjs') '5f0a56cb4515ff1de84403f895768c9fcb857f427067b0af654e42e41f6be84a'
     Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.test.mjs') 'f744229ef38b3abe888e1c8b214e178d4901aab1001592a7546af1a2729e0325'
     Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.browser.mjs') '5d0ae08d13e9ac5194b2c7b8e7d401200636d5e8a184f74d8e98ba9e284bd02b'
-    Pin (Join-Path $work 'tabby-terminal/test/quickBarModify.browser.mjs') '0d52259a8ce2f7763c07102de22bb3841d73fb568ad2f53f840bb58fdbaac40e'
-    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.browser.mjs') '14252b03b9a45012ebfc5046829beb2b1a21a53948b5dd1fc2d23346de8176c6'
-    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.test.ts') 'a87776622c4526b81ff55c5f44cdda16d1c278e3783629db0722f4e6e5fba600'
+    Pin (Join-Path $work 'tabby-terminal/test/quickBarModify.browser.mjs') 'f1634e57111fa9c74dfb7bced4564ab1aef23199b332f03edf6e15519a2d755b'
+    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.browser.mjs') 'e99c8d922a0eff61aff5683b22e149ae9deebd5f2821e1101291f04b280d7172'
+    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.test.ts') 'b35a7df3bc795536912ac96502651dd0da23d777b798962445f34957b96f21f2'
     Pin (Join-Path $work 'tabby-core/test/tabDragOrder.browser.mjs') 'f2cecaa7bc7065ba963152a2ed2c0ff4913ca0e6d26de90c1f1842d9c3caca98'
     Pin (Join-Path $work 'tabby-terminal/test/rxRecordTimeline.test.mjs') '55ccf8df0919cbc09da3645e0a87cd1a003f8554cfc7c274e5326a0d9152635b'
     Pin (Join-Path $work 'tabby-terminal/test/rxRecordProvenance.test.ts') '41763f20cabe79315b03b9ca8b9579fd64db5e027418ecd2d2736046e0d5e107'
@@ -113,8 +113,18 @@ try {
     Pin (Join-Path $work 'tabby-terminal/test/intelligentCtrlC.browser.mjs') 'b4f262fe2dab82a5f1851dbf8be59d8bfd5ec038d1be2106d7d212be551c8a1d'
     Pin (Join-Path $work 'tabby-core/test/selectorStartupDependency.test.mjs') 'fbfab8466e3dc91eef8c1e634222d010ab8d49143d2edf37f8b8cda2146acb61'
     Pin (Join-Path $work 'tabby-core/src/services/selector.service.ts') 'e332a5366a851ff633a528eedb6069613939b6d061652e52032ae31c5824adc7'
+    Pin (Join-Path $work 'tabby-core/test/windTermSessionImport.test.mjs') '3cf01e694a9f5611529f747b240aa17e5774b4e3b104300dd19f0d62f6ca9606'
+    Pin (Join-Path $work 'tabby-core/test/windTermSessionImport.browser.mjs') 'b0be75bf934666a8cee98ff48217b9870491b3cc919566c99456b893090a3979'
+    Pin (Join-Path $work 'tabby-core/src/components/windTermSessionImport.ts') 'b702ebdae8b2ac040d3f0af36e9c7a4d890177491c37406c475f02c118bfecba'
+    Pin (Join-Path $work 'tabby-settings/src/components/windTermImportModal.component.ts') '367cd12a6c2c24733687353b89ebfe91e8dade6b0c99e2242952815b2211473e'
+    Pin (Join-Path $work 'tabby-terminal/src/recording/logTailPreview.ts') '71a3462186147a8ac878468c5ad98bdaae1eec6e36ab86a69d5496c0039edbd0'
+    Pin (Join-Path $work 'tabby-terminal/src/quickCommands.ts') '76896d6ce9c45f9687878213ab73d5b6b9c0ca77e809ab7bebf33a72cd119381'
+    Pin (Join-Path $work 'tabby-core/src/services/hotkeys.service.ts') 'b795643176c3fec20bbc5a07eeb4452225d1c657f9ad54ef4e7ef77e8c6d0a17'
+    Pin (Join-Path $work 'tabby-terminal/src/frontends/xtermFrontend.ts') '20d47742a2648c2fe28ac41326573d7797bf32ac18635c6c48ff21043da49f55'
+    Pin (Join-Path $work 'tabby-settings/src/components/profilesSettingsTab.component.ts') '7fe405649765af93789185d6416620ade264f719928a36449df8b6ec3260ba1a'
+    Pin (Join-Path $work 'tabby-terminal/test/quickBar.test.cjs') '55c624bc153372023ec3520be5008b01a13027c0465c0a3730f56bed11ea6d61'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=fd276b050d8cc4aeefac9eb393203dc6d69d9021f047e56f3bfd27da348af008" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=d4009f0fbfa0bce8b11f6dc7fda1b9af6cbfc72cca226332332991df432c6bf2" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -129,8 +139,8 @@ if (version.includes('-c')) {
 }
 '@
     $newVersion=@'
-if (version !== '0.1.0-rc.27' || !semver.valid(version)) {
-    throw new Error('Unexpected independent WindDeck RC27 build version: ' + version)
+if (version !== '0.1.0-rc.28' || !semver.valid(version)) {
+    throw new Error('Unexpected independent WindDeck RC28 build version: ' + version)
 }
 '@
     $oldVersion=$oldVersion.Replace("`r`n","`n")
@@ -157,7 +167,7 @@ if (version !== '0.1.0-rc.27' || !semver.valid(version)) {
     Tool node-version node.exe @('--version')
     Tool rust-version rustc.exe @('-vV')
     $tools=Join-Path $env:RUNNER_TEMP 'windterm-ci-tools'
-    Tool tools npm.cmd @('install','--prefix',$tools,'--no-audit','--no-fund','yarn@1.22.22','node-gyp@10.2.0','playwright-core@1.66.1','esbuild@0.28.2','bootstrap@5.3.8','fuzzy-search@3.3.0','@xterm/xterm@6.0.0','@xterm/addon-search@0.16.0','@xterm/addon-webgl@0.19.0')
+    Tool tools npm.cmd @('install','--prefix',$tools,'--no-audit','--no-fund','yarn@1.22.22','node-gyp@10.2.0','playwright-core@1.66.1','esbuild@0.28.2','bootstrap@5.3.8','fuzzy-search@3.3.0','@xterm/xterm@6.0.0','@xterm/addon-search@0.16.0','@xterm/addon-webgl@0.19.0','uuid@9.0.1')
     $env:Path="$tools\node_modules\.bin;$env:Path"
     $env:npm_config_node_gyp="$tools\node_modules\node-gyp\bin\node-gyp.js"
     $yarn="$tools\node_modules\.bin\yarn.cmd"
@@ -166,7 +176,7 @@ if (version !== '0.1.0-rc.27' || !semver.valid(version)) {
     $versionProbe=Join-Path $work '.winddeck-ci-version.mjs'
     @'
 import {version} from './scripts/vars.mjs'
-if (version !== '0.1.0-rc.27') throw Error('Wrong RC27 package version: '+version)
+if (version !== '0.1.0-rc.28') throw Error('Wrong RC28 package version: '+version)
 console.log('WINDDECK_PACKAGE_VERSION='+version)
 '@ | Set-Content -LiteralPath $versionProbe -Encoding ASCII
     try { Tool exact-package-version node.exe @($versionProbe) }
@@ -330,7 +340,9 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       [IO.File]::WriteAllText((Join-Path $work $quickTest),$quickBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
       Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs','tabby-serial/test/logTailPreview.test.ts')
-      Assert-Tap next-enhancements 114
+      Assert-Tap next-enhancements 119
+      Tool rc28-session-import-source node.exe @('--test','--test-reporter=tap','tabby-core/test/windTermSessionImport.test.mjs')
+      Assert-Tap rc28-session-import-source 8
       Tool rc25-workspace-navigator-source node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionNavigator.test.mjs')
       Assert-Tap rc25-workspace-navigator-source 4
       Tool rc24-selector-startup-di-test node.exe @('--test','--test-reporter=tap','tabby-core/test/selectorStartupDependency.test.mjs')
@@ -391,11 +403,11 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       $addressPath=Join-Path $work $addressTest
       $addressOverlay=Join-Path $ci 'ci/winddeck-full-source/workspaceAddressEntry.test.mjs'
       Pin $addressPath 'e23a277f242ca930a99297ec249cd9c12a4043230cb342acf55e90b28bd8a185'
-      Pin $addressOverlay '1f3f6b7b946ca8b3dcb9cf7743ca30100a2f90ac4ec182c500714b85cad4f727'
+      Pin $addressOverlay 'f7aa2509922094969411e254c43dc56f342b4474962bdc39a02a7cb7766a21df'
       $addressBefore=[IO.File]::ReadAllBytes($addressPath)
       try {
         Copy-Item -LiteralPath $addressOverlay -Destination $addressPath -Force
-        Pin $addressPath '1f3f6b7b946ca8b3dcb9cf7743ca30100a2f90ac4ec182c500714b85cad4f727'
+        Pin $addressPath 'f7aa2509922094969411e254c43dc56f342b4474962bdc39a02a7cb7766a21df'
         (git.exe diff -- $addressTest) | Set-Content -LiteralPath "$logs\build-only-address-picker-focus-mock.diff" -Encoding UTF8
         Tool rc13-session-address-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionAddress.test.mjs','tabby-core/test/workspaceAddressEntry.test.mjs')
         Assert-Tap rc13-session-address-tests 15
@@ -449,6 +461,14 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
           $jitLinks+=@($fuzzyLink)
         }
         if((Get-Content -LiteralPath (Join-Path $fuzzyLink 'package.json') -Raw | ConvertFrom-Json).version -cne '3.3.0'){throw 'Wrong locked fuzzy-search JIT fixture dependency'}
+        $uuidLink=Join-Path $work 'node_modules\uuid'
+        $uuidTarget=Join-Path $tools 'node_modules\uuid'
+        if(!(Test-Path -LiteralPath $uuidLink)){
+          if(!(Test-Path -LiteralPath $uuidTarget -PathType Container)){throw 'Missing locked uuid JIT fixture dependency'}
+          New-Item -ItemType Junction -Path $uuidLink -Target $uuidTarget | Out-Null
+          $jitLinks+=@($uuidLink)
+        }
+        if((Get-Content -LiteralPath (Join-Path $uuidLink 'package.json') -Raw | ConvertFrom-Json).version -cne '9.0.1'){throw 'Wrong locked uuid JIT fixture dependency'}
         foreach($name in 'esbuild','playwright-core','bootstrap'){
           $link=Join-Path $work ('node_modules\'+$name)
           $target=Join-Path $tools ('node_modules\'+$name)
@@ -520,18 +540,28 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         foreach($name in 'pass','mixedProtocol','staleIdentityRejected','hiddenFilterLocateDisabled','liveExactSelection','savedLocateNoFocusChange','heldKeysNoTX','launcherCrossKeysNoTX','heldPrintableNoTX','sameCodeRecovery','forcedCloseNoTX','renderedBound200'){if($nav.$name -ne $true){throw "Missing RC25 navigator JIT gate: $name"}}
         if(($nav.scopeCounts -join ',') -cne '3,5,5,7' -or $nav.positiveHex -cne '7a'){throw 'RC25 navigator source scope or deliberate TX mismatch'}
         Tool rc25-quickbar-modify-jit node.exe @('tabby-terminal/test/quickBarModify.browser.mjs')
-        $modLines=@(Get-Content -LiteralPath "$logs\rc25-quickbar-modify-jit.log" | Where-Object {$_ -match '^\{"pass":true,"removeDraftCancel":'})
+        $modLines=@(Get-Content -LiteralPath "$logs\rc25-quickbar-modify-jit.log" | Where-Object {$_ -match '^\{"pass":true,"multilineLocalDraft":'})
         if($modLines.Count -ne 1){throw 'Missing exact RC25 QuickBar direct Modify JIT witness'}
         $mod=$modLines[0] | ConvertFrom-Json
         foreach($name in 'pass','heldCopyZero','offlineEdit','heldMouseCancel','crossBlurOutside','sameKeyRecovery','forcedCloseGuard','seededOpenerGuard','pencilAllKeysTransferred','pencilOutsideFreshNative','failedOpenRetainsOwnership','syntheticReleaseRejected','persisted'){if($mod.$name -ne $true){throw "Missing RC25 direct Modify JIT gate: $name"}}
         if($mod.trustedEvents -ne 97 -or ($mod.explicitBytes -join ',') -cne '101,99,104,111,32,78,69,87,13' -or @($mod.otherPeer).Count -ne 0){throw 'RC25 direct Modify source exact TX/repeat witness missing'}
         foreach($name in 'removeDraftCancel','removeHeldOutsideZero','removeForcedCloseZero','removeStaleRejected','removePersists','emptyGroupPreserved'){if($mod.$name -ne $true){throw "Missing RC26 direct Remove JIT gate: $name"}}
         if($mod.removeTrustedEvents -lt 10){throw 'RC26 direct Remove trusted held-key witness missing'}
+        foreach($name in 'multilineLocalDraft','multilineHeldOutsideZero','multilineForcedCloseZero','multilineStaleRejected','multilinePersists'){if($mod.$name -ne $true){throw "Missing RC28 multiline JIT witness: $name"}}
+        if($mod.multilineTrustedEvents -lt 20 -or ($mod.multilineExactBytes -join ',') -cne '101,99,104,111,32,108,105,116,101,114,97,108,32,92,110,13,10,228,184,173,230,150,135,240,159,153,130,13,10,108,97,115,116,92,13,10' -or @($mod.multilineOtherPeer).Count -ne 0){throw 'RC28 multiline exact wire/declaration proof missing'}
+
         Tool rc26-log-tail-find-jit node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','tabby-serial/test/logTailPreview.browser.mjs')
         $tailLines=@(Get-Content -LiteralPath "$logs\rc26-log-tail-find-jit.log" | Where-Object {$_ -match '^\{"pass":true,"widths":'})
         if($tailLines.Count -ne 1){throw 'Missing exact RC26 persisted log-tail Find JIT witness'}
         $tail=$tailLines[0] | ConvertFrom-Json
-        if(!$tail.pass -or !$tail.find -or ($tail.widths -join ',') -cne '800,1280' -or $tail.explicitReads -ne 6 -or $tail.terminalUnintendedTX -ne 0 -or $tail.capped -ne 4096 -or $tail.largeSnapshotBytes -le 0 -or $tail.largeSnapshotBytes -gt 65536 -or $tail.queryEditP95ms -le 0 -or $tail.queryEditP95ms -ge 500){throw 'RC26 persisted log-tail bounded read, search or local key evidence absent'}
+        if(!$tail.pass -or !$tail.find -or ($tail.widths -join ',') -cne '800,1280' -or $tail.explicitReads -ne 7 -or $tail.terminalUnintendedTX -ne 0 -or $tail.capped -ne 4096 -or $tail.largeSnapshotBytes -le 0 -or $tail.largeSnapshotBytes -gt 65536 -or $tail.queryEditP95ms -le 0 -or $tail.queryEditP95ms -ge 500){throw 'RC26 persisted log-tail bounded read, search or local key evidence absent'}
+        if($tail.explicitPageReads -ne 4 -or !$tail.anchoredPageFind -or !$tail.pageClipboard -or !$tail.heldPageActivationNoTX){throw 'RC28 bounded anchored log-page/clipboard/held key proof missing'}
+        Tool rc28-session-import-jit node.exe @('tabby-core/test/windTermSessionImport.browser.mjs')
+        $importLines=@(Get-Content -LiteralPath "$logs\rc28-session-import-jit.log" | Where-Object {$_ -match '^\{"pass":true,"actualNativeFileChooser":'})
+        if($importLines.Count -ne 1){throw 'Missing exact RC28 WindTerm session import JIT witness'}
+        $migration=$importLines[0] | ConvertFrom-Json
+        foreach($name in 'pass','actualNativeFileChooser','previewExact','credentialGuard','heldOutsideZero','forcedCloseZero','staleContext','saveRollback','exactHierarchy','repeatImportZero'){if($migration.$name -ne $true){throw "Missing RC28 migration JIT witness: $name"}}
+        if($migration.sourceRows -ne 6 -or $migration.imported -ne 2 -or $migration.skipped -ne 4 -or $migration.conflicts -ne 2 -or ($migration.deliberateTX -join ',') -cne '122'){throw 'RC28 migration import/skip/positive terminal proof missing'}
         $cdkMeta=Join-Path $work 'node_modules\@angular\cdk\package.json'
         if(!(Test-Path -LiteralPath $cdkMeta -PathType Leaf) -or (Get-Content -LiteralPath $cdkMeta -Raw | ConvertFrom-Json).version -cne '15.2.9'){throw 'Wrong root locked Angular CDK fixture version'}
         Tool rc26-tab-drag-jit node.exe @('tabby-core/test/tabDragOrder.browser.mjs')
@@ -641,8 +671,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
     Tool package node.exe @('scripts/build-windows.mjs')
     $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
     New-Item -ItemType Directory -Path $out | Out-Null
-    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.27-setup-x64.exe' | Where-Object Length -GT 0)
-    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.27-portable-x64.zip' | Where-Object Length -GT 0)
+    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.28-setup-x64.exe' | Where-Object Length -GT 0)
+    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.28-portable-x64.zip' | Where-Object Length -GT 0)
     if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Expected exactly one installer and portable ZIP'}
     Copy-Item $setup[0].FullName $out
     $target=Join-Path $out ($portable[0].BaseName+'-with-crt.zip')
@@ -689,7 +719,7 @@ Experimental independent Tabby-derived Windows terminal candidate (not an offici
 Original pinned Tabby source (MIT): https://github.com/Eugeny/tabby/tree/$base
 Exact public WindDeck complete source: https://github.com/CoderLeoX/WindDeck/tree/$sourceCommit
 Exact independent source snapshot tree: $tree
-Candidate package version: 0.1.0-rc.27 (runner-local version tag only; no public release/tag)
+Candidate package version: 0.1.0-rc.28 (runner-local version tag only; no public release/tag)
 Bundled Clink v1.7.6 source (GPLv3): https://github.com/chrisant996/clink/tree/d9907d63aa0badd094043e71daae2269c81d0ac2
 The accompanying exact upstream Tabby MIT text and Clink license/CHANGES are retained; Electron/Chromium notices remain in their archive.
 Unsigned engineering candidate for isolated evaluation only; no formal release and no assurance of legal compliance.
