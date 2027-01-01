@@ -1,7 +1,7 @@
-name: WindDeck RC29 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC30 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc29-windterm-parity-acceptance]
+    branches: [rc30-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -1029,7 +1029,7 @@ jobs:
               'sftp-completion-native-confirm.ps1'='9c9a3fdefe29a98b6f0aa290e15540695a7ac8b67c72b16e8f36ac19f6f90c1d'
               'sftp-completion-gui.mjs'='080f3b234bf5159405bb22dc0ef85ceee3a83ec7c1ec35ba00f37d0ddf4ecaa7'
               'sftp-completion-gui.test.mjs'='1733cf084c899dddec6ec78d080958bf95052d8d18234f593d5186da5a3557e1'
-              'sftp-completion-smoke.mjs'='9fff02280518e4ec7f7b9dbda25d4d1c58c9ec4f931690c5b73f6b97651811e6'
+              'sftp-completion-smoke.mjs'='611f9c5b70ea4185c2cfe92fad9c948dbf17b89e55f0642fd12943f7970f6a1b'
               'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -1052,6 +1052,10 @@ jobs:
           if(!$s.gui.sftp.reconnectHostKeyVerified -or !$s.pass -or !$s.identity.normal -or !$s.identity.isolated -or $s.gui.layoutErrors -ne 0 -or !$s.gui.sftp.pass -or !$s.gui.sftp.actualTwoShells -or !$s.gui.sftp.cancelNoWrites -or !$s.gui.sftp.remoteCollisionPreserved -or !$s.gui.sftp.localCollisionPreserved -or $s.gui.sftp.uploadedBytes -ne 135789 -or $s.gui.sftp.downloadedBytes -ne 301031 -or $s.gui.sftp.disconnected.disconnectEnabled -ne $false -or $s.gui.sftp.reconnected.disconnectEnabled -ne $true){throw 'Actual SFTP and connection evidence missing'}
           if(($s.gui.sftp.transferEvents -join ',') -ne 'sftp-write:remote-collision.bin:exclusive=true,sftp-write:upload-copy.bin:exclusive=true,sftp-read:remote-source.bin'){throw 'Wrong exact isolated SFTP peer events'}
           $completed=Get-Content -LiteralPath "$evidence\sftp-completion-gui.json" -Raw | ConvertFrom-Json
+          $w=$s.gui.sftp.localPaneWitness
+          if(!$w.chordDispatched -or $w.stableSamples -lt 3 -or $w.before.count -ne 1 -or !$w.before.hit -or $w.before.expanded -cne 'false' -or $w.before.pane -or !$w.peerUnchanged -or $w.after.expanded -cne 'true' -or !$w.after.pane){throw 'Missing stable exact local pane trusted click transition'}
+          if(($w.events.type -join ',') -cne 'pointerdown,mousedown,pointerup,mouseup,click' -or @($w.events | Where-Object { !$_.trusted -or !$_.exactTarget -or $_.button -ne 0 }).Count -ne 0 -or ($w.events.buttons -join ',') -cne '1,1,0,0,0'){throw 'Missing actual trusted same-button mouse witness'}
+          if(!(Test-Path (Join-Path $evidence 'sftp-local-pane-click-witness.json'))){throw 'Missing persisted local pane click diagnostic'}
           if(!$s.gui.sftp.completion.pass -or !$completed.pass -or $completed.zeroUploadPending.progress -ne 0 -or $completed.zeroUploadPending.tone -ne 'info' -or $completed.zeroDownloadPending.progress -ne 0 -or $completed.zeroDownloadPending.tone -ne 'info' -or $completed.zeroUploadSuccess.progress -ne 100 -or $completed.zeroUploadSuccess.tone -ne 'success' -or $completed.zeroDownloadSuccess.progress -ne 100 -or $completed.zeroDownloadSuccess.tone -ne 'success' -or $completed.lastBlockPending.progress -ne 99 -or $completed.lastBlockPending.tone -ne 'info' -or !$completed.cancelNoticeNamesDestination -or $completed.failedTransfer.progress -ne 99 -or $completed.failedTransfer.tone -ne 'danger' -or $completed.partialBytes -ne 32 -or !$completed.partialRetained -or !$completed.exclusiveCollisionPreserved -or $completed.remoteCloseFailureTested -ne $false){throw 'Missing actual SFTP completion/error/cancel evidence'}
           if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
       - name: Preserve SFTP completion evidence
