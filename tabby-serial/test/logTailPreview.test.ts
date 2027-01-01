@@ -258,3 +258,32 @@ test('rotation during an outstanding page invalidates the old file/generation an
     await c.stop();await appendFile(path,'unrelated old append')
     assert.equal(p.result!.text,'rotated-new-file\n')
 }))
+
+test('explicit one-based page jump uses the same anchor, one bounded sparse window, and rejects stale/invalid input',()=>temp(async dir=>{
+    const {open,stat}=await import('node:fs/promises')
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'jump','port'));c.append(Buffer.from('seed'));await c.stop()
+    const path=c.currentLogPath!,size=process.platform==='linux'?4*1024*1024*1024+19:1024*1024+19
+    const file=await open(path,'r+')
+    try{await file.truncate(size);await file.write(Buffer.from('FIRST'),0,5,0);await file.write(Buffer.from('TAIL'),0,4,size-4)}finally{await file.close()}
+    let flushes=0;const flush=c.flush.bind(c);c.flush=()=>{flushes++;return flush()}
+    const p=new LogTailPreview(c);await p.refresh();const original=p.result!,anchor=original.anchor,last=original.lastPage
+    assert.ok(last>2);assert.equal(flushes,1);assert.ok(original.text.endsWith('TAIL'))
+    for(const invalid of ['', '0', '-1', '+2', '2.5', '2e0', ' 2', '02', '２', '9007199254740993', String(last+2),'1']){
+        assert.equal(p.canJump(invalid,anchor),false);await p.jump(invalid,anchor);assert.equal(p.result,original);assert.equal(p.opening,false)
+    }
+    const target=String(last+1);assert.equal(p.canJump(target,anchor),true)
+    const read=p.jump(target,anchor);assert.equal(p.opening,true);assert.equal(p.canJump('2',anchor),false)
+    await p.jump('2',anchor);await read
+    assert.equal(p.result!.page,last);assert.equal(p.result!.anchor,anchor);assert.equal(p.result!.readStart,0)
+    assert.ok(p.result!.text.startsWith('FIRST'));assert.ok(p.result!.readEnd<=logPreviewLimit);assert.equal(flushes,1)
+    await p.jump('1',anchor);assert.equal(p.result!.page,0);assert.equal(p.result!.anchor,anchor);assert.ok(p.result!.text.endsWith('TAIL'))
+    await p.refresh();const fresh=p.result!;assert.notEqual(fresh.anchor,anchor)
+    await p.jump(target,anchor);assert.equal(p.result,fresh);assert.equal(flushes,2)
+    const pending=p.jump(target,fresh.anchor);assert.equal(p.opening,true);p.close();await pending;assert.equal(p.result,undefined)
+    const st=await stat(path);assert.equal(st.size,size)
+    if(process.platform==='linux')assert.ok(st.blocks*512<1024*1024)
+    const replacement=new LogTailPreview(c);await replacement.refresh();const replacementAnchor=replacement.result!.anchor
+    await rename(path,path+'.old');await writeFile(path,'not the owned file')
+    await replacement.jump(target,replacementAnchor);assert.equal(replacement.result,undefined);assert.match(replacement.error!,/Could not preview/)
+}))

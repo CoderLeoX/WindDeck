@@ -71,6 +71,17 @@ export class LogTailPreview {
         await this.read(next, s.anchor)
     }
 
+    canJump (value: string, anchor: Anchor): boolean {
+        const s = this.result
+        if (!s || s.anchor !== anchor || this.opening || !/^[1-9][0-9]{0,15}$/.test(value)) return false
+        const page = Number(value)-1
+        return Number.isSafeInteger(page) && page >= 0 && page <= s.lastPage && page !== s.page
+    }
+
+    async jump (value: string, anchor: Anchor): Promise<void> {
+        if (this.canJump(value, anchor)) await this.read(Number(value)-1, anchor)
+    }
+
     private async read (page: number, anchor?: Anchor): Promise<void> {
         activePreviews.add(this.recording)
         this.errorMessage = null
