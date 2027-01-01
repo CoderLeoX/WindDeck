@@ -141,12 +141,26 @@ do{
   }catch{}
   $all=$names -join "`n"
   $isSave=$all.Contains('Choose a new local XMODEM destination') -and $all.Contains('never overwrite')
-  $endpoint=$all.Contains('Session: COM296 at 115200 baud')
+  # Match the complete endpoint field exactly as produced by
+  # formatSerialQuickCommandEndpoint() + the confirmed baud, not a COM token.
+  $endpointFields=@(foreach($datum in $names){if($null -ne $datum){
+   foreach($m in [regex]::Matches([string]$datum,'(?m)^Session:[ \t]*(?<value>[^\r\n]+)\r?$')){
+    $m.Groups['value'].Value
+   }
+  }})
+  $endpointFields=@($endpointFields | Select-Object -Unique)
+  $endpoint=$endpointFields.Count -gt 0
+  foreach($field in $endpointFields){if(![string]::Equals($field,'Serial open port: COM296 at 115200 baud',[StringComparison]::Ordinal)){$endpoint=$false}}
   $fields=@(Get-DestinationFields $names)
   $target=$fields.Count -gt 0
   foreach($field in $fields){if(![string]::Equals($field,$full,[StringComparison]::OrdinalIgnoreCase)){$target=$false}}
   $prompt=$all.Contains('Receive one file over YMODEM?') -and $all.Contains('Mode: YMODEM CRC, single file, exact declared length (1 byte to 64 MiB, maximum 2 hours).') -and $all.Contains('The remote filename is not used as a local path.') -and $all.Contains('Existing files are never overwritten.')
   $row=[ordered]@{class=$class;pid=[WdReceiveOwned]::Pid($h);save=$isSave;endpoint=$endpoint;destination=$target;prompt=$prompt}
+  if($Action.StartsWith('Confirm') -and $prompt -and $target -and !$endpoint){
+   # Only exact synthetic, owned YMODEM confirmation; report endpoint field alone.
+   $row['expectedEndpoint']='Serial open port: COM296 at 115200 baud'
+   $row['observedEndpoint']=@($endpointFields | Where-Object {$_.Length -le 128} | Select-Object -First 4)
+  }
   if($Action.StartsWith('Confirm') -and $endpoint -and $prompt -and !$target){
    # Disposable CI + exact owner/prompt only, report the actual synthetic path witness.
    $row['expectedDestination']=$full

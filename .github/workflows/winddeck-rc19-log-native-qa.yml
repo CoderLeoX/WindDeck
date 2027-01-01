@@ -1,7 +1,7 @@
 name: WindDeck RC27 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
 on:
   push:
-    branches: [rc27-log-native-exact-qa]
+    branches: [rc27-log-native-exact-qa, rc27-log-native-yrx-retry]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -107,7 +107,7 @@ jobs:
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
               'ymodem-receive-gui.mjs'='42941a35608fcb18e09cce5705f5a3146ab4bff1c2f5e65f5c2d0919e6ee050d'
               'ymodem-receive-gui.test.mjs'='ce87a76c8dfe18f515af3f14942fed7d5caadf6f9d7666f344bdf8b6b8509a31'
-              'rc27-ymodem-receive-native-dialog.ps1'='5c9e7fa7d85d4bfb1aec2b593b81296f70724b0edcd6cbcdb80474555175827a'
+              'rc27-ymodem-receive-native-dialog.ps1'='f10d637295869f907e4d5146e605fab1837acfcdd6da2f83396c16f9b0168040'
               'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
               'rc22-receive-native-dialog.ps1'='d04da3dd0658ccf201dcb95a6244a5704a22b80f3a097a0e2d87246c7f264db2'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
@@ -243,6 +243,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   recording:
+    if: github.ref_name != 'rc27-log-native-yrx-retry'
     needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
