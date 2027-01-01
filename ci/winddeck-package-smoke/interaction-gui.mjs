@@ -1909,39 +1909,74 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await writeFile(control,'PAUSE_UTF8_'+a)
    await wait('RC24 synthetic marker stream paused',async()=>(await status()).sessions[a].searchPaused)
    const at=await rx(a)
-   const geometry=()=>cdp.eval(`(()=>{const p=${pane(a)},screen=p?.querySelector('.xterm-screen'),vp=p?.querySelector('.xterm-viewport');if(!p||!screen||!vp)return null
+   const geometry=(wanted=null)=>cdp.eval(`(()=>{const p=${pane(a)},screen=p?.querySelector('.xterm-screen'),vp=p?.querySelector('.xterm-viewport');if(!p||!screen||!vp)return null
     const sr=screen.getBoundingClientRect(),vr=vp.getBoundingClientRect(),pr=p.getBoundingClientRect(),top=Math.max(sr.top,vr.top,pr.top),bottom=Math.min(sr.bottom,vr.bottom,pr.bottom),left=Math.max(sr.left,vr.left,pr.left),right=Math.min(sr.right,vr.right,pr.right),good=[]
-    for(const row of screen.querySelectorAll('.xterm-rows>div')){const m=row.textContent.match(new RegExp('WD_RX_'+${js(a)}+'_[0-9]{5}'));if(!m)continue
+    for(const row of screen.querySelectorAll('.xterm-rows>div')){const m=row.textContent.match(new RegExp('WD_RX_'+${js(a)}+'_[0-9]{5}'));if(!m||(${js(wanted)}!==null&&m[0]!==${js(wanted)}))continue
      const w=document.createTreeWalker(row,NodeFilter.SHOW_TEXT),nodes=[];let total=0,n;while(n=w.nextNode()){nodes.push({n,from:total,to:total+n.length});total+=n.length}
      const u=nodes.find(x=>x.from<=m.index&&x.to>m.index),v=nodes.find(x=>x.from<m.index+m[0].length&&x.to>=m.index+m[0].length);if(!u||!v)continue
      const range=document.createRange();range.setStart(u.n,m.index-u.from);range.setEnd(v.n,m.index+m[0].length-v.from);const r=range.getBoundingClientRect(),rr=row.getBoundingClientRect(),x1=r.left+1,x2=r.right+1,y=r.top+r.height/2
      if(r.width<=5||r.height<=2||rr.top<top+rr.height||rr.bottom>bottom-rr.height||x1<left||x2>right-2||!screen.contains(document.elementFromPoint(x1,y))||!screen.contains(document.elementFromPoint(x2,y)))continue
-     good.push({token:m[0],x1,x2,y,rowLeft:r.left,rowRight:r.right,cell:r.width/m[0].length})}
+     const cell=r.width/m[0].length,tolerance=Math.min(cell/2,4)
+     const overlays=[...p.querySelectorAll('.xterm-selection div')].map(e=>{const b=e.getBoundingClientRect();return {left:b.left,right:b.right,top:b.top,bottom:b.bottom}}).filter(b=>b.right>b.left&&b.bottom>b.top) // xterm can add an auxiliary zero-height rectangle
+     const overlay=overlays.length===1&&overlays.find(b=>b.top<=y&&b.bottom>=y&&Math.abs(b.left-r.left)<tolerance&&Math.abs(b.right-r.right)<tolerance)
+     const warning=document.querySelector('.broadcast-status-warning')
+     good.push({token:m[0],x1,x2,y,rowLeft:r.left,rowRight:r.right,cell,overlay:overlay||null,exactSelection:!!overlay,focused:document.activeElement===p.querySelector('.xterm-helper-textarea'),broadcast:!!warning&&getComputedStyle(warning).display!=='none'})}
     good.sort((a,b)=>Math.abs(a.y-(top+bottom)/2)-Math.abs(b.y-(top+bottom)/2));return good[0]??null})()`)
-   const selected=await wait('RC24 stable actual RX geometry',async()=>{const x=await geometry();if(!x)return null;await delay(200);const y=await geometry();return y&&JSON.stringify(x)===JSON.stringify(y)?y:null})
-   await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',buttons:0,x:selected.x1,y:selected.y})
-   await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:selected.x1,y:selected.y})
-   for(let i=1;i<=10;i++){await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:selected.x1+(selected.x2-selected.x1)*i/10,y:selected.y});await delay(20)}
-   await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:selected.x2,y:selected.y})
-   await wait('RC24 actual selected cells overlay',()=>cdp.eval(`(()=>{const p=${pane(a)},s=${js(selected)};return [...p?.querySelectorAll('.xterm-selection div')??[]].some(e=>{const r=e.getBoundingClientRect();return r.top<=s.y&&r.bottom>=s.y&&Math.abs(r.left-s.rowLeft)<=s.cell&&Math.abs(r.right-s.rowRight)<=s.cell})})()`))
-   assert.equal(await rx(a),at)
-   await clipboard('RC24_CLIPBOARD_SENTINEL_'+nonce) // exclude copy-on-select as proof
-   await focusTextarea(a)
-   await key('I','KeyI',73,11)
    const rootMode=()=>cdp.eval(`(()=>{const e=document.querySelector('.broadcast-status-warning');return !!e&&getComputedStyle(e).display!=='none'})()`)
-   await wait('RC24 actual root broadcast',rootMode);assert.equal(await selection(),true,'broadcast shortcut disturbed selected text before copy')
-   // Xterm's target-capture hotkey handler intentionally stops propagation;
-   // measure the real event in document capture before it is consumed, while
-   // checking the exact selected peer's textarea and active focus.
+   // A root broadcast intentionally changes the app border/split layout.
+   // The resulting asynchronous xterm fit can clear a previously selected
+   // range. Never issue a copy/interrupt chord based on an obsolete overlay.
+   // Reacquire only by a real pointer drag while broadcast is OFF; a left
+   // click on a terminal itself cancels broadcast. No retries after Ctrl+C.
    const stopCopyObserver=()=>cdp.eval(`(()=>{const w=window.__wdRC24Copy;if(w){for(const t of w.types)document.removeEventListener(t,w.observe,true);delete window.__wdRC24Copy}return true})()`)
-   await stopCopyObserver()
-   assert.equal(await cdp.eval(`(()=>{const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;const w={rows:[],types:['keydown','keyup']};w.observe=ev=>{if(ev.code==='KeyC')w.rows.push({type:ev.type,trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e&&document.activeElement===e})};window.__wdRC24Copy=w;for(const t of w.types)document.addEventListener(t,w.observe,true);return true})()`),true)
-   let observed,releaseObserved
-   // Read-only diagnostic from the exact native API the product writes.
-   // Failure to obtain this auxiliary witness never substitutes for WinForms.
+   const startCopyObserver=()=>cdp.eval(`(()=>{const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;const w={rows:[],types:['keydown','keyup']};w.observe=ev=>{if(ev.code==='KeyC')w.rows.push({type:ev.type,trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e&&document.activeElement===e})};window.__wdRC24Copy=w;for(const t of w.types)document.addEventListener(t,w.observe,true);return true})()`)
    const rendererClipboard=async()=>{try{return {value:await cdp.eval("require('@electron/remote').clipboard.readText()")}}catch(error){return {error:String(error?.message??error)}}}
-   const copyDiagnostic=evidence.rc24CtrlCCopyDiagnostic={expectedToken:selected.token,rendererBefore:await rendererClipboard(),peerBindings:live,selectionBefore:await selection(),rows:[],peerTX:[],windowsReads:[]}
+   const copyDiagnostic=evidence.rc24CtrlCCopyDiagnostic={peerBindings:live,selectionBefore:false,attempts:[],rows:[],peerTX:[],windowsReads:[],chordDispatched:false}
+   const persistCopyDiagnostic=async()=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc24-ctrlc-copy-diagnostic.json'),JSON.stringify(copyDiagnostic,null,2))}
+   let selected,observed,releaseObserved
    try{
+    for(let attempt=1;attempt<=3;attempt++){
+     if(await rootMode()){await cancelBroadcastOn(a);await wait('RC24 broadcast cancelled before selection reacquisition',async()=>!(await rootMode()))}
+     await focusPeer(a);await focusTextarea(a)
+     const candidate=await wait('RC24 stable actual RX geometry before pointer selection',async()=>{const x=await geometry();if(!x)return null;await delay(200);const y=await geometry();return y&&JSON.stringify(x)===JSON.stringify(y)?y:null})
+     const attemptEvidence={attempt,token:candidate.token,before:candidate}
+     copyDiagnostic.attempts.push(attemptEvidence)
+     await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'none',buttons:0,x:candidate.x1,y:candidate.y})
+     await cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x:candidate.x1,y:candidate.y})
+     for(let i=1;i<=10;i++){await cdp.call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,x:candidate.x1+(candidate.x2-candidate.x1)*i/10,y:candidate.y});await delay(20)}
+     await cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,x:candidate.x2,y:candidate.y})
+     try{attemptEvidence.selected=await wait('RC24 actual exact selected cells overlay',async()=>{const g=await geometry(candidate.token);return g?.exactSelection?g:null},2000)}catch(error){attemptEvidence.selectionError=String(error?.message??error);await persistCopyDiagnostic();continue}
+     assert.equal(await rx(a),at)
+     await clipboard('RC24_CLIPBOARD_SENTINEL_'+nonce) // exclude copy-on-select as proof
+     await focusTextarea(a)
+     await key('I','KeyI',73,11)
+     await wait('RC24 actual root broadcast',rootMode)
+     attemptEvidence.afterBroadcast=await geometry(candidate.token)
+     attemptEvidence.rendererBefore=await rendererClipboard()
+     // Finish every slow clipboard/peer observation before the final
+     // current-overlay check. Pointer reacquisition never transmits.
+     await witness();assert.equal(await rx(a),at)
+     await stopCopyObserver()
+     attemptEvidence.observerReady=await startCopyObserver()
+     const first=await geometry(candidate.token)
+     await delay(250)
+     const final=await geometry(candidate.token)
+     attemptEvidence.firstStable=first;attemptEvidence.finalStable=final
+     const broadcast=await rootMode()
+     attemptEvidence.broadcast=broadcast
+     attemptEvidence.noTXBefore=true
+     attemptEvidence.stable=!!(broadcast&&attemptEvidence.observerReady&&first?.exactSelection&&first.focused&&first.broadcast&&final?.exactSelection&&final.focused&&final.broadcast&&JSON.stringify(first)===JSON.stringify(final))
+     if(!attemptEvidence.stable){await stopCopyObserver();await persistCopyDiagnostic();continue}
+     // The last sample precedes only synchronous assertions and the one
+     // intentional keydown. No clipboard/process call or delay in between.
+     const immediate=await geometry(candidate.token)
+     attemptEvidence.dispatchGeometry=immediate
+     if(!immediate?.exactSelection||!immediate.focused||!immediate.broadcast||JSON.stringify(immediate)!==JSON.stringify(final)){await stopCopyObserver();await persistCopyDiagnostic();continue}
+     selected=candidate;copyDiagnostic.expectedToken=candidate.token;copyDiagnostic.rendererBefore=attemptEvidence.rendererBefore;copyDiagnostic.selectionBefore=true
+     break
+    }
+    assert.ok(selected&&copyDiagnostic.selectionBefore,'RC24 predispatch selection absent/unstable; no Ctrl+C dispatched')
+    copyDiagnostic.chordDispatched=true
     await heldCopy()
     const rows=await cdp.eval('window.__wdRC24Copy.rows')
     copyDiagnostic.rows=rows
@@ -1979,7 +2014,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
     if(evidenceDir)await writeFile(join(evidenceDir,'rc24-ctrlc-copy-diagnostic.json'),JSON.stringify(copyDiagnostic,null,2))
     await witness()
     assert.equal(actual,selected.token,'RC24 exact clipboard remains wrong after one physical copy and bounded read-only observation')
-   }finally{await stopCopyObserver()}
+   }finally{try{await persistCopyDiagnostic()}finally{await stopCopyObserver()}}
    // Fresh deliberate stroke with no selection gets one per intended peer;
    // held-repeat cannot become another interrupt.
    await heldCopy();add(live,[3]);await witness()
