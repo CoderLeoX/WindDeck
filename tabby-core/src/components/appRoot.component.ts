@@ -99,6 +99,7 @@ export class AppRootComponent implements OnDestroy {
     workspaceAddressDraft = ''
     workspaceAddressError = false
     private workspaceAddressLaunching = false
+    private workspaceAddressFocusToken?: object
     private workspaceNavigatorOpen = false
     private navigatorLauncher?: WorkspaceNavigatorKeyboard
     // Match the existing per-device session tree width and folder preferences.
@@ -446,12 +447,30 @@ export class AppRootComponent implements OnDestroy {
 
     beginWorkspaceAddressEdit (): void {
         if (!this.canEditWorkspaceAddress || this.workspaceAddressLaunching) { return }
-        this.workspaceAddressDraft = ''
+        const activeTab = this.app.activeTab
+        const activeLeaf = this.currentConnectionTab
+        const profile = (activeLeaf as (BaseTabComponent & { profile?: PartialProfile<Profile> })|null)?.profile
+        const options = profile?.type === 'ssh' ? profile.options : undefined
+        // Seed only the current leaf's explicit, validated endpoint. Do not
+        // read credentials, labels or inherited defaults from saved profiles.
+        const draft = typeof options?.host === 'string' && typeof options.port === 'number' && Number.isInteger(options.port)
+            ? parseWorkspaceSSHAddress('ssh://' + options.host + ':' + options.port)?.name ?? '' : ''
+        this.workspaceAddressDraft = draft
         this.workspaceAddressError = false
         this.workspaceAddressEditing = true
+        const launcher = this.workspaceAddressButton?.nativeElement
+        const token = {}
+        this.workspaceAddressFocusToken = token
         setTimeout(() => {
-            if (this.workspaceAddressEditing && this.canEditWorkspaceAddress) {
-                this.workspaceAddressInput?.nativeElement.focus()
+            if (this.workspaceAddressFocusToken === token && this.workspaceAddressEditing && this.canEditWorkspaceAddress && this.app.activeTab === activeTab &&
+                this.currentConnectionTab === activeLeaf && this.workspaceAddressDraft === draft) {
+                const editor = this.workspaceAddressInput?.nativeElement
+                const focused = document.activeElement
+                if (editor?.isConnected && editor.getClientRects().length &&
+                    (!focused || focused === document.body || focused === document.documentElement || focused === launcher || focused === editor)) {
+                    editor.focus()
+                    if (draft) { editor.select() }
+                }
             }
         })
     }

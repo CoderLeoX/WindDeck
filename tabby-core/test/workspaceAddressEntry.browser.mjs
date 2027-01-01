@@ -168,5 +168,20 @@ try{
  assert.deepEqual((await snap()).launched[1],{type:'ssh',name:'ssh://host.example:22',options:{host:'host.example',port:22}})
  await page.setViewportSize({width:1280,height:800});await address.waitFor();assert.equal(await address.isVisible(),true)
  const final=await snap();assert.deepEqual(final.config,{commandBlacklist:[],ssh:{verifyHostKeys:true}});assert.equal(final.dialogs.length,8);assert.equal(final.terminalInput,'');assert.deepEqual(final.terminalKeys,['1b']);assert.deepEqual(final.warnings,['Address-bar connection could not launch']);assert.deepEqual(errors,[])
+ // Actual Pug/Angular address editor seeds only a validated current leaf.
+ await page.evaluate(()=>{window.fixture.currentConnectionTab={profile:{type:'ssh',name:'Hidden display name',options:{host:'BOARD.Example',port:2222,password:'DO_NOT_COPY',proxyCommand:'DO_NOT_COPY'}}}})
+ await address.click();await page.waitForFunction(()=>window.snapshot().active==='SSH host address')
+ assert.equal(await input.inputValue(),'ssh://board.example:2222')
+ const selection=await input.evaluate(el=>({start:el.selectionStart,end:el.selectionEnd,text:el.value.slice(el.selectionStart,el.selectionEnd)}))
+ assert.deepEqual(selection,{start:0,end:24,text:'ssh://board.example:2222'})
+ await page.keyboard.type('new.example:2223');assert.equal(await input.inputValue(),'new.example:2223')
+ await input.press('Alt+Enter');await input.press('Control+Enter');assert.equal((await snap()).dialogs.length,8)
+ assert.equal((await snap()).launched.length,2);assert.deepEqual((await snap()).terminalKeys,['1b'])
+ await cancel.click();await address.waitFor()
+ for(const profile of [{type:'serial',options:{host:'ignored',port:22}},{type:'local',options:{host:'ignored',port:22}},{type:'ssh',options:{host:'[::1]',port:22}},{type:'ssh',options:{host:'secret:pw@host',port:22}},{type:'ssh',options:{host:'host'}}]){
+  await page.evaluate(profile=>{window.fixture.currentConnectionTab={profile}},profile);await address.click();await page.waitForFunction(()=>window.snapshot().active==='SSH host address');assert.equal(await input.inputValue(),'');await cancel.click();await address.waitFor()
+ }
+ const prefillFinal=await snap();assert.equal(prefillFinal.launched.length,2);assert.equal(prefillFinal.dialogs.length,8);assert.deepEqual(prefillFinal.terminalKeys,['1b']);assert.equal(prefillFinal.terminalInput,'');assert.deepEqual(errors,[])
+ console.log('WORKSPACE_ADDRESS_PREFILL_PASS: exact endpoint selected, real typing replaces, serial/local/invalid blank, no extra dialogs/launch/terminal TX')
  console.log('WORKSPACE_ADDRESS_BROWSER_PASS: real Pug/Angular trusted buttons+keyboard, 800px/restore, exact 2 explicitly confirmed launch adapters, Cancel/return-to-editor protected against actual queued xterm focus and late window IPC, stale/tab/host-key/failure guarded, only deliberate terminal Escape TX')
 }finally{await browser?.close();server.close();rmSync(temp,{recursive:true,force:true})}
