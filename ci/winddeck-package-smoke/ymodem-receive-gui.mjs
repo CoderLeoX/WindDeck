@@ -339,7 +339,13 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
             await arm(name);await choose(name);await wait('held final ACK drain '+name,async()=>(await scenario(name))?.heldDrain)
             assert.ok(await heldCancelEnabled(cdp))
             if(name==='cancel-button'){await guiClick(receiveButtons,'Cancel');await wait('visible Cancel',async()=>/Cancelling/.test(await statusText(cdp)))}
-            if(name==='cancel-ctrlc'){await focusTerminal();await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})}
+            if(name==='cancel-ctrlc'){
+                // The bounded launcher witness was disposed after the real
+                // release-only chooser; later native Ctrl+C uses the original
+                // exact xterm focus witness, not the now-absent launcher trace.
+                await guiClick('serial-tab .xterm-screen')
+                await wait('native terminal focus',()=>cdp.eval("document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true"))
+                await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2});await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2})}
             if(name==='late'){const prompt=[...Buffer.from('WD_Y_HELD_PROMPT\r\n')];await fixture(cdp,`(f.injectLate(${js(prompt)}),true)`);await wait('separate legitimate prompt retained',async()=> (await readLogs('.raw')).equals(Buffer.from('WD_Y_BEFORE\r\nWD_Y_HELD_PROMPT\r\n')));await fixture(cdp,`(f.injectLate(${js(v.trailer.slice(0,1))}),true)`);await delay(100);await fixture(cdp,`(f.injectLate(${js(v.trailer.slice(1))}),true)`)}
             else if(name!=='drain-failure')await fixture(cdp,`(f.injectLate(${js([1,4,24,24,...Buffer.from('WD_Y_LATE_BINARY')])}),true)`)
             await wait('tail drained at native boundary',async()=>{const t=await scenario(name);return t.heldDrain&&t.lateDelivered===t.lateBytes&&!t.releasedDrain})

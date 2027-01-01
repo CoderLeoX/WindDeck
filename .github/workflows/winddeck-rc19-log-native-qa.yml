@@ -105,8 +105,8 @@ jobs:
               'xmodem-1k-gui.mjs'='6c723c4f108e2fdbd73b0d16b45025561ca8ac0e3d2f545e5d4933834c9ea123'
               'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
-              'ymodem-receive-gui.mjs'='b2834056c5ccf9c1663aaafb58cd2c93d3cff48c232cef6224ed2b3536d88d7b'
-              'ymodem-receive-gui.test.mjs'='ce87a76c8dfe18f515af3f14942fed7d5caadf6f9d7666f344bdf8b6b8509a31'
+              'ymodem-receive-gui.mjs'='54c08a469ca7d4d17904d3f2f36b8e906401761cba4c3968e19c76695e0794e1'
+              'ymodem-receive-gui.test.mjs'='504986f9ef2633f05e78b2aeac8206fb4276ef558a13bdb35945c3503dc4d8a6'
               'rc27-ymodem-receive-native-dialog.ps1'='f10d637295869f907e4d5146e605fab1837acfcdd6da2f83396c16f9b0168040'
               'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
               'rc22-receive-native-dialog.ps1'='d04da3dd0658ccf201dcb95a6244a5704a22b80f3a097a0e2d87246c7f264db2'
@@ -134,7 +134,7 @@ jobs:
           & node.exe --test --test-reporter=tap "$m3\ymodem-receive-gui.test.mjs" 2>&1 | Tee-Object "$evidence\ymodem-receive-fixture-tests.log"
           if($LASTEXITCODE -ne 0){throw 'Independent YMODEM receive fixture plan tests failed'}
           $ytap=Get-Content -LiteralPath "$evidence\ymodem-receive-fixture-tests.log" -Raw
-          foreach($line in '# tests 9','# pass 9','# fail 0','# skipped 0'){
+          foreach($line in '# tests 10','# pass 10','# fail 0','# skipped 0'){
               if($ytap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact YMODEM receive fixture TAP summary: $line"}
           }
           & node.exe --test --test-reporter=tap "$m3\smoke-lib.test.mjs" 2>&1 | Tee-Object "$evidence\connectivity-helpers.log"

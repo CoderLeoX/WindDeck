@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {promisify} from 'node:util'
 import {execFile} from 'node:child_process'
+import {readFile} from 'node:fs/promises'
 import {vectors,plan,installYReceivePeer} from './ymodem-receive-gui.mjs'
 const run=promisify(execFile),python=process.env.WD_FIXTURE_PYTHON??(process.platform==='win32'?'python.exe':'python3')
 const v=await vectors(run,python)
@@ -46,3 +47,16 @@ for(const name of ['success','race','cancel-button','cancel-ctrlc','late','overc
   await p.close();restore()
  })
 }
+
+test('launcher key witness has bounded scope; later native Ctrl+C has its own exact focus',async()=>{
+ const source=await readFile(new URL('./ymodem-receive-gui.mjs',import.meta.url),'utf8')
+ const disposed=source.indexOf("await witness('(w.dispose(),true)')")
+ assert.ok(disposed>0)
+ const normal=source.slice(disposed+"await witness('(w.dispose(),true)')".length,source.indexOf('}catch(error)',disposed))
+ assert.doesNotMatch(normal,/\b(?:witness|settleFocus|focusTerminal|focusButton|keyEvent)\(/,'No disposed witness after the initial native chooser')
+ const cancel=normal.slice(normal.indexOf("if(name==='cancel-ctrlc'){"),normal.indexOf("if(name==='late'){",normal.indexOf("if(name==='cancel-ctrlc'){")))
+ assert.match(cancel,/await guiClick\('serial-tab \.xterm-screen'\)/)
+ assert.match(cancel,/document\.activeElement\?\.matches\('serial-tab \.xterm-helper-textarea'\)===true/)
+ assert.match(cancel,/type:'rawKeyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2/)
+ assert.match(cancel,/type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:2/)
+})
