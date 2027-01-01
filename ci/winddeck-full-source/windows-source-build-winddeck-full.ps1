@@ -289,10 +289,14 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       $linuxYOnlyNew="if (process.platform==='linux') "+$linuxYOnlyOld
       $linuxYRcvOld="for(const [mode,size] of [['normal',263111],['corrupt-data-once',1025],['drop-data-ack',1025],['drop-metadata-ack-c',1025]]){"
       $linuxYRcvNew="if (process.platform==='linux') "+$linuxYRcvOld
+      # Windows temp path may use an 8.3 alias while the selected destination
+      # is canonicalized. Require the exact full displayed Destination field.
+      $canonicalOld="assert.ok(q.detail.includes(original));selected.path=replacement;selected.name='unconfirmed.bin'"
+      $canonicalNew="assert.ok(q.detail.split('\n').includes('Destination: '+selected.path));selected.path=replacement;selected.name='unconfirmed.bin'"
 
 
-      if([regex]::Matches($peerBefore,[regex]::Escape($peerOld)).Count -ne 2 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxOnlyOld)).Count -ne 1 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxYOnlyOld)).Count -ne 1 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxYRcvOld)).Count -ne 1){throw 'Pinned Windows/Linux peer fixture normalization drift'}
-      [IO.File]::WriteAllText((Join-Path $work $peerTest),$peerBefore.Replace($peerOld,$peerNew).Replace($linuxOnlyOld,$linuxOnlyNew).Replace($linuxYOnlyOld,$linuxYOnlyNew).Replace($linuxYRcvOld,$linuxYRcvNew),[Text.UTF8Encoding]::new($false))
+      if([regex]::Matches($peerBefore,[regex]::Escape($peerOld)).Count -ne 2 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxOnlyOld)).Count -ne 1 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxYOnlyOld)).Count -ne 1 -or [regex]::Matches($peerBefore,[regex]::Escape($linuxYRcvOld)).Count -ne 1 -or [regex]::Matches($peerBefore,[regex]::Escape($canonicalOld)).Count -ne 1){throw 'Pinned Windows/Linux peer fixture normalization drift'}
+      [IO.File]::WriteAllText((Join-Path $work $peerTest),$peerBefore.Replace($peerOld,$peerNew).Replace($linuxOnlyOld,$linuxOnlyNew).Replace($linuxYOnlyOld,$linuxYOnlyNew).Replace($linuxYRcvOld,$linuxYRcvNew).Replace($canonicalOld,$canonicalNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $peerTest) | Set-Content -LiteralPath "$logs\build-only-xmodem-python.diff" -Encoding UTF8
       Tool candidate-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/closePreparation.test.ts','tabby-core/test/profileTreeWorkbench.test.mjs','tabby-serial/test/dailySessionLog.test.ts','tabby-serial/tests/serialLifecycle.test.cjs','tabby-serial/tests/xmodemRecovery.test.mjs','tabby-serial/tests/xmodemSerialIntegration.test.cjs','tabby-serial/tests/serialIntegratedStress.test.cjs','tabby-serial/tests/serialConfigStress.test.cjs','tabby-core/test/experimentalPrivacy.test.mjs','tabby-serial/tests/serialGuiProfiles.test.cjs','tabby-core/test/profileTreeSessionWorkflow.test.mjs','tabby-electron/test/localIdentityPicker.test.ts')
       Assert-Tap candidate-tests 212
