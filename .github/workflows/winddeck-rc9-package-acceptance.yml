@@ -1,7 +1,7 @@
-name: WindDeck RC29 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC30 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc29-workbench-parity-acceptance]
+    branches: [rc30-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -98,7 +98,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='9acb785121c4ebcf13d8c28bcf35180f49736e6c1e43af2655a16c8e480179a5'
+              'interaction-gui.mjs'='58a0fcb3e752a96eac38ab1ff1f4b2075bc963563fb31ad3cd4c1ed34363d48c'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -210,6 +210,9 @@ jobs:
           foreach($k in 'literalCase','exactClipboard','wrap','noAdditionalTX','omittedPrefix','unicodeClipboard','refreshClears','exactRaw','zeroTX','rotationClears'){if($lf.$k -ne $true){throw "Missing RC26 persisted log Find proof: $k"}}
           if($lf.cap -ne 4096 -or $lf.boundedBytes -le 65000 -or $lf.boundedBytes -gt 65536 -or @($lf.heldLogKeys).Count -ne 3 -or @($lf.heldLogKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($lf.heldLogKeys.target -join ',') -cne 'query,terminal,terminal' -or ($lf.heldLogKeys.type -join ',') -cne 'keydown,keydown,keyup' -or $lf.heldLogKeys[0].repeat -or !$lf.heldLogKeys[1].repeat -or $lf.heldLogKeys[2].repeat){throw 'RC26 log Find bounded or held-key native witness invalid'}
           if($r.gui.checks.rc28NativePersistedLogPagesExactAnchoredLocalNoTX -ne $true){throw 'Missing RC28 actual persisted log pages native gate'}
+          if($r.gui.checks.rc30NativeOwnedLogPageJumpExactNoTX -ne $true -or $r.gui.checks.rc30NativeLogPageJumpRotationRejectsStale -ne $true){throw 'Missing RC30 owned page jump native checks'}
+          $jump=$r.gui.rc30LogJump
+          if(!$jump.invalidCurrentNoNav -or !$jump.enterNoAction -or !$jump.actualExplicitTwoPages -or !$jump.exactOwnedRanges -or !$jump.retainedQuery -or !$jump.zeroTX -or !$jump.rotationRejectsStaleOldPage -or ($jump.heldKeys.type -join ',') -cne 'keydown,keydown,keyup' -or ($jump.heldKeys.target -join ',') -cne 'jump,terminal,terminal' -or $jump.heldKeys[0].repeat -or !$jump.heldKeys[1].repeat -or $jump.heldKeys[2].repeat -or @($jump.heldKeys | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing exact RC30 owned page jump/rotation/held-key evidence'}
           $lp=$r.gui.rc28LogPages
           foreach($k in 'olderClipboard','exactReadWindows','retainedQuery','tailAndNewerExact','rawAndTextUnchanged','zeroTX','rotationReset'){if($lp.$k -ne $true){throw "Missing RC28 log page witness: $k"}}
           if($lp.overlap -ne 512 -or $lp.step -ne 65024 -or $lp.tailRange.page -ne 1 -or $lp.olderRange.page -ne 2 -or $lp.tailRange.count -lt 2 -or $lp.olderRange.count -ne $lp.tailRange.count -or $lp.olderRange.anchor -ne $lp.tailRange.anchor -or $lp.tailRange.end -ne $lp.tailRange.anchor -or ($lp.tailRange.end-$lp.tailRange.start) -ne 65536 -or ($lp.tailRange.end-$lp.olderRange.end) -ne 65024 -or ($lp.olderRange.end-$lp.tailRange.start) -ne 512){throw 'RC28 exact anchored overlapping byte ranges invalid'}

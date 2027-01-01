@@ -1520,6 +1520,35 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await previewTrustedClick(await previewTarget('Newer page'),'RC28 actual Newer page');assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^0 matches$/)
    await previewTrustedClick(await previewTarget('Older page'),'RC28 older exact repeat');assert.deepEqual(await getPage(2),olderRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),olderSnapshot)
    await previewTrustedClick(await previewTarget('Tail page'),'RC28 explicit Tail page');assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle)
+   // RC30 explicit owned-log page jump. The same disk-derived ranges already
+   // checked above are used to prove identical, bounded page content.
+   const jumpInput=()=>inner(logPane(a),'log-tail-preview input[aria-label="Go to log page number"]')
+   const jumpButton=await previewTarget('Go to page')
+   const setJump=async(value)=>{await logFindPointer(jumpInput(),'RC30 exact page-number input');await wait('RC30 page-number focused',()=>cdp.eval(`document.activeElement===${jumpInput()}`));await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:String(value)});await wait('RC30 exact page-number draft',()=>cdp.eval(`(${jumpInput()})?.value===${js(String(value))}`))}
+   const jumpDisabled=()=>cdp.eval(`(${jumpButton})?.getAttribute('aria-disabled')==='true'`)
+   const jumpNoChange=async()=>{await delay(150);assert.deepEqual(await pageRange(),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await exact(a,withAlias);await exact(b,beforeB)}
+   for(const invalid of ['0',String(tailRange.count+1),'abc','1']){await setJump(invalid);await wait('RC30 invalid/current jump disabled',jumpDisabled);await key('Enter','Enter',13);await jumpNoChange()}
+   await setJump('2');await wait('RC30 valid jump explicit action available',async()=>!(await jumpDisabled()))
+   await key('Enter','Enter',13);await jumpNoChange()
+   // The physical Enter is born in the page-number field and must not
+   // become an xterm write if focus changes before key release.
+   await logFindPointer(jumpInput(),'RC30 page jump held Enter focus')
+   const jumpTerminal=inner(logPane(a),'.xterm-helper-textarea')
+   assert.equal(await cdp.eval(`(()=>{const input=${jumpInput()},terminal=${jumpTerminal};if(input!==document.activeElement||!terminal)return false;window.__wdLogJumpKeys=[];const f=e=>{if(e.code==='Enter')window.__wdLogJumpKeys.push({type:e.type,trusted:e.isTrusted,repeat:e.repeat,target:e.target===input?'jump':e.target===terminal?'terminal':'other'})};window.__wdLogJumpKeysCleanup=()=>{window.removeEventListener('keydown',f,true);window.removeEventListener('keyup',f,true)};window.addEventListener('keydown',f,true);window.addEventListener('keyup',f,true);return true})()`),true)
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:false})
+   await wait('RC30 actual same terminal focus while Enter held',()=>cdp.eval(`(()=>{const e=${jumpTerminal};if(!e)return false;e.focus();return document.activeElement===e})()`))
+   await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,autoRepeat:true})
+   await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+   const jumpHeldKeys=await cdp.eval('window.__wdLogJumpKeysCleanup();window.__wdLogJumpKeys')
+   assert.deepEqual(jumpHeldKeys.map(e=>[e.type,e.target,e.repeat]),[['keydown','jump',false],['keydown','terminal',true],['keyup','terminal',false]])
+   assert.ok(jumpHeldKeys.every(e=>e.trusted));await jumpNoChange()
+   await previewTrustedClick(await previewTarget('Go to page'),'RC30 actual explicit jump to prior owned page')
+   assert.deepEqual(await getPage(2),olderRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),normalizedWindow(olderRange));assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^[1-9]\\d* matches/)
+   await setJump('1');await previewTrustedClick(await previewTarget('Go to page'),'RC30 actual explicit jump to tail')
+   assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^0 matches$/)
+   await exact(a,withAlias);await exact(b,beforeB)
+   evidence.rc30LogJump={invalidCurrentNoNav:true,enterNoAction:true,heldKeys:jumpHeldKeys,actualExplicitTwoPages:true,exactOwnedRanges:true,retainedQuery:true,zeroTX:true}
+   evidence.checks.rc30NativeOwnedLogPageJumpExactNoTX=true
    await previewTrustedClick(await previewTarget('Hide log Find'),'RC28 clear only page-local query')
    await exact(a,withAlias);await exact(b,beforeB)
    assert.ok((await readFile(ownedTextPath)).equals(ownedText));assert.ok((await readFile(join(recordingDir,firstRaw.name))).equals(Buffer.concat([beforeFindRaw,findPayload])))
@@ -1572,6 +1601,10 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    assert.ok(!rotatedText.includes('\ufffd')&&!rotatedText.includes('P'.repeat(32)))
    const rotatedPageRange=await getPage(1);assert.equal(rotatedPageRange.count,1);assert.equal(rotatedPageRange.start,0);assert.equal(rotatedPageRange.end,rotatedPageRange.anchor);assert.notEqual(rotatedPageRange.anchor,tailRange.anchor)
    evidence.rc28LogPages.rotationReset=true
+   await setJump('2');await wait('RC30 stale old-page jump invalid after rotation',jumpDisabled);await key('Enter','Enter',13);await delay(150)
+   assert.deepEqual(await pageRange(),rotatedPageRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),rotatedText);await exact(a,withAlias);await exact(b,beforeB)
+   evidence.rc30LogJump.rotationRejectsStaleOldPage=true
+   evidence.checks.rc30NativeLogPageJumpRotationRejectsStale=true
 
    await previewTrustedClick(await previewTarget('Find in snapshot'),'RC26 rotated new-slice Find')
    assert.equal(await cdp.eval(`(${logFindInput()})?.value`),'')
