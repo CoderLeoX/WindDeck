@@ -1,34 +1,34 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.29",
+  "version": "0.1.0-rc.30",
   "source": {
-    "commit": "68300f44ac25490bcb78ed33eedb92084078799d",
-    "tree": "c63a56f208e4a18344f61f75a91717f97f2490b9",
-    "projection": "fcbf818c276d50569bdb6bc72b976b3dac4bb15e69646458e6c3c76bb51a5a08"
+    "commit": "797deec8f6041880bd0edd381c5380693c47cc04",
+    "tree": "921af08a3afb49972f2ac772f25bb1316034cbe1",
+    "projection": "867baecffed246cdb3f019f4faff1d4ef48d9a2a8c2051aff418a942cdfcfbe7"
   },
   "build": {
-    "run_id": 53118770653,
-    "ci_commit": "76cfa3cbf87a984db8badf1c3c7b9f69b6331355"
+    "run_id": 53124818209,
+    "ci_commit": "99e9ba5b8f07fa4a82752f46fd439eef272eec7a"
   },
   "artifacts": {
     "candidate": {
-      "id": 18394621275,
-      "sha256": "a53c354a7a5210af3de09c1e1bd1d56b3370d870892bc667a274efbd73a7368b",
-      "bytes": 356252793,
-      "name": "winddeck-windows-v0.1-rc29-windterm-parity-candidate-unverified"
+      "id": 18395609012,
+      "sha256": "e6afa840527d1481ce3691a98989716526ce3b82011cb71a3bf21a7143f821a0",
+      "bytes": 356262668,
+      "name": "winddeck-windows-v0.1-rc30-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18394033549,
-      "sha256": "32fe0232da092badb0c18a4210ee177f499068ab30c3c00b525b5e0475d2f433",
-      "bytes": 111493,
-      "name": "winddeck-rc29-windterm-parity-source-build-evidence"
+      "id": 18396436715,
+      "sha256": "cfa1b65d3c79c30b17db0d27e4578ad49a63a4e713b05e27a385509d3d7be1d5",
+      "bytes": 112671,
+      "name": "winddeck-rc30-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
     "ssh-unit.log": 88,
     "candidate-tests.log": 223,
-    "next-enhancements.log": 119,
+    "next-enhancements.log": 120,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
@@ -52,7 +52,8 @@
     "rc25-workspace-navigator-source.log": 4,
     "rc27-ymodem-receive-protocol-tests.log": 18,
     "rc28-session-import-source.log": 8,
-    "rc29-zmodem-protocol-memory.log": 13
+    "rc29-zmodem-protocol-memory.log": 13,
+    "rc30-address-prefill-source.log": 5
   },
   "scripts": {
     "verifier_sha256": "c8d2be2a0a6496af03ec2d6fe68ebed69c4a290735341ef66dd4fe26a710032d",
