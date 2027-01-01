@@ -1543,7 +1543,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    assert.deepEqual(jumpHeldKeys.map(e=>[e.type,e.target,e.repeat]),[['keydown','jump',false],['keydown','terminal',true],['keyup','terminal',false]])
    assert.ok(jumpHeldKeys.every(e=>e.trusted));await jumpNoChange()
    await previewTrustedClick(await previewTarget('Go to page'),'RC30 actual explicit jump to prior owned page')
-   assert.deepEqual(await getPage(2),olderRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),normalizedWindow(olderRange));assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^[1-9]\\d* matches/)
+   assert.deepEqual(await getPage(2),olderRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),normalizedWindow(olderRange));assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^[1-9]\d* matches/)
    await setJump('1');await previewTrustedClick(await previewTarget('Go to page'),'RC30 actual explicit jump to tail')
    assert.deepEqual(await getPage(1),tailRange);assert.equal(await cdp.eval(`(${previewBox()})?.value`),largeSnapshot);assert.equal(await cdp.eval(`(${logFindInput()})?.value`),logNeedle);await logFindCount(/^0 matches$/)
    await exact(a,withAlias);await exact(b,beforeB)
