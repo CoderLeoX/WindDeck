@@ -3,7 +3,7 @@
 **An open-source terminal workbench for embedded systems and everyday engineering.**
 
 [简体中文](README.zh-CN.md) · [Build from source](docs/BUILDING.md) ·
-[RC26 verification](docs/RC26-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
+[RC27 verification](docs/RC27-VALIDATION.md) · [Contributing](CONTRIBUTING.md) ·
 [License and credits](NOTICE.md)
 
 WindDeck brings serial console access, SSH, file transfer and continuous
@@ -17,16 +17,16 @@ behavior analysis (including REA) inform feature requirements, not copied
 proprietary implementations, assets or branding. WindDeck is independent and
 is not affiliated with either project.
 
-## Current candidate: 0.1.0-rc.26
+## Current candidate: 0.1.0-rc.27
 
 The validated Windows x64 candidate uses frozen source commit
-[`749c270`](https://github.com/CoderLeoX/WindDeck/tree/749c2703dda0b512201f114c3fcb704ea771cc49).
-It passed **669/669 source tests, 2/2 capture-health checks, 14 actual Windows
+[`a5087d8`](https://github.com/CoderLeoX/WindDeck/tree/a5087d805efca99e8757aa29544eb40f909afea2).
+It passed **705/705 source tests, 2/2 capture-health checks, 16 actual Windows
 Chromium/JIT groups and 22/22 same-package native acceptance gates**, including
 83/83 Workbench checks. Actual independent installer and portable startup,
 SSH loopback, native serial enumeration and software-simulated serial peer
 tests passed. This is an unsigned candidate, not a hardware-certified or
-stable release. See [RC26 validation](docs/RC26-VALIDATION.md) for exact scope.
+stable release. See [RC27 validation](docs/RC27-VALIDATION.md) for exact scope.
 
 | Area | Behavior and tested limits |
 |---|---|
@@ -36,12 +36,12 @@ stable release. See [RC26 validation](docs/RC26-VALIDATION.md) for exact scope.
 | Terminal input and search | Intelligent Ctrl+C copies selected text without TX or sends one interrupt per distinct press; held repeat is suppressed. Split/root broadcast respects locked panes. Multi-pattern literal Mark, persistent per-pane colored highlights, enable/remove/recolor and local focus. |
 | QuickBar | Persistent command groups, reordering, group filter, versioned data-only group import/export, literal/escaped commands and explicit target confirmation. Right-click or pencil edits or removes one exact saved command without sending, with explicit draft Save/Cancel and stale-config protection. The opt-in picker can be bound to F6; the unbound key retains ordinary terminal behavior. |
 | File transfer | Dual-pane SFTP with editable address, history, filter and refresh; pane-local navigation, keyboard isolation, SHA-256 copies, no overwrite and cancel verification. |
-| Continuous logging | Opt-in RAW RX, optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume, native per-pane Log menu, current writer-owned 64 KiB persisted text-log tail preview, literal Find/Match case, selection and copy without terminal TX. A separate bounded logical RX-record timestamp view supports 1024 records, per-pane literal Find, case-sensitive selection, frozen snapshot with explicit refresh and local clipboard/zero TX; it is not a physical screen-line timestamp gutter. RC26 real Windows synthetic SSH/serial gates passed. Separately, the prior RC24 immutable package passed an actual 30-minute synthetic serial logging soak (14,257 frames, exact bytes, same-writer reconnect, Stop freeze). Natural-midnight long-duration and physical UART remain unverified. |
-| Explicit serial file transfer | XMODEM-128/1K upload (CRC/checksum), atomic no-clobber XMODEM download and single-file YMODEM upload; native synthetic peers verified positive/negative cases, cancellation, emergency Disconnect and late-frame quarantine. YMODEM download, physical U-Boot/USB bridge and manual ZMODEM remain open. |
+| Continuous logging | Opt-in RAW RX, optional timestamped text, configurable filename/timestamp formats, date/size rotation, pause/resume, native per-pane Log menu, current writer-owned 64 KiB persisted text-log tail preview, literal Find/Match case, selection and copy without terminal TX. A separate bounded logical RX-record timestamp view supports 1024 records, per-pane literal Find, case-sensitive selection, frozen snapshot with explicit refresh and local clipboard/zero TX; it is not a physical screen-line timestamp gutter. RC27 real Windows synthetic SSH/serial gates passed. Separately, the prior RC24 immutable package passed an actual 30-minute synthetic serial logging soak (14,257 frames, exact bytes, same-writer reconnect, Stop freeze). The separate [RC25 actual UTC-midnight 30-minute synthetic COM293 soak](docs/RC25-MIDNIGHT-SOAK.md) passed (14,327 frames, exact bytes, old-day file freeze and new-day growth, zero TX). The RC27 ordinary logging writer path is unchanged. Physical UART and Windows 10 remain unverified. |
+| Explicit serial file transfer | XMODEM-128/1K upload (CRC/checksum), atomic no-clobber XMODEM download and explicit single-file YMODEM upload/download; native synthetic peers verified positive/negative cases, cancellation, emergency Disconnect and late-frame quarantine. YMODEM batch receive, physical U-Boot/USB bridge and manual ZMODEM remain open. |
 
 Automatic inherited ZMODEM detection is disabled because rejecting a remote
 init can itself transmit protocol bytes into an unarmed session. Use explicit
-XMODEM/YMODEM upload or SFTP where applicable.
+XMODEM/YMODEM file transfer or SFTP where applicable.
 
 XMODEM does not issue boot or flash commands automatically. Recording is
 opt-in. SSH identity choice is explicit; WindDeck does not silently import
@@ -50,15 +50,15 @@ backed up.
 
 ## Download and try
 
-The [RC26 Windows x64 candidate artifact](https://github.com/CoderLeoX/WindDeck/actions/runs/53054011492/artifacts/18367801771)
+The [RC27 Windows x64 candidate artifact](https://github.com/CoderLeoX/WindDeck/actions/runs/53062240254/artifacts/18371650584)
 is the exact package used in the acceptance gates, not a final release.
 It contains an unsigned setup EXE, portable ZIP, SHA-256 manifest and license
 notices. GitHub Actions artifacts can expire and may require sign-in.
 
-- Setup: `winddeck-0.1.0-rc.26-setup-x64.exe`
-- Portable: `winddeck-0.1.0-rc.26-portable-x64-with-crt.zip`
-- [Exact checksums, test results and remaining gates](docs/RC26-VALIDATION.md)
-- [Prior RC25 validation](docs/RC25-VALIDATION.md) · [Prior RC24 validation](docs/RC24-VALIDATION.md) · [Prior RC22 validation](docs/RC22-VALIDATION.md) · [RC19 validation](docs/RC19-VALIDATION.md) · [RC6 validation](docs/RC6-VALIDATION.md)
+- Setup: `winddeck-0.1.0-rc.27-setup-x64.exe`
+- Portable: `winddeck-0.1.0-rc.27-portable-x64-with-crt.zip`
+- [Exact checksums, test results and remaining gates](docs/RC27-VALIDATION.md)
+- [Prior RC26 validation](docs/RC26-VALIDATION.md) · [Prior RC25 validation](docs/RC25-VALIDATION.md) · [Prior RC24 validation](docs/RC24-VALIDATION.md) · [Prior RC22 validation](docs/RC22-VALIDATION.md) · [RC19 validation](docs/RC19-VALIDATION.md) · [RC6 validation](docs/RC6-VALIDATION.md)
 
 For isolated
 evaluation, verify SHA-256 and use a fresh portable directory with its own

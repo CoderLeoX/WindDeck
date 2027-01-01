@@ -3,7 +3,7 @@
 **面向嵌入式系统与日常工程工作的开源终端工作台。**
 
 [English](README.md) · [源码构建](docs/BUILDING.md) ·
-[RC26 验收证据](docs/RC26-VALIDATION.md) · [参与贡献](CONTRIBUTING.md) ·
+[RC27 验收证据](docs/RC27-VALIDATION.md) · [参与贡献](CONTRIBUTING.md) ·
 [许可证与致谢](NOTICE.md)
 
 WindDeck 聚焦嵌入式 Linux、RTOS 工程师的串口调试、SSH、文件传输及连续诊断日志记录，
@@ -14,15 +14,15 @@ WindDeck 聚焦嵌入式 Linux、RTOS 工程师的串口调试、SSH、文件传
 我们参考公开文档并使用 REA 等工具进行行为分析，以确定功能需求与验收标准，而非复制
 闭源实现、专有资源或品牌。WindDeck 是独立项目，不隶属于两者。
 
-## 当前候选版本：0.1.0-rc.26
+## 当前候选版本：0.1.0-rc.27
 
 Windows x64 验收通过版本采用冻结源码
-[`749c270`](https://github.com/CoderLeoX/WindDeck/tree/749c2703dda0b512201f114c3fcb704ea771cc49)。
-**669/669 项源码测试、2/2 项日志健康检查、14 组真实 Windows Chromium/JIT 回归、
+[`a5087d8`](https://github.com/CoderLeoX/WindDeck/tree/a5087d805efca99e8757aa29544eb40f909afea2)。
+**705/705 项源码测试、2/2 项日志健康检查、16 组真实 Windows Chromium/JIT 回归、
 22/22 项同一产物原生验收** 全部通过（其中工作台实际 83/83）。
 真实独立安装和便携启动、SSH localhost、Windows 原生串口枚举及软件模拟对端已验。
 这是未签名候选版，非稳定发行或真实硬件认证版本。
-详见 [RC26 验收记录](docs/RC26-VALIDATION.md)。
+详见 [RC27 验收记录](docs/RC27-VALIDATION.md)。
 
 | 功能 | 行为及已验证边界 |
 |---|---|
@@ -32,25 +32,25 @@ Windows x64 验收通过版本采用冻结源码
 | 终端输入与搜索 | 智能 Ctrl+C：选中文本只复制不发送；未选择时每次独立按键只发送一次中断，按住重复不额外发送。全局/分屏广播不向锁定窗格发送。多关键词 Mark、独立窗格持久着色、启用/移除/换色与本地焦点。 |
 | QuickBar | 持久化命令组、排序、分组过滤、数据型分组导入导出、普通/转义命令及目标确认。支持右键或铅笔逐条编辑或移除已保存命令，明确保存/取消、防止过期配置覆盖，不自动发送。F6 可显式配置为安全选择器快捷键，未配置保留正常终端按键。 |
 | 文件传输 | 双栏 SFTP、地址栏、目录历史、过滤刷新；面板本地键盘操作与终端隔离、文件哈希一致、同名不覆盖和取消已验。 |
-| 连续日志 | RAW RX、可选时间戳文本、文件名/时间戳格式、日期/大小切卷、暂停恢复、原生逐窗格 Log 菜单及当前 writer 所属文本日志末尾最多 64 KiB 预览、字面查找、大小写、选择复制且不误发送。独立有界 RX 时间记录保留 1024 条，支持逐条文字查找、大小写、冻结快照/显式刷新、窗格独立及本地复制不误发送；非物理终端屏幕逐行时间戳。RC26 实际 Windows 合成 SSH/串口原生门已通过；另有前版 RC24 同包合成串口 30 分钟实测（14,257 帧、字节一致、重连同 writer、Stop 文件不变）。自然跨午夜长稳及物理串口待验。 |
-| 显式串口文件传输 | XMODEM-128/1K 上传（CRC/Checksum）、不覆盖现有文件的原子 XMODEM 下载、单文件 YMODEM 上传；Windows 合成独立对端正负控、紧急断开、取消及迟到帧隔离已验。YMODEM 下载、真实 U-Boot/USB 转接器和手动 ZMODEM 仍待验。 |
+| 连续日志 | RAW RX、可选时间戳文本、文件名/时间戳格式、日期/大小切卷、暂停恢复、原生逐窗格 Log 菜单及当前 writer 所属文本日志末尾最多 64 KiB 预览、字面查找、大小写、选择复制且不误发送。独立有界 RX 时间记录保留 1024 条，支持逐条文字查找、大小写、冻结快照/显式刷新、窗格独立及本地复制不误发送；非物理终端屏幕逐行时间戳。RC27 实际 Windows 合成 SSH/串口原生门已通过；另有前版 RC24 同包合成串口 30 分钟实测（14,257 帧、字节一致、重连同 writer、Stop 文件不变）。独立的 [RC25 真实 UTC 跨午夜合成 COM293 30 分钟实测](docs/RC25-MIDNIGHT-SOAK.md) 已通过（14,327 帧、字节一致、旧日期文件冻结、新日期继续增长、0TX）；RC27 普通日志 writer 路径未改动。物理串口及 Windows 10 仍待验。 |
+| 显式串口文件传输 | XMODEM-128/1K 上传（CRC/Checksum）、不覆盖现有文件的原子 XMODEM 下载、显式单文件 YMODEM 上传/下载；Windows 合成独立对端正负控、紧急断开、取消及迟到帧隔离已验。YMODEM 多文件接收、真实 U-Boot/USB 转接器和手动 ZMODEM 仍待验。 |
 
 已禁用继承的 ZMODEM 自动检测：拒绝未经授权的对端初始化也可能向当前会话发送协议字节。
-按场景使用显式 XMODEM、YMODEM 上传或 SFTP。
+按场景使用显式 XMODEM、YMODEM 文件传输或 SFTP。
 
 XMODEM 不会自动发送 boot 或刷机命令。日志默认不自动开启。SSH 身份须明确选择，
 不会静默导入其他终端的私钥。请备份重要日志与配置。
 
 ## 下载与试用
 
-[RC26 Windows x64 候选包](https://github.com/CoderLeoX/WindDeck/actions/runs/53054011492/artifacts/18367801771)
+[RC27 Windows x64 候选包](https://github.com/CoderLeoX/WindDeck/actions/runs/53062240254/artifacts/18371650584)
 为当前验收使用的同一不可变产物，尚非正式发行。包含未签名安装 EXE、便携 ZIP、
 SHA-256 清单及许可证说明。GitHub Actions 产物有有效期，且可能需要登录。
 
-- 安装版：`winddeck-0.1.0-rc.26-setup-x64.exe`
-- 便携版：`winddeck-0.1.0-rc.26-portable-x64-with-crt.zip`
-- [精确哈希、验收数据及未完成项](docs/RC26-VALIDATION.md)
-- [历史 RC25 验收](docs/RC25-VALIDATION.md) · [历史 RC24 验收](docs/RC24-VALIDATION.md) · [历史 RC22 验收](docs/RC22-VALIDATION.md) · [RC19 验收](docs/RC19-VALIDATION.md) · [RC6 验收](docs/RC6-VALIDATION.md)
+- 安装版：`winddeck-0.1.0-rc.27-setup-x64.exe`
+- 便携版：`winddeck-0.1.0-rc.27-portable-x64-with-crt.zip`
+- [精确哈希、验收数据及未完成项](docs/RC27-VALIDATION.md)
+- [历史 RC26 验收](docs/RC26-VALIDATION.md) · [历史 RC25 验收](docs/RC25-VALIDATION.md) · [历史 RC24 验收](docs/RC24-VALIDATION.md) · [历史 RC22 验收](docs/RC22-VALIDATION.md) · [RC19 验收](docs/RC19-VALIDATION.md) · [RC6 验收](docs/RC6-VALIDATION.md)
 
 隔离试用时请先核对 SHA-256，使用独立目录的便携包
 （配置存于 `data-winddeck`）或独立安装，避免覆盖其他终端工具配置、凭据或日志。
