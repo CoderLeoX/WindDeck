@@ -372,7 +372,7 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc7-new-feature-tests 41
       # CI-only drive-qualified ESM import URL normalization; no assertions changed.
       $browseTest='tabby-terminal/test/logBrowseMode.test.cjs'
-      Pin (Join-Path $work $browseTest) '30edb561ab8e8bc9a052ca0f45a89b7a9c3dfdaf0bfb748ebe3fd26bb9ed1d38'
+      Pin (Join-Path $work $browseTest) 'e62bde11c4b0b26c7191f33e9f863b1bd8f520a19fc5b0c17f73e0b965d94b58'
       $browseBefore=[IO.File]::ReadAllText((Join-Path $work $browseTest),[Text.UTF8Encoding]::new($false))
       if([regex]::Matches($browseBefore,[regex]::Escape($quickOld)).Count -ne 1){throw 'Pinned log browsing import expression drift'}
       # The extraction-style RC8 test creates only SerialSession.handleReceivedBytes.
