@@ -28,8 +28,8 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
                 i.fas.fa-check.me-2([class.invisible]='!app?.activeTab?.pinned')
                 span(translate) Pin tab
             button(ngbDropdownItem, [disabled]='!app?.activeTab || app?.activeTab?.effectivelyPinned || config.store.commandBlacklist.includes("core:close-tab")', (click)='runWorkspaceAction("core:close-tab")', translate) Close tab
-    .workspace-menu(ngbDropdown, placement='bottom-start')
-        button.btn.workspace-menu-button(type='button', ngbDropdownToggle, translate) View
+    .workspace-menu(ngbDropdown, #workspaceViewMenu='ngbDropdown', placement='bottom-start')
+        button.btn.workspace-menu-button(#workspaceViewToggle='', type='button', ngbDropdownToggle, translate) View
         .dropdown-menu(ngbDropdownMenu)
             button(ngbDropdownItem, [disabled]='!showWindowsProfileControls || workspaceFocusLayout', (click)='toggleProfileTree()')
                 i.fas.fa-check.me-2([class.invisible]='!showProfileSidebar || workspaceFocusLayout')
@@ -39,6 +39,10 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-l")', translate) Split to the left
             button(ngbDropdownItem, [disabled]='!canSplitWorkspace', (click)='runWorkspaceAction("core:split-t")', translate) Split up
             .dropdown-divider
+            button(ngbDropdownItem, [disabled]='!canFocusWorkspacePane("l")', (click)='focusWorkspacePane("l")', (keydown)='workspaceNavigatorLauncherDown($event, workspaceViewMenu)', (keyup)='workspaceNavigatorLauncherUp($event, workspaceViewMenu, workspaceViewToggle)', (focusout)='workspaceNavigatorLauncherBlur()', translate) Focus the pane on the left
+            button(ngbDropdownItem, [disabled]='!canFocusWorkspacePane("r")', (click)='focusWorkspacePane("r")', (keydown)='workspaceNavigatorLauncherDown($event, workspaceViewMenu)', (keyup)='workspaceNavigatorLauncherUp($event, workspaceViewMenu, workspaceViewToggle)', (focusout)='workspaceNavigatorLauncherBlur()', translate) Focus the pane on the right
+            button(ngbDropdownItem, [disabled]='!canFocusWorkspacePane("t")', (click)='focusWorkspacePane("t")', (keydown)='workspaceNavigatorLauncherDown($event, workspaceViewMenu)', (keyup)='workspaceNavigatorLauncherUp($event, workspaceViewMenu, workspaceViewToggle)', (focusout)='workspaceNavigatorLauncherBlur()', translate) Focus the pane above
+            button(ngbDropdownItem, [disabled]='!canFocusWorkspacePane("b")', (click)='focusWorkspacePane("b")', (keydown)='workspaceNavigatorLauncherDown($event, workspaceViewMenu)', (keyup)='workspaceNavigatorLauncherUp($event, workspaceViewMenu, workspaceViewToggle)', (focusout)='workspaceNavigatorLauncherBlur()', translate) Focus the pane below
             button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-nav-previous")', (click)='runWorkspaceAction("core:pane-nav-previous")', translate) Focus previous pane
             button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-nav-next")', (click)='runWorkspaceAction("core:pane-nav-next")', translate) Focus next pane
             button(ngbDropdownItem, [disabled]='!canNavigateWorkspacePanes || config.store.commandBlacklist.includes("core:pane-maximize")', (click)='runWorkspaceAction("core:pane-maximize")', translate) Maximize or restore pane
