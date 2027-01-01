@@ -240,7 +240,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.savePinnedPatterns(this.pinnedState.patterns.map(p => p.text === text ? {...p, color} : p))
     }
 
-    findPinnedPattern (pattern: PinnedMarkPattern): void {
+    findPinnedPattern (pattern: PinnedMarkSnapshot['patterns'][number]): void {
         // Use only the currently rendered, enabled pin in this pane. A
         // replaced drawer row or externally disabled pin must not act.
         const state = this.pinnedState
