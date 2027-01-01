@@ -9,7 +9,7 @@ import {seedRC24LayoutProfile,verifyRC24SavedLayoutAfterRestart} from './rc24-sa
 import assert from 'node:assert/strict'
 import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {randomBytes} from 'node:crypto'
+import {randomBytes,createHash} from 'node:crypto'
 import {mkdir,mkdtemp,writeFile,readFile,rm,realpath,open,lstat,readdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {resolve,join,dirname,isAbsolute} from 'node:path'
@@ -51,6 +51,25 @@ const firewallRules=[]
 let artifactPrograms=[],artifactExclusive=false,artifactStopped=false,report
 let phase='setup',normal=false,guiEvidence=null
 const diagnosticTails={stdout:'',stderr:'',peer:''}
+const restartDiagnostic={started:null,phaseTransitions:[],dockSamples:[],snapshot:null,config:null}
+let restartProcess=false
+function restartPhase(name){phase=name;restartDiagnostic.phaseTransitions.push({name,at:new Date().toISOString(),elapsedMs:Date.now()-restartDiagnostic.started})}
+function boundedObservation(p){return Promise.race([p,delay(2000).then(()=>null)]).catch(()=>null)}
+async function recordRestartFailure(err){
+ if(!a.evidence||restartDiagnostic.started===null)return
+ restartDiagnostic.failure={phase,at:new Date().toISOString(),elapsedMs:Date.now()-restartDiagnostic.started,errorType:err?.name??'Error',errorCode:typeof err?.code==='string'&&/^[A-Z0-9_]{1,40}$/.test(err.code)?err.code:null,bootstrapSeen:normal,processExited:appWatch?.done??null,exitCode:app?.exitCode??null}
+ if(guiEvidence?.checks)restartDiagnostic.checks=Object.fromEntries(Object.entries(guiEvidence.checks).map(([k,v])=>[k,v===true]))
+ try{const raw=await readFile(fixturePaths.configFile);restartDiagnostic.config={bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')}}catch{}
+ if(restartProcess&&cdp){
+   restartDiagnostic.snapshot=await boundedObservation(cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber'),rect=e=>e?{left:e.getBoundingClientRect().left,width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}:null;return {innerWidth,innerHeight,outerWidth,outerHeight,documentWidth:document.documentElement.scrollWidth,treeRect:rect(t),mainRect:rect(m),grabberRect:rect(g),treeRight:t?.classList.contains('workspace-dock-right')??false,treeVisible:!!t?.getClientRects().length,storedRight:localStorage.profileTreeDockSide==='right',storedWidth:Number(localStorage.profileTreeWidth??300),sessionTabs:document.querySelectorAll('ssh-tab,serial-tab').length,focus:document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed'),quickBarCommands:document.querySelectorAll('.workspace-quickbar-panel button.quickbar-command').length,quickBarDisabled:document.querySelectorAll('.workspace-quickbar-panel button.quickbar-command:disabled').length,hasPasswordInput:!!document.querySelector('input[type=password]'),hasDialog:!!document.querySelector('ngb-modal-window,[role=dialog]'),recoveryCount:(()=>{try{return JSON.parse(localStorage.tabsRecovery??'[]').length}catch{return null}})()}})()`))
+   if(restartDiagnostic.snapshot?.sessionTabs===0&&!restartDiagnostic.snapshot.hasPasswordInput&&!restartDiagnostic.snapshot.hasDialog){
+     const png=await boundedObservation(cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true}))
+     if(png?.data){const b=Buffer.from(png.data,'base64');if(b.length>1000&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))await writeFile(join(a.evidence,'restart-failure.png'),b)}
+   }
+ }
+ await writeFile(join(a.evidence,'restart-diagnostic.json'),JSON.stringify(restartDiagnostic,null,2))
+ if(guiEvidence)await writeFile(join(a.evidence,'interaction-gui.json'),JSON.stringify(guiEvidence,null,2))
+}
 const remember=(name,chunk)=>{diagnosticTails[name]=(diagnosticTails[name]+chunk.toString()).slice(-16384)}
 const status=async()=>{try{return JSON.parse(await readFile(state,'utf8'))}catch{return null}}
 async function reservePort(){const s=createServer();await new Promise((r,j)=>{s.once('error',j);s.listen(0,'127.0.0.1',r)});const p=s.address().port;await new Promise(r=>s.close(r));return p}
@@ -127,32 +146,44 @@ try{
  phase='actual-rc8-interaction-gui'
  guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password,configFile:fixturePaths.configFile})
  assert.ok(guiEvidence.pass);guiEvidence.layoutErrors=layoutErrorCount(cdp.events);assert.equal(guiEvidence.layoutErrors,0)
- phase='rc14-full-process-dock-persistence'
+ restartDiagnostic.started=Date.now();restartPhase('rc14-restart-preconditions')
  assert.equal(guiEvidence.dockRestartPrepared?.right,true)
  assert.equal(guiEvidence.dockRestartPrepared?.originalPeersClosed,true)
  const previousPid=app.pid,expectedDockWidth=guiEvidence.dockRestartPrepared.storedWidth
  // The GUI gate finished every old live assertion and closed only its own
  // synthetic sessions. Process restart is deliberately after that, not a
  // relaunch while a live terminal is being used. Reuse exact portable path.
+ restartPhase('rc14-restart-graceful-quit')
  await cdp.eval(`(()=>{setTimeout(()=>require('@electron/remote').app.quit(),100);return true})()`)
  await poll(()=>appWatch.done,15000);assert.equal(app.exitCode,0,'first exact package graceful exit failed')
  cdp.close();cdp=null
+ restartPhase('rc14-restart-owned-process-drain')
  await poll(async()=>!(await artifactProcesses(artifactPrograms)).length,10000)
+ restartPhase('rc14-restart-spawn')
  const restartDebug=await reservePort();normal=false
  app=spawn(exe,['--remote-debugging-address=127.0.0.1','--remote-debugging-port='+restartDebug],{env,stdio:['ignore','pipe','pipe'],windowsHide:true})
- appWatch=watchChild(app,'dock-restarted-package');assert.notEqual(app.pid,previousPid,'expected newly started process')
+ appWatch=watchChild(app,'dock-restarted-package');restartProcess=true;assert.notEqual(app.pid,previousPid,'expected newly started process')
  for(const [name,stream] of [['stdout',app.stdout],['stderr',app.stderr]]){let tail='';stream.on('data',b=>{remember(name,b);tail=(tail+b.toString()).slice(-1024);if(tail.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))normal=true})}
+ restartPhase('rc14-restart-owned-cdp-page')
  const restartedPage=await poll(async()=>{appWatch.check();if(!await checkListener(restartDebug,app.pid,exe))return null;try{const r=await fetch('http://127.0.0.1:'+restartDebug+'/json/list',{signal:AbortSignal.timeout(1000)});return(await r.json()).find(x=>x.type==='page'&&x.url.startsWith('file:')&&x.webSocketDebuggerUrl)}catch{return null}},30000)
+ restartPhase('rc14-restart-validate-cdp-page')
  validatePage(restartedPage.url,dirname(exe));await checkListener(restartDebug,app.pid,exe)
  const restartWS=new URL(restartedPage.webSocketDebuggerUrl);assert.equal(restartWS.hostname,'127.0.0.1');assert.equal(Number(restartWS.port),restartDebug)
  cdp=new CDP(restartWS.toString());await cdp.call('Runtime.enable')
+ restartPhase('rc14-restart-renderer-identity')
  const restartIdentity=await poll(async()=>{appWatch.check();try{return await cdp.eval(`(()=>{if(!window.pluginModules||!document.querySelector('app-root'))return null;const a=require('@electron/remote').app;return {safeMode:!!window.safeModeReason,name:a.getName(),exe:a.getPath('exe'),userData:a.getPath('userData'),sessionData:a.getPath('sessionData')}})()`)}catch{return null}},45000)
+ restartPhase('rc14-restart-identity-assertions')
  assert.equal(restartIdentity.safeMode,false);assert.equal(restartIdentity.name,identity.name);assert.ok(samePath(restartIdentity.exe,exe)&&samePath(restartIdentity.userData,portable)&&inside(portable,restartIdentity.sessionData))
+ restartPhase('rc14-restart-normal-bootstrap')
  await poll(()=>{appWatch.check();return normal||cdp.events.some(x=>x.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))},15000)
+ restartPhase('rc14-restart-content-size')
  await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(1280,660);return true})()`)
- const restartedDock=await poll(async()=>{appWatch.check();return cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber');if(!t||!m||!g||!t.getClientRects().length||innerWidth!==1280)return null;const tr=t.getBoundingClientRect(),mr=m.getBoundingClientRect(),gr=g.getBoundingClientRect();if(!t.classList.contains('workspace-dock-right')||mr.left>=tr.left||gr.left>tr.left+2)return null;return {storedSide:localStorage.profileTreeDockSide,storedWidth:Number(localStorage.profileTreeWidth??300),sidebarWidth:tr.width,contentWidth:mr.width,sessionTabs:document.querySelectorAll('ssh-tab,serial-tab').length,focus:document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed'),documentWidth:document.documentElement.scrollWidth,innerWidth}})()`)},20000)
+ restartPhase('rc14-restart-dock-geometry')
+ const restartedDock=await poll(async()=>{appWatch.check();const sample=await cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber');const witness={innerWidth,innerHeight,tree:!!t,main:!!m,grabber:!!g,visible:!!t?.getClientRects().length,treeRight:t?.classList.contains('workspace-dock-right')??false,treeRect:t?{left:t.getBoundingClientRect().left,width:t.getBoundingClientRect().width}:null,mainLeft:m?.getBoundingClientRect().left??null,grabberLeft:g?.getBoundingClientRect().left??null};if(!t||!m||!g||!t.getClientRects().length||innerWidth!==1280)return {witness,result:null};const tr=t.getBoundingClientRect(),mr=m.getBoundingClientRect(),gr=g.getBoundingClientRect();if(!t.classList.contains('workspace-dock-right')||mr.left>=tr.left||gr.left>tr.left+2)return {witness,result:null};return {witness,result:{storedSide:localStorage.profileTreeDockSide,storedWidth:Number(localStorage.profileTreeWidth??300),sidebarWidth:tr.width,contentWidth:mr.width,sessionTabs:document.querySelectorAll('ssh-tab,serial-tab').length,focus:document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed'),documentWidth:document.documentElement.scrollWidth,innerWidth}}})()`);restartDiagnostic.dockSamples.push({at:new Date().toISOString(),...sample.witness});if(restartDiagnostic.dockSamples.length>10)restartDiagnostic.dockSamples.shift();return sample.result},20000)
+ restartPhase('rc14-restart-dock-assertions')
  assert.equal(restartedDock.storedSide,'right');assert.equal(restartedDock.storedWidth,expectedDockWidth);assert.ok(Math.abs(restartedDock.sidebarWidth-expectedDockWidth)<=2)
  assert.equal(restartedDock.sessionTabs,0,'isolated restart unexpectedly reopened a session');assert.equal(restartedDock.focus,'false');assert.ok(restartedDock.documentWidth<=restartedDock.innerWidth+1)
+ restartPhase('rc14-restart-no-session-recovery')
  await delay(500)
  assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab,serial-tab").length'),0)
  assert.equal(await cdp.eval(`JSON.parse(localStorage.tabsRecovery??'[]').length`),0,'isolated restart recovery state must stay empty')
@@ -162,48 +193,59 @@ try{
  assert.equal(guiEvidence.checks.rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX,true)
  const quickBarGroup=guiEvidence.rc23QuickBarTransfer
  assert.equal(quickBarGroup?.kind,'winddeck.quickbar.group');assert.equal(quickBarGroup?.version,1)
+ restartPhase('rc23-restart-quickbar-restore')
  const restoredQuickBar=await poll(()=>cdp.eval(`(()=>{const buttons=[...document.querySelectorAll('.workspace-quickbar-panel button.quickbar-command')];const imported=buttons.find(e=>e.getAttribute('aria-label')===${JSON.stringify(quickBarGroup.importedName+': '+quickBarGroup.importedTitle)}),original=buttons.find(e=>e.getAttribute('aria-label')==='Escape fixture: Control');return imported&&original&&imported.disabled&&original.disabled?{imported:imported.getAttribute('aria-label'),original:original.getAttribute('aria-label'),noActiveTarget:true}:null})()`),20000)
+ restartPhase('rc23-restart-quickbar-config')
  const restoredQuickBarConfig=await readFile(fixturePaths.configFile,'utf8')
  assert.ok(restoredQuickBarConfig.includes(quickBarGroup.importedName)&&restoredQuickBarConfig.includes(quickBarGroup.importedTitle))
  guiEvidence.rc23QuickBarTransfer.restart={...restoredQuickBar,actualNewProcess:true,isolatedPortableConfig:true}
  guiEvidence.checks.rc23QuickBarPersistenceActualProcessRestartWithoutSession=true
 
+ restartPhase('rc24-restart-picker-binding')
  assert.equal(guiEvidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope,true)
  assert.equal(guiEvidence.checks.rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation,true)
  assert.match(restoredQuickBarConfig,/quickbar-picker:[\s\S]{0,80}F6/,'RC24 F6 binding lost across actual restart')
  guiEvidence.rc24QuickBarPicker.restartBindingPersisted=true
  guiEvidence.checks.rc24NativeQuickBarPickerBindingPersistsActualRestart=true
 
+ restartPhase('rc24-restart-saved-layout')
  guiEvidence.rc24SavedLayout.restart=await verifyRC24SavedLayoutAfterRestart(cdp,{configFile:fixturePaths.configFile,password,evidence:guiEvidence.rc24SavedLayout,poll})
  guiEvidence.checks.rc24LayoutPersistenceActualProcessRestartWithoutSession=true
 
  assert.equal(guiEvidence.checks.rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX,true)
  assert.equal(guiEvidence.checks.rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget,true)
+ restartPhase('rc25-restart-quickbar-modify')
  guiEvidence.rc25QuickBarModify.restart=await verifyRC25QuickBarModifyAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc25QuickBarModify})
  guiEvidence.checks.rc25NativeQuickBarModifyPersistsActualRestartWithoutSession=true
 
  assert.equal(guiEvidence.checks.rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX,true)
  assert.equal(guiEvidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact,true)
+ restartPhase('rc26-restart-quickbar-remove')
  guiEvidence.rc26QuickBarRemove.restart=await verifyRC26QuickBarRemoveAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc26QuickBarRemove})
+ restartPhase('rc28-restart-windterm-import')
  guiEvidence.rc28WindTermImport.restart=await verifyRC28WindTermImportAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc28WindTermImport})
  guiEvidence.checks.rc28WindTermImportActualRestartExact=true
  guiEvidence.checks.rc26NativeQuickBarRemovalPersistsActualRestartWithoutSession=true
 
  assert.equal(guiEvidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX,true)
  assert.equal(guiEvidence.checks.rc28NativeQuickBarMultilineExactTarget,true)
+ restartPhase('rc28-restart-quickbar-multiline')
  guiEvidence.rc28QuickBarMultiline.restart=await verifyRC28QuickBarMultilineAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc28QuickBarMultiline})
  guiEvidence.checks.rc28NativeQuickBarMultilinePersistsActualRestartWithoutSession=true
 
+ restartPhase('rc14-restart-final-layout')
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)
  guiEvidence.dockRestart={...restartedDock,exactPortableIdentity:true,newProcess:true,firstGracefulExit:true,restartLayoutErrors:secondLayoutErrors}
  guiEvidence.checks.dockRightAndWidthPersistActualProcessRestart=true
  if(a.evidence){await cdp.call('Page.enable');const png=Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true})).data,'base64');assert.ok(png.length>1000&&png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));await writeFile(join(a.evidence,'rc14-dock-actual-restart.png'),png);await writeFile(join(a.evidence,'interaction-gui.json'),JSON.stringify(guiEvidence,null,2))}
+ if(a.evidence){restartDiagnostic.completed=true;await writeFile(join(a.evidence,'restart-diagnostic.json'),JSON.stringify(restartDiagnostic,null,2))}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
  report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:false,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
   if(a.evidence)await writeFile(join(a.evidence,'interaction-package-evidence.json'),JSON.stringify(report,null,2))
  }catch(err){
+ try{await recordRestartFailure(err)}catch{console.error('RESTART_DIAGNOSTIC unable to persist bounded observations')}
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
  throw Error('Actual packaged acceptance failed at '+phase+'; see sanitized diagnostic evidence')
  }finally{
