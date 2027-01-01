@@ -194,7 +194,7 @@ test('pane-local Find mark uses exact enabled literal and existing search withou
     s.frontend.getPinnedMarkSnapshot=()=>({...snapshot,patterns:snapshot.patterns.map(p=>({...p}))})
     s.frontend.setPinnedMarks=()=>assert.fail('Find rewrote pins')
     s.panel.pinnedState=snapshot;s.panel.showPinnedPatterns=true;s.panel.queryInput={nativeElement:s.input}
-    s.panel.query='original';s.panel.options.regex=true
+    s.panel.query='original';s.panel.options.regex=true;s.panel.options.caseSensitive=false;s.panel.options.wholeWord=true
     for(const stale of [{...pattern},disabled])s.panel.findPinnedPattern(stale)
     assert.equal(s.panel.query,'original');assert.equal(s.calls.length,0)
     s.frontend.getPinnedMarkSnapshot=()=>({...snapshot,patterns:[]});s.panel.findPinnedPattern(pattern)
@@ -205,6 +205,14 @@ test('pane-local Find mark uses exact enabled literal and existing search withou
     const call=s.calls.filter(c=>c[0]==='find').at(-1);assert.equal(call[2].regex,true);assert.equal(call[2].caseSensitive,true)
     const regexp=new RegExp(call[1],'g');assert.deepEqual(String.raw`a|b\中 ab中 axb中`.match(regexp),[pattern.text])
     assert.deepEqual(snapshot.patterns,[pattern,disabled]);assert.equal(s.calls.filter(c=>c[0]==='save').length,0);assert.equal(s.focus(),0);assert.equal(s.inputFocus(),1)
-    s.panel.toggleMultiMark();assert.equal(s.panel.query,'original')
+    s.panel.toggleMultiMark();assert.equal(s.panel.query,'original');assert.equal(s.panel.options.caseSensitive,false);assert.equal(s.panel.options.wholeWord,true)
+    s.panel.findPinnedPattern(pattern);s.panel.findPinnedPattern(pattern)
+    s.panel.options.caseSensitive=false;s.panel.saveSearchOptions()
+    assert.equal(s.panel.options.caseSensitive,false);assert.equal(s.panel.options.wholeWord,true)
+    assert.equal(s.panel.config.store.terminal.searchOptions.caseSensitive,false);assert.equal(s.panel.config.store.terminal.searchOptions.wholeWord,true)
+    assert.equal(s.calls.filter(x=>x[0]==='save').length,1)
+    s.panel.findPinnedPattern(pattern);assert.equal(s.panel.options.caseSensitive,true);assert.equal(s.panel.options.wholeWord,false)
+    s.panel.showPinnedPatterns=false;s.panel.ngOnChanges({frontend:{firstChange:false}})
+    assert.equal(s.panel.multiMark,false);assert.equal(s.panel.options.caseSensitive,false);assert.equal(s.panel.options.wholeWord,true)
     s.panel.ngOnDestroy()
 })

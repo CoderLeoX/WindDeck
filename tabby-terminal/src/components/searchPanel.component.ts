@@ -37,6 +37,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     private holdTimer: ReturnType<typeof setTimeout> | null = null
     private repeatTimer: ReturnType<typeof setInterval> | null = null
     private pendingButton: { target: HTMLButtonElement, key: string }|null = null
+    private pinnedFindOptions?: { caseSensitive?: boolean, wholeWord?: boolean, findCase: boolean, findWhole: boolean }
     // Only keys born on the new Find action need custody outside this view.
     // Keep key identifiers, never a DOM/view or frontend reference.
     private static findHeldKeys = new Set<string>()
@@ -103,6 +104,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
             }
         })
         if (!changes.frontend.firstChange) {
+            this.restorePinnedFindOptions()
             this.multiMark = false
             this.query = ''
             this.normalQuery = ''
@@ -114,6 +116,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
 
     toggleMultiMark (): void {
         if (this.multiMark) {
+            this.restorePinnedFindOptions()
             this.query = this.normalQuery
         } else {
             this.normalQuery = this.query
@@ -250,10 +253,25 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.query = pattern.text.replace(/[\\|]/g, '\\$&')
         // These options are local until the user explicitly changes/saves
         // ordinary search options. Never change the stored pins or colors.
+        this.pinnedFindOptions = {
+            caseSensitive: this.pinnedFindOptions ? this.pinnedFindOptions.caseSensitive : this.options.caseSensitive,
+            wholeWord: this.pinnedFindOptions ? this.pinnedFindOptions.wholeWord : this.options.wholeWord,
+            findCase: current.caseSensitive, findWhole: current.wholeWord,
+        }
         this.options = { ...this.options, caseSensitive: current.caseSensitive, wholeWord: current.wholeWord }
         this.frontend.cancelSearch(false)
         this.onQueryChange()
         this.queryInput?.nativeElement.focus()
+    }
+
+    private restorePinnedFindOptions (preserveExplicitChange = false): void {
+        const previous = this.pinnedFindOptions
+        if (!previous) { return }
+        // Save is triggered by a visible option toggle. Keep that changed
+        // value, but never persist another untouched, pin-derived option.
+        if (!preserveExplicitChange || this.options.caseSensitive === previous.findCase) { this.options.caseSensitive = previous.caseSensitive }
+        if (!preserveExplicitChange || this.options.wholeWord === previous.findWhole) { this.options.wholeWord = previous.wholeWord }
+        this.pinnedFindOptions = undefined
     }
 
     removePinnedPattern (text: string): void {
@@ -343,6 +361,8 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.pendingButton = null
     }
 
+    @HostListener('window:blur') onPanelWindowBlur (): void { this.pendingButton = null }
+
     onSearchEscape (event: KeyboardEvent): void {
         event.stopPropagation()
         if (event.isComposing) { return }
@@ -409,6 +429,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     }
 
     saveSearchOptions (): void {
+        this.restorePinnedFindOptions(true)
         this.config.store.terminal.searchOptions.regex = this.options.regex
         this.config.store.terminal.searchOptions.caseSensitive = this.options.caseSensitive
         this.config.store.terminal.searchOptions.wholeWord = this.options.wholeWord
