@@ -66,8 +66,16 @@ export class LogTailPreviewComponent {
     ngDoCheck (): void {
         const result = this.preview?.result
         if (this.snapshot !== result) {
-            this.resetFind()
-            this.snapshot = result
+            if (this.snapshot && result && this.snapshot.anchor === result.anchor) {
+                // An explicit adjacent page uses the same anchored current
+                // file. Keep the local query, but never its previous offsets.
+                this.snapshot = result
+                this.pending = undefined
+                this.updateFind()
+            } else {
+                this.resetFind()
+                this.snapshot = result
+            }
         }
     }
 
@@ -131,7 +139,7 @@ export class LogTailPreviewComponent {
     navigateFind (step: 1|-1): void {
         const result = this.preview?.result
         const box = this.textPreview?.nativeElement
-        if (!this.findOpen || !result || result !== this.snapshot || !box || !box.getClientRects().length ||
+        if (!this.findOpen || this.preview?.opening || !result || result !== this.snapshot || !box || !box.getClientRects().length ||
             !this.element.nativeElement.contains(document.activeElement) || !this.findMatches.length ||
             box.value !== result.text.replace(/\r\n?/g, '\n')) return
         const count = this.findMatches.length

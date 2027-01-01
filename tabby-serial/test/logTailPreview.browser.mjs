@@ -22,7 +22,7 @@ const controller=new SerialRecordingController(undefined,(o,n)=>new DailySession
 const helper=new LogTailPreview(controller)
 assert.ok(controller.start({directory:dir,timestampText:true,timestampFormat:'%v'},'fixture','COM-FAKE'))
 controller.append(Buffer.from('初始 <script>literal</script>🙂\n'),false,before);await controller.flush()
-let previews=0
+let previews=0,pages=0
 const state=()=>({path:controller.currentLogPath})
 const src=read('tabby-terminal/src/components/logTailPreview.component.ts')
 const html=pug.render(read('tabby-terminal/src/components/logTailPreview.component.pug'),{doctype:'html'})
@@ -40,7 +40,9 @@ class ProxyPreview {
  get available(){return this.recording.path?.endsWith('.log')===true}
  get result(){return this.snapshot?.path===this.recording.path?this.snapshot:undefined}
  close(){this.snapshot=null;this.closed=true}
- async refresh(){this.opening=true;try{const d=await request('preview');if(!this.closed){this.recording.path=d.path;this.snapshot=d.result;this.error=d.error}}finally{this.opening=false;window.app?.tick()}}
+ async read(action,paging=false){this.opening=true;const old=this.result;try{const d=await request(action);if(!this.closed){this.recording.path=d.path;if(paging&&old&&d.result?.anchor?.path===old.anchor.path&&d.result.anchor.size===old.anchor.size)d.result.anchor=old.anchor;this.snapshot=d.result;this.error=d.error}}finally{this.opening=false;window.app?.tick()}}
+ async refresh(){if(this.opening)return;this.snapshot=undefined;await this.read('preview')}
+ async page(direction){const s=this.result;if(!s||this.opening)return;const n=direction==='older'?s.page+1:direction==='newer'?s.page-1:0;if(n<0||n>s.lastPage||n===s.page)return;await this.read('page/'+direction,true)}
 }
 const findHelper={};new Function('exports',${JSON.stringify(ts.transpileModule(read('tabby-terminal/src/recording/logTailFind.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2016}}).outputText)})(findHelper);
 const exp={};new Function('require','exports','CommonModule',${JSON.stringify(code)})(k=>k==='@angular/core'?ng:k.endsWith('logTailFind')?findHelper:{LogTailPreview:ProxyPreview},exp,CommonModule);
@@ -71,8 +73,10 @@ const server=createServer(async(req,res)=>{
   if(path==='/xterm.css'){res.setHeader('Content-Type','text/css');res.end(readFileSync(resolve(root,'node_modules/@xterm/xterm/css/xterm.css')));return}
   if(!path.startsWith('/api/')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/xterm.css"><wd-fixture></wd-fixture><script src="/bundle.js"></script>');return}
   if(path==='/api/rotate'){controller.append(Buffer.from('新片段🙂\n'),false,after);await controller.flush()}
-  if(path==='/api/bulk'){controller.append(Buffer.from('A'.repeat(65536)+'\r\n中文🙂 NEEDLE\r\n'),false,after);await controller.flush()}
+  if(path==='/api/bulk'){controller.append(Buffer.from('EARLY中文🙂\r\n'+'A'.repeat(65536)+'\r\n中文🙂 NEEDLE\r\n'),false,after);await controller.flush()}
   if(path==='/api/preview'){previews++;await helper.refresh()}
+  if(path==='/api/append'){controller.append(Buffer.from('AFTER-ANCHOR\n'),false,after);await controller.flush()}
+  if(path.startsWith('/api/page/')){pages++;await helper.page(path.split('/').at(-1))}
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...state(),result:helper.result,error:helper.error}))
  }catch(e){res.statusCode=500;res.end(String(e))}
 })
@@ -187,6 +191,38 @@ try{
  assert.match(await large.locator('.log-find-controls [role=status]').innerText(),/4096\+ matches/)
  await query.fill('中文🙂');await large.getByRole('button',{name:'Next match'}).click()
  assert.equal(await area.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'中文🙂')
+ // Actual page controls, literal retained only within original anchor.
+ await large.context().grantPermissions(['clipboard-read','clipboard-write'])
+ const range=large.locator('[aria-label="Text log page range"]'),older=large.getByRole('button',{name:'Older page'}),newer=large.getByRole('button',{name:'Newer page'}),tail=large.getByRole('button',{name:'Tail page'})
+ const originalTail=await area.inputValue(),originalRange=await range.innerText()
+ assert.match(originalRange,/Page 1 \/ 2/);assert.equal(await newer.getAttribute('aria-disabled'),'true');assert.equal(await tail.getAttribute('aria-disabled'),'true')
+ await query.fill('EARLY中文🙂');assert.equal(await large.getByRole('button',{name:'Next match'}).isDisabled(),true)
+ // Held page activation is release-only; moving focus to xterm prevents
+ // pending navigation or leaked Enter when it repeats after movement.
+ await older.focus();await large.keyboard.down('Enter');await large.evaluate(()=>window.delayedFocus());assert.equal(await older.evaluate(e=>document.activeElement===e),true)
+ await large.locator('#tb .xterm-screen').click();await large.keyboard.down('Enter');await large.keyboard.up('Enter');assert.equal(pages,0)
+ assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
+ await older.focus();await large.keyboard.press('Enter')
+ await large.waitForFunction(()=>document.querySelector('[aria-label="Text log page range"]')?.textContent.includes('Page 2 / 2'))
+ assert.equal(pages,1);assert.equal(await query.inputValue(),'EARLY中文🙂');assert.match(await large.locator('.log-find-controls [role=status]').innerText(),/^1 matches/)
+ await large.getByRole('button',{name:'Next match'}).click();assert.equal(await area.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'EARLY中文🙂')
+ await large.keyboard.press('Control+c');assert.equal(await large.evaluate(()=>navigator.clipboard.readText()),'EARLY中文🙂')
+ const olderText=await area.inputValue();assert.ok(olderText.includes('EARLY中文🙂'));assert.ok(Buffer.byteLength(olderText)<=65536)
+ await large.evaluate(()=>fetch('/api/append').then(r=>r.json()))
+ await newer.click();await large.waitForFunction(value=>document.querySelector('[aria-label="Text log page range"]')?.textContent.trim()===value,originalRange)
+ assert.equal(pages,2);assert.equal(await area.inputValue(),originalTail);assert.equal(await query.inputValue(),'EARLY中文🙂')
+ await older.click();await large.waitForFunction(()=>document.querySelector('[aria-label="Text log page range"]')?.textContent.includes('Page 2 / 2'))
+ assert.equal(pages,3);assert.equal(await area.inputValue(),olderText);assert.equal(await query.inputValue(),'EARLY中文🙂')
+ // The disabled older boundary performs no hidden IO even from keyboard.
+ await older.focus();await large.keyboard.press('Enter');assert.equal(pages,3)
+ await tail.click();await large.waitForFunction(value=>document.querySelector('[aria-label="Text log page range"]')?.textContent.trim()===value,originalRange)
+ assert.equal(pages,4);assert.equal(await area.inputValue(),originalTail);assert.equal(await query.inputValue(),'EARLY中文🙂')
+ // Explicit refresh includes appended bytes and clears the old query/anchor.
+ await large.getByRole('button',{name:'Refresh preview'}).click()
+ await large.waitForFunction(()=>document.querySelector('textarea[aria-label="Read-only text log preview"]')?.value.includes('AFTER-ANCHOR'))
+ assert.equal(await query.count(),0);assert.notEqual(await range.innerText(),originalRange)
+ await large.getByRole('button',{name:'Find in snapshot'}).click()
+ assert.equal(await query.inputValue(),'');assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
  await query.fill('');await query.focus();await large.keyboard.down('b');await large.keyboard.down('c')
  await large.evaluate(()=>{window.fixture.showPreview=false;window.app.tick()})
  await large.locator('#tb .xterm-screen').click()
@@ -196,7 +232,7 @@ try{
  assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],['b','c']])
  assert.deepEqual(errors,[])
  samples.sort((a,b)=>a-b)
- console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,terminalUnintendedTX:0,find:true,capped:4096,largeSnapshotBytes,queryEditP95ms:samples[18]}))
+ console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,explicitPageReads:pages,anchoredPageFind:true,pageClipboard:true,heldPageActivationNoTX:true,terminalUnintendedTX:0,find:true,capped:4096,largeSnapshotBytes,queryEditP95ms:samples[18]}))
  await large.close()
 }finally{
  await browser?.close();await new Promise(r=>server.close(r));helper.close();await controller.stop();rmSync(dir,{recursive:true,force:true})
