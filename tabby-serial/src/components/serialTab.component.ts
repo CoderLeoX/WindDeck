@@ -13,7 +13,7 @@ import type { XModemBlockSize, XModemMode } from '../xmodemSender'
 import { normalizeSerialRecordingSettings, SerialRecordingController, SerialRecordingClosePreparation } from '../serialRecording'
 import { encodeTextPayload, parseHexPayload, SerialLineEnding, SerialRxHexCapture, splitPacedText } from '../serialPayload'
 
-// Only keys physically born on the YMODEM receive launcher belong here.
+// Only keys physically born on the guarded YMODEM receive / ZMODEM upload launchers belong here.
 // Native pickers may return focus to xterm before a held key is released.
 const yReceiveHeldKeys = new Set<string>()
 const yReceiveKeyTarget = new WeakMap<EventTarget, symbol>()
@@ -159,6 +159,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable && !!this.xmodemFile &&
             !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
+    get zmodemUploadAvailable (): boolean { return this.ymodemUploadAvailable }
     get ymodemReceiveAvailable (): boolean {
         return this.platform.supportsLocalFileBrowser && this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
             !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
@@ -699,6 +700,74 @@ Mode: YMODEM CRC, single file. Start the remote receiver manually before sending
         }
     }
 
+    async startZmodemUpload (): Promise<void> {
+        const session = this.session, file = this.xmodemFile, endpoint = this.quickCommandEndpoint
+        if (!session || !file || !endpoint || !this.zmodemUploadAvailable) return
+        const generation = this.sessionGeneration, safety = this.inputSafetyGeneration
+        const name = file.name, size = file.size
+        this.cancelPacedSend('ZMODEM preparing')
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        this.xmodemSent = 0
+        this.xmodemTotal = size
+        this.xmodemStatus = 'Preparing ZMODEM file…'
+        const ownsUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsSession = () => ownsUI() && this.session === session && this.sessionGeneration === generation && this.quickCommandEndpoint === endpoint && session.open
+        let lease: ReturnType<SerialSession['reserveZmodemUpload']> | undefined
+        let bytes: Uint8Array | undefined
+        let invalidated = false, armed = false
+        // Native dialog focus changes do not blur the active pane; switching
+        // panes, even away then back, permanently invalidates preparation.
+        const blur = this.blurred$.subscribe(() => { if (!armed) { invalidated = true; lease?.release() } })
+        const canArm = () => ownsSession() && this.hasFocus && !invalidated && !this.logBrowseMode && !this.alternateScreenActive &&
+            this.inputSafetyGeneration === safety && this.xmodemFile === file && file.name === name && file.size === size && lease?.isCurrent() === true
+        try {
+            lease = session.reserveZmodemUpload(name, size)
+            // Own a private snapshot even if a caller-provided File-like object
+            // retains or mutates its ArrayBuffer after this read.
+            const buffer = await file.arrayBuffer()
+            if (buffer.byteLength !== size) throw new Error('Selected file size changed while reading.')
+            if (!canArm()) { if (ownsUI()) this.xmodemStatus = 'ZMODEM preparation cancelled; no bytes sent.'; return }
+            bytes = Uint8Array.from(new Uint8Array(buffer))
+            if (!canArm()) { if (ownsUI()) this.xmodemStatus = 'ZMODEM preparation cancelled; no bytes sent.'; return }
+            // A confirmed hash identifies the immutable snapshot, not a path
+            // that could be changed/re-read after confirmation.
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('')
+            if (!canArm()) { if (ownsUI()) this.xmodemStatus = 'ZMODEM preparation cancelled; no bytes sent.'; return }
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning', message: 'Upload one file over ZMODEM?',
+                detail: `Session: ${endpoint} at ${lease.baudRate} baud
+Upload file: ${name} (${size} bytes)
+SHA-256: ${hash}
+Mode: ZMODEM CRC16/32, segmented single file (1 byte to 64 MiB, maximum 2 hours). Start a compatible remote receiver manually. This never runs a shell or boot command and does not automatically start the remote receiver. Existing-file protection is requested, but the remote receiver controls its filesystem. Cancelling or uncertain completion closes this serial session; the remote receiver may retain a partial or complete file.`,
+                buttons: ['Cancel', 'Upload'], defaultId: 0, cancelId: 0,
+            })
+            if (!canArm() || confirmation.response !== 1) {
+                if (ownsUI()) this.xmodemStatus = 'ZMODEM upload cancelled; no bytes sent.'
+                return
+            }
+            // No await between final target validation and the synchronous
+            // reservation-to-transfer transition of the same native stream.
+            armed = true
+            this.xmodemStatus = 'Waiting for a fresh ZMODEM receiver…'
+            const result = await lease.send(bytes, ack => {
+                if (ownsSession()) { this.xmodemSent = ack; this.xmodemStatus = 'ZMODEM uploading (acknowledged data)…' }
+            })
+            if (ownsUI()) {
+                this.xmodemSent = result.acknowledged
+                this.xmodemStatus = result.status === 'success' ? (ownsSession() ? 'ZMODEM upload acknowledged by receiver.' : 'Upload interrupted; verify the remote file before retrying.')
+                    : result.status + ': ' + (result.error ?? '') + (result.requiresClose ? ' Reconnect and verify the remote file before retrying.' : '')
+            }
+        } catch (error) {
+            if (ownsUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            blur.unsubscribe()
+            lease?.release()
+            bytes?.fill(0)
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
     async startXmodemReceive (): Promise<void> {
         const session = this.session
         const endpoint = this.quickCommandEndpoint
@@ -774,13 +843,14 @@ Start the remote sender manually before receiving. This sends protocol control b
         }
     }
 
-    yReceiveLauncherKey (event: KeyboardEvent): void {
+    yReceiveLauncherKey (event: KeyboardEvent, zUpload = false): void {
         const activation = event.key === 'Enter' || event.key === ' '
         if (event.type === 'keyup') {
             if (yReceiveActivateOnRelease.has(event)) {
                 yReceiveActivateOnRelease.delete(event)
                 event.stopPropagation()
-                void this.startYmodemReceive()
+                if (zUpload) void this.startZmodemUpload()
+                else void this.startYmodemReceive()
             }
             return
         }
@@ -803,8 +873,10 @@ Start the remote sender manually before receiving. This sends protocol control b
             yReceivePending = { id, token }
         }
     }
-    yReceiveLauncherClick (): void {
-        if (!yReceiveHeldKeys.size) void this.startYmodemReceive()
+    yReceiveLauncherClick (zUpload = false): void {
+        if (yReceiveHeldKeys.size) return
+        if (zUpload) void this.startZmodemUpload()
+        else void this.startYmodemReceive()
     }
 
     async startYmodemReceive (): Promise<void> {

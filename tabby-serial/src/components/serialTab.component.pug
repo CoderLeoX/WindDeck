@@ -104,6 +104,10 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             strong YMODEM upload (single file, CRC)
             button.btn.btn-sm.btn-outline-primary((click)='startYmodemUpload()', [disabled]='!ymodemUploadAvailable') Upload with YMODEM
         .text-muted YMODEM uses the selected file above and sends its basename and exact length. Start a compatible receiver manually. Explicit confirmation required.
+        .serial-payload-controls
+            strong ZMODEM upload (manual, single file)
+            button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event, true)', (keyup)='yReceiveLauncherKey($event, true)', (click)='yReceiveLauncherClick(true)', [disabled]='!zmodemUploadAvailable') Upload with ZMODEM
+        .text-muted ZMODEM sends only the selected file after explicit confirmation and a fresh receiver response. No automatic detection, remote command, download, or batch. Remote existing-file protection is requested, not guaranteed.
         .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
             select.form-select.form-select-sm([(ngModel)]='xmodemReceiveMode', [disabled]='xmodemBusy', aria-label='XMODEM receive mode')
                 option([ngValue]="'crc'") CRC (128 / 1K)
@@ -114,6 +118,6 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             strong YMODEM receive (single file, CRC)
             button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event)', (keyup)='yReceiveLauncherKey($event)', (click)='yReceiveLauncherClick()', [disabled]='!ymodemReceiveAvailable') Receive with YMODEM
         .text-muted(*ngIf='xmodemReceiveAvailable') YMODEM uses the declared length, not padding. Select a new local destination, then confirm the exact serial session. No remote filename is used as a local path.
-        .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; last block padded with 0x1A)
+        .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; XMODEM wire blocks may be padded with 0x1A)
         progress.w-100(*ngIf='xmodemTotal', [value]='xmodemSent', [max]='xmodemTotal')
         .serial-payload-feedback(role='status') {{xmodemStatus}} {{xmodemSent}} / {{xmodemTotal}}
