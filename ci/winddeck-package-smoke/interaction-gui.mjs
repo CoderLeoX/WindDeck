@@ -1,3 +1,4 @@
+import {verifyRC28QuickBarMultiline} from './rc28-quickbar-multiline-native.mjs'
 import {verifyRC26QuickBarRemove} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
 import assert from 'node:assert/strict'
@@ -1981,6 +1982,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
   evidence.rc26TabDrag=await verifyRC26TabDrag(cdp,{wait,click,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,progress:value=>{evidence.rc26TabDrag=value}})
   evidence.checks.rc26NativeTabDragCancelAndRecoveryExact=true
+  evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX=true
+  evidence.checks.rc28NativeQuickBarMultilineExactTarget=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

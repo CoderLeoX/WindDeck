@@ -2,14 +2,20 @@
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Marker,
- [Parameter(Mandatory=$true)][ValidateSet('Escaped','Literal')][string]$Mode,
+ [Parameter(Mandatory=$true)][ValidateSet('Escaped','Literal','Multiline')][string]$Mode,
  [Parameter(Mandatory=$true)][string]$Endpoint,
- [ValidateSet('Cancel','Send')][string]$Action
+ [ValidateSet('Cancel','Send')][string]$Action,
+ [string]$ExpectedCommandUtf8Base64
 )
 $ErrorActionPreference='Stop'
 if(!$Marker.StartsWith('QUICKBAR_SMOKE_ESCAPE_') -or $Endpoint -notmatch '^127\.0\.0\.1:[0-9]+$'){throw 'Expected isolated fixture'}
-$CommandText=if($Mode -eq 'Escaped'){$Marker+'\u0003'}else{$Marker+'\x03'}
-$ExpectedPrompt=if($Mode -eq 'Escaped'){'Send interpreted escape sequence?'}else{'Send text without Enter?'}
+$CommandText=if($Mode -eq 'Multiline'){
+ if(!$ExpectedCommandUtf8Base64 -or $ExpectedCommandUtf8Base64.Length -gt 4096){throw 'Expected bounded multiline fixture preview'}
+ $decoded=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ExpectedCommandUtf8Base64))
+ if(!$decoded.Contains($Marker) -or !$decoded.Contains('\r\n')){throw 'Expected exact multiline fixture'}
+ $decoded
+}elseif($Mode -eq 'Escaped'){$Marker+'\u0003'}else{$Marker+'\x03'}
+$ExpectedPrompt=if($Mode -in @('Escaped','Multiline')){'Send interpreted escape sequence?'}else{'Send text without Enter?'}
 $owner=Get-Process -Id $OwnerPid -ErrorAction Stop
 if($owner.ProcessName -ne 'WindDeck'){throw 'Expected only disposable WindDeck parent'}
 Add-Type -AssemblyName UIAutomationClient
