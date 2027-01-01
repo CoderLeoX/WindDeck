@@ -165,7 +165,7 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     await mkdir(created);const destinationRoot=await realpath(created)
     assert.ok(samePath(destinationRoot,created)&&samePath(dirname(destinationRoot),parent),'Synthetic canonical root must retain exact leaf and parent')
     const paths=Object.fromEntries(['chooser-cancel','confirm-cancel','success','race','cancel-button','cancel-ctrlc','late','overcap','drain-failure'].map(n=>[n,join(destinationRoot,n+'.bin')]))
-    const v=await vectors(run,python),evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,independentPythonCrc:true,nativeDialogs:[],clickAttempts:[],checks:{}}
+    const v=await vectors(run,python),evidence={pass:false,physicalSerialOpenTested:false,physicalSerialRxTxTested:false,syntheticNativeBoundary:true,independentPythonCrc:true,nativeDialogs:[],clickAttempts:[],keyWitness:{focusAttempts:[],dispatches:[],timeline:[]},checks:{}}
     const guiClick=(selector,text)=>click(cdp,selector,text,evidence.clickAttempts)
     const clean=async()=>{const x=await stats(cdp);assert.deepEqual(x.faults,[]);assert.deepEqual(x.unexpectedTx,[]);return x}
     const scenario=async name=>(await stats(cdp)).scenarios.find(t=>t.name===name)
@@ -179,9 +179,62 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
     }
     const choose=async(name,approve=true)=>{await guiClick(receiveButtons,'Receive with YMODEM');await native('SaveSelect',paths[name]);await native(approve?'ConfirmReceive':'ConfirmCancel',paths[name])}
     const openPanel=async()=>{if(!await cdp.eval(`!!document.querySelector(${js(receivePanel)})`))await guiClick(toolbar,'XMODEM');await wait('YMODEM receive control enabled',()=>enabled(cdp))}
-    const keyEvent=(type,key,code,vk,autoRepeat=false)=>cdp.call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,autoRepeat,...(type==='keyDown'&&key.length===1?{text:key,unmodifiedText:key}:{})})
-    const focusButton=()=>cdp.eval(`(()=>{const b=[...document.querySelectorAll(${js(receiveButtons)})].filter(e=>!e.disabled&&e.getClientRects().length&&e.textContent.trim()==='Receive with YMODEM');if(b.length!==1)return false;b[0].scrollIntoView({block:'center'});b[0].focus();return document.activeElement===b[0]})()`)
-    const focusTerminal=async()=>{await guiClick('serial-tab .xterm-screen');await wait('native terminal focus',()=>cdp.eval("document.activeElement?.matches('serial-tab .xterm-helper-textarea')===true"))}
+    // Observe real trusted DOM key events before the dynamically installed
+    // product custody guard. Never synthesize DOM key events, clear custody,
+    // or retry any dispatched key. Focus re-acquisition is pre-key only.
+    const witnessKey='__wdRc28YReceiveKeyWitness'
+    const witness=(expr)=>cdp.eval(`(()=>{const w=window[${js(witnessKey)}];if(!w)throw Error('Missing strict key witness');return ${expr}})()`)
+    const installWitness=async()=>assert.ok(await cdp.eval(`(()=>{const key=${js(witnessKey)};if(window[key])throw Error('Duplicate key witness');
+        const events=[],ids=new WeakMap();let serial=0;
+        const id=e=>{if(!e||typeof e!=='object')return null;if(!ids.has(e))ids.set(e,++serial);return ids.get(e)}
+        const button=()=>{const a=[...document.querySelectorAll(${js(receiveButtons)})].filter(e=>e.isConnected&&!e.disabled&&e.getClientRects().length&&e.textContent.trim()==='Receive with YMODEM');return a.length===1?a[0]:null}
+        const kind=e=>e===button()?'launcher':e?.matches?.('serial-tab .xterm-helper-textarea')?'terminal':'other'
+        const node=e=>({id:id(e),kind:kind(e),tag:e?.tagName??null,connected:!!e?.isConnected,disabled:!!e?.disabled})
+        const active=()=>({...node(document.activeElement),hasFocus:document.hasFocus(),cursor:events.length})
+        const append=e=>{if(events.length>=256)throw Error('Key witness bound exceeded');events.push(e)}
+        const keys=e=>append({type:e.type,key:e.key,code:e.code,trusted:e.isTrusted,repeat:e.repeat,modifier:!!(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||e.isComposing),target:node(e.target),active:active()})
+        const focus=e=>append({type:e.type,focused:document.hasFocus(),target:node(e.target),related:node(e.relatedTarget),active:active()})
+        document.addEventListener('keydown',keys,true);document.addEventListener('keyup',keys,true)
+        document.addEventListener('focusout',focus,true);document.addEventListener('focusin',focus,true)
+        window.addEventListener('blur',focus);window.addEventListener('focus',focus)
+        const w={active,events,focusButton(){const b=button();if(!b)return false;b.scrollIntoView({block:'center'});b.focus();return document.activeElement===b},dispose(){document.removeEventListener('keydown',keys,true);document.removeEventListener('keyup',keys,true);document.removeEventListener('focusout',focus,true);document.removeEventListener('focusin',focus,true);window.removeEventListener('blur',focus);window.removeEventListener('focus',focus);delete window[key]}}
+        Object.defineProperty(window,key,{value:w,configurable:true});return true})()`))
+    let expectedFocus=null
+    const exact=(x,kind,id)=>x?.kind===kind&&x?.id!==null&&(id===undefined||x.id===id)&&x.connected&&!x.disabled&&x.hasFocus
+    const settleFocus=async(kind,reacquire)=>{
+        const deadline=Date.now()+8000,row={kind,reacquire,attempts:[]};evidence.keyWitness.focusAttempts.push(row)
+        while(Date.now()<deadline&&row.attempts.length<24){
+            if(reacquire)await witness('w.focusButton()')
+            const p=await witness('w.active()')
+            await delay(125);const q=await witness('w.active()')
+            await delay(125);const r=await witness('w.active()')
+            row.attempts.push({p,q,r})
+            if(exact(p,kind)&&exact(q,kind,p.id)&&exact(r,kind,p.id)&&p.cursor===q.cursor&&q.cursor===r.cursor){expectedFocus={kind,id:r.id};return true}
+            await delay(100)
+        }
+        throw Error('RC28 exact pre-dispatch '+kind+' focus never settled')
+    }
+    const focusButton=()=>settleFocus('launcher',true)
+    const focusTerminal=async()=>{await guiClick('serial-tab .xterm-screen');await settleFocus('terminal',false)}
+    const keyEvent=async(type,key,code,vk,autoRepeat=false)=>{
+        const before=await witness('w.active()'),row={type,key,code,autoRepeat,expected:expectedFocus,before};evidence.keyWitness.dispatches.push(row)
+        assert.ok(expectedFocus&&exact(before,expectedFocus.kind,expectedFocus.id),'Exact pre-key active element changed: '+JSON.stringify(row))
+        row.dispatched=true
+        await cdp.call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk,autoRepeat,...(type==='keyDown'&&key.length===1?{text:key,unmodifiedText:key}:{})})
+        // Wait only for evidence of this one already dispatched key; never send again.
+        await poll(async()=>{const a=await witness('w.events.slice('+before.cursor+')');return a.some(e=>e.type==='keydown'||e.type==='keyup')},1500)
+        const observed=await witness('w.events.slice('+before.cursor+')')
+        row.observed=observed;evidence.keyWitness.timeline=await witness('w.events')
+        const keys=observed.filter(x=>x.type==='keydown'||x.type==='keyup')
+        assert.equal(keys.length,1,'Exactly one trusted DOM event per CDP key required: '+JSON.stringify(row))
+        const e=keys[0];row.event=e
+        assert.equal(e.type,type==='keyUp'?'keyup':'keydown');assert.equal(e.key,key);assert.equal(e.code,code);assert.equal(e.repeat,autoRepeat);assert.equal(e.trusted,true);assert.equal(e.modifier,false)
+        assert.equal(e.target.id,expectedFocus.id);assert.equal(e.target.kind,expectedFocus.kind);assert.ok(exact(e.active,expectedFocus.kind,expectedFocus.id),'Actual event active focus changed')
+        // Any focus transition before the matching event invalidates this
+        // witness. Focus may leave only AFTER keyup (native chooser).
+        assert.equal(observed.slice(0,observed.indexOf(e)).filter(x=>x.type==='focusout'||x.type==='blur').length,0,'Focus moved before actual key')
+        return e
+    }
     const reconnect=async()=>{const n=(await stats(cdp)).opens.length;await guiClick(toolbar,'Connect');await wait('same synthetic port reconnect',async()=>{const x=await stats(cdp);return x.active&&x.opens.length===n+1});await openPanel()}
     const arm=async name=>fixture(cdp,`(f.arm(${js(name)},${js(plan(v,name))},${js(v.trailer)}),true)`)
     const wire=name=>plan(v,name).flatMap(s=>s.out)
@@ -242,6 +295,7 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await wait('unarmed ordinary marker rendered',()=>cdp.eval("document.querySelector('serial-tab .xterm-rows')?.textContent.includes('WD_Y_UNARMED_END')"))
         await clean();await fixture(cdp,'(f.unarmedComplete(),true)');evidence.checks.unarmedZeroTX=true;evidence.unarmedBytes=unarmed.length
         await openPanel()
+        await installWitness()
         // Real release-only activation: keyboard hold + pointer cannot open
         // chooser, nor can later physical repeats reach the selected xterm.
         assert.ok(await focusButton());await keyEvent('rawKeyDown','Enter','Enter',13);await keyEvent('rawKeyDown','Enter','Enter',13,true);await delay(100)
@@ -252,8 +306,18 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await focusTerminal();await keyEvent('keyDown','x','KeyX',88,true);await keyEvent('keyUp','x','KeyX',88);await clean()
         // Deliberate fresh native Enter on the actual xterm reaches the peer once.
         await fixture(cdp,'(f.expectOrdinary([13]),true)');await keyEvent('rawKeyDown','Enter','Enter',13);await keyEvent('keyUp','Enter','Enter',13);await wait('deliberate ordinary fresh Enter',async()=>JSON.stringify((await stats(cdp)).ordinaryTx)==='[[13]]')
-        assert.ok(await focusButton());await keyEvent('rawKeyDown','Enter','Enter',13);assert.ok(await enabled(cdp));await keyEvent('keyUp','Enter','Enter',13)
+        assert.ok(await focusButton());const freshDown=await keyEvent('rawKeyDown','Enter','Enter',13);assert.ok(await enabled(cdp))
+        const freshUp=await keyEvent('keyUp','Enter','Enter',13)
+        const freshTrace=evidence.keyWitness.timeline,di=freshTrace.findIndex((e,i)=>i>=freshDown.active.cursor&&e.type==='keydown'&&e.key==='Enter'&&e.target.id===freshDown.target.id),ui=freshTrace.findIndex((e,i)=>i>di&&e.type==='keyup'&&e.key==='Enter'&&e.target.id===freshUp.target.id)
+        assert.ok(di>=0&&ui>di&&freshDown.target.id===freshUp.target.id)
+        assert.equal(freshTrace.slice(di+1,ui).filter(e=>e.type==='focusout'||e.type==='blur').length,0,'Fresh exact launcher focus lost before release')
+        evidence.keyWitness.freshPair={downIndex:di,upIndex:ui,sameTarget:true,noInterveningBlur:true}
+        evidence.keyWitness.statusAfterFreshRelease=await statusText(cdp)
+        // No retry or pointer fallback: exact real key pair but no actual
+        // native chooser is a product activation blocker, not a fixture pass.
         await native('SaveCancel',paths['chooser-cancel']);await wait('release-only native chooser cancelled',()=>enabled(cdp));await absent(paths['chooser-cancel']);await clean()
+        evidence.keyWitness.timeline=await witness('w.events');await witness('(w.dispose(),true)')
+
         evidence.checks.heldLocalKeysZeroTXAndReleaseOnly=true
         await choose('confirm-cancel',false);await wait('real default Cancel returns',()=>enabled(cdp));await absent(paths['confirm-cancel']);assert.equal((await clean()).scenarios.length,0);evidence.checks.confirmCancelZeroTX=true
         await arm('success');await choose('success')
@@ -296,5 +360,5 @@ export async function verifyYmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
         await rmdir(destinationRoot);await fixture(cdp,'(f.dispose(),true)');evidence.peer=final;evidence.checks.cleanupNativeFilesAndDenyBoundary=true;evidence.pass=true
         if(evidenceDir)await writeFile(join(evidenceDir,'rc27-ymodem-receive-gui.json'),JSON.stringify(evidence,null,2))
         return evidence
-    }catch(error){evidence.failure=String(error?.message??error).slice(0,400);try{evidence.peer=await stats(cdp)}catch{};if(evidenceDir){await shot(cdp,evidenceDir,'rc27-ymodem-receive-failure.png').catch(()=>undefined);await writeFile(join(evidenceDir,'rc27-ymodem-receive-gui.json'),JSON.stringify(evidence,null,2)).catch(()=>undefined)}throw error}
+    }catch(error){evidence.failure=String(error?.message??error).slice(0,400);try{evidence.keyWitness.timeline=await witness('w.events');evidence.keyWitness.lastActive=await witness('w.active()')}catch{};try{evidence.peer=await stats(cdp)}catch{};if(evidenceDir){await shot(cdp,evidenceDir,'rc27-ymodem-receive-failure.png').catch(()=>undefined);await writeFile(join(evidenceDir,'rc27-ymodem-receive-gui.json'),JSON.stringify(evidence,null,2)).catch(()=>undefined)}throw error}
 }

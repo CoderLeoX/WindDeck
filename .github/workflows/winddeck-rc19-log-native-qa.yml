@@ -1,7 +1,7 @@
 name: WindDeck RC28 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
 on:
   push:
-    branches: [rc28-log-native-exact-qa]
+    branches: [rc28-log-native-exact-qa, rc28-log-native-yrx-retry]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -105,7 +105,7 @@ jobs:
               'xmodem-1k-gui.mjs'='6c723c4f108e2fdbd73b0d16b45025561ca8ac0e3d2f545e5d4933834c9ea123'
               'xmodem-receive-gui.mjs'='b286f44cb4d510eb5f1fbc486f1af284cb3e25f25e4884bbdddd7c6657b5615a'
               'ymodem-upload-gui.mjs'='0371f7e98621ca78a4b8ca7eac0bc012ba9514e3fd6a6a08c519d0d0500f78cf'
-              'ymodem-receive-gui.mjs'='42941a35608fcb18e09cce5705f5a3146ab4bff1c2f5e65f5c2d0919e6ee050d'
+              'ymodem-receive-gui.mjs'='b2834056c5ccf9c1663aaafb58cd2c93d3cff48c232cef6224ed2b3536d88d7b'
               'ymodem-receive-gui.test.mjs'='ce87a76c8dfe18f515af3f14942fed7d5caadf6f9d7666f344bdf8b6b8509a31'
               'rc27-ymodem-receive-native-dialog.ps1'='f10d637295869f907e4d5146e605fab1837acfcdd6da2f83396c16f9b0168040'
               'rc23-ymodem-native-confirm.ps1'='33c287962ef0370ef1bab04207d86f3e436f96d3876adde7a6acd7c0e678f755'
@@ -215,6 +215,11 @@ jobs:
           if($yr.success.bytes -ne 1025 -or $yr.success.sha256 -cne '6f3ffe215809bd9f15d621207f962185c1f3a44eafe9114e1ebb4bdd45d6c18b' -or ($yr.success.controls -join ',') -cne '67,6,67,21,6,6,21,6,67,6'){throw 'Actual YMODEM exact payload/CRC retry proof missing'}
           if($yr.peer.opens.Count -ne 5 -or $yr.peer.active -ne $false -or $yr.peer.scenarios.Count -ne 7 -or @($yr.peer.faults).Count -ne 0 -or @($yr.peer.unexpectedTx).Count -ne 0 -or $yr.peer.unarmedDelivered -ne $yr.unarmedBytes -or $yr.peer.ordinaryTx.Count -ne 1 -or ($yr.peer.ordinaryTx[0] -join ',') -cne '13'){throw 'Actual YMODEM serial deny/repeat/ordinary TX proof missing'}
           foreach($opened in $yr.peer.opens){if($opened.path -cne 'COM296' -or $opened.baudRate -ne 115200){throw 'Wrong exact synthetic YMODEM port'}}
+
+          if(!$yr.keyWitness.freshPair.sameTarget -or !$yr.keyWitness.freshPair.noInterveningBlur -or $yr.keyWitness.dispatches.Count -ne 13 -or $yr.keyWitness.freshPair.upIndex -le $yr.keyWitness.freshPair.downIndex){throw 'Exact pre-dispatch and fresh trusted release witness absent'}
+          foreach($k in $yr.keyWitness.dispatches){
+            if(!$k.dispatched -or !$k.event.trusted -or $k.event.modifier -or $k.event.repeat -ne $k.autoRepeat -or $k.event.target.id -ne $k.expected.id -or $k.event.target.kind -cne $k.expected.kind -or !$k.event.active.hasFocus -or $k.event.active.id -ne $k.expected.id -or $k.event.key -cne $k.key -or $k.event.code -cne $k.code){throw 'Actual trusted held/fresh key witness mismatch'}
+          }
           if($yr.nativeDialogs.Count -ne 17){throw 'Missing actual owned native dialog sequence'}
           foreach($dialog in $yr.nativeDialogs){
             if(!$dialog.pass -or !$dialog.owned){throw 'Native YMODEM receive dialog owner proof missing'}
@@ -243,7 +248,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   recording:
-    if: github.ref_name != 'rc27-log-native-yrx-retry'
+    if: github.ref_name != 'rc28-log-native-yrx-retry'
     needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
