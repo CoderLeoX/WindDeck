@@ -1,4 +1,5 @@
 import {verifyRC26QuickBarRemoveAfterRestart} from './rc26-quickbar-remove-native.mjs'
+import {verifyRC28WindTermImportAfterRestart} from './rc28-windterm-import-native.mjs'
 import {verifyRC25QuickBarModifyAfterRestart} from './rc25-quickbar-modify-native.mjs'
 import {verifyInteractionGui} from './interaction-gui.mjs'
 import {seedRC25NavigatorProfiles} from './rc25-navigator-gui.mjs'
@@ -183,6 +184,8 @@ try{
  assert.equal(guiEvidence.checks.rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX,true)
  assert.equal(guiEvidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact,true)
  guiEvidence.rc26QuickBarRemove.restart=await verifyRC26QuickBarRemoveAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc26QuickBarRemove})
+ guiEvidence.rc28WindTermImport.restart=await verifyRC28WindTermImportAfterRestart(cdp,{poll,configFile:fixturePaths.configFile,evidence:guiEvidence.rc28WindTermImport})
+ guiEvidence.checks.rc28WindTermImportActualRestartExact=true
  guiEvidence.checks.rc26NativeQuickBarRemovalPersistsActualRestartWithoutSession=true
 
  const secondLayoutErrors=layoutErrorCount(cdp.events);assert.equal(secondLayoutErrors,0)

@@ -91,17 +91,18 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc26-quickbar-remove-native.mjs'='bcfe73adb54262bf5c1d0ed779dd093aaa57f9d300f4da028f5ec5c7ca2621ce'
+              'rc28-windterm-import-native.mjs'='a126ceb9fe245dc7434e3d868d46d4f26afc0c0f8be5858c02aef1d0721e3397'
               'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='547e94bb6efe8be208188e8cb55d9babbb9bb98c4c55c02ab6274531386edd72'
+              'interaction-gui.mjs'='23009e010f3465b12ff01b441b29f8ec453ac0be8c04fb058fe4c8ac4c08affb'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='d8504ca2987b6d012f9121c7f36c43f26101e2527b5cb6fdca9c0ac65d3e58ef'
+              'interaction-smoke.mjs'='1b07f9a2280f32b1e63815e0af88835fd44a66951a6e8a03e6e12ae0f74ec10b'
               'rc20-quickbar-native-confirm.ps1'='cfe8ee8aff6664c5f1ded678ca68d1522b76abafbaa89139d2d49a0b17bcf398'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -148,6 +149,14 @@ jobs:
           $expectedRemoveHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$rm.newMarker)).Replace('-','').ToLowerInvariant()+'03'
           if(!$rm.newMarker -or $rm.exactTargetHex -cne $expectedRemoveHex -or $rm.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC26 direct Remove exact TX/config hash evidence missing'}
           foreach($name in 'actualNewProcess','editableOffline','removedAbsent','otherRetained','noAutoSession'){if($rm.restart.$name -ne $true){throw "Missing RC26 direct Remove process restart witness: $name"}}
+          $migration=$r.gui.rc28WindTermImport
+          if($r.gui.checks.rc28NativeWindTermImportExactNoTX -ne $true -or $r.gui.checks.rc28WindTermImportActualRestartExact -ne $true){throw 'Missing RC28 actual WindTerm local import/restart gates'}
+          foreach($name in 'heldCancelZero','invalidRefused','explicitExactSave','repeatZero','noUnintendedTX','noDuplicateConnections','closed'){if($migration.checks.$name -ne $true){throw "Missing RC28 migration witness: $name"}}
+          if($migration.preview.source -ne 6 -or $migration.preview.ready -ne 2 -or $migration.preview.skipped -ne 4 -or $migration.preview.conflicts -ne 2 -or @($migration.keyboard).Count -lt 5 -or @($migration.keyboard|Where-Object {!$_.trusted}).Count){throw 'RC28 exact migration preview or trusted keyboard witness missing'}
+          $ssh=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SSH'});$serial=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SERIAL'})
+          if($ssh.Count -ne 1 -or $serial.Count -ne 1 -or $ssh[0].type -cne 'ssh' -or $ssh[0].host -cne '127.0.0.1' -or $ssh[0].user -cne 'migration_fixture' -or $serial[0].type -cne 'serial' -or $serial[0].port -cne 'COM192' -or $serial[0].baudrate -ne 115200 -or @($ssh[0].path).Count -ne 3 -or @($serial[0].path).Count -ne 2){throw 'RC28 exact imported profile identity/path/coordinates missing'}
+          foreach($p in $migration.saved.profiles){if(!$p.scriptsEmpty -or !$p.credentialFree -or !$p.recordingOff -or $p.hasSourceMarker){throw 'RC28 unsafe imported source value/default'}}
+          if($migration.deliberate.peer -cnotmatch '^A[0-9]+$' -or $migration.deliberate.hex -cne '76' -or !$migration.restart.actualNewProcess -or !$migration.restart.profilesPersistedExact -or !$migration.restart.noRecoveredSessions){throw 'RC28 deliberate peer or actual isolated process persistence missing'}
           $drag=$r.gui.rc26TabDrag
           if($r.gui.checks.rc26NativeTabDragCancelAndRecoveryExact -ne $true){throw 'Missing actual tab drag gate'}
           foreach($name in 'horizontal','outside','noop','pinnedBoundary','vertical','noUnintendedTX','noDuplicateConnections','exactRecovery','closed'){if($drag.checks.$name -ne $true){throw "Missing RC26 drag witness: $name"}}

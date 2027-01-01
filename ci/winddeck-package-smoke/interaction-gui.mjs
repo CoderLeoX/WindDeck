@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto'
 import {verifyRC24SavedLayout} from './rc24-saved-layout-gui.mjs'
 import {prepareRC25NavigatorCatalog,verifyRC25Navigator} from './rc25-navigator-gui.mjs'
 import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
+import {verifyRC28WindTermImport} from './rc28-windterm-import-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
 export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
@@ -1981,6 +1982,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc26NativeQuickBarSurvivorExplicitTargetExact=true
   evidence.rc26TabDrag=await verifyRC26TabDrag(cdp,{wait,click,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,progress:value=>{evidence.rc26TabDrag=value}})
   evidence.checks.rc26NativeTabDragCancelAndRecoveryExact=true
+  evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
+  evidence.checks.rc28NativeWindTermImportExactNoTX=true
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
