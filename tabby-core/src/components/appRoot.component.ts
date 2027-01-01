@@ -402,6 +402,45 @@ export class AppRootComponent implements OnDestroy {
         return this.canSplitWorkspace && (this.app.activeTab as SplitTabComponent).getAllTabs().length > 1
     }
 
+    canFocusWorkspacePane (direction: 'l'|'r'|'t'|'b'): boolean {
+        const root = this.app.activeTab
+        const id = 'core:pane-nav-' + { l: 'left', r: 'right', t: 'up', b: 'down' }[direction]
+        if (!this.showWorkbench || this.workspaceAddressEditing || !(root instanceof SplitTabComponent) ||
+            !this.app.tabs.includes(root) || root.getMaximizedTab() || this.config.store.commandBlacklist.includes(id)) { return false }
+        const leaf = root.getFocusedTab()
+        const panes = root.getAllTabs()
+        if (!leaf || leaf.parent !== root || !panes.includes(leaf)) { return false }
+        const geometry = root.getPaneGeometry(leaf)
+        if (!geometry) { return false }
+        // Cached layout geometry avoids synchronous DOM reads during menu change detection.
+        return panes.some(pane => {
+            if (pane === leaf || pane.parent !== root) { return false }
+            const candidate = root.getPaneGeometry(pane)
+            if (!candidate) { return false }
+            const epsilon = 0.000001
+            return direction === 'l' ? candidate.x + candidate.w <= geometry.x + epsilon :
+                direction === 'r' ? candidate.x >= geometry.x + geometry.w - epsilon :
+                    direction === 't' ? candidate.y + candidate.h <= geometry.y + epsilon :
+                        candidate.y >= geometry.y + geometry.h - epsilon
+        })
+    }
+
+    async focusWorkspacePane (direction: 'l'|'r'|'t'|'b'): Promise<void> {
+        if (!this.canFocusWorkspacePane(direction) || this.navigatorLauncher && !this.navigatorLauncher.idle) { return }
+        const root = this.app.activeTab as SplitTabComponent
+        const leaf = root.getFocusedTab()!
+        const id = 'core:pane-nav-' + { l: 'left', r: 'right', t: 'up', b: 'down' }[direction]
+        const command = (await this.commands.getCommandsWithContexts([{ tab: leaf }])).find(item => item.id === id)
+        if (this.app.activeTab !== root || root.getFocusedTab() !== leaf || !this.canFocusWorkspacePane(direction) ||
+            this.navigatorLauncher && !this.navigatorLauncher.idle) { return }
+        // The existing command performs the actual spatial navigation. A stale
+        // or not-yet-rendered pane cannot turn a menu action into another focus.
+        let target: BaseTabComponent
+        try { target = root.getNearestPaneInDirection(leaf, direction) } catch { return }
+        if (target === leaf || target.parent !== root || !root.getAllTabs().includes(target)) { return }
+        await command?.run?.()
+    }
+
     async setWorkspaceTabLocation (location: 'top' | 'bottom' | 'left' | 'right'): Promise<void> {
         if (!this.showWorkbench || this.workspaceFocusLayout || this.config.store.appearance.tabsLocation === location) { return }
         this.config.store.appearance.tabsLocation = location
@@ -596,7 +635,7 @@ export class AppRootComponent implements OnDestroy {
             !!this.currentConnectionTab
     }
 
-    workspaceNavigatorLauncherDown (event: KeyboardEvent): void {
+    workspaceNavigatorLauncherDown (event: KeyboardEvent, menu?: NgbDropdown): void {
         if (!(event.currentTarget instanceof HTMLElement)) { return }
         if (this.navigatorLauncher && !this.navigatorLauncher.owns(event.currentTarget)) { this.workspaceNavigatorLauncherBlur() }
         if (!this.navigatorLauncher) {
@@ -604,14 +643,20 @@ export class AppRootComponent implements OnDestroy {
             this.navigatorLauncher.attach()
         }
         this.navigatorLauncher.down(event)
-        if (this.navigatorLauncher.idle) { this.workspaceNavigatorLauncherBlur() }
+        // Preserve normal NgbDropdown navigation; activation remains keyup-only.
+        if (menu && ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab'].includes(event.key)) { menu.onKeyDown(event) }
+        if (this.navigatorLauncher?.idle) { this.workspaceNavigatorLauncherBlur() }
     }
 
-    workspaceNavigatorLauncherUp (event: KeyboardEvent): void {
+    workspaceNavigatorLauncherUp (event: KeyboardEvent, menu?: NgbDropdown, toggle?: HTMLButtonElement): void {
         event.stopPropagation()
         const button = this.navigatorLauncher?.up(event)
         if (this.navigatorLauncher?.idle) { this.workspaceNavigatorLauncherBlur() }
-        if (button instanceof HTMLButtonElement && event.key !== 'Escape' && !button.disabled) { button.click() }
+        if (button instanceof HTMLButtonElement && !button.disabled) {
+            if (event.key === 'Escape') {
+                if (menu) { menu.close(); toggle?.focus() }
+            } else { button.click(); menu?.close() }
+        }
     }
 
     workspaceNavigatorLauncherBlur (): void {
