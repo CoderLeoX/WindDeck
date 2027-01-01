@@ -98,7 +98,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='92e7e7f9efb83911cfbec23f15bf6c466325c6648d6697ed61177d91a1b83440'
+              'interaction-gui.mjs'='b1d3351410408dacc5c5e7d808df8f0fb5ba579fb062a86c70cce96c2ee85eb7'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -216,6 +216,8 @@ jobs:
           foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
           if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
           if($cc.actualRelease.type -cne 'keyup' -or !$cc.actualRelease.trusted -or !$cc.actualRelease.ctrl -or !$cc.actualRelease.target -or $cc.actualRelease.repeat){throw 'RC24 exact trusted Ctrl+C key release witness missing'}
+          $ccd=$r.gui.rc24CtrlCCopyDiagnostic
+          if(!$ccd.selectionBefore -or $ccd.selectionAfter -or !$ccd.connectionsExact -or !$ccd.windowsExact -or $ccd.expectedToken -cne $cc.token -or @($ccd.rows).Count -ne 3 -or @($ccd.peerTX).Count -lt 3 -or @($ccd.peerTX|Where-Object {!$_.exact -or $_.expected -cne $_.actual}).Count -or @($ccd.windowsReads).Count -lt 1 -or @($ccd.windowsReads|Where-Object {$_.value -ceq $cc.token}).Count -lt 1){throw 'RC24 exact single-copy native diagnostic incomplete'}
           $picker=$r.gui.rc24QuickBarPicker
           if($picker.binding -cne 'F6' -or $picker.unboundNativeHex -cne '1b5b31377e' -or !$picker.heldEscapeZeroTX -or !$picker.crossHeldKeysZeroTX -or !$picker.heldEnterNoEarlyConfirmation -or !$picker.nativeDefaultCancel.pass -or !$picker.nativeDefaultCancel.defaultCancel -or !$picker.explicitSend.pass -or $picker.exactTargetTail -notmatch '03$' -or !$picker.restartBindingPersisted){throw 'RC24 QuickBar actual native confirmation/binding witness invalid'}
           $rc22menus=@($r.gui.rc22ExplorerMenus)

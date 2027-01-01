@@ -1900,7 +1900,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const add=(keys,bytes)=>{for(const k of keys)expected[k]=Buffer.concat([expected[k],Buffer.from(bytes)])}
    const dispatch=(type,k,code,num,modifiers=0,repeat=false)=>cdp.call('Input.dispatchKeyEvent',{type,key:k,code,windowsVirtualKeyCode:num,modifiers,autoRepeat:repeat})
    const heldCopy=async()=>{await dispatch('rawKeyDown','c','KeyC',67,2);await delay(200);await dispatch('rawKeyDown','c','KeyC',67,2,true);await delay(150);await dispatch('keyUp','c','KeyC',67,2)}
-   const clipboardRead=async()=>{const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000});return Buffer.from(stdout.trim(),'base64').toString('utf8')}
+   const clipboardRead=async(timeout=10000)=>{const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout});return Buffer.from(stdout.trim(),'base64').toString('utf8')}
    const selection=()=>cdp.eval(`!!(${pane(a)})?.querySelector('.xterm-selection div')`)
    await focusPeer(a);await focusTextarea(a)
    await wait('RC24 actual visible RX rows',async()=>await rx(a)>=30)
@@ -1937,15 +1937,48 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await stopCopyObserver()
    assert.equal(await cdp.eval(`(()=>{const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;const w={rows:[],types:['keydown','keyup']};w.observe=ev=>{if(ev.code==='KeyC')w.rows.push({type:ev.type,trusted:ev.isTrusted,repeat:ev.repeat,ctrl:ev.ctrlKey,target:ev.target===e&&document.activeElement===e})};window.__wdRC24Copy=w;for(const t of w.types)document.addEventListener(t,w.observe,true);return true})()`),true)
    let observed,releaseObserved
+   // Read-only diagnostic from the exact native API the product writes.
+   // Failure to obtain this auxiliary witness never substitutes for WinForms.
+   const rendererClipboard=async()=>{try{return {value:await cdp.eval("require('@electron/remote').clipboard.readText()")}}catch(error){return {error:String(error?.message??error)}}}
+   const copyDiagnostic=evidence.rc24CtrlCCopyDiagnostic={expectedToken:selected.token,rendererBefore:await rendererClipboard(),peerBindings:live,selectionBefore:await selection(),rows:[],peerTX:[],windowsReads:[]}
    try{
-    await heldCopy();await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))
-    assert.equal(await clipboardRead(),selected.token);await witness()
+    await heldCopy()
     const rows=await cdp.eval('window.__wdRC24Copy.rows')
+    copyDiagnostic.rows=rows
+    copyDiagnostic.rendererAfter=await rendererClipboard()
+    try{await wait('RC24 actual xterm selection cleared',async()=>!(await selection()))}catch(error){copyDiagnostic.selectionWaitError=String(error?.message??error)}
+    copyDiagnostic.selectionAfter=await selection()
+    const actualConnections=await connections(),actualStatus=await status()
+    copyDiagnostic.connectionsExact=JSON.stringify(actualConnections)===JSON.stringify([...prior,...live].sort())
+    for(const k of [...live,...prior]){
+     const actual=await tx(k),want=expected[k]??priorTx[k]
+     copyDiagnostic.peerTX.push({peer:k,expected:want.toString('hex'),actual:actual.toString('hex'),closed:actualStatus.sessions[k]?.closed,exact:actual.equals(want)})
+    }
+    // Capture the full trusted physical chord and exact peer snapshots even
+    // if the clipboard assertion fails. Never repeat the key or copy action.
+    if(evidenceDir)await writeFile(join(evidenceDir,'rc24-ctrlc-copy-diagnostic.json'),JSON.stringify(copyDiagnostic,null,2))
     assert.deepEqual(rows.map(x=>x.type),['keydown','keydown','keyup'])
     observed=rows.slice(0,2).map(({type,...x})=>x)
     releaseObserved=rows[2]
     assert.deepEqual(observed,[{trusted:true,repeat:false,ctrl:true,target:true},{trusted:true,repeat:true,ctrl:true,target:true}])
     assert.deepEqual(releaseObserved,{type:'keyup',trusted:true,repeat:false,ctrl:true,target:true})
+    assert.equal(copyDiagnostic.selectionBefore,true);assert.equal(copyDiagnostic.selectionAfter,false)
+    assert.ok(copyDiagnostic.connectionsExact&&copyDiagnostic.peerTX.every(x=>x.exact))
+    const first=await clipboardRead();copyDiagnostic.windowsReads.push({elapsedMs:0,value:first})
+    let actual=first
+    const started=Date.now(),deadline=started+2000
+    while(actual!==selected.token&&Date.now()<deadline){
+     await delay(Math.min(100,Math.max(0,deadline-Date.now())))
+     const remaining=deadline-Date.now();if(remaining<=0)break
+     try{actual=await clipboardRead(remaining);copyDiagnostic.windowsReads.push({elapsedMs:Date.now()-started,value:actual})}
+     catch(error){copyDiagnostic.windowsReads.push({elapsedMs:Date.now()-started,error:String(error?.message??error)});break}
+    }
+    copyDiagnostic.rendererFinal=await rendererClipboard()
+    copyDiagnostic.windowsExact=actual===selected.token
+    copyDiagnostic.readOnlyRetryMs=Date.now()-started
+    if(evidenceDir)await writeFile(join(evidenceDir,'rc24-ctrlc-copy-diagnostic.json'),JSON.stringify(copyDiagnostic,null,2))
+    await witness()
+    assert.equal(actual,selected.token,'RC24 exact clipboard remains wrong after one physical copy and bounded read-only observation')
    }finally{await stopCopyObserver()}
    // Fresh deliberate stroke with no selection gets one per intended peer;
    // held-repeat cannot become another interrupt.
