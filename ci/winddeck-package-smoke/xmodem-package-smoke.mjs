@@ -1,3 +1,4 @@
+import {verifyZmodemUploadGui} from './zmodem-upload-gui.mjs'
 import {verifyXmodem1kGui} from './xmodem-1k-gui.mjs'
 import {verifySerialProfileGui} from './serial-profile-gui.mjs'
 import {verifyXmodemReceiveGui} from './xmodem-receive-gui.mjs'
@@ -221,6 +222,7 @@ try{
    phase='actual-rc22-xmodem-receive-gui';guiEvidence.xmodemReceive=await verifyXmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.xmodemReceive.pass);
    phase='actual-rc23-ymodem-upload-gui';guiEvidence.ymodemUpload=await verifyYmodemUploadGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.ymodemUpload.pass);
    phase='actual-rc27-ymodem-receive-gui';guiEvidence.ymodemReceive=await verifyYmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.ymodemReceive.pass);
+   phase='actual-rc29-zmodem-upload-gui';guiEvidence.zmodemUpload=await verifyZmodemUploadGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.zmodemUpload.pass);
    guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
