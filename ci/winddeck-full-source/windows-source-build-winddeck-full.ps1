@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '38189353ad76416c2bb917582f8bf1a5d8949524'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'RC29_FINAL_PRODUCT_COMMIT_REQUIRED'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'ed453aae73322cc90fd29a9dccacb2dbd96c4b6b'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne 'ed05e265fecf93d84f78c6b07863fe2cf37d1ef2'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'd79a125c373948cb67408049ea682d21740faecfc1139b8e64d65a86a613c2c9'
+    Pin $manifest 'cb36daf3cdf6e3ab38ee5a81e594490747ed88632601ed136716eae3fbca4a85'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -60,17 +60,17 @@ try {
     Write-Host "FUNCTIONAL SOURCE PASS: $($projected.Count) tracked mode/blob/path entries, exact reviewed projection"
     # Standalone snapshot has no inherited upstream tags. Keep the official
     # vars.mjs git-describe mechanism using a local-only version tag. This is
-    # not pushed, signed or treated as a release; the artifact remains RC28.
-    $tag='v0.1.0-rc.28'
+    # not pushed, signed or treated as a release; the artifact remains RC29.
+    $tag='v0.1.0-rc.29'
     $existingTags=@(git.exe tag --list)
     if($LASTEXITCODE -ne 0 -or $existingTags.Count){throw 'Unexpected pre-existing version tags in exact source checkout'}
     Tool local-ci-version git.exe @('tag',$tag,$sourceCommit)
     $describe=(git.exe describe --tags).Trim()
-    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC28 build version tag'}
+    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC29 build version tag'}
     $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
     $checkpoint=$sourceCommit
-    Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '3bd76b5ce01315d534f20eb014e18e76e59d3f60cac80d5bc3f87827db8497fe'
-    Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') '11c8d28d6a725e883d010b009ec55254f588eae2219688d32d072262dee19da8'
+    Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') 'aba4b086cd8cdd6f8c680d0be10f3d63c88ed5b6dabdc66ebff27f5010f9ef71'
+    Pin (Join-Path $work 'tabby-serial/tests/serialConfigStress.test.cjs') 'ead39e06244ba0f22265835c5ecdcbeb6f1f145e41213646521f47322cb112a7'
     Pin (Join-Path $work 'tabby-core/test/experimentalPrivacy.test.mjs') 'e107c19a609e99032dc3ea32e616552541ad730dd2fc4a17adeb31faf37be548'
     Pin (Join-Path $work 'tabby-serial/test/serialLogSettings.template.test.mjs') 'a5fcc74cf2a1166b951262f5398939a4696bb838ab4d94206328ac6859c27491'
     Pin (Join-Path $work 'build/test/independentIdentity.test.cjs') '4460a3e3602e27ac63295aaa470aecb9ff2c9bc78d911bf5f92a2372d4f8549b'
@@ -90,11 +90,11 @@ try {
     Pin (Join-Path $work 'tabby-serial/src/ymodemUpload.ts') '6a2b2873cf9be104ae35705707e00488f216be6c09c805adcab5e0054fb7d3ad'
     Pin (Join-Path $work 'tabby-serial/tests/ymodemReceive.test.mjs') '075b3828581f3d74908474b6fa6a67978e03967bd18f0e9b799f1b5bb41c038f'
     Pin (Join-Path $work 'tabby-serial/test/ymodemReceive.browser.mjs') '986dc25017edc8f2a4e9891658ef24df410f5574a8ed1fcb8ef70341ab526183'
-    Pin (Join-Path $work 'tabby-serial/test/serialWorkbenchLayout.browser.mjs') 'a8d3a9e0b1bd39e2856ce92c2b762af2a9775c46128dae268ec54d668030307a'
+    Pin (Join-Path $work 'tabby-serial/test/serialWorkbenchLayout.browser.mjs') 'cdd062132c85ce2f4f0b2bec220ef4a2d854286c0db7d72d02c96d0890e3f23b'
     Pin (Join-Path $work 'tabby-serial/src/ymodemReceive.ts') 'edfb68bc63664a6049667f137eb44bcb8e6a8ae3b0145d76eb21794b05059c15'
     Pin (Join-Path $work 'tabby-serial/tests/native/ymodemLrzszSenderPeer.py') '888dfc2e89821189ba729fe919c15151c91eabacbac6908e7aaadc2b7162f1ff'
     Pin (Join-Path $work 'tabby-serial/tests/native/atomicReceiveSave.test.cjs') '25e23f2d0d49d33715702c557ae65cecdd352e3ecc3903b31bf009d2201df094'
-    Pin (Join-Path $work 'tabby-serial/tests/native/xmodemReceiver.test.cjs') '5d80cd7c1d2881b1b2824e8f252a26a14a837a7578cbc99e3a677023050b6f9d'
+    Pin (Join-Path $work 'tabby-serial/tests/native/xmodemReceiver.test.cjs') '1611a41b53fa453dfbcf087edb8e64253d7f4306e68b0c00ad3bb6d1b70fb344'
     Pin (Join-Path $work 'tabby-serial/src/xmodemReceiver.ts') 'c67b7ae32caa692f297006d8aeb50ba21bc7544103a21e2d2ceaa7db50f5ac93'
     Pin (Join-Path $work 'tabby-core/test/saveLayoutFolder.test.mjs') '5f0a56cb4515ff1de84403f895768c9fcb857f427067b0af654e42e41f6be84a'
     Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.test.mjs') 'f744229ef38b3abe888e1c8b214e178d4901aab1001592a7546af1a2729e0325'
@@ -123,8 +123,11 @@ try {
     Pin (Join-Path $work 'tabby-terminal/src/frontends/xtermFrontend.ts') '20d47742a2648c2fe28ac41326573d7797bf32ac18635c6c48ff21043da49f55'
     Pin (Join-Path $work 'tabby-settings/src/components/profilesSettingsTab.component.ts') '7fe405649765af93789185d6416620ade264f719928a36449df8b6ec3260ba1a'
     Pin (Join-Path $work 'tabby-terminal/test/quickBar.test.cjs') '55c624bc153372023ec3520be5008b01a13027c0465c0a3730f56bed11ea6d61'
+    Pin (Join-Path $work 'tabby-serial/tests/zmodemUpload.test.mjs') 'f86a9e3b2fbadc88391a435542385f000a27656d82779567211904cac2ea7296'
+    Pin (Join-Path $work 'tabby-serial/test/zmodemUpload.browser.mjs') 'd0323a26eb335748b29254e027afdb2de7f27cd75250dd6cf8eb14fa74ccf275'
+    Pin (Join-Path $work 'tabby-serial/src/zmodemUpload.ts') 'a8eeaeed6640e4cbf680ca813dc707390fd74c2c9d8e7a243aa87ceb648927f2'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=d79a125c373948cb67408049ea682d21740faecfc1139b8e64d65a86a613c2c9" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=cb36daf3cdf6e3ab38ee5a81e594490747ed88632601ed136716eae3fbca4a85" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -139,8 +142,8 @@ if (version.includes('-c')) {
 }
 '@
     $newVersion=@'
-if (version !== '0.1.0-rc.28' || !semver.valid(version)) {
-    throw new Error('Unexpected independent WindDeck RC28 build version: ' + version)
+if (version !== '0.1.0-rc.29' || !semver.valid(version)) {
+    throw new Error('Unexpected independent WindDeck RC29 build version: ' + version)
 }
 '@
     $oldVersion=$oldVersion.Replace("`r`n","`n")
@@ -176,7 +179,7 @@ if (version !== '0.1.0-rc.28' || !semver.valid(version)) {
     $versionProbe=Join-Path $work '.winddeck-ci-version.mjs'
     @'
 import {version} from './scripts/vars.mjs'
-if (version !== '0.1.0-rc.28') throw Error('Wrong RC28 package version: '+version)
+if (version !== '0.1.0-rc.29') throw Error('Wrong RC29 package version: '+version)
 console.log('WINDDECK_PACKAGE_VERSION='+version)
 '@ | Set-Content -LiteralPath $versionProbe -Encoding ASCII
     try { Tool exact-package-version node.exe @($versionProbe) }
@@ -286,7 +289,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       Pin (Join-Path $work $pythonPeerSource) 'f3fc662c0ac6f9c321088f7eb96c83555628d5f271a1501d92c5b0231f0ab8d3'
       (git.exe diff -- $pythonPeerSource) | Set-Content -LiteralPath "$logs\build-only-xmodem-win-pipe.diff" -Encoding UTF8
       $peerTest='tabby-serial/tests/xmodemSerialIntegration.test.cjs'
-      Pin (Join-Path $work $peerTest) 'abe2078d6161d55ec165ecf493845c56e9b0f881ffe954ed96fc226b9bff3b88'
+      Pin (Join-Path $work $peerTest) '71d62c9801bb7e7fa4b6b27e84242b547b1d73936b507f063bbd3d2be4e79444'
       $peerBefore=[IO.File]::ReadAllText((Join-Path $work $peerTest),[Text.UTF8Encoding]::new($false))
       # Same two old Python upload peers; the third native PTY receiver
       # test is Linux-only and retains its exact Python command. It passed
@@ -309,13 +312,34 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       [IO.File]::WriteAllText((Join-Path $work $peerTest),$peerBefore.Replace($peerOld,$peerNew).Replace($linuxOnlyOld,$linuxOnlyNew).Replace($linuxYOnlyOld,$linuxYOnlyNew).Replace($linuxYRcvOld,$linuxYRcvNew).Replace($canonicalOld,$canonicalNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $peerTest) | Set-Content -LiteralPath "$logs\build-only-xmodem-python.diff" -Encoding UTF8
       Tool candidate-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/closePreparation.test.ts','tabby-core/test/profileTreeWorkbench.test.mjs','tabby-serial/test/dailySessionLog.test.ts','tabby-serial/tests/serialLifecycle.test.cjs','tabby-serial/tests/xmodemRecovery.test.mjs','tabby-serial/tests/xmodemSerialIntegration.test.cjs','tabby-serial/tests/serialIntegratedStress.test.cjs','tabby-serial/tests/serialConfigStress.test.cjs','tabby-core/test/experimentalPrivacy.test.mjs','tabby-serial/tests/serialGuiProfiles.test.cjs','tabby-core/test/profileTreeSessionWorkflow.test.mjs','tabby-electron/test/localIdentityPicker.test.ts')
-      Assert-Tap candidate-tests 212
+      Assert-Tap candidate-tests 223
       Tool rc22-native-receive-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/tests/native/atomicReceiveSave.test.cjs','tabby-serial/tests/native/xmodemReceiver.test.cjs')
       Assert-Tap rc22-native-receive-tests 23
       Tool rc23-ymodem-protocol-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/tests/ymodemUpload.test.mjs')
       Assert-Tap rc23-ymodem-protocol-tests 11
       Tool rc27-ymodem-receive-protocol-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-serial/tests/ymodemReceive.test.mjs')
       Assert-Tap rc27-ymodem-receive-protocol-tests 18
+      # Strict CI-only V8 async backing-store sweep; original product fixture restored after test.
+      $zMemory='tabby-serial/tests/zmodemUploadMemory.test.mjs'
+      $zMemoryPath=Join-Path $work $zMemory
+      $zMemoryOverlay=Join-Path $ci 'ci/winddeck-full-source/zmodemUploadMemory.test.mjs'
+      Pin $zMemoryPath '254d9a68172631e9331a5e612655e4b7643ed8922eb54ea2a19d74e0e1704a3b'
+      Pin $zMemoryOverlay '1196e16fe59a1fc51bb67b3c2cddb12bd1b11f256013d145d1167439ee0ecca8'
+      try {
+        Copy-Item -LiteralPath $zMemoryOverlay -Destination $zMemoryPath -Force
+        Pin $zMemoryPath '1196e16fe59a1fc51bb67b3c2cddb12bd1b11f256013d145d1167439ee0ecca8'
+        (git.exe diff -- $zMemory) | Set-Content -LiteralPath "$logs\build-only-zmodem-memory-sweep.diff" -Encoding UTF8
+        Tool rc29-zmodem-protocol-memory node.exe @('--expose-gc','--test','--test-reporter=tap','tabby-serial/tests/zmodemUpload.test.mjs',$zMemory)
+        Assert-Tap rc29-zmodem-protocol-memory 13
+        $zmLines=@(Get-Content -LiteralPath "$logs\rc29-zmodem-protocol-memory.log" | Where-Object {$_ -match '^# ZMODEM_MEMORY '})
+        if($zmLines.Count -ne 1){throw 'Missing exact ZMODEM memory witness'}
+        $zm=($zmLines[0] -replace '^# ZMODEM_MEMORY ','') | ConvertFrom-Json
+        if(!$zm.gcMeasured -or $zm.sourceBytes -ne 67108864 -or $zm.writeCount -ne 65540 -or $zm.maxWireBytes -gt 2100 -or $zm.peakSettledAdditionalArrayBuffers -ge 1048576 -or $zm.postGCArrayBuffers -ge 1048576){throw 'ZMODEM bounded memory witness failed'}
+      } finally {
+        git.exe checkout HEAD -- $zMemory
+        if($LASTEXITCODE -ne 0){throw 'Could not restore exact Z memory fixture'}
+        Pin $zMemoryPath '254d9a68172631e9331a5e612655e4b7643ed8922eb54ea2a19d74e0e1704a3b'
+      }
       Tool rc23-tab-order-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/tabOrderMenu.test.mjs')
       Assert-Tap rc23-tab-order-tests 6
       Tool rc24-layout-rx-source-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/saveLayoutFolder.test.mjs','tabby-terminal/test/rxRecordTimeline.test.mjs','tabby-terminal/test/rxRecordProvenance.test.ts')
@@ -581,6 +605,12 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         $yr=$yrLines[0] | ConvertFrom-Json
         foreach($name in 'pass','actualAngularPug','productionReceiveMethods','productionTransferController','unarmedZeroTX','defaultCancel','staleAwayBackZeroTX','activeCancelQuarantine','nativeDialogAdapter'){if($yr.$name -ne $true){throw "Missing RC27 YMODEM receive JIT witness: $name"}}
         if($yr.trustedClicks -lt 15 -or @($yr.explicitSaved).Count -ne 1 -or $yr.explicitSaved[0].path -cne '/owned-test/selected.bin' -or ($yr.explicitSaved[0].bytes -join ',') -cne '0,4,24,255,26'){throw 'RC27 actual YMODEM trusted activation or exact declared bytes missing'}
+        Tool rc29-zmodem-upload-jit node.exe @('tabby-serial/test/zmodemUpload.browser.mjs')
+        $zLines=@(Get-Content -LiteralPath "$logs\rc29-zmodem-upload-jit.log" | Where-Object {$_ -match '^\{"pass":true,"trustedClicks":'})
+        if($zLines.Count -ne 1){throw 'Missing exact RC29 ZMODEM browser witness'}
+        $z=$zLines[0] | ConvertFrom-Json
+        foreach($name in 'pass','actualAngularPug','actualTwoXterms','productionUploadMethods','productionTransferController','prearmZeroTX','preDrainNoReplay','defaultCancel','staleAwayBackZeroTX','explicitFinishOO','heldKeysNoCrossPeerTX','nativeDialogAdapter'){if($z.$name -ne $true){throw "Missing RC29 ZMODEM JIT witness: $name"}}
+        if($z.trustedClicks -lt 12){throw 'Missing trusted RC29 ZMODEM controls'}
         Tool rc27-serial-workbench-layout-jit node.exe @('tabby-serial/test/serialWorkbenchLayout.browser.mjs')
         $ysLayoutLines=@(Get-Content -LiteralPath "$logs\rc27-serial-workbench-layout-jit.log" | Where-Object {$_ -match '^\{"passed":true,"negativeControl":false,'})
         if($ysLayoutLines.Count -ne 1){throw 'Missing exact RC27 serial panel layout JIT witness'}
@@ -671,8 +701,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
     Tool package node.exe @('scripts/build-windows.mjs')
     $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
     New-Item -ItemType Directory -Path $out | Out-Null
-    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.28-setup-x64.exe' | Where-Object Length -GT 0)
-    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.28-portable-x64.zip' | Where-Object Length -GT 0)
+    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.29-setup-x64.exe' | Where-Object Length -GT 0)
+    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.29-portable-x64.zip' | Where-Object Length -GT 0)
     if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Expected exactly one installer and portable ZIP'}
     Copy-Item $setup[0].FullName $out
     $target=Join-Path $out ($portable[0].BaseName+'-with-crt.zip')
@@ -719,7 +749,7 @@ Experimental independent Tabby-derived Windows terminal candidate (not an offici
 Original pinned Tabby source (MIT): https://github.com/Eugeny/tabby/tree/$base
 Exact public WindDeck complete source: https://github.com/CoderLeoX/WindDeck/tree/$sourceCommit
 Exact independent source snapshot tree: $tree
-Candidate package version: 0.1.0-rc.28 (runner-local version tag only; no public release/tag)
+Candidate package version: 0.1.0-rc.29 (runner-local version tag only; no public release/tag)
 Bundled Clink v1.7.6 source (GPLv3): https://github.com/chrisant996/clink/tree/d9907d63aa0badd094043e71daae2269c81d0ac2
 The accompanying exact upstream Tabby MIT text and Clink license/CHANGES are retained; Electron/Chromium notices remain in their archive.
 Unsigned engineering candidate for isolated evaluation only; no formal release and no assurance of legal compliance.
