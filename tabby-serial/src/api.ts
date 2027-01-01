@@ -11,6 +11,7 @@ import type { XModemBlockSize, XModemMode, XModemResult } from './xmodemSender'
 import type { XModemReceiveResult } from './xmodemReceiver'
 import type { YModemUploadResult } from './ymodemUpload'
 import type { YModemReceiveResult } from './ymodemReceive'
+import type { ZModemUploadResult } from './zmodemUpload'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
 
@@ -55,6 +56,13 @@ export interface SerialYmodemUploadLease {
     isCurrent (): boolean
     release (): void
     send (bytes: Uint8Array, onProgress: (ack: number, total: number) => void): Promise<YModemUploadResult>
+}
+
+export interface SerialZmodemUploadLease {
+    readonly baudRate: number
+    isCurrent (): boolean
+    release (): void
+    send (bytes: Uint8Array, onProgress: (ack: number, total: number) => void): Promise<ZModemUploadResult>
 }
 
 export interface SerialYmodemReceiveLease {
@@ -339,16 +347,16 @@ export class SerialSession extends BaseSession {
         return result
     }
 
-    /** Capture the exact raw native port for an explicit YMODEM preparation. */
-    private captureYmodemPort (): { serial: SerialPortStream, baudRate: number, isCurrent: () => boolean } {
-        if (!this.ordinaryInputAvailable) throw new Error('YMODEM requires an available raw serial session')
+    /** Capture the exact raw native port for an explicit file preparation. */
+    private captureRawTransferPort (protocol = 'YMODEM'): { serial: SerialPortStream, baudRate: number, isCurrent: () => boolean } {
+        if (!this.ordinaryInputAvailable) throw new Error(`${protocol} requires an available raw serial session`)
         const serial = this.xmodemPort(), path = serial.path, baudRate = serial.baudRate
         const profile = this.profile, options = profile.options
         const settings = () => [options.port, options.baudrate, options.databits, options.stopbits, options.parity,
             options.rtscts, options.xon, options.xoff, options.xany, options.slowSend]
         const configured = settings()
         if (serial.settings.parity !== 'none' || serial.settings.stopBits !== 1 || !Number.isSafeInteger(baudRate) || baudRate < 1200) {
-            throw new Error('YMODEM requires 8N1 and at least 1200 baud with the serial write deadline.')
+            throw new Error(`${protocol} requires 8N1 and at least 1200 baud with the serial write deadline.`)
         }
         const isCurrent = () => this.serial === serial && this.profile === profile && this.profile.options === options &&
             settings().every((value, i) => value === configured[i]) &&
@@ -362,7 +370,7 @@ export class SerialSession extends BaseSession {
     /** Preparation blocks competing TX but does not consume protocol-like RX
      * until explicit confirmation on the same native stream. */
     reserveYmodemUpload (name: string, size: number): SerialYmodemUploadLease {
-        const target = this.captureYmodemPort()
+        const target = this.captureRawTransferPort()
         const token = this.xmodem.reserveYmodem(name, size)
         const isCurrent = () => this.xmodem.ownsYmodemReservation(token) && target.isCurrent()
         const release = () => this.xmodem.releaseYmodemReservation(token)
@@ -382,8 +390,31 @@ export class SerialSession extends BaseSession {
         }
     }
 
+    reserveZmodemUpload (name: string, size: number): SerialZmodemUploadLease {
+        const target = this.captureRawTransferPort('ZMODEM')
+        const token = this.xmodem.reserveZmodemUpload(name, size)
+        const isCurrent = () => this.xmodem.ownsZmodemReservation(token) && target.isCurrent()
+        const release = () => this.xmodem.releaseZmodemReservation(token)
+        return {
+            baudRate: target.baudRate, isCurrent, release,
+            send: async (bytes, onProgress) => {
+                if (!isCurrent() || bytes.length !== size) throw new Error('ZMODEM file or session preparation changed')
+                const raw = this.xmodemRaw(target.serial)
+                const transportTimeoutMs = Math.max(15000, Math.ceil(2100 * 12 * 1000 / target.baudRate) + 5000)
+                const result = await this.xmodem.startZmodemUpload(token, bytes, {
+                    // Prior ordinary writes drain before the sender consumes a fresh ZRINIT.
+                    beforeFirstFrame: () => raw(new Uint8Array(0)),
+                    write: raw, transportTimeoutMs,
+                    onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),
+                })
+                if (result.requiresClose) void this.destroy().catch(() => undefined)
+                return result
+            },
+        }
+    }
+
     reserveYmodemReceive (): SerialYmodemReceiveLease {
-        const target = this.captureYmodemPort()
+        const target = this.captureRawTransferPort()
         const token = this.xmodem.reserveYmodemReceive()
         const isCurrent = () => this.xmodem.ownsYmodemReceiveReservation(token) && target.isCurrent()
         const release = () => this.xmodem.releaseYmodemReceiveReservation(token)
