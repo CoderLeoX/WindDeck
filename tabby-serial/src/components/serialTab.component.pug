@@ -24,8 +24,8 @@ terminal-toolbar([tab]='this')
         i.fas.fa-paper-plane.me-1
         span(translate) Send bytes
 
-    button.btn.btn-sm.btn-link.me-2((click)='xmodemPanelOpen = !xmodemPanelOpen')
-        span XMODEM
+    button.btn.btn-sm.btn-link.me-2((click)='xmodemPanelOpen = !xmodemPanelOpen', [attr.aria-expanded]='xmodemPanelOpen || xmodemBusy', title='Manual XMODEM, YMODEM and ZMODEM file transfers')
+        span File transfer
 
     button.btn.btn-sm.btn-link((click)='setReceiveHexDump(!receiveHexDump)', [class.active]='receiveHexDump')
         span(translate) RX hex
@@ -90,8 +90,8 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
         pre {{rxHexCapture.text || 'Waiting for serial data…'}}
 
     .serial-payload-panel(*ngIf='xmodemPanelOpen || xmodemBusy')
-        strong XMODEM
-        .text-muted Upload: Select a file first, then manually start the receiver (for example U-Boot loadx) in the terminal. Click Start only when the receiver is ready. No boot command is sent by this tool. While the transfer is active, use Cancel or Ctrl+C in the terminal (if not reserved by a copy shortcut).
+        strong File transfer
+        .text-muted Upload X/Y/ZMODEM; receive X/YMODEM. No automatic detection. For XMODEM upload, select a file and manually start the receiver (e.g. U-Boot loadx) before clicking Start. No boot command is sent. Active transfer: use Cancel or Ctrl+C (unless reserved for copying).
         .serial-payload-controls
             select.form-select.form-select-sm([(ngModel)]='xmodemBlockSize', [disabled]='xmodemBusy', aria-label='XMODEM block size')
                 option([ngValue]='128') 128 bytes (compatible default)
