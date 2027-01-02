@@ -96,6 +96,7 @@ export class AppRootComponent implements OnDestroy {
     activeTransfers: FileTransfer[] = []
     // Transient presentation only; never overwrite saved panel preferences.
     workspaceFocusLayout = false
+    workspaceConnectionToolbarVisible = this.readWorkspaceConnectionToolbar()
     workspaceAddressEditing = false
     workspaceAddressDraft = ''
     workspaceAddressError = false
@@ -342,6 +343,31 @@ export class AppRootComponent implements OnDestroy {
 
     toggleWorkspaceFocusLayout (): void {
         if (this.showWorkbench) { this.workspaceFocusLayout = !this.workspaceFocusLayout }
+    }
+
+    private readWorkspaceConnectionToolbar (): boolean {
+        try { return window.localStorage.workspaceConnectionToolbarVisible !== 'false' } catch { return true }
+    }
+
+    get canToggleWorkspaceConnectionToolbar (): boolean {
+        if (!this.showWorkbench || this.workspaceFocusLayout || this.workspaceAddressEditing || this.workspaceAddressLaunching) { return false }
+        const phase = this.workspaceConnection?.phase
+        return !phase || phase === 'Connected' || phase === 'Disconnected' || phase === 'CH340 recovery suggested'
+    }
+
+    toggleWorkspaceConnectionToolbar (): void {
+        if (!this.canToggleWorkspaceConnectionToolbar) { return }
+        if (this.workspaceConnectionToolbarVisible) {
+            const active = document.activeElement as HTMLElement|null
+            if (active?.closest('.workspace-toolbar')) {
+                const layout = active.closest('app-root')?.querySelector<HTMLElement>('.workspace-layout-menu .workspace-menu-button')
+                layout?.focus()
+                // Never leave a hidden toolbar owning keyboard focus.
+                if (document.activeElement === active) { return }
+            }
+        }
+        this.workspaceConnectionToolbarVisible = !this.workspaceConnectionToolbarVisible
+        try { window.localStorage.workspaceConnectionToolbarVisible = String(this.workspaceConnectionToolbarVisible) } catch { /* window-local */ }
     }
 
     private readWorkspaceSidebarDock (): boolean {

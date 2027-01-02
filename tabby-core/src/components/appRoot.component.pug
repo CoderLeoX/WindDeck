@@ -137,6 +137,9 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, *ngIf='workspaceSidebarFloating', [disabled]='!workspaceSidebarFloatingActive', (click)='toggleWorkspaceSidebarFloatingOpen()')
                 i.fas.fa-folder-tree.me-2(aria-hidden='true')
                 span {{(workspaceSidebarFloatingOpen ? "Close floating session tree" : "Show floating session tree")|translate}}
+            button(ngbDropdownItem, [disabled]='!canToggleWorkspaceConnectionToolbar', [attr.aria-pressed]='workspaceConnectionToolbarVisible !== false', (click)='toggleWorkspaceConnectionToolbar()')
+                i.fas.fa-check.me-2([class.invisible]='workspaceConnectionToolbarVisible === false')
+                span(translate) Connection toolbar
             button(ngbDropdownItem, *ngIf='quickBarProvider', [disabled]='workspaceFocusLayout', (click)='toggleQuickBarPanel()')
                 i.fas.fa-check.me-2([class.invisible]='!config.store.terminal.showQuickBarPanel || workspaceFocusLayout')
                 span(translate) Saved commands
@@ -166,7 +169,14 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
         i.fas.fa-expand.me-1
         span {{(workspaceFocusLayout ? "Exit focus layout" : "Focus layout")|translate}}
 
-.workspace-toolbar(*ngIf='showWorkbench', role='toolbar', [attr.aria-label]='"Connection toolbar"|translate')
+.workspace-toolbar(
+    *ngIf='showWorkbench',
+    role='toolbar',
+    [attr.aria-label]='"Connection toolbar"|translate',
+    [class.workspace-connection-toolbar-hidden]='workspaceConnectionToolbarVisible === false',
+    [attr.inert]='workspaceConnectionToolbarVisible === false ? "" : null',
+    [attr.aria-hidden]='workspaceConnectionToolbarVisible === false ? "true" : null'
+)
     button.btn.workspace-action.workspace-primary(type='button', (click)='openProtocol()', [attr.aria-label]='"Quick connect"|translate')
         i.fas.fa-plug
         span(translate) Quick connect

@@ -477,6 +477,10 @@ hotkey-hint {
     display: none;
 }
 
+.workspace-toolbar.workspace-connection-toolbar-hidden {
+    display: none !important;
+}
+
 .workspace-toolbar {
     min-height: 34px;
     overflow-x: auto;
