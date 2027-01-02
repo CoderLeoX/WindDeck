@@ -102,7 +102,7 @@ jobs:
               'rc25-navigator-gui.mjs'='cb73da24228b856b09a8e785b407306dbc6e63aae466cd79e496da45d25fc3f1'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='ceacbc2140b051308e202da9ee5734b34a58196135e4829111d0012ffb32e8bb'
+              'interaction-gui.mjs'='2796e91b028248b6aa5198345a098316a12becf024b1186a300bb9c263d9e588'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
