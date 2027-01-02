@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '6375306beeb2c9703f995a7f45d921bf4d39e6c0'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '40502cba7281bbd8a267d767d8b977966ea25a2e'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'e91bca229e55aaab9f7e1afea3131f951affc9f2'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne '1e0becb409ce17560f6e06c36c95c5e4066c4fbe'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest 'ca7ce5e4527b413906c2627dbb7ac4401417ad717264175de2b1ad7d46906ada'
+    Pin $manifest '0815572cb449fc872ff7387cfda8e149e433895cb7089d86fd42d7394ced3ffb'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -61,12 +61,12 @@ try {
     # Standalone snapshot has no inherited upstream tags. Keep the official
     # vars.mjs git-describe mechanism using a local-only version tag. This is
     # not pushed, signed or treated as a release; the artifact remains RC31.
-    $tag='v0.1.0-rc.33'
+    $tag='v0.1.0-rc.34'
     $existingTags=@(git.exe tag --list)
     if($LASTEXITCODE -ne 0 -or $existingTags.Count){throw 'Unexpected pre-existing version tags in exact source checkout'}
     Tool local-ci-version git.exe @('tag',$tag,$sourceCommit)
     $describe=(git.exe describe --tags).Trim()
-    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC33 build version tag'}
+    if($LASTEXITCODE -ne 0 -or $describe -cne $tag){throw 'Wrong local RC34 build version tag'}
     $base='4f0654da4b95ed5b68a34abd09e15d268535c82d'
     $checkpoint=$sourceCommit
     Pin (Join-Path $work 'tabby-serial/tests/serialIntegratedStress.test.cjs') '41a293b8a1361f749eabafc3d4e6aa477a4d0cb7ec7d8a6d8f5ed6cf175a27bf'
@@ -82,7 +82,7 @@ try {
     Pin (Join-Path $work 'tabby-ssh/test/shellLogging.template.test.ts') '5ef499c9e60e88affe7bba73c8bf40344cca65f073892d7fdbb6afdcab39660f'
     Pin (Join-Path $work 'tabby-terminal/test/searchControlFocus.browser.mjs') 'fa6e6d848236d05859440d85fe2734df82bb9110da3d2e39ae2a9217db13f711'
     Pin (Join-Path $work 'tabby-core/test/liveSessionRename.browser.mjs') 'e5c37290012d6bf9ab7a0ee55db1bd4ceaf490f685199dfad095893f964066b2'
-    Pin (Join-Path $work 'tabby-terminal/test/pinnedMarkManager.browser.mjs') 'f116cd827f496214772e070b2c54086f6732911f9a4c314f966a5257747ca991'
+    Pin (Join-Path $work 'tabby-terminal/test/pinnedMarkManager.browser.mjs') '763c75689e89f5642bc3670930c32affd9d70d2804785d1eef147ab7dfdadaaf'
     Pin (Join-Path $work 'tabby-terminal/test/quickBar.browser.mjs') 'c69764e755b94448b833106aaf7477583d6c4a71abffb900d7218c0e4e8084b6'
     Pin (Join-Path $work 'tabby-core/test/tabOrderMenu.browser.mjs') '168742b1c613636d8f820cd2a538745af0460a4b2fedf6fb02b7827a7b09c1d7'
     Pin (Join-Path $work 'tabby-core/test/tabOrderMenu.test.mjs') 'f800b95da9cf42e29ee497669a9288cd72e27310cb6be3a95767dc4f1f8250ec'
@@ -97,11 +97,11 @@ try {
     Pin (Join-Path $work 'tabby-serial/tests/native/xmodemReceiver.test.cjs') '719a93af6d61cf7e62d9b78c408274c8a7ac3bd16f9ce96e7278f0bdfbbca18f'
     Pin (Join-Path $work 'tabby-serial/src/xmodemReceiver.ts') 'c67b7ae32caa692f297006d8aeb50ba21bc7544103a21e2d2ceaa7db50f5ac93'
     Pin (Join-Path $work 'tabby-core/test/saveLayoutFolder.test.mjs') '5f0a56cb4515ff1de84403f895768c9fcb857f427067b0af654e42e41f6be84a'
-    Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.test.mjs') 'f744229ef38b3abe888e1c8b214e178d4901aab1001592a7546af1a2729e0325'
-    Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.browser.mjs') '5d0ae08d13e9ac5194b2c7b8e7d401200636d5e8a184f74d8e98ba9e284bd02b'
+    Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.test.mjs') '6a731dc1b8a2069771c65a75b5dc170ec7cc1e1ff75666587fe92705be430f97'
+    Pin (Join-Path $work 'tabby-core/test/workspaceSessionNavigator.browser.mjs') '6d64d6ffa06f01ec9fa012ea2953d483cc3b0650bca71fde91daf07908dbc9ab'
     Pin (Join-Path $work 'tabby-terminal/test/quickBarModify.browser.mjs') 'f1634e57111fa9c74dfb7bced4564ab1aef23199b332f03edf6e15519a2d755b'
-    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.browser.mjs') '29538a9df87f54bcabf3718e72be407bbc03f11277f8c20f27e0d41f7b54b821'
-    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.test.ts') '75713c9cf0d3162a24bb000a007fd844a0cfb86fbc3a5e55857e3dd35c5fd847'
+    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.browser.mjs') '9d7a43d1cf33c2b0da842b81a400f8225ca449ef61eb40e593cb94096b98fc69'
+    Pin (Join-Path $work 'tabby-serial/test/logTailPreview.test.ts') '464a1fbdfa8cc633f97f4bd6150dc66411f0149fbd7d8ce0e2b0635dcc33796c'
     Pin (Join-Path $work 'tabby-core/test/tabDragOrder.browser.mjs') 'f2cecaa7bc7065ba963152a2ed2c0ff4913ca0e6d26de90c1f1842d9c3caca98'
     Pin (Join-Path $work 'tabby-terminal/test/rxRecordTimeline.test.mjs') 'a59a0232621a919442df93615de0f1e7cede37b0ab4cf076d7fbc863f10f7a6f'
     Pin (Join-Path $work 'tabby-terminal/test/rxRecordProvenance.test.ts') '41763f20cabe79315b03b9ca8b9579fd64db5e027418ecd2d2736046e0d5e107'
@@ -117,7 +117,7 @@ try {
     Pin (Join-Path $work 'tabby-core/test/windTermSessionImport.browser.mjs') 'b0be75bf934666a8cee98ff48217b9870491b3cc919566c99456b893090a3979'
     Pin (Join-Path $work 'tabby-core/src/components/windTermSessionImport.ts') 'b702ebdae8b2ac040d3f0af36e9c7a4d890177491c37406c475f02c118bfecba'
     Pin (Join-Path $work 'tabby-settings/src/components/windTermImportModal.component.ts') '367cd12a6c2c24733687353b89ebfe91e8dade6b0c99e2242952815b2211473e'
-    Pin (Join-Path $work 'tabby-terminal/src/recording/logTailPreview.ts') '5ff4973c704ce6bfdc768a1c8d2ee11a1422f139f3f03fca8b73d3bfab4233f2'
+    Pin (Join-Path $work 'tabby-terminal/src/recording/logTailPreview.ts') '39802898d2153e002dc40f62d11c6c3a92b4d13a5477cb8195a6deaa39070c35'
     Pin (Join-Path $work 'tabby-terminal/src/quickCommands.ts') '11812b25680c33ad880fd76cbb306a926ef7bc212db3b1c876c7c9ac966af39f'
     Pin (Join-Path $work 'tabby-core/src/services/hotkeys.service.ts') 'b795643176c3fec20bbc5a07eeb4452225d1c657f9ad54ef4e7ef77e8c6d0a17'
     Pin (Join-Path $work 'tabby-terminal/src/frontends/xtermFrontend.ts') 'ee68ef600bfa38a629a1363f88df5a77f0903868a34b1730cc2bbb7791100fef'
@@ -126,23 +126,23 @@ try {
     Pin (Join-Path $work 'tabby-serial/tests/zmodemUpload.test.mjs') 'f86a9e3b2fbadc88391a435542385f000a27656d82779567211904cac2ea7296'
     Pin (Join-Path $work 'tabby-serial/test/zmodemUpload.browser.mjs') 'd0323a26eb335748b29254e027afdb2de7f27cd75250dd6cf8eb14fa74ccf275'
     Pin (Join-Path $work 'tabby-serial/src/zmodemUpload.ts') 'a8eeaeed6640e4cbf680ca813dc707390fd74c2c9d8e7a243aa87ceb648927f2'
-    Pin (Join-Path $work 'tabby-core/src/components/appRoot.component.ts') 'b7c6dc0d36902ac6de87c8b96c3819b825dd8d75c779f3996f020ddfa71e1ba9'
+    Pin (Join-Path $work 'tabby-core/src/components/appRoot.component.ts') '8e2da270ab610f9f3bd1484bba248b19b2f5b2b1564aa7f02211817716fc730a'
     Pin (Join-Path $work 'tabby-core/test/workspaceAddressEntry.browser.mjs') '1bca86f9fd443704e3825a467b142388406b971ec8b7280009b525a23517a409'
     Pin (Join-Path $work 'tabby-core/test/workspaceAddressPrefill.test.mjs') '56a209e5c46e827b39b7d52bacfdac6ff85bdbd70dacb20f52e39a5e4bbf65d7'
-    Pin (Join-Path $work 'tabby-terminal/src/components/logTailPreview.component.ts') '055cee7bc984c820620c90f01ce11102aae83657e7359f2c452866057ab42bee'
-    Pin (Join-Path $work 'tabby-terminal/src/components/logTailPreview.component.pug') 'ad26861c56b80062c4c14f67c3f2034cc0318ef9fad9670bac75c5f65a6fce1a'
+    Pin (Join-Path $work 'tabby-terminal/src/components/logTailPreview.component.ts') '7205b087752b0a60d5fb0f5e15c4b2d80ff3a4115016dcbed634b796a4089fb7'
+    Pin (Join-Path $work 'tabby-terminal/src/components/logTailPreview.component.pug') '3d1e55fe011a85bac3dc2471d6c4ade54c06fd6030a7c9580cb252f3fce35366'
     Pin (Join-Path $work 'tabby-serial/src/components/serialLogSettings.component.pug') '23da390df1f3f6d602ce649589aa2090065c19a602cadb5555b0ea6f9cd88b1e'
-    Pin (Join-Path $work 'tabby-core/src/components/appRoot.component.pug') 'b609ff4093557c30e094b3a95244475f51a7c1554c70f820cac3681aa176954f'
+    Pin (Join-Path $work 'tabby-core/src/components/appRoot.component.pug') 'a63c3590523c8bd36a53e014d76c02557596c2083312d7d2412e737f32bbc79e'
     Pin (Join-Path $work 'tabby-core/test/workspaceSpatialPane.test.mjs') '4e5e494cda996db8465c3b915e57378fe165f817b1ba0a8049cf1c46e0d24a5c'
     Pin (Join-Path $work 'tabby-core/test/workspaceSpatialPane.browser.mjs') '50f403b1c34e6ba169240a5cbfae6f4dfeafa58bbb0e7f72263e8655eb5d9b68'
-    Pin (Join-Path $work 'tabby-terminal/src/components/searchPanel.component.pug') '57eb5e13ed7d49d3baa08298e5128a69d3094844726523f7ae352e9fc3d5a2ea'
+    Pin (Join-Path $work 'tabby-terminal/src/components/searchPanel.component.pug') 'e227223fa0c1fe582f9a5a3e1552578b6f2ee570b2b59abe8830a0cf7547ace6'
     Pin (Join-Path $work 'tabby-terminal/src/components/searchPanel.component.scss') 'c99e673f7090ca4250452b6791247b72f5c330d2ecdc8376b40baeda7924b8bc'
-    Pin (Join-Path $work 'tabby-terminal/src/components/searchPanel.component.ts') 'b9c9d4c3ba65879c69114ac57314875a63a14fba664b3cd141368317889e8f52'
-    Pin (Join-Path $work 'tabby-terminal/test/sessionSearchEntry.test.mjs') 'd30e682c3b55e5e1e6735cc15fc1cad8d6891504edcf83ad668caaa73b081310'
+    Pin (Join-Path $work 'tabby-terminal/src/components/searchPanel.component.ts') 'a7cc802f438d81bcd0e098ae640c1bbf315af77dff35a54c09d64269aaf0d4e5'
+    Pin (Join-Path $work 'tabby-terminal/test/sessionSearchEntry.test.mjs') '6df036f4c71a856d94e3532e3a684dc668100c4337817ee11260148a3e761bab'
     Pin (Join-Path $work 'tabby-serial/src/components/serialTab.component.pug') '21a041e832b75b5acceffe6f59418fd8b0fa9a2657c3cfe773262b6eadc63f23'
     Pin (Join-Path $work 'tabby-serial/test/serialRecordingPanelOverflow.browser.mjs') 'b26990c543a0e0ed0db25fad17b63e5665543724d298f338eb352a6926d84f9c'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=ca7ce5e4527b413906c2627dbb7ac4401417ad717264175de2b1ad7d46906ada" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=0815572cb449fc872ff7387cfda8e149e433895cb7089d86fd42d7394ced3ffb" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -157,8 +157,8 @@ if (version.includes('-c')) {
 }
 '@
     $newVersion=@'
-if (version !== '0.1.0-rc.33' || !semver.valid(version)) {
-    throw new Error('Unexpected independent WindDeck RC33 build version: ' + version)
+if (version !== '0.1.0-rc.34' || !semver.valid(version)) {
+    throw new Error('Unexpected independent WindDeck RC34 build version: ' + version)
 }
 '@
     $oldVersion=$oldVersion.Replace("`r`n","`n")
@@ -194,7 +194,7 @@ if (version !== '0.1.0-rc.33' || !semver.valid(version)) {
     $versionProbe=Join-Path $work '.winddeck-ci-version.mjs'
     @'
 import {version} from './scripts/vars.mjs'
-if (version !== '0.1.0-rc.33') throw Error('Wrong RC33 package version: '+version)
+if (version !== '0.1.0-rc.34') throw Error('Wrong RC34 package version: '+version)
 console.log('WINDDECK_PACKAGE_VERSION='+version)
 '@ | Set-Content -LiteralPath $versionProbe -Encoding ASCII
     try { Tool exact-package-version node.exe @($versionProbe) }
@@ -287,7 +287,7 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
     Tool payload-test node.exe @('--experimental-strip-types','--test','--test-reporter=tap','tabby-serial/test/serialPayload.test.ts')
     Assert-Tap payload-test 11
     Tool ssh-unit $yarn @('run','test:ssh-term')
-    Assert-Tap ssh-unit 89
+    Assert-Tap ssh-unit 92
     if($Mode -ne 'Baseline'){
       # Enable XMODEM interop with the same pinned independent Python peer.
       # Only executable spelling is normalized for actual Windows runner.
@@ -385,11 +385,11 @@ if(p.status!==0||!(p.stdout||'').split(/\r?\n/).includes('Electron patched seria
       [IO.File]::WriteAllText((Join-Path $work $quickTest),$quickBefore.Replace($quickOld,$quickNew),[Text.UTF8Encoding]::new($false))
       (git.exe diff -- $quickTest) | Set-Content -LiteralPath "$logs\build-only-quickbar-test-url.diff" -Encoding UTF8
       Tool next-enhancements node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeOpenSessions.test.mjs','tabby-core/test/workspaceSessionStatus.test.mjs','tabby-serial/test/currentLogOpener.test.ts','tabby-serial/test/sizeRotation.test.ts','tabby-serial/tests/linuxQuickConnect.test.cjs','tabby-terminal/test/quickBar.test.cjs','tabby-serial/test/logTailPreview.test.ts')
-      Assert-Tap next-enhancements 123
+      Assert-Tap next-enhancements 128
       Tool rc28-session-import-source node.exe @('--test','--test-reporter=tap','tabby-core/test/windTermSessionImport.test.mjs')
       Assert-Tap rc28-session-import-source 8
       Tool rc25-workspace-navigator-source node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSessionNavigator.test.mjs')
-      Assert-Tap rc25-workspace-navigator-source 4
+      Assert-Tap rc25-workspace-navigator-source 5
       Tool rc24-selector-startup-di-test node.exe @('--test','--test-reporter=tap','tabby-core/test/selectorStartupDependency.test.mjs')
       Assert-Tap rc24-selector-startup-di-test 2
       Tool split-layout-lifecycle node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/splitTabDropZoneLifecycle.test.mjs')
@@ -439,7 +439,7 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Tool rc10-session-management-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeManagement.test.mjs','tabby-core/test/profileTreeFolderVisibility.test.mjs')
       Assert-Tap rc10-session-management-tests 15
       Tool rc11-explorer-and-search-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/profileTreeExplorerMenu.test.mjs','tabby-terminal/test/sessionSearchEntry.test.mjs')
-      Assert-Tap rc11-explorer-and-search-tests 18
+      Assert-Tap rc11-explorer-and-search-tests 20
       Tool rc12-focus-layout-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceFocusLayout.test.mjs')
       Assert-Tap rc12-focus-layout-tests 6
       # CI-only test mock compatibility with actual production picker focus
@@ -465,6 +465,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
       Assert-Tap rc30-address-prefill-source 6
       Tool rc31-spatial-pane-source node.exe @('--test','--test-reporter=tap','tabby-core/test/workspaceSpatialPane.test.mjs')
       Assert-Tap rc31-spatial-pane-source 4
+      Tool rc34-auto-hide-source node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-core/test/workspaceSidebarAutoHide.test.mjs')
+      Assert-Tap rc34-auto-hide-source 5
       Assert-Tap rc13-form-focus-tests 1
       Tool rc13-navigation-tests node.exe @('--experimental-strip-types','--import','./scripts/test-register.mjs','--test','--test-reporter=tap','tabby-terminal/test/navigationHotkeys.test.mjs')
       Assert-Tap rc13-navigation-tests 3
@@ -549,6 +551,7 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         $markLines=@(Get-Content -LiteralPath "$logs\rc23-mark-manager-jit.log" | Where-Object {$_ -match '^\{"angular":"PASS"'})
         if($markLines.Count -ne 1){throw 'Missing actual JIT per-pattern mark manager witness'}
         $mark=$markLines[0] | ConvertFrom-Json
+        foreach($name in 'dense10k','literalRegexMarkCap','outsideCapUnknownIndex','invalidRegexClears','markLiteralPreservesRegex','pinnedPartialCounts','resizePaneIsolation'){if($mark.searchCapEvidence.$name -ne $true){throw "Missing RC34 bounded search witness $name"}}
         foreach($key in 'angular','perPattern','paneIsolation','zeroTX'){if($mark.$key -cne 'PASS'){throw "Wrong actual JIT mark-manager witness: $key"}}
         if(($mark.visualWidths -join ',') -cne '1280,800,640' -or @($mark.errors).Count -ne 0 -or $mark.positive.Count -ne 1 -or $mark.positive[0].id -cne 'A2' -or ($mark.positive[0].bytes -join ',') -cne '113'){throw 'Actual JIT mark manager local focus/width/positive gate failed'}
         if($mark.gpu.available -and ($mark.gpu.before -join ',') -cne ($mark.gpu.after -join ',')){throw 'WebGL marker IDs changed on recovery'}
@@ -590,6 +593,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         $navLines=@(Get-Content -LiteralPath "$logs\rc25-workspace-navigator-jit.log" | Where-Object {$_ -match '^\{"pass":true,"scopeCounts":'})
         if($navLines.Count -ne 1){throw 'Missing exact RC25 navigator JIT witness'}
         $nav=$navLines[0] | ConvertFrom-Json
+        $navText=Get-Content -LiteralPath "$logs\rc25-workspace-navigator-jit.log" -Raw
+        if($navText -notmatch 'SAVED_SSH_CONNECT_PASS: separate trusted action, confirmed exact profile only, host-key/blacklist/stale/away-back rejection, no credentials shown, old terminal zero TX' -or $navText -notmatch 'RC34_DRAWER_NAVIGATOR_PASS: actual pinned/revealed/hidden inert tree, live Focus remains enabled, stale hide rejection, direct Locate, same mounted DOM and zero TX'){throw 'Missing RC34 exact saved navigator/drawer witness'}
         foreach($name in 'pass','mixedProtocol','staleIdentityRejected','hiddenFilterLocateDisabled','liveExactSelection','savedLocateNoFocusChange','heldKeysNoTX','launcherCrossKeysNoTX','heldPrintableNoTX','sameCodeRecovery','forcedCloseNoTX','renderedBound200'){if($nav.$name -ne $true){throw "Missing RC25 navigator JIT gate: $name"}}
         if(($nav.scopeCounts -join ',') -cne '3,5,5,7' -or $nav.positiveHex -cne '7a'){throw 'RC25 navigator source scope or deliberate TX mismatch'}
         Tool rc25-quickbar-modify-jit node.exe @('tabby-terminal/test/quickBarModify.browser.mjs')
@@ -607,10 +612,30 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         $tailLines=@(Get-Content -LiteralPath "$logs\rc26-log-tail-find-jit.log" | Where-Object {$_ -match '^\{"pass":true,"widths":'})
         if($tailLines.Count -ne 1){throw 'Missing exact RC26 persisted log-tail Find JIT witness'}
         $tail=$tailLines[0] | ConvertFrom-Json
+        foreach($name in 'exactAnchor','retainedQuery','foundExactUTF8','noMatchEdge','heldScanNoTX'){if($tail.boundedPageScanEvidence.$name -ne $true){throw "Missing RC34 bounded log scan $name"}}
+        if($tail.boundedPageScanEvidence.reads -ne 2){throw 'RC34 anchored log scan physical read count drift'}
         if(!$tail.pass -or !$tail.find -or ($tail.widths -join ',') -cne '800,1280' -or $tail.explicitReads -ne 7 -or $tail.terminalUnintendedTX -ne 0 -or $tail.capped -ne 4096 -or $tail.largeSnapshotBytes -le 0 -or $tail.largeSnapshotBytes -gt 65536 -or $tail.queryEditP95ms -le 0 -or $tail.queryEditP95ms -ge 500){throw 'RC26 persisted log-tail bounded read, search or local key evidence absent'}
         if($tail.explicitPageReads -ne 4 -or !$tail.anchoredPageFind -or !$tail.pageClipboard -or !$tail.heldPageActivationNoTX){throw 'RC28 bounded anchored log-page/clipboard/held key proof missing'}
         if($tail.explicitJumpReads -ne 2 -or !$tail.anchoredDirectJump -or !$tail.heldJumpNoTX){throw 'RC30 direct owned log jump/held key proof missing'}
         Tool rc31-spatial-pane-jit node.exe @('tabby-core/test/workspaceSpatialPane.browser.mjs')
+        Tool rc34-auto-hide-jit node.exe @('tabby-core/test/workspaceSidebarAutoHide.browser.mjs')
+        if(@(Get-Content -LiteralPath "$logs\rc34-auto-hide-jit.log" | Where-Object {$_ -ceq 'PASS actual drawer/rail + xterm: pin, hidden inert, reveal without viewport/cols reflow, left/right, held Escape zero TX, outside pointer preserves exactly typed bytes, focus/fullscreen, restart persistence'}).Count -ne 1){throw 'Missing RC34 drawer xterm witness'}
+        Tool rc34-sftp-copy-jit node.exe @('tabby-ssh/test/sftpKeyboard.browser.mjs')
+        if(@(Get-Content -LiteralPath "$logs\rc34-sftp-copy-jit.log" | Where-Object {$_ -ceq 'SFTP_CLIPBOARD_PATH_PASS: trusted copy controls, exact raw and POSIX quoted path, invalid/stale/disconnected writes rejected, no network reads during copy, zero terminal TX'}).Count -ne 1){throw 'Missing RC34 exact SFTP clipboard witness'}
+        Tool rc34-legacy-address-jit node.exe @('tabby-core/test/workspaceSessionAddress.browser.mjs')
+        $legacyAddress=@(Get-Content -LiteralPath "$logs\rc34-legacy-address-jit.log" | Where-Object {$_ -match '^\{"pass":true,"realAngular":true'})
+        if($legacyAddress.Count -ne 1){throw 'Missing legacy exact workspace address witness'}
+        $legacyAddress=$legacyAddress[0] | ConvertFrom-Json
+        if(!$legacyAddress.realRootAndTreePug -or !$legacyAddress.exactSameNameGroupsAndTypes -or !$legacyAddress.staleSplitNoScroll -or !$legacyAddress.dockMountedExactSavedIdentity -or $legacyAddress.launches -ne 0 -or $legacyAddress.networkConnectionRequests -ne 0){throw 'Legacy actual address witness failed'}
+        Tool rc34-legacy-focus-jit node.exe @('tabby-core/test/workspaceFocusLayout.browser.mjs')
+        $legacyFocus=Get-Content -LiteralPath "$logs\rc34-legacy-focus-jit.log" -Raw | ConvertFrom-Json
+        if(!$legacyFocus.passed -or !$legacyFocus.actualPug -or !$legacyFocus.actualAngular -or !$legacyFocus.dockMax600AndExact840 -or !$legacyFocus.menuGuards -or !$legacyFocus.dockRestartRestores -or !$legacyFocus.terminalInputNotIntercepted){throw 'Legacy actual focus/layout witness failed'}
+        Tool rc34-legacy-profilelinks-jit node.exe @('tabby-core/test/profileTreeProfileLinks.browser.mjs')
+        $legacyLinks=Get-Content -LiteralPath "$logs\rc34-legacy-profilelinks-jit.log" -Raw | ConvertFrom-Json
+        if(!$legacyLinks.passed -or !$legacyLinks.actualPug -or !$legacyLinks.actualAngular -or !$legacyLinks.highlightedExactProfile -or !$legacyLinks.splitPaneCycle -or !$legacyLinks.staleMenuAndDialogBlocked -or !$legacyLinks.asyncCloseBoundary -or !$legacyLinks.splitSiblingRetained){throw 'Legacy actual profile link witness failed'}
+        Tool rc34-legacy-profilemanagement-jit node.exe @('tabby-core/test/profileTreeManagement.browser.mjs')
+        $legacyMgmt=Get-Content -LiteralPath "$logs\rc34-legacy-profilemanagement-jit.log" -Raw | ConvertFrom-Json
+        if(!$legacyMgmt.passed -or !$legacyMgmt.actualPug -or !$legacyMgmt.actualAngular -or !$legacyMgmt.exactDuplication -or !$legacyMgmt.moveCancelAndSave -or !$legacyMgmt.hideCancelAndShow -or $legacyMgmt.managementAutolaunches -ne 0 -or $legacyMgmt.explicitRunLaunches -ne 1){throw 'Legacy actual profile management witness failed'}
         Tool rc33-paste-safety-jit node.exe @('tabby-terminal/test/pasteSafety.browser.mjs')
         if(@(Get-Content -LiteralPath "$logs\rc33-paste-safety-jit.log" | Where-Object {$_ -ceq 'CLIPBOARD_SAFETY_BROWSER_PASS trusted xterm native clipboard + mapped shortcut, controls cancel/approve, bracket marker refusal, multiline framing, stale target, local input unchanged, no duplicate TX'}).Count -ne 1){throw 'Missing RC33 exact trusted clipboard guard witness'}
         Tool rc32-layout-root-jit node.exe @('tabby-core/test/profileTreeRootGroups.browser.mjs')
@@ -745,8 +770,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
     Tool package node.exe @('scripts/build-windows.mjs')
     $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
     New-Item -ItemType Directory -Path $out | Out-Null
-    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.33-setup-x64.exe' | Where-Object Length -GT 0)
-    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.33-portable-x64.zip' | Where-Object Length -GT 0)
+    $setup=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.34-setup-x64.exe' | Where-Object Length -GT 0)
+    $portable=@(Get-ChildItem dist -File -Filter 'winddeck-0.1.0-rc.34-portable-x64.zip' | Where-Object Length -GT 0)
     if($setup.Count -ne 1 -or $portable.Count -ne 1){throw 'Expected exactly one installer and portable ZIP'}
     Copy-Item $setup[0].FullName $out
     $target=Join-Path $out ($portable[0].BaseName+'-with-crt.zip')
@@ -793,7 +818,7 @@ Experimental independent Tabby-derived Windows terminal candidate (not an offici
 Original pinned Tabby source (MIT): https://github.com/Eugeny/tabby/tree/$base
 Exact public WindDeck complete source: https://github.com/CoderLeoX/WindDeck/tree/$sourceCommit
 Exact independent source snapshot tree: $tree
-Candidate package version: 0.1.0-rc.33 (runner-local version tag only; no public release/tag)
+Candidate package version: 0.1.0-rc.34 (runner-local version tag only; no public release/tag)
 Bundled Clink v1.7.6 source (GPLv3): https://github.com/chrisant996/clink/tree/d9907d63aa0badd094043e71daae2269c81d0ac2
 The accompanying exact upstream Tabby MIT text and Clink license/CHANGES are retained; Electron/Chromium notices remain in their archive.
 Unsigned engineering candidate for isolated evaluation only; no formal release and no assurance of legal compliance.
