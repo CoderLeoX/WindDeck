@@ -2326,7 +2326,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress:value=>{evidence.rc28QuickBarMultilineDiagnostic=value}})
   evidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX=true
   evidence.checks.rc28NativeQuickBarMultilineExactTarget=true
-  evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-onekey-draft-progress.json'),JSON.stringify(value,null,2))}})
   evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
   evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
   evidence.checks.rc28NativeWindTermImportExactNoTX=true
