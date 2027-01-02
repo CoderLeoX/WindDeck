@@ -91,7 +91,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'zmodem-receive-gui.mjs'='882a4eac9f410c745535761ad2e8718112df0d18a82f57fa115700826c11e932'
+              'zmodem-receive-gui.mjs'='5d459ce405118e24d06869a3e47f10745a0ecafb0cc6b3819aa6c972e5a93d96'
               'rc32-zmodem-receive-native-dialog.ps1'='e642906d3896ee376128c8d7601acc989472ebf3b293da6b51ccf66e3b5051bf'
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
@@ -271,7 +271,7 @@ jobs:
           foreach($k in 'unarmedZeroTX','confirmCancelZeroTX','success16','success32','destinationRaceNoOverwrite','protocolExcludedRawAndTextExact','cleanupNativeFilesAndDenyBoundary'){if($zr.checks.$k -ne $true){throw "Missing RC32 ZMODEM receive actual gate $k"}}
           foreach($success in @($zr.success16,$zr.success32)){if($success.bytes -ne 1025 -or $success.sha256 -cne '6f3ffe215809bd9f15d621207f962185c1f3a44eafe9114e1ebb4bdd45d6c18b' -or ($success.writes -join ',') -cne '21,21,21,20,20,21,20'){throw 'Wrong exact ZMODEM receive payload or writes'}}
           if($zr.peer.active -ne $false -or $zr.peer.opens.Count -ne 1 -or $zr.peer.opens[0].path -cne 'COM298' -or $zr.peer.opens[0].baudRate -ne 115200 -or $zr.peer.scenarios.Count -ne 6 -or @($zr.peer.faults).Count -ne 0 -or @($zr.peer.unexpectedTx).Count -ne 0 -or $zr.peer.unarmedDelivered -ne $zr.peer.unarmedBytes){throw 'Missing RC32 synthetic deny boundary'}
-          if(($zr.peer.scenarios.name -join ',') -cne 'success16,success32,race,replay,overlap,conflict' -or ($zr.peer.scenarios[2].writes -join ',') -cne '21,21,20,20,21,20' -or !$zr.peer.scenarios[2].finalAck -or !$zr.peer.scenarios[2].heldTrailer){throw 'Missing RC32 exact collision and wire proof'}
+          if(($zr.peer.scenarios.name -join ',') -cne 'success16,success32,race,replay,overlap,conflict' -or ($zr.peer.scenarios[2].writes -join ',') -cne '21,21,20,20,21,20' -or !$zr.peer.scenarios[2].finalAck -or !$zr.peer.scenarios[2].trailerHeldEver -or !$zr.peer.scenarios[2].trailerReleased -or $zr.peer.scenarios[2].heldTrailer){throw 'Missing RC32 exact collision and wire proof'}
           if($zr.nativeDialogs.Count -ne 14 -or ($zr.nativeDialogs.action -join ',') -cne 'SaveSelect,ConfirmCancel,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive'){throw 'Wrong RC32 actual native dialog sequence'}
           foreach($n in $zr.nativeDialogs){if(!$n.pass -or !$n.owned){throw 'RC32 ZMODEM native dialogue not owned and successful'};if($n.action -eq 'SaveSelect'){if(!$n.ownedFocusedEdit -or !$n.nativePointerFocus -or !$n.keyboardInput){throw 'Missing exact native save focus proof'}}else{if(!$n.defaultCancel -or !$n.exactPrompt -or !$n.exactEndpoint -or !$n.exactDestination){throw 'Missing exact native receive consent'}}}
           if($zr.logging.rawBytes -ne 31 -or $zr.logging.rawSHA256 -cne 'db17a3dc4ab55f29b357b6b1b230d8ed56435d4a5dc3e1ea720bdeaf35f282f4' -or $zr.logging.protocolExcludedBytes -ne 6916 -or !$zr.logging.exactOrdinary -or $zr.logging.textSHA256 -notmatch '^[0-9a-f]{64}$'){throw 'Wrong RC32 normal RX/protocol exclusion proof'}

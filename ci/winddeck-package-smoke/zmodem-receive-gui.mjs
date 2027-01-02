@@ -73,18 +73,18 @@ export function installZReceivePeer(key,path) {
  const check=(cond,message)=>{if(!cond)throw Error(message)}
  const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i])
  const state={listCalls:0,opens:[],active:null,scenarios:[],faults:[],unexpectedTx:[],unarmedBytes:0,unarmedDelivered:0,unarmedActive:false,ordinaryExpected:[],ordinaryTx:[],
-  snapshot(){return {listCalls:this.listCalls,opens:this.opens,active:!!this.active,scenarios:this.scenarios.map(t=>({name:t.name,controls:t.controls,writes:t.writes,framesSent:t.framesSent,step:t.step,finalAck:t.finalAck,heldTrailer:t.heldTrailer,heldDrain:t.heldDrain,releasedDrain:t.releasedDrain,closed:t.closed,lateBytes:t.lateBytes,lateDelivered:t.lateDelivered,drainFailed:t.drainFailed})),faults:this.faults,unexpectedTx:this.unexpectedTx,unarmedBytes:this.unarmedBytes,unarmedDelivered:this.unarmedDelivered,ordinaryTx:this.ordinaryTx}},
+  snapshot(){return {listCalls:this.listCalls,opens:this.opens,active:!!this.active,scenarios:this.scenarios.map(t=>({name:t.name,controls:t.controls,writes:t.writes,framesSent:t.framesSent,step:t.step,finalAck:t.finalAck,heldTrailer:t.heldTrailer,trailerHeldEver:t.trailerHeldEver,trailerReleased:t.trailerReleased,heldDrain:t.heldDrain,releasedDrain:t.releasedDrain,closed:t.closed,lateBytes:t.lateBytes,lateDelivered:t.lateDelivered,drainFailed:t.drainFailed})),faults:this.faults,unexpectedTx:this.unexpectedTx,unarmedBytes:this.unarmedBytes,unarmedDelivered:this.unarmedDelivered,ordinaryTx:this.ordinaryTx}},
   injectUnarmed(bytes){check(this.active&&!this.active.transfer&&this.unarmedBytes+bytes.length<=256,'No bounded unarmed synthetic receive session');this.unarmedActive=true;this.unarmedBytes+=bytes.length;this.active.inject(bytes)},
   unarmedComplete(){check(this.unarmedActive&&this.unarmedDelivered===this.unarmedBytes,'Unarmed probe not completely delivered');this.unarmedActive=false},
   expectOrdinary(bytes){check(this.active&&!this.active.transfer&&!this.ordinaryExpected.length,'Ordinary expectation unsafe');this.ordinaryExpected=bytes},
   arm(name,steps,trailer){check(this.active&&!this.active.transfer&&!this.ordinaryExpected.length,'No free synthetic receive session');check(!this.scenarios.some(t=>t.name===name)&&['success16','success32','race','replay','conflict','overlap'].includes(name),'Invalid scenario')
    const byte=b=>Number.isInteger(b)&&b>=0&&b<=255
    check(Array.isArray(steps)&&steps.length>=1&&steps.length<=12&&steps.every(s=>Array.isArray(s.out)&&s.out.length>=1&&s.out.length<=64&&s.out.every(byte)&&Array.isArray(s.rx)&&s.rx.length<=4096&&s.rx.every(byte))&&Array.isArray(trailer)&&trailer.length===2&&trailer.every(byte),'Invalid independent vector plan')
-   const t={name,steps,trailer,controls:[],writes:[],framesSent:0,step:0,finalAck:false,heldTrailer:false,heldDrain:false,releasedDrain:false,closed:false,lateBytes:0,lateDelivered:0,drainFailed:false}
+   const t={name,steps,trailer,controls:[],writes:[],framesSent:0,step:0,finalAck:false,heldTrailer:false,trailerHeldEver:false,trailerReleased:false,heldDrain:false,releasedDrain:false,closed:false,lateBytes:0,lateDelivered:0,drainFailed:false}
    this.scenarios.push(t);this.active.transfer=t
   },
-  end(){const t=this.active?.transfer;check(t?.finalAck&&t.step===t.steps.length&&!t.heldDrain,'Synthetic receive scenario incomplete');this.active.transfer=null},
-  releaseTrailer(){const t=this.active?.transfer;check(t?.heldTrailer,'No held trailer');t.heldTrailer=false;this.active.inject(t.trailer);t.framesSent++},
+  end(){const t=this.active?.transfer;check(t?.finalAck&&t.step===t.steps.length&&!t.heldDrain,'Synthetic receive scenario incomplete');if(t.name==='race')check(t.trailerHeldEver&&t.trailerReleased&&!t.heldTrailer,'Collision trailer was not held and released');this.active.transfer=null},
+  releaseTrailer(){const t=this.active?.transfer;check(t?.name==='race'&&t.heldTrailer&&t.trailerHeldEver&&!t.trailerReleased,'No held trailer');t.heldTrailer=false;this.active.inject(t.trailer);t.framesSent++;t.trailerReleased=true},
   injectLate(bytes){const t=this.active?.transfer;check(t?.heldDrain&&!t.releasedDrain&&t.lateBytes+bytes.length<=512,'No bounded final-drain probe');t.lateBytes+=bytes.length;this.active.inject(bytes)},
   releaseDrain(fail=false){const t=this.active?.transfer;check(t?.heldDrain&&t.lateDelivered===t.lateBytes&&!t.releasedDrain,'Pending tail before drain release');t.releasedDrain=true;t.drainFailed=fail;fail?t.rejectDrain(Error('Synthetic final native drain failure')):t.resolveDrain()},
   dispose(){check(!this.active&&!this.ordinaryExpected.length,'Synthetic receive port remains open');restore();delete window[key]},
@@ -103,7 +103,7 @@ export function installZReceivePeer(key,path) {
     try{
      if(!t){if(state.ordinaryExpected.length&&same(b,state.ordinaryExpected)){state.ordinaryTx.push(b);state.ordinaryExpected=[];return}state.unexpectedTx.push(b.slice(0,256));throw Error('Unsolicited ordinary TX')}
      const s=t.steps[t.step];check(s&&same(b,s.out),'Unexpected protocol control '+b+' step '+t.step);t.controls.push(...b);t.writes.push(b.length);t.step++
-     if(t.step===t.steps.length){t.finalAck=t.name!=='conflict';if(t.name==='race'){t.heldTrailer=true;return}}
+     if(t.step===t.steps.length){t.finalAck=t.name!=='conflict';if(t.name==='race'){check(!t.trailerHeldEver&&!t.trailerReleased,'Overlapping trailer hold');t.heldTrailer=true;t.trailerHeldEver=true;return}}
      if(s.rx.length){this.inject(s.rx);t.framesSent++}
     }catch(e){state.faults.push(String(e));throw e}
    },
@@ -269,9 +269,10 @@ export async function verifyZmodemReceiveGui(cdp,{configFile,evidenceDir,appPid,
             await shot(cdp,evidenceDir,'rc32-zmodem-receive-'+name+'.png')
         }
         await arm('race');await choose('race');await wait('held final OO',async()=>(await scenario('race'))?.heldTrailer)
+        const heldRace=await scenario('race');assert.ok(heldRace.heldTrailer&&heldRace.trailerHeldEver&&!heldRace.trailerReleased)
         await writeFile(paths.race,'PRESERVE-RC32',{flag:'wx'});await fixture(cdp,'(f.releaseTrailer(),true)')
         await wait('destination collision refused',async()=>/Destination already exists/i.test(await statusText(cdp)))
-        assert.equal(await readFile(paths.race,'utf8'),'PRESERVE-RC32');await checkWire('race');await fixture(cdp,'(f.end(),true)');await clean();evidence.checks.destinationRaceNoOverwrite=true
+        assert.equal(await readFile(paths.race,'utf8'),'PRESERVE-RC32');const raceProof=await checkWire('race');assert.ok(raceProof.trailerHeldEver&&raceProof.trailerReleased&&!raceProof.heldTrailer);await fixture(cdp,'(f.end(),true)');await clean();evidence.checks.destinationRaceNoOverwrite=true
         await fixture(cdp,`(f.active.inject(${js([...after])}),true)`);await wait('ordinary posttransfer RAW exact',async()=>(await readLogs('.raw')).equals(Buffer.concat([before,after])))
         await endLog(Buffer.concat([before,after]));evidence.checks.protocolExcludedRawAndTextExact=true
         // RC33 benign replay has identical CRC-valid data at a prior offset.
