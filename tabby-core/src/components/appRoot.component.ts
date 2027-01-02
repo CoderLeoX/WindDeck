@@ -18,7 +18,8 @@ import { BaseTabComponent } from './baseTab.component'
 import { SafeModeModalComponent } from './safeModeModal.component'
 import { TabBodyComponent } from './tabBody.component'
 import { SplitTabComponent } from './splitTab.component'
-import { canShowWindowsProfileTree } from './profileTreeLayout'
+import { canShowWindowsProfileTree, windowsProfileTreeWidth } from './profileTreeLayout'
+import { FloatingSidebarFrame, FloatingSidebarPoint, clampFloatingSidebarPoint, parseFloatingSidebarPoint } from './workspaceFloatingSidebar'
 import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnectionTab } from '../api/workspaceConnection'
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
@@ -106,6 +107,14 @@ export class AppRootComponent implements OnDestroy {
     workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
     workspaceSidebarPinned = this.readWorkspaceSidebarPin()
     workspaceSidebarRevealed = false
+    workspaceSidebarFloating = this.readWorkspaceFloatingMode()
+    workspaceSidebarFloatingOpen = true
+    workspaceSidebarFloatingPosition = this.readWorkspaceFloatingPosition()
+    private workspaceSidebarFloatingPreview?: FloatingSidebarPoint
+    private workspaceSidebarFloatDrag?: {
+        pointerId: number, x: number, y: number, origin: FloatingSidebarPoint,
+        frame: FloatingSidebarFrame, handle: HTMLElement, container: HTMLElement
+    }
     private viewportWidth = window.innerWidth
     private logger: Logger
 
@@ -355,7 +364,7 @@ export class AppRootComponent implements OnDestroy {
     }
 
     get workspaceSidebarAutoHideActive (): boolean {
-        return this.canDockWorkspaceSidebar && !this.workspaceSidebarPinned
+        return this.canDockWorkspaceSidebar && !this.workspaceSidebarPinned && !this.workspaceSidebarFloating
     }
 
     get workspaceSidebarDrawerHidden (): boolean {
@@ -368,7 +377,7 @@ export class AppRootComponent implements OnDestroy {
     }
 
     toggleWorkspaceSidebarPin (event?: Event): void {
-        if (!this.canDockWorkspaceSidebar) { return }
+        if (!this.canDockWorkspaceSidebar || this.workspaceSidebarFloating) { return }
         const launcher = event?.currentTarget as HTMLElement|null
         // The rail disappears on pinning. Keep keyboard focus on a stable
         // layout control if this window's rail button owned it, never xterm.
@@ -399,7 +408,14 @@ export class AppRootComponent implements OnDestroy {
     }
 
     workspaceSidebarEscape (event: KeyboardEvent): void {
-        if (!this.workspaceSidebarAutoHideActive || event.key !== 'Escape' || event.isComposing) { return }
+        if (event.key !== 'Escape' || event.isComposing) { return }
+        if (this.workspaceSidebarFloatingActive) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (event.type === 'keydown' && !event.repeat && this.workspaceSidebarFloatingOpen) { this.toggleWorkspaceSidebarFloatingOpen() }
+            return
+        }
+        if (!this.workspaceSidebarAutoHideActive) { return }
         event.preventDefault()
         event.stopPropagation()
         if (event.type !== 'keydown' || event.repeat || !this.workspaceSidebarRevealed) { return }
@@ -412,6 +428,129 @@ export class AppRootComponent implements OnDestroy {
             if (document.activeElement !== rail) { return }
         } else { return }
         this.workspaceSidebarRevealed = false
+    }
+
+    private readWorkspaceFloatingMode (): boolean {
+        try { return window.localStorage.profileTreeFloating === 'true' } catch { return false }
+    }
+
+    private readWorkspaceFloatingPosition (): FloatingSidebarPoint {
+        try { return parseFloatingSidebarPoint(window.localStorage.profileTreeFloatingPosition) } catch { return parseFloatingSidebarPoint() }
+    }
+
+    get workspaceSidebarFloatingActive (): boolean {
+        return this.canDockWorkspaceSidebar && this.workspaceSidebarFloating
+    }
+
+    get workspaceSidebarFloatingHidden (): boolean {
+        return this.workspaceSidebarFloatingActive && !this.workspaceSidebarFloatingOpen
+    }
+
+    get workspaceSidebarFloatingWidth (): number {
+        // Match the actual existing profile-tree width policy, including viewport clamp.
+        let preferred = 300
+        try { preferred = parseInt(window.localStorage.profileTreeWidth ?? '300') } catch { /* default */ }
+        return windowsProfileTreeWidth(preferred, this.viewportWidth)
+    }
+
+    get workspaceSidebarFloatingPoint (): FloatingSidebarPoint {
+        return this.workspaceSidebarFloatingPreview ?? this.workspaceSidebarFloatingPosition
+    }
+
+    private focusLayoutBeforeFloatingHide (): void {
+        const active = document.activeElement as HTMLElement|null
+        if (!active?.closest('profile-tree.workspace-sidebar-floating, .workspace-sidebar-floating-chrome')) { return }
+        const layout = active.closest('app-root')?.querySelector<HTMLElement>('.workspace-layout-menu .workspace-menu-button')
+        layout?.focus()
+        if (document.activeElement === active) { active.blur() }
+    }
+
+    toggleWorkspaceSidebarFloating (): void {
+        if (!this.canDockWorkspaceSidebar) { return }
+        if (this.workspaceSidebarFloating) { this.focusLayoutBeforeFloatingHide() }
+        this.clearWorkspaceSidebarFloatDrag()
+        this.workspaceSidebarFloating = !this.workspaceSidebarFloating
+        this.workspaceSidebarFloatingOpen = true
+        this.workspaceSidebarRevealed = false
+        // Preserve the previous pin/side preference, so re-docking restores it.
+        try { window.localStorage.profileTreeFloating = String(this.workspaceSidebarFloating) } catch { /* window-local */ }
+    }
+
+    toggleWorkspaceSidebarFloatingOpen (): void {
+        if (!this.workspaceSidebarFloatingActive) { return }
+        if (this.workspaceSidebarFloatingOpen) { this.focusLayoutBeforeFloatingHide() }
+        this.clearWorkspaceSidebarFloatDrag()
+        this.workspaceSidebarFloatingOpen = !this.workspaceSidebarFloatingOpen
+    }
+
+    private getWorkspaceFloatFrame (container: HTMLElement, chrome: HTMLElement): FloatingSidebarFrame|undefined {
+        const body = container.querySelector<HTMLElement>('profile-tree.workspace-sidebar-floating')
+        if (!body || !container.contains(chrome)) { return undefined }
+        const size = container.getBoundingClientRect(), header = chrome.getBoundingClientRect(), panel = body.getBoundingClientRect()
+        if (header.width <= 0 || panel.height <= 0 || size.width <= 0 || size.height <= 0) { return undefined }
+        return { width: size.width, height: size.height, panelWidth: Math.max(header.width, panel.width), panelHeight: header.height + panel.height }
+    }
+
+    startWorkspaceSidebarFloatDrag (event: PointerEvent): void {
+        if (!this.workspaceSidebarFloatingActive || !this.workspaceSidebarFloatingOpen || this.workspaceSidebarFloatDrag ||
+            !event.isPrimary || event.button !== 0) { return }
+        const handle = event.currentTarget as HTMLElement|null
+        const chrome = handle?.closest<HTMLElement>('.workspace-sidebar-floating-chrome')
+        const container = chrome?.closest<HTMLElement>('.window')
+        if (!handle || !chrome || !container) { return }
+        const frame = this.getWorkspaceFloatFrame(container, chrome)
+        if (!frame) { return }
+        const panelRect = chrome.getBoundingClientRect(), frameRect = container.getBoundingClientRect()
+        event.preventDefault()
+        event.stopPropagation()
+        try { handle.setPointerCapture(event.pointerId) } catch { return }
+        this.workspaceSidebarFloatDrag = {
+            pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+            origin: { x: panelRect.left - frameRect.left, y: panelRect.top - frameRect.top },
+            frame, handle, container,
+        }
+    }
+
+    private resolveWorkspaceFloatPoint (event: PointerEvent): FloatingSidebarPoint|undefined {
+        const drag = this.workspaceSidebarFloatDrag
+        if (!drag || drag.pointerId !== event.pointerId || !this.workspaceSidebarFloatingActive || !this.workspaceSidebarFloatingOpen ||
+            event.currentTarget !== drag.handle || !drag.handle.isConnected) { return undefined }
+        const chrome = drag.handle.closest<HTMLElement>('.workspace-sidebar-floating-chrome')
+        const frame = chrome && this.getWorkspaceFloatFrame(drag.container, chrome)
+        if (!frame || frame.width !== drag.frame.width || frame.height !== drag.frame.height ||
+            frame.panelWidth !== drag.frame.panelWidth || frame.panelHeight !== drag.frame.panelHeight) { return undefined }
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) { return undefined }
+        return clampFloatingSidebarPoint({
+            x: drag.origin.x + event.clientX - drag.x, y: drag.origin.y + event.clientY - drag.y,
+        }, frame)
+    }
+
+    moveWorkspaceSidebarFloatDrag (event: PointerEvent): void {
+        if (this.workspaceSidebarFloatDrag?.pointerId !== event.pointerId) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        this.workspaceSidebarFloatingPreview = this.resolveWorkspaceFloatPoint(event)
+    }
+
+    finishWorkspaceSidebarFloatDrag (event: PointerEvent): void {
+        if (this.workspaceSidebarFloatDrag?.pointerId !== event.pointerId) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        const point = this.resolveWorkspaceFloatPoint(event)
+        this.clearWorkspaceSidebarFloatDrag()
+        if (!point) { return }
+        this.workspaceSidebarFloatingPosition = point
+        try { window.localStorage.profileTreeFloatingPosition = JSON.stringify(point) } catch { /* window-local */ }
+    }
+
+    @HostListener('window:blur')
+    clearWorkspaceSidebarFloatDrag (): void {
+        this.workspaceSidebarFloatDrag = undefined
+        this.workspaceSidebarFloatingPreview = undefined
+    }
+
+    cancelWorkspaceSidebarFloatDrag (event: PointerEvent): void {
+        if (this.workspaceSidebarFloatDrag?.pointerId === event.pointerId) { this.clearWorkspaceSidebarFloatDrag() }
     }
 
     async toggleSessionStatusBar (): Promise<void> {

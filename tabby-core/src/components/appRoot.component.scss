@@ -104,6 +104,66 @@ $tab-border-radius: 4px;
     }
 }
 
+// Same-window floating tool, not a new terminal/window. Use actual viewport
+// geometry each paint, so restored positions always leave a reachable header.
+:host > .window.workspace-sidebar-floating-mode {
+    position: relative;
+    --workspace-float-body-height: min(420px, max(0px, calc(100% - 44px)));
+    --workspace-float-actual-x: clamp(8px, var(--workspace-float-x, 24px), max(8px, calc(100% - var(--workspace-float-width, 300px) - 8px)));
+    --workspace-float-actual-y: clamp(8px, var(--workspace-float-y, 24px), max(8px, calc(100% - var(--workspace-float-body-height) - 36px)));
+
+    > .workspace-sidebar-floating-chrome,
+    > profile-tree.workspace-sidebar-floating {
+        position: absolute;
+        left: var(--workspace-float-actual-x);
+        width: var(--workspace-float-width, 300px) !important;
+        box-sizing: border-box;
+        border: 1px solid var(--theme-secondary);
+        background: var(--theme-bg-more-2);
+    }
+
+    > .workspace-sidebar-floating-chrome {
+        top: var(--workspace-float-actual-y);
+        z-index: 7;
+        height: 28px;
+        display: flex;
+        align-items: stretch;
+
+        > button {
+            color: inherit;
+            min-width: 0;
+            padding: .1rem .35rem;
+
+            &:focus-visible {
+                outline: 2px solid var(--theme-primary);
+                outline-offset: -2px;
+            }
+        }
+
+        > .workspace-sidebar-floating-grip {
+            flex: 1 1 auto;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-align: left;
+            cursor: move;
+            touch-action: none;
+            user-select: none;
+        }
+    }
+
+    > profile-tree.workspace-sidebar-floating {
+        top: calc(var(--workspace-float-actual-y) + 28px);
+        height: var(--workspace-float-body-height);
+        z-index: 6;
+        box-shadow: 0 3px 12px #0007;
+    }
+
+    > profile-tree.workspace-sidebar-floating-hidden {
+        display: none !important;
+    }
+}
+
 // Outside .window so the status strip remains at the bottom for every tab orientation.
 .workspace-session-status {
     flex: 0 0 auto;
