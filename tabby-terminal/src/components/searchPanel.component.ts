@@ -23,6 +23,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     showPinnedPatterns = false
     readonly markPalette = PINNED_MARK_PALETTE
     @ViewChild('queryInput', { static: true }) private queryInput?: ElementRef<HTMLInputElement>
+    get inputElement (): HTMLInputElement|undefined { return this.queryInput?.nativeElement }
     @Input() frontend: Frontend
     state: SearchState = { resultCount: 0 }
     options: SearchOptions = {
