@@ -5,6 +5,7 @@
         button.btn.btn-sm.btn-secondary(type='button', (click)='refresh(true)') Refresh view
         button.btn.btn-sm.btn-secondary(type='button', (click)='cycleTimestamp()', aria-label='Cycle RX timestamp format') Time: {{timestampMode}}
         button.btn.btn-sm.btn-secondary(type='button', (click)='toggleFollowView()', [attr.aria-pressed]='!followView') {{followView ? "Hold view" : "Resume live view"}}
+        button.btn.btn-sm.btn-secondary(type='button', (click)='copyRecords()', [disabled]='!snapshot.records || copying') Copy records
         button.btn.btn-sm.btn-secondary(type='button', (click)='toggleFind()', [attr.aria-expanded]='findOpen') {{findOpen ? "Close find" : "Find records"}}
         button.btn.btn-sm.btn-link.ms-auto(type='button', (click)='requestClose()') Close RX records
     .rx-record-find.d-flex.align-items-center.flex-wrap.gap-1.mt-1(*ngIf='findOpen', role='group', aria-label='Find in retained RX records')
@@ -18,5 +19,6 @@
         .small.text-muted.w-100 Retained snapshot only (up to 1024 records). Refresh view to include new captures. Select and copy the matching timestamped record locally.
 
     .small.text-muted Pane-local received bytes decoded as UTF-8, from opening this view. Local clock at receipt of the LF completing a record. Local typing/echo and serial transfer protocol excluded; remote echo is received data. Controls escaped. Not screen-row timestamps, exact wire bytes or saved logging. Hold view or focus text to freeze the display; capture continues until paused or closed. Time cycles local, UTC, signed elapsed since first completed record, and hidden; changing format refreshes the snapshot. Capture generation {{generation}}.
+    .small(aria-live='polite', aria-label='RX copy status') {{copyStatus}}
     .small(role='status') {{snapshot.records}} retained records · {{snapshot.evictedRecords}} older records evicted · {{snapshot.omittedLongUnits}} long-record units truncated · {{snapshot.omittedInputUnits}} incomplete text units discarded · {{snapshot.omittedReceiveBytes}} receive bytes omitted · {{snapshot.pausedReceiveBytes}} paused bytes skipped · {{snapshot.partialUnits}} incomplete UTF-16 units · {{snapshot.pendingUTF8Bytes}} pending UTF-8 bytes
     textarea.form-control.form-control-sm(#records='', readonly, [value]='snapshot.text', aria-label='Read-only timestamped RX records', spellcheck='false', wrap='off')

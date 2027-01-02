@@ -75,6 +75,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
 
     session: BaseSession|null = null
     private pasteSessionGeneration = 0
+    private pasteConfirmationPending = false
     logBrowseMode = false
 
     get inputSafetyGeneration (): number { return this.pasteSessionGeneration }
@@ -454,6 +455,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontend.focus()
 
         this.blurred$.subscribe(() => {
+            ++this.pasteSessionGeneration
             this.multifocus.cancel()
         })
 
@@ -541,9 +543,9 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         await this.frontend.write(data)
     }
 
-    async paste (): Promise<void> {
-        if (this.logBrowseMode) return
-        let data = normalizePasteLineEndings(this.platform.readClipboard())
+    async paste (clipboardText?: string): Promise<void> {
+        if (this.logBrowseMode || this.pasteConfirmationPending) return
+        let data = normalizePasteLineEndings(clipboardText ?? this.platform.readClipboard())
 
         if (this.config.store.terminal.replaceNewlinesWithSpacesOnPaste) {
             data = data.replace(/[\r\n]+/g, ' ')
@@ -554,51 +556,68 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             data = data.substring(0, data.length - 1)
         }
 
-        if (!this.alternateScreenActive) {
-            if ((data.includes('\r') || data.includes('\n')) && this.config.store.terminal.warnOnMultilinePaste) {
-                // This confirmation belongs to the current connection, never to
-                // a replacement session created while the native dialog is open.
-                const session = this.session
-                const frontend = this.frontend
-                const generation = this.pasteSessionGeneration
-                if (!session?.open || !frontend) return
-                const buttons = [
-                    this.translate.instant('Paste'),
-                    this.translate.instant('Cancel'),
-                ]
-                const detail = data.length > 1000
-                    ? this.translate.instant('Preview truncated. The entire clipboard will be pasted.') + '\n\n' + data.slice(0, 1000)
-                    : data
-                let response: number|undefined
-                try {
-                    response = (await this.platform.showMessageBox({
-                        type: 'warning',
-                        detail,
-                        message: this.translate.instant('Paste multiple lines?'),
-                        buttons,
-                        defaultId: 1,
-                        cancelId: 1,
-                    }))?.response
-                } catch {
-                    this.notifications.error(this.translate.instant('Unable to confirm clipboard paste'))
-                    return
-                }
-                if (response !== 0 || generation !== this.pasteSessionGeneration ||
-                    this.session !== session || this.frontend !== frontend || !session.open) {
-                    return
-                }
-            } else {
-                if (this.config.store.terminal.trimWhitespaceOnPaste) {
-                    data = data.trimEnd()
-                    if (!data.includes('\r')) {
-                        data = data.trimStart()
-                    }
-                }
+        // Unlike ordinary newlines and tabs, other control characters can execute
+        // terminal actions immediately, even inside an application's alternate screen.
+        const controlCharacters = /[\x00-\x08\x0B-\x0C\x0E-\x1F\x7F-\x9F]/
+        const hasControls = controlCharacters.test(data)
+        const bracketed = this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()
+        if (bracketed && /(?:\x1b\[|\x9b)201~/.test(data)) {
+            this.notifications.error(this.translate.instant('Clipboard contains an embedded bracketed-paste end marker; paste refused'))
+            return
+        }
+
+        const warnMultiline = !this.alternateScreenActive &&
+            (data.includes('\r') || data.includes('\n')) && this.config.store.terminal.warnOnMultilinePaste
+        if (hasControls || warnMultiline) {
+            // The warning is about the original clipboard snapshot and connection.
+            const session = this.session
+            const frontend = this.frontend
+            const generation = this.pasteSessionGeneration
+            if (!session?.open || !frontend) return
+            const buttons = [
+                this.translate.instant('Paste'),
+                this.translate.instant('Cancel'),
+            ]
+            let preview = data.slice(0, 1000)
+            if (hasControls) {
+                // Make hidden control bytes and backslash literals unambiguous.
+                preview = preview.replace(/[\x00-\x1F\x7F-\x9F\\]/g, c => c === '\\' ? '\\\\' :
+                    '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0'))
+            }
+            const detail = data.length > 1000
+                ? this.translate.instant('Preview truncated. The entire clipboard will be pasted.') + '\n\n' + preview
+                : preview
+            let response: number|undefined
+            this.pasteConfirmationPending = true
+            try {
+                response = (await this.platform.showMessageBox({
+                    type: 'warning',
+                    detail,
+                    message: this.translate.instant(hasControls ? 'Paste text containing control characters?' : 'Paste multiple lines?'),
+                    buttons,
+                    defaultId: 1,
+                    cancelId: 1,
+                }))?.response
+            } catch {
+                this.notifications.error(this.translate.instant('Unable to confirm clipboard paste'))
+                return
+            } finally {
+                this.pasteConfirmationPending = false
+            }
+            if (response !== 0 || generation !== this.pasteSessionGeneration ||
+                this.session !== session || this.frontend !== frontend || !session.open ||
+                bracketed !== (this.config.store.terminal.bracketedPaste && frontend.supportsBracketedPaste())) {
+                return
+            }
+        } else if (!this.alternateScreenActive && this.config.store.terminal.trimWhitespaceOnPaste) {
+            data = data.trimEnd()
+            if (!data.includes('\r')) {
+                data = data.trimStart()
             }
         }
 
         if (!data) return
-        if (this.config.store.terminal.bracketedPaste && this.frontend?.supportsBracketedPaste()) {
+        if (bracketed) {
             data = `\x1b[200~${data}\x1b[201~`
         }
         this.sendInput(data)
@@ -738,6 +757,16 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         }
     }
 
+    protected handleClipboardPasteEvent (event: ClipboardEvent): void {
+        // The content host only contains the terminal; other local controls
+        // occupy sibling elements and keep their regular browser clipboard.
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (event.isTrusted && event.clipboardData) {
+            void this.paste(event.clipboardData.getData('text/plain'))
+        }
+    }
+
     protected attachTermContainerHandlers (): void {
         this.detachTermContainerHandlers()
 
@@ -809,6 +838,12 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 }
             }
         })
+
+        // The OS can paste straight into xterm's helper textarea (e.g. its
+        // native middle-click selection). Capture it before xterm calls onData.
+        this.termContainerSubscriptions.addEventListener(this.content.nativeElement, 'paste', event => {
+            this.handleClipboardPasteEvent(event as ClipboardEvent)
+        }, true)
 
         this.termContainerSubscriptions.subscribe(this.frontend.input$, data => {
             this.sendInput(data)

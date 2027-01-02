@@ -873,3 +873,66 @@ test('multiline literal authoring uses explicit line endings and old escaped sto
     assert.equal(api.encodeQuickBarMultiline('a'.repeat(1022)+'\nb','lf'),null) // encoded size >1024
     assert.ok(api.encodeQuickBarMultiline('a'.repeat(1021)+'\nb','lf')) // exact encoded size
 })
+
+test('OneKey composes exactly the ordered literal rows and their explicit Enter, preserving originals',()=>{
+    const group={title:'Lab',commands:[{title:'One-key sequence',text:'echo \\n',appendCR:true},{title:'Check',text:'中文🙂',appendCR:true}]}
+    const snapshot=JSON.stringify(group),draft=api.composeQuickBarSequence(group)
+    assert.equal(JSON.stringify(group),snapshot)
+    assert.equal(draft.title,'One-key sequence 2')
+    assert.equal(draft.appendCR,false);assert.equal(draft.escaped,true)
+    const expected=group.commands.map(c=>api.quickCommandPayload(c)).join('')
+    assert.equal(api.quickCommandPayload(draft),expected)
+    assert.equal(expected,'echo \\n\r中文🙂\r')
+    assert.equal(JSON.parse(api.quickCommandPreview({...draft,group:group.title}).split(': ').slice(1).join(': ')),expected)
+    const portable=api.serializeQuickBarGroupTransfer({...group,commands:[...group.commands,draft]})
+    assert.deepEqual(api.parseQuickBarGroupTransfer(portable).commands,[...group.commands,draft])
+    for(const bad of [
+        {title:'',commands:group.commands},
+        {title:'Lab',commands:[group.commands[0]]},
+        {title:'Lab',commands:Array(20).fill(group.commands[0])},
+        {title:'Lab',commands:[group.commands[0],{...group.commands[1],appendCR:false}]},
+        {title:'Lab',commands:[group.commands[0],{...group.commands[1],escaped:true}]},
+        {title:'Lab',commands:[group.commands[0],{...group.commands[1],text:'a\r\nb'}]},
+        {title:'Lab',commands:[group.commands[0],{...group.commands[1],text:'\ud800'}]},
+        {title:'Lab',commands:[{...group.commands[0],text:'中文'.repeat(300)},{...group.commands[1],text:'ok'}]},
+        {title:'Lab',commands:[{...group.commands[0],text:'\\'.repeat(600)},group.commands[1]]},
+        {title:'Lab',commands:[group.commands[0],{...group.commands[1],extra:true}]},
+    ]) assert.equal(api.composeQuickBarSequence(bad),null)
+    assert.ok(api.composeQuickBarSequence({title:'Lab',commands:Array.from({length:19},(_,i)=>({title:String(i),text:'x',appendCR:true}))}))
+})
+
+test('OneKey authoring only appends one independent validated draft; stale or invalid groups cannot create or save',()=>{
+    const {QuickBarEditorModalComponent}=loadTS('../src/components/quickBarEditorModal.component.ts',{'@angular/core':{Component:decorator},'../quickCommands':api})
+    const saves=[],original={title:'Lab',commands:[{title:'A',text:'first',appendCR:true},{title:'B',text:'second',appendCR:true}]}
+    const editor=new QuickBarEditorModalComponent({close:x=>saves.push(x)})
+    editor.groups=api.parseEditableQuickCommandGroups([original])
+    const group=editor.groups[0];assert.equal(editor.canCreateSequence(group),true);editor.createSequence({...group})
+    assert.equal(group.commands.length,2)
+    editor.createSequence(group);assert.equal(group.commands.length,3);assert.equal(editor.canCreateSequence(group),false)
+    editor.createSequence(group);assert.equal(group.commands.length,3);assert.deepEqual(saves,[]);assert.deepEqual(group.commands.slice(0,2),original.commands)
+    const draft=group.commands[2]
+    group.commands[0].text='changed afterward';assert.equal(api.quickCommandPayload(draft),'first\rsecond\r')
+    editor.save();assert.equal(saves.length,1);assert.equal(api.quickCommandPayload(saves[0][0].commands[2]),'first\rsecond\r')
+    group.commands[2].text='no';assert.equal(api.quickCommandPayload(saves[0][0].commands[2]),'first\rsecond\r')
+})
+
+test('OneKey manual activation uses existing exact single target confirmation, zero TX on cancel/reconnect/stale config',async()=>{
+    const group={title:'Lab',commands:[{title:'A',text:'echo \\x03',appendCR:true},{title:'B',text:'中文🙂',appendCR:true}]}
+    const command=api.composeQuickBarSequence(group); const expected='echo \\x03\r中文🙂\r'
+    for(const kind of ['cancel','approve','reconnect','away','replace','disable']){
+        const x=setup()
+        x.config.store.terminal.quickCommands=[{...group,commands:[...group.commands,command]}]
+        const stored=x.toolbar.quickCommands[2]
+        x.platform.showMessageBox=async opts=>{
+            assert.equal(opts.defaultId,0);assert.equal(opts.cancelId,0);assert.ok(opts.detail.includes(JSON.stringify(expected)));assert.match(opts.detail,/no waiting for prompts/)
+            assert.deepEqual(x.a.sent,[]);assert.deepEqual(x.b.sent,[])
+            if(kind==='reconnect'){x.a.session={open:true};x.a.sessionChanged$.emit()}
+            if(kind==='away'){x.app.activeTab=x.b;x.app.activeTabChange$.emit();x.app.activeTab=x.a;x.app.activeTabChange$.emit()}
+            if(kind==='replace')x.config.store.terminal.quickCommands=[group]
+            if(kind==='disable')x.config.store.commandBlacklist=['terminal:quickbar']
+            return {response:kind==='cancel'?0:1}
+        }
+        await x.toolbar.openQuickBar(stored)
+        assert.deepEqual(x.a.sent,kind==='approve'?[expected]:[]);assert.deepEqual(x.b.sent,[])
+    }
+})

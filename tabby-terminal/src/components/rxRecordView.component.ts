@@ -8,6 +8,9 @@ import { RxRecordCapture, RxRecordMatch, RxTimestampMode, findRxRecords } from '
 // retain only that bounded key quarantine (no component/session references).
 // A witnessed release or fresh same-key stroke retires it; never consume an
 // unrelated key or a deliberate fresh terminal keystroke.
+// Pane-local display preference survives closing/reopening the reader, but
+// no disk state, retained capture, or strong reference to a destroyed tab.
+const rxTimestampPreferences = new WeakMap<BaseTerminalTabComponent<any>, RxTimestampMode>()
 const orphanedRXKeys = new Set<string>()
 const orphanedRXQueryKeys = new Set<string>()
 const queryModifierKeys = new Set(['Alt', 'AltGraph', 'Control', 'Meta', 'Shift', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'Symbol', 'SymbolLock'])
@@ -92,6 +95,8 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     timestampMode: RxTimestampMode = 'local'
     followView = true
+    copyStatus = ''
+    copying = false
     snapshot = this.timeline.snapshot()
     paused = false
     generation = 1
@@ -104,6 +109,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     constructor (private zone: NgZone, private element: ElementRef<HTMLElement>) { }
 
     ngOnInit (): void {
+        this.timestampMode = rxTimestampPreferences.get(this.tab) ?? 'local'
         // Explicit non-replayed transport ingress, not mixed display output.
         this.zone.runOutsideAngular(() => {
             this.bindSession(this.tab.session)
@@ -111,6 +117,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 this.bindSession(session)
                 this.timeline.reset()
                 this.generation++
+                this.copyStatus = ''
                 // Never retain a prior session's query or match offsets.
                 this.findQuery = ''
                 this.findMatchCase = false
@@ -148,7 +155,26 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     cycleTimestamp (): void {
         const modes: RxTimestampMode[] = ['local', 'utc', 'elapsed', 'hidden']
         this.timestampMode = modes[(modes.indexOf(this.timestampMode)+1) % modes.length]
+        rxTimestampPreferences.set(this.tab, this.timestampMode)
         this.refresh(true)
+    }
+
+    async copyRecords (): Promise<void> {
+        // Explicit local button only. Copy the visible immutable snapshot,
+        // not live RX, selected terminal text or any durable disk log.
+        const snapshot = this.snapshot
+        const generation = this.generation
+        if (!snapshot.records || this.destroyed || !this.tab.hasFocus || this.copying) return
+        this.copying = true
+        this.copyStatus = ''
+        try {
+            await navigator.clipboard.writeText(snapshot.text)
+            if (!this.destroyed && generation === this.generation) this.copyStatus = `Copied ${snapshot.records} displayed records`
+        } catch {
+            if (!this.destroyed && generation === this.generation) this.copyStatus = 'Copy unavailable; select text and use the local copy shortcut'
+        } finally {
+            this.copying = false
+        }
     }
 
     toggleFollowView (): void {

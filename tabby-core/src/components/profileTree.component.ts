@@ -65,6 +65,8 @@ export class ProfileTreeComponent extends BaseComponent {
     private filteredQuery = ''
     private profileTreeDestroyed = false
     private closingOpenSession = false
+    private readonly collapsedOpenRoots = new WeakSet<BaseTabComponent>()
+    openRootDragTargetIndex: number|undefined
     private openRootDrag?: { pointerId: number, x: number, y: number, snapshot: OpenRootReorder<BaseTabComponent> }
     @HostBinding('class.open-root-dragging')
     get isDraggingOpenRoot (): boolean {
@@ -92,7 +94,7 @@ export class ProfileTreeComponent extends BaseComponent {
 
     ngOnDestroy (): void {
         this.profileTreeDestroyed = true
-        this.openRootDrag = undefined
+        this.clearOpenRootDrag()
         super.ngOnDestroy()
     }
 
@@ -504,6 +506,17 @@ export class ProfileTreeComponent extends BaseComponent {
         return this.app.tabs.indexOf(root)
     }
 
+    isOpenRootCollapsed (root: BaseTabComponent): boolean {
+        return this.collapsedOpenRoots.has(root)
+    }
+
+    toggleOpenRootCollapsed (group: OpenSessionGroup<BaseTabComponent>): void {
+        if (this.profileTreeDestroyed || !this.openSessionGroups.some(current => current.root === group.root &&
+            current.entries[0].tab !== current.root)) { return }
+        if (this.collapsedOpenRoots.has(group.root)) { this.collapsedOpenRoots.delete(group.root) }
+        else { this.collapsedOpenRoots.add(group.root) }
+    }
+
     startOpenRootDrag (group: OpenSessionGroup<BaseTabComponent>, event: PointerEvent): void {
         if (!this.isWindowsProfileTree || this.profileTreeDestroyed || this.openRootDrag ||
             event.button !== 0 || !event.isPrimary || group.root.parent) { return }
@@ -514,34 +527,54 @@ export class ProfileTreeComponent extends BaseComponent {
         event.stopPropagation()
         // Pointer capture, not HTML drag-and-drop: no transferable text or tab adoption.
         try { handle.setPointerCapture(event.pointerId) } catch { return }
+        this.openRootDragTargetIndex = undefined
         this.openRootDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, snapshot }
+    }
+
+    private resolveOpenRootDragTarget (snapshot: OpenRootReorder<BaseTabComponent>, event: PointerEvent): number|undefined {
+        const handle = event.currentTarget as HTMLElement
+        const sidebar = handle?.closest('profile-tree')
+        const target = handle?.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest('.open-session-group')
+        if (!sidebar || !target || !sidebar.contains(target)) { return undefined }
+        const index = target.getAttribute('data-open-session-root-index')
+        if (index === null || !/^[0-9]+$/.test(index)) { return undefined }
+        return resolveOpenRootReorder(snapshot, this.app.tabs, Number(index), root => !!root.pinned)
+    }
+
+    updateOpenRootDrag (event: PointerEvent): void {
+        const drag = this.openRootDrag
+        if (!drag || drag.pointerId !== event.pointerId) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        this.openRootDragTargetIndex = Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 6
+            ? this.resolveOpenRootDragTarget(drag.snapshot, event)
+            : undefined
+    }
+
+    private clearOpenRootDrag (): void {
+        this.openRootDrag = undefined
+        this.openRootDragTargetIndex = undefined
     }
 
     finishOpenRootDrag (event: PointerEvent): void {
         const drag = this.openRootDrag
         if (!drag || drag.pointerId !== event.pointerId) { return }
-        this.openRootDrag = undefined
+        this.clearOpenRootDrag()
         event.preventDefault()
         event.stopPropagation()
         if (this.profileTreeDestroyed || !this.isWindowsProfileTree || drag.snapshot.source.parent ||
             Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) { return }
-        const handle = event.currentTarget as HTMLElement
-        const sidebar = handle?.closest('profile-tree')
-        const target = handle?.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest('.open-session-group')
-        if (!sidebar || !target || !sidebar.contains(target)) { return }
-        const index = target.getAttribute('data-open-session-root-index')
-        if (index === null || !/^[0-9]+$/.test(index)) { return }
-        const to = resolveOpenRootReorder(drag.snapshot, this.app.tabs, Number(index), root => !!root.pinned)
+        const to = this.resolveOpenRootDragTarget(drag.snapshot, event)
         if (to !== undefined) { this.app.moveTabToIndex(drag.snapshot.source, to) }
     }
 
     @HostListener('window:blur')
     cancelOpenRootDragOnBlur (): void {
-        this.openRootDrag = undefined
+        this.clearOpenRootDrag()
     }
 
     cancelOpenRootDrag (event: PointerEvent): void {
-        if (this.openRootDrag?.pointerId === event.pointerId) { this.openRootDrag = undefined }
+        if (this.openRootDrag?.pointerId === event.pointerId) { this.clearOpenRootDrag() }
     }
 
     get profileSessionIndex (): Map<string, OpenProfileSummary<BaseTabComponent>> {

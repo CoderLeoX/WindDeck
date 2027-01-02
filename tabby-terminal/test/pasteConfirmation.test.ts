@@ -22,7 +22,7 @@ class Parent {
 // Exercise the actual paste/send and session/pane lifecycle implementations.
 // Angular, terminal rendering and transport are isolated test adapters.
 const body = 'class PasteHarness extends Parent { pasteSessionGeneration = 0; ' +
-    method('    async paste ()','    /**\n     * Applies the user settings') +
+    method('    async paste (','    /**\n     * Applies the user settings') +
     method('    sendInput (','    /**\n     * Feeds input into the terminal frontend') +
     method('    setSession (','    showToolbar ()') +
     method('    ngOnDestroy ()','    protected detachTermContainerHandlers ()') +
@@ -224,4 +224,52 @@ test('scroll-on-input only follows actual approved transmission, not cancelled p
     const accepted=approve.terminal.paste()
     approve.dialog.resolve({response:0});await accepted
     assert.equal(approve.sideEffects.scrolls,1)
+})
+
+
+test('non-whitespace control clipboard always requires visible default-Cancel approval', async () => {
+    for (const byte of ['\x00','\x03','\x1b','\x7f','\x9b','\x0b']) {
+        const data = 'literal\\text' + byte + 'safe'
+        const f = fixture(data, {warnOnMultilinePaste:false}, {alternateScreenActive:true})
+        const pending=f.terminal.paste()
+        assert.equal(f.prompts[0].message,'Paste text containing control characters?')
+        assert.ok(f.prompts[0].detail.includes('\\x'+byte.charCodeAt(0).toString(16).padStart(2,'0')))
+        assert.ok(f.prompts[0].detail.includes('literal\\\\text'))
+        assert.equal(f.prompts[0].defaultId,1)
+        assert.equal(f.prompts[0].cancelId,1)
+        assert.deepEqual(f.first.writes,[])
+        f.dialog.resolve({response:1})
+        await pending
+        assert.deepEqual(f.first.writes,[])
+    }
+    const approved=fixture('safe\x03',{warnOnMultilinePaste:false})
+    const pending=approved.terminal.paste()
+    // An auto-repeat/concurrent paste cannot enqueue a second confirmation.
+    await approved.terminal.paste()
+    assert.equal(approved.prompts.length,1)
+    approved.dialog.resolve({response:0})
+    await pending
+    assert.deepEqual(approved.first.writes,['safe\x03'])
+})
+test('embedded end marker refuses wrapped payload and stale control approval cancels', async () => {
+    for(const marker of ['\x1b[201~','\x9b201~']){
+        const bad=fixture('safe'+marker+'remain',{bracketedPaste:true})
+        await bad.terminal.paste()
+        assert.equal(bad.prompts.length,0)
+        assert.match(bad.notices[0],/end marker/)
+        assert.deepEqual(bad.first.writes,[])
+    }
+    const modes=fixture('safe\x1b',{bracketedPaste:true})
+    const pending=modes.terminal.paste()
+    modes.terminal.frontend.supportsBracketedPaste=()=>false
+    modes.dialog.resolve({response:0})
+    await pending
+    assert.deepEqual(modes.first.writes,[])
+    const stale=fixture('safe\x03')
+    const waiting=stale.terminal.paste()
+    stale.terminal.setSession(session())
+    stale.dialog.resolve({response:0})
+    await waiting
+    assert.deepEqual(stale.first.writes,[])
+    assert.deepEqual(stale.terminal.session.writes,[])
 })

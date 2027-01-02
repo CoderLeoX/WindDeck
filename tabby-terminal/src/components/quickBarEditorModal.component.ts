@@ -1,6 +1,6 @@
 import { Component } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
-import { EditableQuickCommand, EditableQuickCommandGroup, parseEditableQuickCommandGroups, parseQuickBarGroupTransfer, quickCommandPayload, quickCommandPreview, QUICKBAR_GROUP_TRANSFER_LIMIT, serializeQuickBarGroupTransfer } from '../quickCommands'
+import { composeQuickBarSequence, EditableQuickCommand, EditableQuickCommandGroup, parseEditableQuickCommandGroups, parseQuickBarGroupTransfer, quickCommandPayload, quickCommandPreview, QUICKBAR_GROUP_TRANSFER_LIMIT, serializeQuickBarGroupTransfer } from '../quickCommands'
 
 @Component({
     templateUrl: './quickBarEditorModal.component.pug',
@@ -46,6 +46,16 @@ export class QuickBarEditorModalComponent {
         if (group.commands.length < 64) {
             group.commands.push({ title: '', text: '', appendCR: false })
         }
+    }
+
+    canCreateSequence (group: EditableQuickCommandGroup): boolean {
+        return this.groups.includes(group) && composeQuickBarSequence(group) !== null
+    }
+
+    createSequence (group: EditableQuickCommandGroup): void {
+        if (!this.groups.includes(group)) { return }
+        const draft = composeQuickBarSequence(group)
+        if (draft) group.commands.push(draft)
     }
 
     removeGroup (index: number): void {

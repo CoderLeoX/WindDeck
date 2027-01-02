@@ -6,9 +6,11 @@ The reader refreshes the display at up to 2 Hz while not focused in the readonly
 
 ### Time and live view
 
-**Time** cycles local date/time with millisecond precision and offset (default), UTC ISO 8601, signed elapsed seconds relative to the generation's first completed record, and hidden timestamps. Elapsed values are wall-clock differences, not monotonic device timing, so a local clock change can produce a negative value. Eviction and pause/resume do not reset the elapsed origin. Session replacement resets it. Formatting changes only the rendered snapshot and recomputes any search offsets; the underlying records and saved-log writers remain unchanged.
+**Time** cycles local date/time with millisecond precision and offset (default), UTC ISO 8601, signed elapsed seconds relative to the generation's first completed record, and hidden timestamps. Elapsed values are wall-clock differences, not monotonic device timing, so a local clock change can produce a negative value. Eviction and pause/resume do not reset the elapsed origin. Session replacement resets it. The format is remembered in RAM for this pane when reopening the reader; other panes keep independent preferences and no configuration is saved. Formatting changes only the rendered snapshot and recomputes any search offsets; the underlying records and saved-log writers remain unchanged.
 
 **Hold view** explicitly freezes display refresh even when the text area loses focus, without pausing receipt. **Resume live view** refreshes and follows the tail unless Find is open; **Refresh view** and format changes explicitly refresh while held. These controls do not scroll or alter the terminal itself.
+
+**Copy records** explicitly copies the displayed snapshot as formatted text, including only currently retained, visible records; it never takes a new snapshot or reads disk. A clipboard denial is displayed locally and manual selection/copy remains available.
 
 ### Find records
 

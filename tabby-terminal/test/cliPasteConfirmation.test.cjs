@@ -63,7 +63,7 @@ function fixture(initial = true){
     const originalSession=a.session
     const app={activeTab:initial?a:null,activeTabChange$:new Event()}
     const h=new TerminalCLIHandler(app,{bringToFront:()=>front.push(true)},
-        {showMessageBox: async opts=>{prompts.push(opts);return dialog}}, {instant:s=>s})
+        {showMessageBox: async opts=>{prompts.push(opts);return dialog}}, {instant:(s,values)=>s.replace(/\{([^}]+)\}/g,(_,name)=>String(values?.[name]))})
     return {
         h,a,b,app,prompts,front,resolveDialog,rejectDialog,
         select(tab){app.activeTab=tab;app.activeTabChange$.emit(tab)},
@@ -278,4 +278,51 @@ test('CLI refuses a read-only pane and a stale prompt after lock/unlock',async()
     const b=fixture();b.a.inputSafetyGeneration=5;const pending=b.h.handle(command())
     b.a.logBrowseMode=true;b.a.inputSafetyGeneration++;b.a.logBrowseMode=false;b.a.inputSafetyGeneration++
     b.resolveDialog({response:0});assert.equal(await pending,true);assert.deepEqual(b.a.writes,[]);assert.deepEqual(b.front,[]);b.assertReleased()
+})
+
+
+test('CLI control-byte preview is escaped and exact approved raw or quoted text only reaches original target',async()=>{
+    const payload='literal\\text\x03\x1b[31m\r\n\t\x7f\x9b'
+    const detail='literal\\\\text\\x03\\x1b[31m\\x0d\\x0a\\x09\\x7f\\x9b'
+    for(const escape of [false,true]){
+        for(const response of [0,1]){
+            const f=fixture(),session=f.a.session,pending=f.h.handle(command(payload,escape))
+            assert.equal(f.prompts[0].message,'Paste text containing control characters?')
+            assert.equal(f.prompts[0].detail,(escape?'QUOTED:':'')+detail)
+            assert.equal(f.prompts[0].defaultId,1)
+            assert.equal(f.prompts[0].cancelId,1)
+            assert.deepEqual(f.a.writes,[])
+            f.resolveDialog({response:response})
+            assert.equal(await pending,true)
+            assert.deepEqual(f.a.writes,response===0?[{text:(escape?'QUOTED:':'')+payload,session}]:[])
+            assert.deepEqual(f.b.writes,[])
+            f.assertReleased()
+        }
+    }
+    const stale=splitFixture(),pending=stale.h.handle(command(payload))
+    stale.root.focus(stale.sibling);stale.root.focus(stale.a)
+    stale.resolveDialog({response:0});await pending
+    assert.deepEqual(stale.a.writes,[]);assert.deepEqual(stale.sibling.writes,[])
+    stale.assertReleased()
+})
+
+test('CLI long preview states exact omitted UTF-8 bytes and never splits a surrogate pair',async()=>{
+    for(const prefix of ['x'.repeat(999),'\x03'+'x'.repeat(998)]){
+        const text=prefix+'🙂尾'
+        const f=fixture(),session=f.a.session,pending=f.h.handle(command(text))
+        assert.match(f.prompts[0].detail,/7 UTF-8 bytes omitted[.] The entire text will be pasted[.]/)
+        assert.ok(f.prompts[0].detail.endsWith(prefix.replace('\x03','\\x03')))
+        assert.ok(!f.prompts[0].detail.includes('�'))
+        assert.deepEqual(f.a.writes,[])
+        f.resolveDialog({response:0});await pending
+        assert.deepEqual(f.a.writes,[{text,session}])
+        f.assertReleased()
+    }
+    const ordinary=fixture(),pending=ordinary.h.handle(command('simple'))
+    assert.equal(ordinary.prompts[0].message,'Paste "simple"?')
+    assert.equal(ordinary.prompts[0].detail,undefined)
+    ordinary.resolveDialog({response:1});await pending;ordinary.assertReleased()
+    const missing=fixture()
+    assert.equal(await missing.h.handle({argv:{_:['paste']}}),true)
+    assert.deepEqual(missing.prompts,[]);assert.deepEqual(missing.a.writes,[])
 })

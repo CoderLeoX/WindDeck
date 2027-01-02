@@ -253,6 +253,44 @@ try{
  await modeButton.focus();await page.keyboard.down('Enter');await page.evaluate(()=>A.forceDestroyReader());await page.waitForFunction(()=>!document.querySelector('fixture-pane:not([hidden]) rx-record-view'));await page.evaluate(()=>A.xterm.focus())
  await page.keyboard.down('Enter');await page.keyboard.up('Enter');await checkFindNoTX()
  const timestampModes={localUTCElapsedHidden:true,immutableIdentity:true,holdCaptureResume:true,findReformattedOffsets:true,releaseOnlyAndHeldDestroyZeroTX:true}
+ // Reopen the pane-local reader without capture inheritance; preference
+ // survives close only in this pane. Copy captures precisely the displayed
+ // immutable text (even when held and new RX is already arriving).
+ await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ const copyModeButton=view().getByRole('button',{name:'Cycle RX timestamp format'})
+ assert.match(await copyModeButton.textContent(),/elapsed/)
+ assert.equal(await box().inputValue(),'')
+ assert.ok(await btn('Copy records').isDisabled())
+ await page.evaluate(()=>A.rx('COPY 中文🙂\r\nCOPY second\r\n'))
+ await btn('Refresh view').click();await btn('Hold view').click()
+ const copyText=await box().inputValue()
+ assert.match(copyText,/^\[\+0\.000s\] \[capture boundary\] COPY 中文🙂/)
+ await page.evaluate(()=>A.rx('NEW not displayed\r\n'))
+ await btn('Copy records').click()
+ await page.waitForFunction(()=>document.querySelector('[aria-label="RX copy status"]').textContent.includes('Copied 2 displayed records'))
+ const expectedClipboard=process.platform==='win32'?copyText.replace(/\n/g,'\r\n'):copyText
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),expectedClipboard)
+ assert.equal(await box().inputValue(),copyText)
+ await checkFindNoTX()
+ // Failure is local: no new terminal focus, clipboard mutation or TX.
+ await page.evaluate(()=>{window.originalClipWrite=navigator.clipboard.writeText;navigator.clipboard.writeText=()=>Promise.reject(new Error('denied'))})
+ await btn('Copy records').click()
+ await page.waitForFunction(()=>document.querySelector('[aria-label="RX copy status"]').textContent.includes('Copy unavailable'))
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),expectedClipboard)
+ assert.equal(await box().inputValue(),copyText)
+ await page.evaluate(()=>navigator.clipboard.writeText=window.originalClipWrite)
+ await checkFindNoTX()
+ await btn('Close RX records').click();await view().waitFor({state:'detached'})
+ await page.evaluate(()=>switchPane('B'));await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ assert.match(await view().getByRole('button',{name:'Cycle RX timestamp format'}).textContent(),/local/)
+ assert.equal(await box().inputValue(),'')
+ await btn('Close RX records').click();await view().waitFor({state:'detached'})
+ await page.evaluate(()=>switchPane('A'));await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ assert.match(await view().getByRole('button',{name:'Cycle RX timestamp format'}).textContent(),/elapsed/)
+ assert.equal(await box().inputValue(),'')
+ await btn('Close RX records').click();await view().waitFor({state:'detached'})
+ await checkFindNoTX()
+ const copyPreferenceEvidence={panePreferenceReopen:true,independentPanes:true,noCaptureInheritance:true,copyDisplayedFrozenText:true,clipboardDeniedNoTX:true}
  // DECSET 1004 intentionally requests terminal focus notifications. Viewer
  // does not change that existing VT contract; ensure only focus reports and
  // never accidental user key bytes while its controls own focus.
@@ -266,5 +304,5 @@ try{
  const focusProtocol=await page.evaluate(n=>terminalTX.slice(n),readerBaseline)
  assert.deepEqual(focusProtocol,baselineFocusProtocol);assert.deepEqual(focusProtocol,[{id:'A',bytes:[27,91,79]},{id:'A',bytes:[27,91,73]}]);assert.ok(focusProtocol.every(v=>v.id==='A'&&JSON.stringify(v.bytes)===JSON.stringify([27,91,v.bytes[2]])&&[73,79].includes(v.bytes[2])),JSON.stringify(focusProtocol))
  assert.deepEqual(await page.evaluate(()=>peerTX),[]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,timestampModes,findEvidence:{...findEvidence,heldPrintableEvidence},errors,state}))
+ console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,timestampModes,copyPreferenceEvidence,findEvidence:{...findEvidence,heldPrintableEvidence},errors,state}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -258,7 +258,8 @@ export class XTermFrontend extends Frontend {
             // Intelligent Ctrl+C already copied the selection or emitted one
             // ordinary input event. Suppress xterm's duplicate raw interrupt.
             const intelligentCtrlCHotkey = name === 'keydown' && matchedHotkey === 'ctrl-c'
-            if (protocolNavigationHotkey || workspaceLayoutHotkey || intelligentCtrlCHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
+            const pasteHotkey = name === 'keydown' && matchedHotkey === 'paste'
+            if (protocolNavigationHotkey || workspaceLayoutHotkey || intelligentCtrlCHotkey || pasteHotkey || (partialHotkey !== null && partialHotkey !== 'home' && partialHotkey !== 'end')) {
                 event.stopPropagation()
                 event.preventDefault()
                 ret = false

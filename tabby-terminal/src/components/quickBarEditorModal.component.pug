@@ -34,6 +34,8 @@
                     span.form-check-label(translate) Append Enter
                 code.text-break.d-block(*ngIf='command.escaped') {{preview(command) || ("Invalid escape sequence"|translate)}}
             button.btn.btn-outline-secondary(type='button', (click)='addCommand(group)', [disabled]='group.commands.length >= 64', translate) Add command
+            button.btn.btn-outline-secondary.ms-2(type='button', (click)='createSequence(group)', [disabled]='!canCreateSequence(group)', translate) Create one-key sequence
+            small.d-block.text-muted.mt-1(translate) Combines 2–19 ordinary commands with Append Enter into one manual burst, without waiting for prompts. Review the escaped preview, then save. Creating or saving never sends.
     button.btn.btn-outline-secondary(type='button', (click)='addGroup()', [disabled]='groups.length >= 32', translate) Add group
     button.btn.btn-outline-secondary.ms-2(type='button', (click)='importVisible = !importVisible', translate) Import group
     .mt-2(*ngIf='exportText')

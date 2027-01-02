@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import ts from 'typescript'
 import { readFileSync } from 'node:fs'
 import { getOpenSessions, groupOpenSessions, beginOpenRootReorder, resolveOpenRootReorder } from '../src/components/profileTreeOpenSessions.ts'
 
@@ -44,6 +45,10 @@ test('actual Pug binds a non-transferring pointer-only root handle and preserves
     const ts = readFileSync(new URL('../src/components/profileTree.component.ts', import.meta.url), 'utf8')
     assert.match(pug, /pointerdown.*startOpenRootDrag/)
     assert.match(pug, /pointerup.*finishOpenRootDrag/)
+    assert.match(pug, /pointermove.*updateOpenRootDrag/)
+    assert.match(pug, /open-session-drop-target/)
+    assert.match(pug, /aria-expanded.*isOpenRootCollapsed/)
+    assert.match(pug, /open-session-group-children\(\[hidden\]/)
     assert.match(pug, /pointercancel.*cancelOpenRootDrag/)
     assert.match(pug, /lostpointercapture.*cancelOpenRootDrag/)
     assert.match(pug, /click.*activateOpenSession\(entry\)/)
@@ -51,4 +56,24 @@ test('actual Pug binds a non-transferring pointer-only root handle and preserves
     assert.match(ts, /this.app.moveTabToIndex\(drag.snapshot.source, to\)/)
     const methods = ts.slice(ts.indexOf('    startOpenRootDrag'), ts.indexOf('    get profileSessionIndex'))
     assert.doesNotMatch(methods, /emitTabDrag|combineTabsInto|explodeTab|dataTransfer|\.write\(/)
+})
+
+test('actual collapse methods retain root identity; stale root and ungrouped row cannot collapse', () => {
+    const src=readFileSync(new URL('../src/components/profileTree.component.ts', import.meta.url), 'utf8')
+    const ast=ts.createSourceFile('profileTree.component.ts',src,ts.ScriptTarget.Latest,true)
+    const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='ProfileTreeComponent')
+    const names=['isOpenRootCollapsed','toggleOpenRootCollapsed']
+    const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
+    assert.equal(methods.length,2)
+    const js=ts.transpileModule('class ActualTree{'+methods.join('\n')+'} return ActualTree',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+    const Tree=new Function(js)(), t=new Tree()
+    const a=root('same'), b=root('same'), split=root('group'), another=root('group')
+    const group={root:split,entries:[{root:split,tab:a},{root:split,tab:b}]}
+    const group2={root:another,entries:[{root:another,tab:a}]}
+    Object.assign(t,{collapsedOpenRoots:new WeakSet(),profileTreeDestroyed:false,openSessionGroups:[group,{root:b,entries:[{root:b,tab:b}]}]})
+    t.toggleOpenRootCollapsed(group);assert.equal(t.isOpenRootCollapsed(split),true)
+    t.toggleOpenRootCollapsed(group);assert.equal(t.isOpenRootCollapsed(split),false)
+    t.toggleOpenRootCollapsed(group2);assert.equal(t.isOpenRootCollapsed(another),false)
+    t.toggleOpenRootCollapsed(t.openSessionGroups[1]);assert.equal(t.isOpenRootCollapsed(b),false)
+    t.profileTreeDestroyed=true;t.toggleOpenRootCollapsed(group);assert.equal(t.isOpenRootCollapsed(split),false)
 })

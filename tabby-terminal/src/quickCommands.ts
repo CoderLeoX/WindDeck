@@ -143,6 +143,28 @@ export function parseEditableQuickCommandGroups (groups: unknown): EditableQuick
     return result
 }
 
+/**
+ * Author one manual burst from a group of ordinary Enter-terminated commands.
+ * No prompt matching, delays, sending, new config type or command interpretation.
+ * The originating rows are left unchanged and the draft is independent.
+ */
+export function composeQuickBarSequence (group: EditableQuickCommandGroup): EditableQuickCommand|null {
+    const validated = parseEditableQuickCommandGroups([group])?.[0]
+    if (!validated || validated.commands.length < 2 || validated.commands.length > 19 ||
+        validated.commands.some(command => command.escaped === true || !command.appendCR)) { return null }
+    // Trailing newline represents every existing row's explicit Append Enter,
+    // including the last. The established multiline author enforces UTF-8 byte
+    // and serialized string limits and quotes any literal backslashes.
+    const source = validated.commands.map(command => command.text).join('\n') + '\n'
+    const draft = encodeQuickBarMultiline(source, 'cr')
+    if (!draft) { return null }
+    const names = new Set(validated.commands.map(command => command.title.trim().toLowerCase()))
+    const base = 'One-key sequence'
+    let title = base
+    for (let i = 2; names.has(title.toLowerCase()); i++) title = base + ' ' + i
+    return { title, text: draft.text, appendCR: false, escaped: true }
+}
+
 const GROUP_TRANSFER_KIND = 'winddeck.quickbar.group'
 export const QUICKBAR_GROUP_TRANSFER_LIMIT = 256 * 1024
 

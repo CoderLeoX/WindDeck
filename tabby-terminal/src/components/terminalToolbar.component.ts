@@ -101,7 +101,7 @@ export class TerminalToolbarComponent {
             const choice = await this.platform.showMessageBox({
                 type: 'warning',
                 message: command.escaped ? 'Send interpreted escape sequence?' : command.appendCR ? 'Send command and Enter?' : 'Send text without Enter?',
-                detail: `${this.quickBarTargetLabel(tab)}\n\n${quickCommandPreview(command)}\n\nConfirm the terminal is ready at the intended prompt, not asking for a password.`,
+                detail: `${this.quickBarTargetLabel(tab)}\n\n${quickCommandPreview(command)}\n\nConfirm the terminal is ready at the intended prompt, not asking for a password. Input is sent as one payload, with no waiting for prompts between commands.`,
                 buttons: [this.translate.instant('Cancel'), this.translate.instant('Send')],
                 defaultId: 0,
                 cancelId: 0,

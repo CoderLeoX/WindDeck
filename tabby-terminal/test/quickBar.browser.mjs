@@ -45,7 +45,7 @@ writeFileSync(entry,`
 import 'zone.js';import '@angular/compiler';
 import {Component,Pipe,CUSTOM_ELEMENTS_SCHEMA} from '@angular/core';import {CommonModule} from '@angular/common';
 import {FormsModule} from '@angular/forms';import {Subject,filter} from 'rxjs';import {bootstrapApplication} from '@angular/platform-browser';
-import {parseEditableQuickCommandGroups,parseQuickBarGroupTransfer,serializeQuickBarGroupTransfer,QUICKBAR_GROUP_TRANSFER_LIMIT,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
+import {composeQuickBarSequence,parseEditableQuickCommandGroups,parseQuickBarGroupTransfer,serializeQuickBarGroupTransfer,QUICKBAR_GROUP_TRANSFER_LIMIT,captureQuickCommandTarget,matchingQuickCommand,normalizeQuickCommands,quickCommandPayload,quickCommandPreview,quickCommandTargetLabel} from ${JSON.stringify(resolve(root,'tabby-terminal/src/quickCommands.ts'))};
 const Input=()=>()=>{};const HostListener=()=>()=>{};
 ${editor}
 ${toolbar}
@@ -181,6 +181,40 @@ try{
  page.once('dialog',d=>d.accept());await importedButton.click()
  assert.deepEqual((await snap()).a,[3]);assert.deepEqual((await snap()).b,[])
  assert.deepEqual(errors,[])
+ // OneKey authoring through the real detached editor: no execution until
+ // Save + existing single-target confirmation. Old group rows stay identical.
+ const beforeBurst=(await snap()).saved,oldTX=(await snap()).a
+ await page.getByRole('button',{name:'Add group',exact:true}).click()
+ const card=page.locator('.card.mb-3').last()
+ await card.getByLabel('Group name').fill('Board sequence')
+ const compose=card.getByRole('button',{name:'Create one-key sequence'})
+ assert.equal(await compose.isDisabled(),true)
+ for(const [title,text] of [['Command A','echo literal'],['Command B','中文🙂']]){
+   await card.getByRole('button',{name:'Add command'}).click()
+   await card.getByLabel('Command name').last().fill(title)
+   await card.getByLabel('Command text (single line)').last().fill(text)
+   await card.getByLabel('Append Enter').last().check()
+ }
+ assert.equal(await compose.isEnabled(),true)
+ await compose.click()
+ assert.equal(await compose.isDisabled(),true)
+ const wire='echo literal\r中文🙂\r'
+ assert.ok((await card.locator('code').last().innerText()).includes(JSON.stringify(wire)))
+ assert.deepEqual((await snap()).saved,beforeBurst);assert.deepEqual((await snap()).a,oldTX);assert.deepEqual((await snap()).b,[])
+ await page.getByRole('button',{name:'Save',exact:true}).click()
+ const afterBurst=(await snap()).saved
+ assert.deepEqual(afterBurst.slice(0,beforeBurst.length),beforeBurst)
+ assert.deepEqual(afterBurst.at(-1).commands.slice(0,2),[{title:'Command A',text:'echo literal',appendCR:true},{title:'Command B',text:'中文🙂',appendCR:true}])
+ assert.equal(afterBurst.at(-1).commands[2].escaped,true)
+ assert.deepEqual((await snap()).a,oldTX)
+ const launchBurst=page.getByRole('button',{name:'Board sequence: One-key sequence',exact:true})
+ page.once('dialog',async d=>{assert.ok(d.message().includes(JSON.stringify(wire)));assert.match(d.message(),/no waiting for prompts/);await d.dismiss()});await launchBurst.click();assert.deepEqual((await snap()).a,oldTX)
+ await page.evaluate(()=>window.fixture.invalidate=true)
+ page.once('dialog',d=>d.accept());await launchBurst.click();assert.deepEqual((await snap()).a,oldTX)
+ page.once('dialog',d=>d.accept());await launchBurst.click()
+ assert.deepEqual((await snap()).a,[...oldTX,...Buffer.from(wire,'utf8')]);assert.deepEqual((await snap()).b,[])
+ assert.deepEqual(errors,[])
+ console.log('QUICKBAR_ONEKEY_PASS: trusted group authoring, exact wire preview, no TX until Save+Send, cancel/reconnect zero TX and UTF-8+Enter exact single target')
  console.log('QuickBar Angular Chromium trusted editor/reorder/native confirm/group keys, zero unintended TX', {clicks:final.events.length, groupChanges:2, focusPreserved:true, importedGroupReload:true})
 }finally{
  await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})
