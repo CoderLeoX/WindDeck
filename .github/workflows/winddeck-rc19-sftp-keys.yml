@@ -36,7 +36,7 @@ jobs:
         shell: powershell
         env:
           GH_ACTIONS_READ_TOKEN: ${{ github.token }}
-          WD_BINDING_SHA256: '72ea8186ac6be57775a3a6d4b0df6c86c2404dffe0fb651aecf10ed4cd111d6c'
+          WD_BINDING_SHA256: '769a65f9e8dd9fa975c293f189966a025aaa1541ab86ef50a645fbdd4567fff4'
         run: |
           $ErrorActionPreference='Stop'
           $base=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
