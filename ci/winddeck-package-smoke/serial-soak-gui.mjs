@@ -61,8 +61,27 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await cleanPeer();const activeId=Object.keys(sessions).at(-1),expectedTraffic='RX '+sessions[activeId].count*512+' B · TX queued 0 B'
   const traffic=await wait('actual exact serial RX and zero TX '+activeId,async()=>{const t=await cdp.eval("document.querySelector('serial-tab .serial-traffic-status')?.textContent");return t?.includes(expectedTraffic)?t:false})
   const r=await scan(options)
-  const ps=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=@(Get-Process -Name WindDeck -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.Equals($env:WD_EXE,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object{[pscustomobject]@{pid=$_.Id;workingSet=$_.WorkingSet64;privateBytes=$_.PrivateMemorySize64;handles=$_.Handles;cpuSeconds=$_.CPU}});$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:WD_LOG_ROOT));[pscustomobject]@{processes=$p;freeBytes=$d.AvailableFreeSpace;totalBytes=$d.TotalSize}|ConvertTo-Json -Depth 4 -Compress"],{env:{...process.env,WD_EXE:exe,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:10000})
-  const native=JSON.parse(ps.stdout.trim());assert.ok(Array.isArray(native.processes)&&native.processes.some(p=>p.pid===appPid)&&native.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds)))
+  const attempts=[];evidence.resourceSamples??=[];evidence.resourceSamples.push({label,attempts})
+  let native
+  for(let attempt=1;attempt<=2;attempt++){
+   const begin=performance.now();let stage='exec'
+   try{
+    const ps=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=@(Get-Process -Name WindDeck -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.Equals($env:WD_EXE,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object{[pscustomobject]@{pid=$_.Id;workingSet=$_.WorkingSet64;privateBytes=$_.PrivateMemorySize64;handles=$_.Handles;cpuSeconds=$_.CPU}});$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:WD_LOG_ROOT));[pscustomobject]@{processes=$p;freeBytes=$d.AvailableFreeSpace;totalBytes=$d.TotalSize}|ConvertTo-Json -Depth 4 -Compress"],{env:{...process.env,WD_EXE:exe,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:20000})
+    stage='validate'
+    const value=JSON.parse(ps.stdout.trim());assert.ok(Array.isArray(value.processes)&&value.processes.some(p=>p.pid===appPid)&&value.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds)))
+    assert.ok(Number.isFinite(value.freeBytes)&&value.freeBytes>=0&&Number.isFinite(value.totalBytes)&&value.totalBytes>0&&value.freeBytes<=value.totalBytes)
+    native=value;attempts.push({attempt,stage:'validated',pass:true,ms:Math.round(performance.now()-begin)});break
+   }catch(err){
+    // No command line, path or stderr content in evidence; preserve only
+    // sanitized exit/timeout metadata and stderr length/hash for diagnosis.
+    const safe=x=>typeof x==='number'&&Number.isSafeInteger(x)?x:typeof x==='string'&&/^[A-Z0-9_-]{1,32}$/.test(x)?x:null
+    const buf=Buffer.from(typeof err?.stderr==='string'?err.stderr:Buffer.isBuffer(err?.stderr)?err.stderr:[])
+    const detail={attempt,stage,pass:false,ms:Math.round(performance.now()-begin),code:safe(err?.code),killed:err?.killed===true,signal:safe(err?.signal),stderrBytes:buf.length,stderrSHA256:createHash('sha256').update(buf).digest('hex')}
+    attempts.push(detail);console.log('SERIAL_SOAK_RESOURCE_ATTEMPT '+JSON.stringify(detail))
+    if(attempt===2)throw Error('Host resource sampler failed twice; see sanitized resourceSamples '+JSON.stringify(detail))
+   }
+  }
+  assert.ok(native,'Missing validated actual host resource sample')
   native.total={workingSet:native.processes.reduce((n,p)=>n+p.workingSet,0),privateBytes:native.processes.reduce((n,p)=>n+p.privateBytes,0),handles:native.processes.reduce((n,p)=>n+p.handles,0),cpuSeconds:native.processes.reduce((n,p)=>n+p.cpuSeconds,0),logBytes:Object.values(r.fileProof).reduce((n,p)=>n+p.bytes,0)}
   for(const [n,f] of Object.entries(frozenOldFiles))assert.deepEqual(r.fileProof[n],f,'old-day file changed '+n)
   const c=r.calendar.A;if(c?.dates.length>=2)for(const [n,f] of Object.entries(r.fileProof))if(f.date===c.dates[0]&&!frozenOldFiles[n])frozenOldFiles[n]=f
@@ -134,7 +153,7 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await button('tab-header.active .buttons button','×');await wait('actual serial tab closed',()=>cdp.eval("!document.querySelector('serial-tab')"))
   const after=await scan({freeze});assert.deepEqual(after.fileProof,files,'Capture changed after teardown');await rpc('(f.dispose(),true)')
   evidence.allPeerClosed=true;evidence.zeroTX=true;evidence.routes=after;evidence.actualFiles=after.fileProof;evidence.frozenCounts=freeze
-  assert.ok(evidence.checkpoints.length>=30);evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
+  assert.ok(evidence.checkpoints.length>=30&&evidence.resourceSamples.length===evidence.checkpoints.length);assert.ok(evidence.resourceSamples.every((s,i)=>s.label===evidence.checkpoints[i].label&&s.attempts.length>=1&&s.attempts.length<=2&&s.attempts.at(-1).pass===true&&s.attempts.slice(0,-1).every(a=>a.pass===false)));evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
  }catch(err){evidence.failure=String(err?.message??err).slice(0,500);try{evidence.peer=await peer();evidence.generator=snapshot()}catch{};await saveLogs('serial-synthetic-failure').catch(()=>undefined);await shot('serial-soak-failure.png').catch(()=>undefined);throw err}
  finally{await writeFile(join(evidenceDir,'serial-soak.json'),JSON.stringify(evidence,null,2))}
 }

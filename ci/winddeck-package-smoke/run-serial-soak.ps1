@@ -37,6 +37,8 @@ try{
   if($s.phases.Count -ne 1 -or $s.phases[0].kind -cne 'actual-same-port-writer-reuse' -or $s.phases[0].nativeOpens.Count -ne 2){throw 'Missing verified same-port writer continuity'}
   foreach($id in 'A1','A2'){if($s.routes.$id.count -ne $s.frozenCounts.$id.count -or $s.routes.$id.rawSHA256 -cne $s.frozenCounts.$id.sha -or $s.routes.$id.textSHA -cne $s.frozenCounts.$id.textSHA){throw "Exact frozen $id generation evidence absent"}}
   foreach($cp in $s.checkpoints){if(!$cp.native.processes.Count -or $cp.native.total.privateBytes -le 0 -or $cp.native.total.workingSet -le 0 -or $cp.native.total.handles -le 0){throw 'Missing exact process resource sample'}}
+  if($s.resourceSamples.Count -ne $s.checkpoints.Count){throw 'Missing exact resource attempt ledger for every checkpoint'}
+  for($i=0;$i -lt $s.checkpoints.Count;$i++){if($s.resourceSamples[$i].label -cne $s.checkpoints[$i].label -or $s.resourceSamples[$i].attempts.Count -lt 1 -or $s.resourceSamples[$i].attempts.Count -gt 2 -or !$s.resourceSamples[$i].attempts[-1].pass -or $s.resourceSamples[$i].attempts[-1].stage -cne 'validated'){throw 'Missing actual validated host resource sample (bounded retry)'}}
   "RC33 actual synthetic COM293 30-minute soak PASS, natural local midnight=$($s.calendar.naturalMidnight); RAW=$($s.throughput.rawBytes)B Text=$($s.throughput.textBytes)B, 1MiB rotations, zero TX, exact same-port reconnect and Stop freeze. Physical COM not tested."|Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
 }finally{
   Remove-Item Env:WD_SERIAL_EXPECT_MIDNIGHT,Env:WD_SERIAL_EXPECT_START_DATE,Env:WD_SERIAL_EXPECT_END_DATE,Env:WD_SERIAL_EXPECT_OFFSET -ErrorAction SilentlyContinue
