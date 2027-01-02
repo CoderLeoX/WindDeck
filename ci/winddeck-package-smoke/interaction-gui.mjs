@@ -2398,8 +2398,19 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await selectedLocal('after-native-clipboard-read');await witness()
    assert.equal(await cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;if(!e||document.activeElement!==e)return false;window.__wdHostFocusEvents=[];window.__wdHostFocusListen=ev=>{if(ev.target===window)window.__wdHostFocusEvents.push({type:ev.type,trusted:ev.isTrusted,documentFocused:document.hasFocus(),localStillMounted:e.isConnected})};for(const k of ['blur','focus'])window.addEventListener(k,window.__wdHostFocusListen);return true})()`),true)
    try{
-    const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc24-local-form-native-focus.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe],{windowsHide:true,timeout:25000})
+    let stdout
+    try{({stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc24-local-form-native-focus.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe],{windowsHide:true,timeout:25000}))}
+    catch(err){
+     // Persist only the helper's bounded numeric HWND/PID/phase records.
+     // The outer sanitized diagnostics intentionally omit unrelated stderr.
+     localProof.nativeFailurePhases=String(err?.stderr??'').split(/\r?\n/).filter(x=>x.startsWith('FOCUS_PHASE ')).slice(0,32).map(x=>JSON.parse(x.slice('FOCUS_PHASE '.length)))
+     if(evidenceDir)await writeFile(join(evidenceDir,'rc24-local-form-focus-diagnostic.json'),JSON.stringify(localProof.nativeFailurePhases,null,2))
+     throw err
+    }
     localProof.native=JSON.parse(stdout.trim());const f=localProof.native;assert.ok(f.pass&&f.exactAppBefore&&f.temporaryOwned&&f.actualOwnForeground&&f.exactAppAfter&&f.nativeFocusInterruption&&f.distinctTemporary&&f.temporaryDisposed&&f.appForegroundAfterCleanup&&f.ownerPid===app.pid&&f.temporaryPid!==f.targetPid)
+    const phases=f.nativePhases;assert.ok(Array.isArray(phases)&&phases.length>=6&&phases.every(x=>!x.phase.endsWith('-unexpected')),'Exact native own-window phase diagnostics missing')
+    const first=phases[0],held=phases.find(x=>x.phase==='own-temporary-held'),closed=phases.find(x=>x.phase==='own-temporary-close-request'),returned=phases.find(x=>x.phase==='own-app-return-after-dispose'),last=phases.at(-1)
+    assert.ok(first.phase==='initial-exact-app'&&first.exactApp&&first.currentPid===f.targetPid&&held?.exactTemporary&&held.currentPid===f.temporaryPid&&closed?.exactTemporary&&closed.currentHwnd===held.currentHwnd&&closed.method==='dispose-own-foreground'&&returned?.exactApp&&returned.currentPid===f.targetPid&&last.phase==='final-observed-foreground'&&last.exactApp&&last.currentHwnd===first.currentHwnd&&last.currentPid===f.targetPid,'Native foreground ownership phases do not prove exact return')
     await wait('genuine renderer host blur and subsequent focus',()=>cdp.eval(`(()=>{const a=window.__wdHostFocusEvents,b=a.findIndex(x=>x.type==='blur'&&x.trusted);return b>=0&&a.slice(b+1).some(x=>x.type==='focus'&&x.trusted)})()`))
     await selectedLocal('immediate-after-owned-host-return');await delay(350);await selectedLocal('stable-350ms-after-owned-host-return')
    }finally{localProof.windowEvents=await cdp.eval(`(()=>{for(const k of ['blur','focus'])window.removeEventListener(k,window.__wdHostFocusListen);return window.__wdHostFocusEvents??[]})()`)}
