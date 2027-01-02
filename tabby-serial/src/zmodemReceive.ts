@@ -8,7 +8,7 @@ export type ZModemReceiveOptions = YModemReceiveOptions
 export type ZModemReceiveResult = YModemReceiveResult
 const PAD=42, DLE=24, BIN=65, HEX=66, BIN32=67
 const RQINIT=0, RINIT=1, SINIT=2, ACK=3, FILE=4, FIN=8, RPOS=9, DATA=10, EOF=11
-const CRCE=104, CRCG=105, CRCQ=106, CRCW=107
+const CRCE=104, CRCQ=106, CRCW=107
 const MAX_BYTES=64*1024*1024, MAX_DURATION=7200000, MAX_PACKET=8192
 type Width=16|32
 type Event={kind:'header', type:number, value:number}|{kind:'data', bytes:Uint8Array, end:number, valid:boolean}|{kind:'oo'}
