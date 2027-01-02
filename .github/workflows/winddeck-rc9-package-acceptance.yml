@@ -106,7 +106,7 @@ jobs:
               'rc25-navigator-gui.mjs'='bbbcefe6dc15b533e867b24b0f14a12b87ff661e7a55a663884489136a490aa8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='c9e8fe1016b0d04e9335b04bc8e91cae2b20c1b5c35e5d3791026df4826c3db6'
+              'interaction-gui.mjs'='2e51ef27e1f2df91658e55625a25f8cbcdbc7a88dad3c8018778d8a51bfb826d'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -268,7 +268,7 @@ jobs:
           foreach($drag in $dragAttempts){$moves=@($drag.moves|Where-Object {$_.type -ceq 'pointermove'});$captures=@($drag.moves|Where-Object {$_.type -ceq 'gotpointercapture' -and $_.trusted -and $_.captured -and $_.buttons -eq 1});if($captures.Count -lt 1 -or $moves.Count -lt 1 -or !$moves[-1].trusted -or !$moves[-1].captured -or $moves[-1].buttons -ne 1 -or [math]::Abs($moves[-1].x-$drag.points.b.x) -ge 1 -or [math]::Abs($moves[-1].y-$drag.points.b.y) -ge 1 -or $drag.witness.Count -ne 2){throw 'Actual captured sidebar drag pointer destination witness missing'}}
           $grp=$r.gui.rc32SidebarGroupDrag
           if($grp.gestures.Count -ne 4 -or ($grp.gestures.mode -join ',') -cne 'Move,SameRoot,Outside,CrossPin' -or !$grp.restored -or $grp.peerCount -ne 5 -or @($grp.gestures | Where-Object {!$_.zeroTX}).Count){throw 'Missing RC32 exact group reorder and boundaries'}
-          foreach($k in 'utcExactEpoch','elapsedZero','hiddenExactText','localExactRestored','heldThroughRawBulk','resumeLive','zeroTX'){if($r.gui.rc32RxPresentation.$k -ne $true){throw "Missing RC32 timestamp proof $k"}}
+          foreach($k in 'utcExactEpoch','elapsedZero','hiddenExactText','captureBoundaryPreserved','localExactRestored','heldThroughRawBulk','resumeLive','zeroTX'){if($r.gui.rc32RxPresentation.$k -ne $true){throw "Missing RC32 timestamp proof $k"}}
           if(@($r.gui.checks.PSObject.Properties).Count -ne 108 -or @($r.gui.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 108 actual Workbench checks'}
           if(!(Test-Path (Join-Path $evidence 'rc32-native-sidebar-group-drag.png'))){throw 'Missing RC32 native group drag screenshot'}
           foreach($k in 'rc33NativeSidebarCollapsePreservesExactPanesNoTX','rc33NativeSidebarPreviewAndCleanup','rc33NativeRxCopyAndPerPanePreferenceNoTX','rc33NativeOneKeyDraftCancelStaleAndExactSend','rc33NativeClipboardControlCancelApproveSingleTX','rc33NativeClipboardTerminatorAndStaleApprovalZeroTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC33 native gate $k"}}
