@@ -188,7 +188,7 @@ export class ZModemReceive {
     async download():Promise<ZModemReceiveResult>{
         if(this.state!=='idle')throw new Error('ZMODEM receiver is single-use')
         this.state='pre-drain';this.deadline=performance.now()+this.duration
-        let result:Uint8Array|undefined, position=0, retries=0, stage:'initial'|'sinit'|'metadata'|'header'|'payload'|'finished'|'oo'='initial'
+        let result:Uint8Array|undefined, position=0, cursor=0, retries=0, stage:'initial'|'sinit'|'metadata'|'header'|'payload'|'finished'|'oo'='initial'
         const init=0x20000400 // CANFC32, bounded 1024-byte RX buffer, no full duplex/overlap
         const retry=()=>{if(++retries>this.retries)throw new Error('ZMODEM receive recovery limit exceeded')}
         try{
@@ -218,8 +218,9 @@ export class ZModemReceive {
                         stage='metadata';continue
                     }
                     if(stage==='header'&&e.type===DATA){
-                        if(e.value!==position)throw new Error('Unexpected ZMODEM data offset')
-                        stage='payload';continue
+                        if(e.value>position)throw new Error('Forward ZMODEM data offset')
+                        if(e.value<position)retry()
+                        cursor=e.value;stage='payload';continue
                     }
                     if(stage==='header'&&e.type===EOF){
                         if(!result||e.value!==position||position!==result.length)throw new Error('ZMODEM EOF length mismatch')
@@ -246,11 +247,17 @@ export class ZModemReceive {
                     if(this.events.length)throw new Error('Uncertain ZMODEM queued retry')
                     stage='header';await this.send(RPOS,position);continue
                 }
-                if(position+e.bytes.length>result.length)throw new Error('ZMODEM data exceeds declared size')
-                result.set(e.bytes,position);position+=e.bytes.length
+                if(cursor+e.bytes.length>result.length)throw new Error('ZMODEM data exceeds declared size')
+                // A lost ACK may rewind into already CRC-validated data. Never
+                // overwrite a confirmed byte; compare overlap exactly, append only new bytes.
+                const overlap=Math.min(e.bytes.length,position-cursor)
+                for(let i=0;i<overlap;i++)if(result[cursor+i]!==e.bytes[i])throw new Error('Replayed ZMODEM bytes differ from validated content')
+                if(e.bytes.length>overlap){result.set(e.bytes.subarray(overlap),position);position+=e.bytes.length-overlap}
+                cursor+=e.bytes.length
+                if(!e.bytes.length)retry()
                 this.options.onProgress?.(position,result.length)
                 if(e.end===CRCW||e.end===CRCE)stage='header'
-                if(e.end===CRCQ||e.end===CRCW)await this.send(ACK,position)
+                if(e.end===CRCQ||e.end===CRCW)await this.send(ACK,cursor)
             }
         }catch(e){
             this.stop(this.reason??(e instanceof Error?e.message:String(e)));this.finished=true;result?.fill(0)

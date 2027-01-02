@@ -27,3 +27,65 @@ for(const w of [16,32])test('independent fragmented CRC'+w+' peer',async()=>{con
 test('recover corrupt packet with bounded rewind',async()=>{const retry=await run(32,true);assert.equal(retry.d.status,'success',retry.d.error);assert.deepEqual(retry.tx,[1,9,9,3,3,1,8])})
 test('reject traversal and quarantine',async()=>{const unsafe=await run(32,false,'../x');assert.equal(unsafe.d.status,'failed');assert.equal(unsafe.r.receive(u(1,2,3)),3)})
 test('cancel explicitly armed session',async()=>{const cancel=await run(32,false,'abc.bin',true);assert.equal(cancel.d.status,'cancelled')})
+
+async function duplicatePeer(change=false){
+ let r, phase=0, count=0, tx=[]
+ r=new recv({responseTimeoutMs:200,maxDurationMs:2000,write:async b=>{
+    const h=Buffer.from(parse(b),'hex'), t=h[0], v=h.readUInt32LE(1)
+    tx.push([t,v])
+    const send=(x)=>{for(let i=0;i<x.length;i+=7)r.receive(x.subarray(i,i+7))}
+    if(t===1 && phase===0){phase++;send(cat(head(4,0x01070000,32),packet(txt('duplicate.bin\0'+bytes.length+' 0 0 0\0'),32)));return}
+    if(t===9){send(cat(head(10,0,32),packet(bytes.subarray(0,1024),32)));return}
+    if(t===3&&count++===0){assert.equal(v,1024);const dup=bytes.subarray(0,1024).slice();if(change)dup[14]^=1;send(cat(head(10,0,32),packet(dup,32)));return}
+    if(t===3&&v===1024){send(cat(head(10,1024,32),packet(bytes.subarray(1024),32,104),zmodemHexHeader(11,bytes.length)));return}
+    if(t===1&&phase===1){phase++;send(zmodemHexHeader(8,0));return}
+    if(t===8){assert.equal(r.receive(txt('OOprompt')),2);return}
+    throw Error('unexpected '+t+' '+v)
+ }})
+ return {d:await r.download(),tx,r}
+}
+test('lost ACK exact backward replay, final CRCE and ordinary prompt split',async()=>{
+ const {d,tx}=await duplicatePeer();assert.equal(d.status,'success',d.error);assert.deepEqual(d.bytes,bytes);assert.deepEqual(tx.map(x=>x[0]),[1,9,3,3,1,8])
+})
+test('CRC-valid but changed replay rejected; no overwrite or further ACK',async()=>{
+ const {d,tx,r}=await duplicatePeer(true);assert.equal(d.status,'failed');assert.match(d.error,/Replayed/);assert.deepEqual(tx.map(x=>x[0]),[1,9,3]);assert.equal(r.receive(u(1,2)),2)
+})
+test('cancel while native pre-drain blocked: no protocol TX even after drain',async()=>{
+ let resolve,tx=0
+ const gate=new Promise(r=>{resolve=r})
+ const r=new recv({beforeInitialControl:()=>gate,write:async()=>{tx++}})
+ const p=r.download();r.cancel();resolve();const d=await p
+ assert.equal(d.status,'cancelled');assert.equal(tx,0)
+})
+test('remote metadata with excessive declared length cannot allocate or ACK',async()=>{
+ let tx=[]
+ const r=new recv({maxBytes:1024,responseTimeoutMs:200,write:async b=>{
+   const h=Buffer.from(parse(b),'hex');tx.push(h[0]);
+   r.receive(cat(head(4,0x01070000,32),packet(txt('large.bin\0'+'1025 0 0 0\0'),32)))
+ }})
+ const d=await r.download();assert.equal(d.status,'failed');assert.match(d.error,/size limit/);assert.deepEqual(tx,[1])
+})
+
+test('repeated backwards packets exhausted after retry budget, no final save',async()=>{
+ let r, tx=[], count=0
+ r=new recv({maxRetries:1,responseTimeoutMs:200,write:async b=>{
+   const h=Buffer.from(parse(b),'hex'), type=h[0];tx.push(type)
+   if(type===1){r.receive(cat(head(4,0x01070000,32),packet(txt('repeat.bin\0'+bytes.length+' 0 0 0\0'),32)));return}
+   if(type===9||type===3){count++;r.receive(cat(head(10,0,32),packet(bytes.subarray(0,1024),32)));return}
+   throw new Error('unexpected')
+ }})
+ const d=await r.download();assert.equal(d.status,'failed');assert.match(d.error,/recovery limit/);assert.deepEqual(tx,[1,9,3,3]);assert.equal(count,3)
+})
+test('cancel while ACK is draining, ignore all later peer packets with no further TX',async()=>{
+ let r, tx=[], release, armed
+ const pending=new Promise(x=>{release=x})
+ const entered=new Promise(x=>{armed=x})
+ r=new recv({responseTimeoutMs:200,write:async b=>{
+    const h=Buffer.from(parse(b),'hex'),t=h[0];tx.push(t)
+    if(t===1)r.receive(cat(head(4,0x01070000,32),packet(txt('cancel.bin\0'+bytes.length+' 0 0 0\0'),32)))
+    else if(t===9)r.receive(cat(head(10,0,32),packet(bytes.subarray(0,1024),32)))
+    else if(t===3){armed();await pending}
+ }})
+ const p=r.download();await entered;r.cancel();assert.equal(r.receive(cat(head(10,1024,32),packet(bytes.subarray(1024),32))),head(10,1024,32).length+packet(bytes.subarray(1024),32).length);release()
+ const d=await p;assert.equal(d.status,'cancelled');assert.deepEqual(tx,[1,9,3])
+})
