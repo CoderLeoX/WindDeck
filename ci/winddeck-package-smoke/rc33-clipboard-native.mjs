@@ -92,10 +92,17 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
  }
  const warn=async enabled=>{
   await settings();await click(text('settings-tab .nav-pills a span','Terminal'))
-  const toggle=`[...document.querySelectorAll('terminal-settings-tab .form-line')].find(e=>e.querySelector('.title')?.textContent.trim()==='Warn on multi-line paste')?.querySelector('toggle input')`
-  const priorValue=await wait('actual warning checkbox',()=>cdp.eval(`(${toggle})?{checked:(${toggle}).checked}:null`))
-  if(priorValue.checked!==enabled){await cdp.eval(`(${toggle})?.scrollIntoView({block:'center'});true`);await dockTrustedClick(toggle,'actual multiline warning checkbox')}
+  // TerminalSettingsTabComponent has no component selector: it is created
+  // dynamically by settings-tab-body as ng-component. Scope to the selected
+  // real settings body, exact title and unique enabled checkbox.
+  const toggle=`(()=>{const nav=[...document.querySelectorAll('settings-tab .nav-pills a.active')].find(e=>e.querySelector('span')?.textContent.trim()==='Terminal');if(!nav)return null;const rows=[...document.querySelectorAll('settings-tab settings-tab-body .form-line')].filter(e=>e.getClientRects().length&&e.querySelector('.title')?.textContent.trim()==='Warn on multi-line paste');if(rows.length!==1)return null;const inputs=rows[0].querySelectorAll('toggle input[type="checkbox"]');return inputs.length===1&&inputs[0].getClientRects().length&&!inputs[0].disabled?inputs[0]:null})()`
+  diagnostics.settings??=[]
+  const priorValue=await wait('actual warning checkbox',async()=>{const v=await cdp.eval(`(()=>{const e=${toggle};return {checked:e?.checked??null,found:!!e,activeNav:[...document.querySelectorAll('settings-tab .nav-pills a.active')].map(e=>e.innerText.trim()),titles:[...document.querySelectorAll('settings-tab settings-tab-body .form-line .title')].map(e=>e.textContent.trim())}})()`);diagnostics.settings.push(v);await persist('actual-warning-checkbox-search');return v.found?v:null})
+  assert.equal(priorValue.checked,!enabled,'Expected fixture warning setting before explicit UI change')
+  await cdp.eval(`(${toggle})?.scrollIntoView({block:'center'});true`)
+  await dockTrustedClick(toggle,'actual multiline warning checkbox')
   await wait('actual warning set '+enabled,()=>cdp.eval(`(${toggle})?.checked===${enabled}`))
+  diagnostics.settings.push({before:priorValue.checked,after:enabled,actualTrustedClick:true});await persist('actual-warning-checkbox-changed')
   await command('Close tab');await witness()
  }
  const evidence={nativeDialogs:[],eventWitnesses:[],exactWrites:[]}
