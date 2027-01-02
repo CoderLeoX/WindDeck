@@ -93,7 +93,7 @@ jobs:
               'rc34-navigator-connect-native.ps1'='2d4833b8c8a2144c0f03697c3e656a24417c5ac4080614d9ba5fc4a6f5872b14'
               'rc34-search-native.mjs'='1369b409ef3541f735fd7d12462377076c031655081142c8fb4801286cb3ede7'
               'rc34-autohide-native.mjs'='3de6eb1b035ac153bb9dfcf3d013d45d26d591fdc3b5b316fce2d0d2a9cb902d'
-              'rc33-clipboard-native.mjs'='11b13e3e2cf1b5ff6a856807ac974f3f9394f0febe535a3a9c1190dcb2390df7'
+              'rc33-clipboard-native.mjs'='6f7dece0af432f714563539f4afc3fb967c8e64639146cd340fb36b2aa09b67c'
               'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
               'rc33-onekey-native.mjs'='4faf488f95b9297f02aaed2b035132b12de8954d8dcb02b80f018e075b0ad9c0'
@@ -105,7 +105,7 @@ jobs:
               'rc25-navigator-gui.mjs'='bbbcefe6dc15b533e867b24b0f14a12b87ff661e7a55a663884489136a490aa8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='0efe64aeb3010b56422f9cac7514645af6359b949a5c30da6bef190f129b0820'
+              'interaction-gui.mjs'='e629c9dae9ac68a3c23dbebc97d5229eb8d9904f739380a57d6536e88d3a0ec2'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -141,7 +141,16 @@ jobs:
           if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
           if($clip.eventWitnesses.Count -ne 9 -or $clip.exactWrites.Count -ne 3 -or $clip.exactWrites[0] -cne $clip.exactWrites[1] -or $clip.exactWrites[0] -notmatch '^[0-9a-f]+0373616665$' -or $clip.exactWrites[2] -notmatch '^1b5b3230307e[0-9a-f]+0d6e6578741b5b3230317e$'){throw 'RC33 exact approved control and CR-framing evidence missing'}
           $rem=$clip.bindingRemoval;$geo=@($rem.geometry);$down=@($rem.witnesses)
-          if($rem.dispatchCount -ne 1 -or (($rem.uiBefore|Sort-Object) -join ',') -cne 'Ctrl-Shift-V,Shift-Insert' -or ($rem.uiAfter -join ',') -cne 'Shift-Insert' -or ($rem.persisted -join ',') -cne 'Shift-Insert' -or $down.Count -ne 1 -or $down[0].type -cne 'mousedown' -or !$down[0].trusted -or !$down[0].within -or $down[0].button -ne 0 -or $down[0].target -cne 'remove' -or $geo.Count -lt 1 -or $geo.Count -gt 3 -or !$geo[-1].before.hit -or !$geo[-1].after.hit -or [math]::Abs($geo[-1].before.x-$geo[-1].after.x) -ge 1 -or [math]::Abs($geo[-1].before.y-$geo[-1].after.y) -ge 1){throw 'Missing exact one actual clipboard binding removal mousedown and persisted Shift-Insert-only proof'}
+          if($rem.dispatchCount -ne 1 -or (($rem.uiBefore|Sort-Object) -join ',') -cne 'Ctrl-Shift-V,Shift-Insert' -or ($rem.uiAfter -join ',') -cne 'Shift-Insert' -or ($rem.persisted -join ',') -cne 'Shift-Insert' -or $down.Count -ne 1 -or $down[0].type -cne 'mousedown' -or !$down[0].trusted -or !$down[0].within -or $down[0].button -ne 0 -or $down[0].target -cne 'remove' -or $down[0].tag -cne 'DIV' -or $down[0].hitAtEvent -cne 'remove' -or !($down[0].PSObject.Properties.Name -contains 'screenX') -or !($down[0].PSObject.Properties.Name -contains 'screenY') -or @($down[0].path).Count -lt 1 -or $down[0].path[0].cls -cne 'remove' -or [math]::Abs($down[0].clientX-$rem.dispatchPoint.x) -gt 2 -or [math]::Abs($down[0].clientY-$rem.dispatchPoint.y) -gt 2 -or $geo.Count -lt 1 -or $geo.Count -gt 3 -or !$geo[-1].before.hit -or !$geo[-1].after.hit -or [math]::Abs($geo[-1].before.x-$geo[-1].after.x) -ge 1 -or [math]::Abs($geo[-1].before.y-$geo[-1].after.y) -ge 1){throw 'Missing exact one actual clipboard binding removal mousedown and persisted Shift-Insert-only proof'}
+          $fits=@($clip.bindingDisplayFits)
+          if($fits.Count -ne 2 -or $fits[0].enabled -ne $false -or $fits[1].enabled -ne $true -or !$rem.physical.withinPhysical){throw 'Missing actual owned physical Hotkeys remove/restore display-fit evidence'}
+          foreach($f in $fits){
+            if(!$f.restored -or !$f.initialProbe.pass -or !$f.initialProbe.probe -or !$f.initialProbe.targetHwnd -or !($f.fitted) -or !($f.after) -or @($f.points).Count -ne 1){throw 'Missing exact owned Hotkeys window restoration or physical point'}
+            foreach($k in 'x','y','width','height'){if([math]::Abs($f.original.bounds.$k-$f.after.bounds.$k) -gt 2 -or [math]::Abs($f.fit.target.$k-$f.fitted.bounds.$k) -gt 2){throw 'Hotkeys window geometry was not fitted/restored exactly'}}
+            $pt=$f.points[0];if(!$pt.withinPhysical -or !$pt.currentProbe.pass -or !$pt.currentProbe.probe -or $pt.currentProbe.targetHwnd -ne $f.initialProbe.targetHwnd){throw 'Hotkeys pointer outside exact owned physical window'}
+            foreach($r in @($f.physical,$pt.currentProbe.display.monitor,$pt.currentProbe.display.work,$pt.currentProbe.display.clip,$pt.currentProbe.display.virtual)){if($pt.mapping.point.x -lt $r.left -or $pt.mapping.point.x -ge $r.right -or $pt.mapping.point.y -lt $r.top -or $pt.mapping.point.y -ge $r.bottom){throw 'Hotkeys pointer outside monitor/work/clip/virtual bounds'}}
+          }
+          if($rem.physical.currentProbe.targetHwnd -ne $fits[0].initialProbe.targetHwnd -or $rem.physical.mapping.point.x -ne $fits[0].points[0].mapping.point.x -or $rem.physical.mapping.point.y -ne $fits[0].points[0].mapping.point.y){throw 'Clipboard removal physical pointer mismatch'}
           if($r.gui.clipboardOnly -ne $true -or !$r.gui.checks.rc33NativeClipboardControlCancelApproveSingleTX -or !$r.gui.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX -or @($r.gui.checks.PSObject.Properties).Count -ne 2){throw 'Missing exact isolated clipboard scope'}
           if(!(Test-Path (Join-Path $evidence 'rc33-clipboard-native-after.png')) -or !(Test-Path (Join-Path $evidence 'rc33-clipboard-native-progress.json'))){throw 'Missing exact native clipboard stage evidence'}
       - name: Preserve actual interaction evidence
