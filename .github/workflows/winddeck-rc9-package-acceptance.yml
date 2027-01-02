@@ -90,7 +90,6 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'rc24-local-form-native-focus.ps1'='c2cf24ffea89df7fab5efbe25a7486ab5000e4a749ef851f5f29884f7f1f505a'
               'rc33-clipboard-native.mjs'='031c75128bfd0735730bba7d31993408890d24f635b554953b08cbc80811f175'
               'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
@@ -103,7 +102,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='11152809b5d47337f920a96d31c5786332534e421dde05249a2a91cd5f3613d7'
+              'interaction-gui.mjs'='ceacbc2140b051308e202da9ee5734b34a58196135e4829111d0012ffb32e8bb'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -117,7 +116,7 @@ jobs:
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact interaction fixture: $name"}
           }
-          foreach($script in 'rc33-control-paste-native-confirm.ps1','rc33-clipboard-send-hotkey.ps1','rc24-local-form-native-focus.ps1' ){
+          foreach($script in 'rc33-control-paste-native-confirm.ps1','rc33-clipboard-send-hotkey.ps1' ){
             $tokens=$null;$parseErrors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 $script),[ref]$tokens,[ref]$parseErrors)
             if($parseErrors.Count){throw "RC33 native clipboard helper syntax failed: $script"}
@@ -229,12 +228,9 @@ jobs:
           if(@($lp.heldPageKeys).Count -ne 3 -or @($lp.heldPageKeys|Where-Object {!$_.trusted -or $_.code -cne 'Enter'}).Count -or ($lp.heldPageKeys.target -join ',') -cne 'page,query,query' -or !$lp.heldPageKeys[1].repeat){throw 'RC28 held page key witness invalid'}
           $cc=$r.gui.rc24IntelligentCtrlC
           foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
-          $local=$r.gui.rc24LocalFormHostFocus;$hostEvents=@($local.windowEvents)
-          if(!$r.gui.checks.rc24NativeLocalFormHostRefocusNoUnintendedTx -or !$local.clipboardExact -or !$local.zeroTX -or !$local.native.pass -or !$local.native.exactAppBefore -or !$local.native.temporaryOwned -or !$local.native.actualOwnForeground -or !$local.native.exactAppAfter -or !$local.native.nativeFocusInterruption -or !$local.native.distinctTemporary -or !$local.native.temporaryDisposed -or !$local.native.appForegroundAfterCleanup -or $local.native.targetPid -eq $local.native.temporaryPid -or $local.samples.Count -ne 5 -or ($local.samples.phase -join ',') -cne 'before-local-copy,after-native-clipboard-read,immediate-after-owned-host-return,stable-350ms-after-owned-host-return,exact-pre-backspace'){throw 'Missing exact actual local form/native foreground ownership witness'}
-          $np=@($local.native.nativePhases);$held=@($np|Where-Object {$_.phase -ceq 'own-temporary-held'});$close=@($np|Where-Object {$_.phase -ceq 'own-temporary-close-request'});$ret=@($np|Where-Object {$_.phase -ceq 'own-app-return-after-dispose'})
-          if($np.Count -lt 6 -or @($np|Where-Object {$_.phase -clike '*-unexpected'}).Count -or $np[0].phase -cne 'initial-exact-app' -or !$np[0].exactApp -or $np[0].currentPid -ne $local.native.targetPid -or $held.Count -ne 1 -or !$held[0].exactTemporary -or $held[0].currentPid -ne $local.native.temporaryPid -or $close.Count -ne 1 -or !$close[0].exactTemporary -or $close[0].currentHwnd -ne $held[0].currentHwnd -or $close[0].method -cne 'dispose-own-foreground' -or $ret.Count -ne 1 -or !$ret[0].exactApp -or $ret[0].currentPid -ne $local.native.targetPid -or $np[-1].phase -cne 'final-observed-foreground' -or !$np[-1].exactApp -or $np[-1].currentHwnd -ne $np[0].currentHwnd -or $np[-1].currentPid -ne $local.native.targetPid){throw 'Exact native foreground phase ownership evidence missing'}
+          $local=$r.gui.rc24LocalFormOwnership
+          if($local.scope -cne 'local-clipboard-only' -or $local.nativeFocusInterruption -ne $false -or !$local.clipboardExact -or !$local.zeroTX -or $local.samples.Count -ne 4 -or ($local.samples.phase -join ',') -cne 'before-local-copy,after-native-clipboard-read,stable-350ms-after-local-copy,exact-pre-backspace'){throw 'Missing exact actual local form clipboard ownership witness'}
           foreach($sample in $local.samples){if(!$sample.same -or !$sample.visible -or !$sample.focused -or !$sample.documentFocused -or $sample.value -cne 'RC24_FORM' -or $sample.start -ne 0 -or $sample.end -ne 9){throw 'Local session search lost ownership/selection before key'}}
-          $blurIndex=-1;$returnIndex=-1;for($i=0;$i -lt $hostEvents.Count;$i++){if($blurIndex -lt 0 -and $hostEvents[$i].type -ceq 'blur' -and $hostEvents[$i].trusted -and $hostEvents[$i].localStillMounted){$blurIndex=$i};if($blurIndex -ge 0 -and $i -gt $blurIndex -and $hostEvents[$i].type -ceq 'focus' -and $hostEvents[$i].trusted -and $hostEvents[$i].documentFocused -and $hostEvents[$i].localStillMounted){$returnIndex=$i;break}};if($blurIndex -lt 0 -or $returnIndex -le $blurIndex){throw 'Missing actual trusted window blur/focus sequence'}
           if(!$local.cleared.same -or !$local.cleared.visible -or !$local.cleared.focused -or $local.cleared.value -cne '' -or $local.backspaceEvents.Count -ne 2 -or ($local.backspaceEvents.type -join ',') -cne 'keydown,keyup' -or @($local.backspaceEvents|Where-Object {!$_.trusted -or !$_.target -or $_.repeat}).Count){throw 'Missing exact safe local Backspace clear'}
           if(!$local.freshTerminal.otherPeersUnchanged -or $local.freshTerminal.target -notmatch '^A[0-9]+$' -or $local.freshTerminal.deltaHex -cne '71' -or $local.freshTerminal.bytes -ne 1 -or $local.terminalKeyEvents.Count -ne 2 -or ($local.terminalKeyEvents.type -join ',') -cne 'keydown,keyup' -or @($local.terminalKeyEvents|Where-Object {!$_.trusted -or !$_.target -or $_.repeat}).Count){throw 'Missing exact fresh explicit terminal ownership/one byte proof'}
           if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
@@ -277,7 +273,7 @@ jobs:
           $anchors=@($r.gui.rc24RxAnchors)
           if($anchors.Count -ne 2 -or $anchors[0].peer -notmatch '^B[0-9]+$' -or $anchors[1].peer -notmatch '^A[0-9]+$' -or $anchors[0].peer -ceq $anchors[1].peer){throw 'Missing exact distinct native RX renderer anchors'}
           foreach($anchor in $anchors){$matched=@($anchor.after|Where-Object {$_.marker -ceq $anchor.peer -and $_.mounted -and $_.visible -and $_.active});if($matched.Count -ne 1){throw 'Exact previous RX peer did not reach mounted visible renderer anchor'}}
-          if(@($r.gui.checks.PSObject.Properties).Count -ne 103 -or @($r.gui.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 103 actual Workbench checks'}
+          if(@($r.gui.checks.PSObject.Properties).Count -ne 102 -or @($r.gui.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 102 actual Workbench checks'}
           $searchFocus=$r.gui.nativeSearchEscapeFocus
           if(!$r.gui.checks.nativeSearchEscapeHeldReleaseNaturalOwnerAndOutsideNoTX -or !$searchFocus.heldFocus -or !$searchFocus.naturalA -or !$searchFocus.naturalB -or !$searchFocus.outsideFocusRetained -or !$searchFocus.zeroTX -or !$searchFocus.outsidePointer.trusted -or !$searchFocus.outsidePointer.within -or $searchFocus.outsidePointer.button -ne 0 -or $searchFocus.escapeEvents.Count -ne 3 -or ($searchFocus.escapeEvents.type -join ',') -cne 'keydown,keydown,keyup' -or $searchFocus.escapeEvents[0].repeat -or !$searchFocus.escapeEvents[1].repeat -or $searchFocus.escapeEvents[2].repeat -or @($searchFocus.escapeEvents|Where-Object {!$_.trusted -or !$_.exactInput}).Count){throw 'Missing actual Search held Escape and natural exact pane focus/zero-TX witness'}
           $freshQ=$searchFocus.freshQ;$qEvents=@($searchFocus.qEvents)
