@@ -17,7 +17,7 @@ import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
 import {verifyRC28WindTermImport} from './rc28-windterm-import-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
-export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
+export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile,hostFocusOnly=false}){
  const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
@@ -54,6 +54,72 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
   await prepareRC25NavigatorCatalog(cdp,{wait,click,text})
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
+  if(hostFocusOnly){
+   assert.deepEqual(await connections(),[])
+   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
+   await click(launch('B'));await key('Enter','Enter',13);await ready('B1');await n(1,1);await focusS('B1')
+   await select('A','A1');await focusS('A1')
+   const a='A1',b='B1',live=[a,b],prior=[],priorTx={},expected={A1:Buffer.alloc(0),B1:Buffer.alloc(0)}
+   const treeSearch=q('profile-tree input[placeholder="Search sessions"]')
+   const witness=async()=>{for(const k of live){assert.equal((await status()).sessions[k].closed,false);await exact(k,expected[k])}assert.deepEqual(await connections(),[...live].sort())}
+   const add=(keys,bytes)=>{for(const k of keys)expected[k]=Buffer.concat([expected[k],Buffer.from(bytes)])}
+   const clipboardRead=async(timeout=10000)=>{const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout});return Buffer.from(stdout.trim(),'base64').toString('utf8')}
+   await witness()
+   // Preserve the old real local Copy/Backspace check; strengthen it with
+   // exact local ownership and a genuine bounded OS host blur/focus cycle.
+   const localProof={samples:[],native:null,windowEvents:[],backspaceEvents:[],terminalKeyEvents:[],clipboardExact:false,zeroTX:false}
+   evidence.rc24LocalFormHostFocus=localProof
+   await dockTrustedClick(treeSearch,'RC24 actual local session search before clipboard')
+   assert.equal(await cdp.eval(`(()=>{const e=${treeSearch};if(!e||document.activeElement!==e||!e.getClientRects().length)return false;window.__wdLocalFormOwner=e;return true})()`),true)
+   const local=()=>cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;return {same:e===${treeSearch}&&!!e?.isConnected,visible:!!e?.getClientRects().length&&!e.closest('[inert]'),focused:document.activeElement===e,documentFocused:document.hasFocus(),value:e?.value,start:e?.selectionStart,end:e?.selectionEnd}})()`)
+   const selectedLocal=async phase=>{const s=await local();localProof.samples.push({phase,...s});assert.ok(s.same&&s.visible&&s.focused&&s.documentFocused&&s.value==='RC24_FORM'&&s.start===0&&s.end==='RC24_FORM'.length,'Unsafe local form focus; no Backspace dispatched: '+phase+' '+JSON.stringify(s));return s}
+   await cdp.call('Input.insertText',{text:'RC24_FORM'});await key('a','KeyA',65,2)
+   await selectedLocal('before-local-copy');await key('c','KeyC',67,2)
+   assert.equal(await clipboardRead(),'RC24_FORM');localProof.clipboardExact=true
+   await selectedLocal('after-native-clipboard-read');await witness()
+   assert.equal(await cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;if(!e||document.activeElement!==e)return false;window.__wdHostFocusEvents=[];window.__wdHostFocusListen=ev=>{if(ev.target===window)window.__wdHostFocusEvents.push({type:ev.type,trusted:ev.isTrusted,documentFocused:document.hasFocus(),localStillMounted:e.isConnected})};for(const k of ['blur','focus'])window.addEventListener(k,window.__wdHostFocusListen);return true})()`),true)
+   try{
+    let stdout
+    try{({stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc24-local-form-native-focus.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe],{windowsHide:true,timeout:25000}))}
+    catch(err){
+     // Persist only the helper's bounded numeric HWND/PID/phase records.
+     // The outer sanitized diagnostics intentionally omit unrelated stderr.
+     localProof.nativeFailurePhases=String(err?.stderr??'').split(/\r?\n/).filter(x=>x.startsWith('FOCUS_PHASE ')).slice(0,32).map(x=>JSON.parse(x.slice('FOCUS_PHASE '.length)))
+     if(evidenceDir)await writeFile(join(evidenceDir,'rc24-local-form-focus-diagnostic.json'),JSON.stringify(localProof.nativeFailurePhases,null,2))
+     throw err
+    }
+    localProof.native=JSON.parse(stdout.trim());const f=localProof.native;assert.ok(f.pass&&f.exactAppBefore&&f.temporaryOwned&&f.actualOwnForeground&&f.exactAppAfter&&f.nativeFocusInterruption&&f.distinctTemporary&&f.temporaryDisposed&&f.appForegroundAfterCleanup&&f.ownerPid===app.pid&&f.temporaryPid!==f.targetPid)
+    const phases=f.nativePhases;assert.ok(Array.isArray(phases)&&phases.length>=6&&phases.every(x=>!x.phase.endsWith('-unexpected')),'Exact native own-window phase diagnostics missing')
+    const first=phases[0],held=phases.find(x=>x.phase==='own-temporary-held'),closed=phases.find(x=>x.phase==='own-temporary-close-request'),returned=phases.find(x=>x.phase==='own-app-return-after-dispose'),last=phases.at(-1)
+    assert.ok(first.phase==='initial-exact-app'&&first.exactApp&&first.currentPid===f.targetPid&&held?.exactTemporary&&held.currentPid===f.temporaryPid&&closed?.exactTemporary&&closed.currentHwnd===held.currentHwnd&&closed.method==='dispose-own-foreground'&&returned?.exactApp&&returned.currentPid===f.targetPid&&last.phase==='final-observed-foreground'&&last.exactApp&&last.currentHwnd===first.currentHwnd&&last.currentPid===f.targetPid,'Native foreground ownership phases do not prove exact return')
+    await wait('genuine renderer host blur and subsequent focus',()=>cdp.eval(`(()=>{const a=window.__wdHostFocusEvents,b=a.findIndex(x=>x.type==='blur'&&x.trusted);return b>=0&&a.slice(b+1).some(x=>x.type==='focus'&&x.trusted)})()`))
+    await selectedLocal('immediate-after-owned-host-return');await delay(350);await selectedLocal('stable-350ms-after-owned-host-return')
+   }finally{localProof.windowEvents=await cdp.eval(`(()=>{for(const k of ['blur','focus'])window.removeEventListener(k,window.__wdHostFocusListen);return window.__wdHostFocusEvents??[]})()`)}
+   const hostBlur=localProof.windowEvents.findIndex(e=>e.type==='blur'&&e.trusted&&e.localStillMounted);assert.ok(hostBlur>=0&&localProof.windowEvents.slice(hostBlur+1).some(e=>e.type==='focus'&&e.trusted&&e.localStillMounted&&e.documentFocused));await witness()
+   // A lost local owner must fail before a key can ever reach the peer.
+   await selectedLocal('exact-pre-backspace');assert.equal(await cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;if(!e||document.activeElement!==e)return false;window.__wdFormBackspace=[];window.__wdFormBackspaceListen=ev=>{if(ev.code==='Backspace')window.__wdFormBackspace.push({type:ev.type,trusted:ev.isTrusted,target:ev.target===e,repeat:ev.repeat})};for(const k of ['keydown','keyup'])document.addEventListener(k,window.__wdFormBackspaceListen,true);return true})()`),true)
+   try{await key('Backspace','Backspace',8)}finally{localProof.backspaceEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdFormBackspaceListen,true);return window.__wdFormBackspace})()`)}
+   assert.deepEqual(localProof.backspaceEvents,[{type:'keydown',trusted:true,target:true,repeat:false},{type:'keyup',trusted:true,target:true,repeat:false}])
+   await wait('RC24 form cleared',()=>cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;return e===${treeSearch}&&e.isConnected&&document.activeElement===e&&e.value===''})()`));localProof.cleared=await local();await witness();localProof.zeroTX=true
+   // A new intentional terminal click must still transfer focused ownership
+   // and exactly one fresh ordinary byte, only to this intended synthetic A.
+   await dockTrustedClick(inner(pane(a),'.xterm-screen'),'RC24 genuine explicit focus after local form safety proof')
+   assert.equal(await cdp.eval(`(()=>{const e=(${pane(a)})?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;window.__wdFormTerminalQ=[];window.__wdFormTerminalQListen=ev=>{if(ev.code==='KeyQ')window.__wdFormTerminalQ.push({type:ev.type,trusted:ev.isTrusted,target:ev.target===e,repeat:ev.repeat})};for(const k of ['keydown','keyup'])document.addEventListener(k,window.__wdFormTerminalQListen,true);return true})()`),true)
+   const freshExpected=Buffer.concat([expected[a],Buffer.of(0x71)]);const priorA=expected[a].length
+   try{await keyLetter('q')}finally{localProof.terminalKeyEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdFormTerminalQListen,true);return window.__wdFormTerminalQ})()`)}
+   assert.deepEqual(localProof.terminalKeyEvents,[{type:'keydown',trusted:true,target:true,repeat:false},{type:'keyup',trusted:true,target:true,repeat:false}]);await exact(a,freshExpected);for(const k of live.filter(k=>k!==a))await exact(k,expected[k]);for(const k of prior)await exact(k,priorTx[k])
+   const got=await tx(a);localProof.freshTerminal={target:a,deltaHex:got.subarray(priorA).toString('hex'),bytes:got.length-priorA,otherPeersUnchanged:true};add([a],[0x71]);await witness()
+   evidence.checks.rc24NativeLocalFormHostRefocusNoUnintendedTx=true
+
+   await select('A',a);await command('Close focused pane');await wait('isolated A peer closed',async()=>(await status()).sessions[a].closed)
+   await select('B',b);await command('Close focused pane');await wait('isolated B peer closed',async()=>(await status()).sessions[b].closed);await n(0,0)
+   await exact(a,Buffer.of(0x71));await exact(b,Buffer.alloc(0));assert.deepEqual(await connections(),[a,b]);assert.ok(Object.values((await status()).sessions).every(x=>x.closed))
+   evidence.hostFocusWire={A1:(await tx(a)).toString('hex'),B1:(await tx(b)).length,allOwnedPeersClosed:true};evidence.hostFocusOnly=true;evidence.pass=true
+   await shot('rc35-native-host-focus-isolated.png')
+   if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2))
+   return evidence
+  }
+
   await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
   await click(launch('B'));await key('Enter','Enter',13);await ready('B1');await n(1,1);await focusS('B1')
