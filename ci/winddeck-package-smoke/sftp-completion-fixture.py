@@ -13,12 +13,12 @@ gates=pathlib.Path(a.completion_gates).resolve(strict=True)
 assert gates.is_dir() and gates.name=='sftp-completion-gates' and gates.parent==root.parent
 assert not pathlib.Path(a.completion_gates).is_symlink()
 user=os.environ['SMOKE_USER'];password=os.environ['SMOKE_PASSWORD']
-events=[];lock=threading.RLock();port=0
+events=[];copy_metrics={'metadata':0,'postEchoShellBytes':0};lock=threading.RLock();port=0
 key=paramiko.ECDSAKey.generate()
 def report():
  with lock:
   tmp=state.with_suffix('.tmp')
-  tmp.write_text(json.dumps({'port':port,'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'events':events}))
+  tmp.write_text(json.dumps({'port':port,'keyType':key.get_name(),'digest':base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode(),'events':events,'copyMetrics':copy_metrics}))
   for attempt in range(50):
    try:os.replace(tmp,state);break
    except PermissionError:
@@ -27,12 +27,14 @@ def report():
 def add(event):
  with lock:
   events.append(event);report()
+def observe_copy_metric(key,n=1):
+ with lock:copy_metrics[key]+=n;report()
 def mapped(path):
  # These names are seeded by the test; never serve arbitrary host paths.
  name=path.lstrip('/')
  if not name:return root
  if '/' in name or '\\' in name or ':' in name or name in ('.','..') or '\x00' in name:raise OSError(13,'fixture refuses path')
- if name not in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin','zero-upload.bin','zero-remote.bin','blocked-upload.bin','partial-upload.bin'}:raise OSError(13,'fixture refuses name')
+ if name not in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin','zero-upload.bin','zero-remote.bin','blocked-upload.bin','partial-upload.bin',"remote file's name.txt"}:raise OSError(13,'fixture refuses name')
  x=root/name
  if x.is_symlink():raise OSError(13,'fixture refuses link')
  return x
@@ -75,18 +77,21 @@ class CompletionHandle(paramiko.SFTPHandle):
    add('sftp-completion-closed:'+self.name)
 
 class PeerSFTP(paramiko.SFTPServerInterface):
- def canonicalize(self,path):return '/' if path in ('','.','/') else '/'+mapped(path).name
+ def canonicalize(self,path):
+  observe_copy_metric('metadata');return '/' if path in ('','.','/') else '/'+mapped(path).name
  def list_folder(self,path):
+  observe_copy_metric('metadata')
   try:
    directory=mapped(path)
    if directory!=root:return paramiko.SFTP_PERMISSION_DENIED
    out=[]
    for x in sorted(directory.iterdir()):
-    if not x.is_symlink() and x.is_file() and x.name in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin','zero-upload.bin','zero-remote.bin','blocked-upload.bin','partial-upload.bin'}:
+    if not x.is_symlink() and x.is_file() and x.name in {'remote-source.bin','remote-collision.bin','upload-copy.bin','cancel-upload.bin','zero-upload.bin','zero-remote.bin','blocked-upload.bin','partial-upload.bin',"remote file's name.txt"}:
      at=paramiko.SFTPAttributes.from_stat(x.stat());at.filename=x.name;out.append(at)
    return out
   except OSError as e:return fail(e)
  def stat(self,path):
+  observe_copy_metric('metadata')
   try:return paramiko.SFTPAttributes.from_stat(mapped(path).stat())
   except OSError as e:return fail(e)
  lstat=stat
@@ -131,6 +136,7 @@ class Server(paramiko.ServerInterface):
     try:data=channel.recv(1024)
     except socket.timeout:continue
     if not data:break
+    if echoed:observe_copy_metric('postEchoShellBytes',len(data))
     if not echoed:
      buf+=data
      if a.nonce.encode() in buf:

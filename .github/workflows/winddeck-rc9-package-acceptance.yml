@@ -1,7 +1,7 @@
-name: WindDeck RC31 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC34 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc31-windterm-parity-acceptance]
+    branches: [rc34-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '353a6661baf7159fdf8913fd7fe1a3439e5ecdbc4ed870530c71121fd93c9d59'
+  WD_BINDING_SHA256: '2e56ae8edf6b86b69e91edefd2bed5a87067eebb387f2a83aaabe9f92fd7ff98'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -1024,12 +1024,14 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'sftp-completion-fixture.py'='19d417e255dee2b654294ffb449e9a4f4d2c5f2a7111219281102e766d56d3f0'
-              'sftp-completion-host-test.py'='0a7cb6dc37131b80008366852269dfcf9c87f81e507554f47f62f188bb468156'
+              'rc34-sftp-copy-menu.ps1'='2ab0ff946fe346732b7235f281b7075d3b971f5797f11758e1637dc90725d061'
+              'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
+              'sftp-completion-fixture.py'='bf8a9e5368adfd29b1afb44888bb35ce0c3fc474a832b4bededb9043287ac3c9'
+              'sftp-completion-host-test.py'='57580e5436c353bfa3a6376bb297e22840e6c154246d5554e7051b549cc754f1'
               'sftp-completion-native-confirm.ps1'='9c9a3fdefe29a98b6f0aa290e15540695a7ac8b67c72b16e8f36ac19f6f90c1d'
-              'sftp-completion-gui.mjs'='080f3b234bf5159405bb22dc0ef85ceee3a83ec7c1ec35ba00f37d0ddf4ecaa7'
-              'sftp-completion-gui.test.mjs'='1733cf084c899dddec6ec78d080958bf95052d8d18234f593d5186da5a3557e1'
-              'sftp-completion-smoke.mjs'='611f9c5b70ea4185c2cfe92fad9c948dbf17b89e55f0642fd12943f7970f6a1b'
+              'sftp-completion-gui.mjs'='8f748b6efbef282ef622386037a91cd2a75c35040012ed171d93fe2384bfd668'
+              'sftp-completion-gui.test.mjs'='a796a4d4e60a847f273f8de7a56c14a2f369499651ad27dcda5e38103ebedd02'
+              'sftp-completion-smoke.mjs'='810ae01975cc30dca5fc6027e770e37eb5bf7bf86246751bb50fbad186065975'
               'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -1037,6 +1039,11 @@ jobs:
           }
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact SFTP fixture: $name"}
+          }
+          foreach($script in 'rc34-sftp-copy-menu.ps1','session-tree-native-right-click.ps1'){
+            $tokens=$null;$parseErrors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 $script),[ref]$tokens,[ref]$parseErrors)
+            if($parseErrors.Count){throw "RC34 SFTP native helper syntax failed $script"}
           }
           & node.exe --check (Join-Path $m3 'sftp-completion-smoke.mjs')
           if($LASTEXITCODE -ne 0){throw 'SFTP smoke syntax failed'}
@@ -1057,6 +1064,9 @@ jobs:
           if(($w.events.type -join ',') -cne 'pointerdown,mousedown,pointerup,mouseup,click' -or @($w.events | Where-Object { !$_.trusted -or !$_.exactTarget -or $_.button -ne 0 }).Count -ne 0 -or ($w.events.buttons -join ',') -cne '1,1,0,0,0'){throw 'Missing actual trusted same-button mouse witness'}
           if(!(Test-Path (Join-Path $evidence 'sftp-local-pane-click-witness.json'))){throw 'Missing persisted local pane click diagnostic'}
           if(!$s.gui.sftp.completion.pass -or !$completed.pass -or $completed.zeroUploadPending.progress -ne 0 -or $completed.zeroUploadPending.tone -ne 'info' -or $completed.zeroDownloadPending.progress -ne 0 -or $completed.zeroDownloadPending.tone -ne 'info' -or $completed.zeroUploadSuccess.progress -ne 100 -or $completed.zeroUploadSuccess.tone -ne 'success' -or $completed.zeroDownloadSuccess.progress -ne 100 -or $completed.zeroDownloadSuccess.tone -ne 'success' -or $completed.lastBlockPending.progress -ne 99 -or $completed.lastBlockPending.tone -ne 'info' -or !$completed.cancelNoticeNamesDestination -or $completed.failedTransfer.progress -ne 99 -or $completed.failedTransfer.tone -ne 'danger' -or $completed.partialBytes -ne 32 -or !$completed.partialRetained -or !$completed.exclusiveCollisionPreserved -or $completed.remoteCloseFailureTested -ne $false){throw 'Missing actual SFTP completion/error/cancel evidence'}
+          $copy=$completed.rc34PathCopy
+          if(!$copy.pass -or !$copy.exactNativeClipboard -or !$copy.noRemoteOperations -or !$copy.zeroShellTX -or $copy.stages.Count -ne 3 -or ($copy.stages.kind -join ',') -cne 'directory,Plain,Shell' -or $copy.stages[0].text -cne '/' -or $copy.stages[1].text -cne "/remote file's name.txt" -or $copy.stages[2].text -cne "'/remote file'\''s name.txt'"){throw 'Missing exact RC34 SFTP native clipboard bytes'}
+          foreach($stage in @($copy.stages[1],$copy.stages[2])){if(!$stage.native.pass -or !$stage.native.nativeMenu -or !$stage.native.osMouseClick -or !$stage.mouse.exactForeground -or !$stage.mouse.exactWindowFromPoint -or !$stage.trusted.trusted -or !$stage.trusted.exact -or $stage.trusted.button -ne 2){throw 'Missing exact trusted SFTP right-click native context witness'}}
           if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
       - name: Preserve SFTP completion evidence
         id: acceptance_evidence
@@ -1123,8 +1133,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'paste-peer.py'='b61552538c1d04fae7cb2565381a02230489170fbc3fbe2bb516094023457db8'
-              'paste-native-confirm.ps1'='2678b1841d95dcd02990418ef2ed855c3bd5acedfe0815039da01fa5e4169290'
-              'paste-gui.mjs'='23342029cfbdaf78ceeeea4e41e6a9e99b552acb3c7c5d6fa1be10810f2a3a21'
+              'paste-native-confirm.ps1'='8aad8732f826b2f1bf11cae1fb5170bfbb35d50b53639078c4ec3e20040e6bfe'
+              'paste-gui.mjs'='dcabdc41542f8d9c15c89b2cb7bae14dd2a036c539c961e54780d48062d04a84'
               'paste-smoke.mjs'='a36b7d586dca5ab5a23cd8bd0f4bd91bc02d5c77dd772feb056396ab741e2fe9'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -1133,6 +1143,9 @@ jobs:
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact paste fixture: $name"}
           }
+          $tokens=$null;$parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'paste-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count){throw 'Exact CLI native preview helper syntax failed'}
           & node.exe --check (Join-Path $m3 'paste-smoke.mjs')
           if($LASTEXITCODE -ne 0){throw 'Paste fixture syntax failed'}
           & node.exe (Join-Path $m3 'paste-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\paste-connectivity.json"
@@ -1141,6 +1154,10 @@ jobs:
           $c=$r.gui.clipboard
           if(!$r.gui.rightProof -or $r.gui.rightProof.shortClickMs -ge 250){throw 'Missing exact trusted terminal right click proof'}
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$c.actualWindowsClipboard -or !$c.keyboard -or !$c.rightClick -or !$c.nativeCancelNoTX -or !$c.nativeCloseNoTX -or !$c.approvedExactlyOnce -or !$c.bracketedBytesExact -or !$c.singleLine -or !$c.disconnectNoTX -or !$c.newSessionNoStaleTX -or !$c.recoveryTX -or !$r.gui.cli.actualPackagedProcess -or !$r.gui.cli.actualWrappedTarget -or !$r.gui.cli.cancelNoTX -or !$r.gui.cli.approveExactTX){throw 'Actual package clipboard or CLI paste evidence missing'}
+          $cc=$r.gui.rc33CliControl
+          if(!$cc.readableEscapedNativePreview -or !$cc.otherPeerZero -or !$cc.longCancelZeroTX -or $cc.controlTailHex -cne '03736166651b5b33316d5c6c69746572616c' -or $cc.exactApprovedSHA256 -notmatch '^[0-9a-f]{64}$' -or $cc.exactApprovedBytes -lt 18 -or $cc.omittedUtf8Bytes -lt 1){throw 'Missing native exact CLI control/truncated UTF-8 preview proof'}
+          foreach($n in @($cc.controlCancel,$cc.controlApprove,$cc.longCancel)){if(!$n.pass -or !$n.defaultCancel -or !$n.matchingCommandText){throw 'Missing actual owned CLI native approval/cancel witness'}}
+          if($cc.controlCancel.kind -cne 'CLIControl' -or $cc.controlCancel.action -cne 'Cancel' -or $cc.controlApprove.kind -cne 'CLIControl' -or $cc.controlApprove.action -cne 'Paste' -or $cc.longCancel.kind -cne 'CLITruncated' -or $cc.longCancel.action -cne 'Cancel'){throw 'RC33 CLI details exact confirmation sequence missing'}
           if($r.gui.cli.activeTargetAwayBackVerified -ne $true){Write-Host 'CLI active target away-back during OS native modal not fully exercised; same-pane and transient binding source tests remain explicit'}
       - name: Preserve actual paste evidence
         if: always()

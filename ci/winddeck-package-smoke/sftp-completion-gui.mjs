@@ -42,6 +42,7 @@ export async function seedSftpCompletionFixture (roots) {
     await writeFile(file(roots.localRoot,fixtures.blocked.source),payload,{flag:'wx'})
     await writeFile(file(roots.localRoot,fixtures.partial.source),payload,{flag:'wx'})
     await writeFile(file(roots.peerRoot,fixtures.zeroDownload.source),Buffer.alloc(0),{flag:'wx'})
+    await writeFile(file(roots.peerRoot,"remote file's name.txt"),Buffer.from('COPY_ONLY_FIXTURE'),{flag:'wx'})
     await verifyRoots(roots)
 }
 
@@ -108,7 +109,7 @@ async function clickNativeConfirm(cdp,pid,kind,source,destination){
 /** Call after the existing RC5 baseline SFTP upload/download/collision smoke,
  * while the two actual panes are still visible and authenticated to the gated
  * synthetic peer. This helper never invokes Angular/internal transfer methods. */
-export async function verifySftpCompletionGui(cdp,{ appPid, localRoot, peerRoot, gateRoot, status, evidenceDir }){
+export async function verifySftpCompletionGui(cdp,{ appPid, exe, localRoot, peerRoot, gateRoot, status, evidenceDir }){
     assert.equal(process.platform,'win32')
     assert.ok(process.env.GITHUB_ACTIONS==='true'||process.env.ALLOW_DISPOSABLE_SMOKE==='yes','Disposable Windows only')
     assert.equal(new URL(cdp.ws.url).hostname,'127.0.0.1')
@@ -206,6 +207,9 @@ export async function verifySftpCompletionGui(cdp,{ appPid, localRoot, peerRoot,
         evidence.partialSha256=sha(collision)
         evidence.exclusiveCollisionPreserved=true
         evidence.peerCompletionEvents=(await events()).filter(e=>e.startsWith('sftp-completion-'))
+        await dismissTransferMenu(cdp)
+        evidence.rc34PathCopy=await verifyPathCopy(cdp,{appPid,exe,status})
+
         evidence.pass=true
         if(evidenceDir)await writeFile(file(evidenceDir,'sftp-completion-gui.json'),JSON.stringify(evidence,null,2))
         return evidence
@@ -218,4 +222,47 @@ export async function verifySftpCompletionGui(cdp,{ appPid, localRoot, peerRoot,
         }
         throw error
     }
+}
+
+// Real OS clipboard, right-click on exact visible remote item, then choose
+// the process-owned actual native menu item. All files and endpoints synthetic.
+async function verifyPathCopy(cdp,{appPid,exe,status}){
+    assert.equal(process.platform,'win32')
+    const name="remote file's name.txt",path='/'+name
+    const quoted="'/remote file'\\''s name.txt'"
+    const clip=async (set)=>{
+        const input=set===undefined?'':"$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+Buffer.from(set).toString('base64')+"'));[Windows.Forms.Clipboard]::SetText($s);"
+        const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;"+input+"[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+        return Buffer.from(stdout.trim(),'base64').toString('utf8')
+    }
+    const before=(await status())
+    const observe=async()=>{const current=await status();assert.deepEqual(current.events,before.events,'Clipboard action caused SFTP or shell operations');assert.deepEqual(current.copyMetrics,before.copyMetrics,'Clipboard opened remote metadata or sent shell TX')}
+    const row=`[...document.querySelectorAll('sftp-panel .body .list-group-item')].find(e=>e.getAttribute('aria-label')===${js(name)})`
+    const stages=[]
+    await clip('WD_COPY_SENTINEL_DIR')
+    await clickExpr(cdp,`document.querySelector('sftp-panel button[aria-label="Copy remote directory path"]')`,'copy exact directory path')
+    await check('native directory clipboard exact root',async()=>await clip()==='/')
+    await observe();stages.push({kind:'directory',text:'/'})
+    for(const [kind,expected] of [['Plain',path],['Shell',quoted]]){
+        assert.equal(await clip('WD_COPY_SENTINEL_'+kind),'WD_COPY_SENTINEL_'+kind)
+        const point=await check('exact file row right-click hit',()=>cdp.eval(`(()=>{const e=${row};if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`))
+        assert.equal(await cdp.eval(`(()=>{const e=${row};if(!e)return false;window.__wdSftpContext=null;e.addEventListener('contextmenu',v=>window.__wdSftpContext={trusted:v.isTrusted,button:v.button,exact:e.contains(v.target)},{capture:true,once:true});return true})()`),true)
+        await cdp.call('Input.dispatchMouseEvent',{...point,type:'mouseMoved',button:'none'})
+        const settled=await check('same exact native SFTP row after hover',()=>cdp.eval(`(()=>{const e=${row};if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`))
+        assert.ok(Math.abs(settled.x-point.x)<1&&Math.abs(settled.y-point.y)<1,'SFTP row moved under pointer')
+        // Native Electron popup anchors the actual Windows desktop cursor,
+        // not a CDP-only renderer pointer. Use the existing verified owner/
+        // WindowFromPoint helper to deliver one real physical OS right-click.
+        const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001||!w.isFocused()||!document.hasFocus())return null;return remote.screen.dipToScreenPoint({x:b.x+Math.round(${settled.x}),y:b.y+Math.round(${settled.y})})})()`)
+        assert.ok(nativeWindow&&Number.isInteger(nativeWindow.x)&&Number.isInteger(nativeWindow.y),'Exact native right-click point mapping unavailable')
+        const {stdout:mout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-X',String(nativeWindow.x),'-Y',String(nativeWindow.y)],{windowsHide:true,timeout:15000})
+        const mouse=JSON.parse(mout.trim());assert.ok(mouse.pass&&mouse.nativeRightClick&&mouse.exactForeground&&mouse.exactWindowFromPoint)
+        const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc34-sftp-copy-menu.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Action',kind],{windowsHide:true,timeout:25000})
+        const native=JSON.parse(stdout.trim());assert.ok(native.pass&&native.nativeMenu&&native.osMouseClick&&native.popupClosed)
+        const trusted=await check('trusted exact native right-click',()=>cdp.eval('window.__wdSftpContext'))
+        assert.deepEqual(trusted,{trusted:true,button:2,exact:true})
+        await check('native clipboard exact '+kind,async()=>await clip()===expected)
+        await observe();stages.push({kind,text:expected,native,trusted,mouse,nativeWindow})
+    }
+    return {pass:true,stages,exactNativeClipboard:true,noRemoteOperations:true,zeroShellTX:true,copyMetrics:before.copyMetrics}
 }

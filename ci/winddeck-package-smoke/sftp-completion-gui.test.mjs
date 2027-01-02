@@ -14,6 +14,7 @@ test('seed uses only owned sibling fixture roots and never reuses a prior gate d
         assert.deepEqual(await readdir(roots.gateRoot),[])
         assert.equal((await readFile(join(roots.localRoot,'zero-local.bin'))).length,0)
         assert.equal((await readFile(join(roots.peerRoot,'zero-remote.bin'))).length,0)
+        assert.equal((await readFile(join(roots.peerRoot,"remote file's name.txt"))).toString(),'COPY_ONLY_FIXTURE')
         const a=await readFile(join(roots.localRoot,'blocked-local.bin'))
         assert.equal(a.length,4096)
         assert.ok(a.equals(await readFile(join(roots.localRoot,'partial-local.bin'))))

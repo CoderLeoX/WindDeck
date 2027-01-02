@@ -21,9 +21,9 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
    await delay(400)
    assert.ok((await current(s)).equals(expected),'Unexpected/duplicate peer TX on '+s)
  }
- const native=async (kind,name,action)=> {
+ const native=async (kind,name,action,omittedBytes=0)=> {
   let stdout
-  try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',name,'-Action',action,'-Kind',kind],{windowsHide:true,timeout:25000}))}catch(e){const line=String(e.stderr??'').split(/\r?\n/).find(x=>x.startsWith('NATIVE_DIALOG_ERROR '));if(line)try{const rows=JSON.parse(line.slice('NATIVE_DIALOG_ERROR '.length));console.error('PASTE_NATIVE_DIAGNOSTIC '+JSON.stringify({kind,action,rows:(Array.isArray(rows)?rows:[rows]).slice(0,12)}))}catch{}throw e}
+  try{({stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',name,'-Action',action,'-Kind',kind,'-OmittedBytes',String(omittedBytes)],{windowsHide:true,timeout:25000}))}catch(e){const line=String(e.stderr??'').split(/\r?\n/).find(x=>x.startsWith('NATIVE_DIALOG_ERROR '));if(line)try{const rows=JSON.parse(line.slice('NATIVE_DIALOG_ERROR '.length));console.error('PASTE_NATIVE_DIAGNOSTIC '+JSON.stringify({kind,action,rows:(Array.isArray(rows)?rows:[rows]).slice(0,12)}))}catch{}throw e}
   const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.defaultCancel&&r.matchingCommandText&&r.action===action&&r.kind===kind);proofs.push({kind,action,defaultCancel:r.defaultCancel});return r
  }
  const clipboard=async text=>{
@@ -115,6 +115,19 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   phase('cli-approved');const cliSend=marker('CLI_SEND',nonce);op=await cli(cliSend)
   await native('CLI',cliSend,'Paste');await cliDone(op)
   expectedB=Buffer.concat([expectedB,Buffer.from(cliSend)]);await exact('B',expectedB);await exact('A',expectedA)
+  // RC33 CLI subprocess controls require readable escaped native detail;
+  // cancellation is zero, explicit approval goes to the same exact peer.
+  phase('cli-control-preview-cancel');const ctl=marker('CLI_CONTROL',nonce),raw=ctl+'\x03safe\x1b[31m\\literal'
+  op=await cli(raw);const controlCancel=await native('CLIControl',ctl,'Cancel');await cliDone(op)
+  await exact('A',expectedA);await exact('B',expectedB)
+  phase('cli-control-preview-approve');op=await cli(raw);const controlApprove=await native('CLIControl',ctl,'Paste');await cliDone(op)
+  const controlBytes=Buffer.from(raw);expectedB=Buffer.concat([expectedB,controlBytes]);await exact('B',expectedB);await exact('A',expectedA)
+  phase('cli-long-preview-byte-count');const longPrefix=marker('CLI_LONG',nonce),long=longPrefix+'A'.repeat(1050)+'🙂'
+  const omitted=Buffer.byteLength(long.slice(1000),'utf8');assert.ok(omitted>0)
+  op=await cli(long);const longCancel=await native('CLITruncated',longPrefix,'Cancel',omitted);await cliDone(op)
+  await exact('A',expectedA);await exact('B',expectedB)
+  const rc33CliControl={readableEscapedNativePreview:true,controlCancel,controlApprove,longCancel,exactApprovedBytes:controlBytes.length,exactApprovedSHA256:createHash('sha256').update(controlBytes).digest('hex'),controlTailHex:Buffer.from('\x03safe\x1b[31m\\literal').toString('hex'),omittedUtf8Bytes:omitted,otherPeerZero:true,longCancelZeroTX:true}
+
   phase('cli-stale-target');const cliStale=marker('CLI_STALE',nonce);op=await cli(cliStale);await native('CLI',cliStale,'Observe')
   let switched=false,restored=false
   try {if(await clickTab(aIndex)){await waitActive(aIndex);switched=true;if(await clickTab(bIndex)){await waitActive(bIndex);restored=true}}}catch{}
@@ -133,7 +146,7 @@ export async function verifyPasteGui(cdp,{info,user,password,portPaths,status,co
   phase('connect-C');await connect('C')
   await exact('C',Buffer.alloc(0))
   phase('clipboard-recovery');const recovery=marker('RECOVERY',nonce);await clipboard(recovery);await keyPaste();expectedC=bracket(recovery);await exact('C',expectedC)
-  const result={pass:true,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,actualWrappedTarget,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,activeTargetAwayBackVerified:restored,targetChangeMethod:restored?'actual DOM header event away and back while native modal pending':switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,rightProof,steps,physicalDevice:false,syntheticLoopbackOnly:true}
+  const result={pass:true,rc33CliControl,clipboard:{actualWindowsClipboard:true,keyboard:true,rightClick:true,nativeCancelNoTX:true,nativeCloseNoTX:true,approvedExactlyOnce:true,bracketedBytesExact:true,singleLine:true,disconnectNoTX:true,newSessionNoStaleTX:true,recoveryTX:true},cli:{actualPackagedProcess:true,actualWrappedTarget,cancelNoTX:true,approveExactTX:true,activeTargetChangeVerified:switched,activeTargetAwayBackVerified:restored,targetChangeMethod:restored?'actual DOM header event away and back while native modal pending':switched?'actual DOM header event while native modal pending':'not exercised (native modal prevented switch); source-contract only'},nativeProofs:proofs,rightProof,steps,physicalDevice:false,syntheticLoopbackOnly:true}
   if(evidenceDir){await cdp.call('Page.enable');const shot=await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true});await writeFile(evidenceDir+'/paste-recovery.png',Buffer.from(shot.data,'base64'));await writeFile(evidenceDir+'/paste-safety-gui.json',JSON.stringify(result,null,2))}
   return result
  } catch(error) {

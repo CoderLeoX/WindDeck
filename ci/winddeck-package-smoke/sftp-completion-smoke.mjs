@@ -183,7 +183,7 @@ async function runSftpAndConnection(cdp,info){
  const transferEvents=(await status()).events.filter(e=>e.startsWith('sftp-'))
  assert.deepEqual(transferEvents,['sftp-write:remote-collision.bin:exclusive=true','sftp-write:upload-copy.bin:exclusive=true','sftp-read:remote-source.bin'])
  phaseLog('actual-completion-gates')
- const completion=await verifySftpCompletionGui(cdp,{appPid:app.pid,localRoot:sftpLocal,peerRoot:sftpRemote,gateRoot:sftpGates,status,evidenceDir:a.evidence})
+ const completion=await verifySftpCompletionGui(cdp,{appPid:app.pid,exe,localRoot:sftpLocal,peerRoot:sftpRemote,gateRoot:sftpGates,status,evidenceDir:a.evidence})
  phaseLog('actual-disconnect')
  // The panel is now idle. Close its real UI first; no internal calls.
  await poll(()=>cdp.eval(`(()=>{const e=document.querySelector('sftp-panel .header button.text-decoration-none');if(!e?.getClientRects().length)return false;e.click();return true})()`),10000)

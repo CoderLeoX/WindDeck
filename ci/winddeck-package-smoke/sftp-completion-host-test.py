@@ -6,6 +6,7 @@ with tempfile.TemporaryDirectory(prefix='sftp-completion-host-') as d:
  root=pathlib.Path(d);remote=root/'sftp-peer-root';remote.mkdir();gates=root/'sftp-completion-gates';gates.mkdir();state=root/'peer.json'
  (remote/'zero-remote.bin').write_bytes(b'')
  (remote/'remote-collision.bin').write_bytes(b'preserve')
+ (remote/"remote file's name.txt").write_bytes(b'COPY_ONLY_FIXTURE')
  env={**os.environ,'SMOKE_USER':'completion-user','SMOKE_PASSWORD':'completion-pass'}
  peer=subprocess.Popen([sys.executable,str(pathlib.Path(__file__).with_name('sftp-completion-fixture.py')),'--sftp-root',str(remote),'--completion-gates',str(gates),'--state',str(state),'--nonce','synthetic'],env=env)
  t=None
@@ -67,6 +68,20 @@ with tempfile.TemporaryDirectory(prefix='sftp-completion-host-') as d:
     else:raise AssertionError('fixture failed to refuse existing/escape/protected path')
    assert (remote/'partial-upload.bin').read_bytes()==data[:32]
    assert (remote/'remote-collision.bin').read_bytes()==b'preserve'
+   # New path-copy fixture is an ordinary read-only synthetic filename; prove
+   # metadata counter records list/stat/canonical operations independently.
+   before=json.loads(state.read_text())['copyMetrics']
+   assert "remote file's name.txt" in s.listdir('/')
+   assert s.stat("/remote file's name.txt").st_size==17
+   with s.open("/remote file's name.txt",'rb') as f:assert f.read()==b'COPY_ONLY_FIXTURE'
+   try:
+    with s.open("/remote file's name.txt",'wb') as f:f.write(b'forbidden')
+   except OSError:pass
+   else:raise AssertionError('clipboard-only fixture incorrectly writable')
+   after=json.loads(state.read_text())['copyMetrics']
+   assert after['metadata']>=before['metadata']+2 and after['postEchoShellBytes']==before['postEchoShellBytes']==0
+   assert (remote/"remote file's name.txt").read_bytes()==b'COPY_ONLY_FIXTURE'
+
   print('SFTP_COMPLETION_FIXTURE_PASS zero upload/download close gates, pending last write, injected partial, no clobber/escape')
  finally:
   if t:t.close()
