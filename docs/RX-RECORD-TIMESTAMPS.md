@@ -4,6 +4,12 @@ For SSH and serial terminal panes, use **RX time** in the terminal toolbar, or t
 
 The reader refreshes the display at up to 2 Hz while not focused in the readonly text box. Text focus freezes the current snapshot for scrolling, selection and copying; reception continues. **Pause capture** stops admission, discards an incomplete boundary with an omission count, and counts skipped incoming bytes. **Resume capture** begins a newly labeled boundary. Closing the reader unsubscribes/disposes it, clears its RAM state, and restores ordinary terminal focus. A session transition clears prior records rather than mixing generations; no hidden saving or cross-pane inheritance.
 
+### Time and live view
+
+**Time** cycles local date/time with millisecond precision and offset (default), UTC ISO 8601, signed elapsed seconds relative to the generation's first completed record, and hidden timestamps. Elapsed values are wall-clock differences, not monotonic device timing, so a local clock change can produce a negative value. Eviction and pause/resume do not reset the elapsed origin. Session replacement resets it. Formatting changes only the rendered snapshot and recomputes any search offsets; the underlying records and saved-log writers remain unchanged.
+
+**Hold view** explicitly freezes display refresh even when the text area loses focus, without pausing receipt. **Resume live view** refreshes and follows the tail unless Find is open; **Refresh view** and format changes explicitly refresh while held. These controls do not scroll or alter the terminal itself.
+
 ### Find records
 
 Open **Find records** to search the currently displayed, retained snapshot. While Find is open, automatic display refresh is paused (capture still continues unless explicitly paused). The 128 UTF-16-unit literal query searches the displayed records, including timestamp/visible escaped controls. **Match case** is optional (keyboard Space toggles on a fresh local release); the default uses ordinary Unicode lowercasing, not regex or language-specific case folding. The result count is matching records, not occurrences. **Previous record** and **Next record** wrap through the matching records; Enter in the query advances on release. The whole timestamped line is selected in the read-only text area so the normal local copy shortcut copies it exactly. No terminal selection, scrolling, command or file scan is used. The search covers at most the retained 1,024 records, never older disk logs or unretained terminal history.

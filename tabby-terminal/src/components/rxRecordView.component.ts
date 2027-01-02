@@ -2,7 +2,7 @@ import { AfterViewInit, Component, ElementRef, EventEmitter, HostListener, Input
 import { Subscription } from 'rxjs'
 import type { BaseTerminalTabComponent } from '../api/baseTerminalTab.component'
 import type { BaseSession } from '../session'
-import { RxRecordCapture, RxRecordMatch, findRxRecords } from '../recording/rxRecordTimeline'
+import { RxRecordCapture, RxRecordMatch, RxTimestampMode, findRxRecords } from '../recording/rxRecordTimeline'
 
 // If an external tab close destroys the reader while a local key is held,
 // retain only that bounded key quarantine (no component/session references).
@@ -90,6 +90,8 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
         event.preventDefault()
         event.stopImmediatePropagation()
     }
+    timestampMode: RxTimestampMode = 'local'
+    followView = true
     snapshot = this.timeline.snapshot()
     paused = false
     generation = 1
@@ -115,7 +117,7 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 this.refresh(true)
             })))
             this.timer = setInterval(() => {
-                if (this.destroyed || this.findOpen || !this.element.nativeElement.getClientRects().length || document.activeElement === this.records?.nativeElement || this.lastRevision === this.timeline.revision) return
+                if (this.destroyed || !this.followView || this.findOpen || !this.element.nativeElement.getClientRects().length || document.activeElement === this.records?.nativeElement || this.lastRevision === this.timeline.revision) return
                 this.zone.run(() => this.refresh())
             }, 500)
         })
@@ -133,13 +135,30 @@ export class RxRecordViewComponent implements OnInit, AfterViewInit, OnDestroy {
     refresh (force = false): void {
         if (this.destroyed || (!force && this.lastRevision === this.timeline.revision)) return
         const box = this.records?.nativeElement
-        const follow = box && (box.scrollHeight - box.clientHeight - box.scrollTop < 4)
-        this.snapshot = this.timeline.snapshot()
+        const follow = this.followView && box && (box.scrollHeight - box.clientHeight - box.scrollTop < 4)
+        this.snapshot = this.timeline.snapshot(this.timestampMode)
         this.lastRevision = this.timeline.revision
         if (this.findOpen) this.updateFind()
         // Only the viewer's own scroll area follows the tail. Never scroll xterm.
         if (follow && box && document.activeElement !== box) requestAnimationFrame(() => {
-            if (!this.destroyed && document.activeElement !== box) box.scrollTop = box.scrollHeight
+            if (!this.destroyed && this.followView && !this.findOpen && document.activeElement !== box) box.scrollTop = box.scrollHeight
+        })
+    }
+
+    cycleTimestamp (): void {
+        const modes: RxTimestampMode[] = ['local', 'utc', 'elapsed', 'hidden']
+        this.timestampMode = modes[(modes.indexOf(this.timestampMode)+1) % modes.length]
+        this.refresh(true)
+    }
+
+    toggleFollowView (): void {
+        this.followView = !this.followView
+        if (!this.followView || this.findOpen) return
+        this.refresh(true)
+        const box = this.records?.nativeElement
+        if (box) requestAnimationFrame(() => {
+            if (!this.destroyed && this.followView && !this.findOpen &&
+                document.activeElement !== box) box.scrollTop = box.scrollHeight
         })
     }
 

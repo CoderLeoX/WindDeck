@@ -439,7 +439,9 @@ export class SSHSession {
                 identityTarget.port,
             )
         } else {
-            transport = await russh.SshTransport.newSocket(`${identityTarget.host.trim()}:${identityTarget.port}`)
+            const host = identityTarget.host.trim()
+            const socketHost = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host
+            transport = await russh.SshTransport.newSocket(`${socketHost}:${identityTarget.port}`)
         }
 
         this.ssh = await russh.SSHClient.connect(

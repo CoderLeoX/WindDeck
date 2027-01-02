@@ -28,6 +28,10 @@ test('current exact SSH endpoint only: canonical host/port, selected for editing
  const f=fixture(profile);f.root.beginWorkspaceAddressEdit();assert.equal(f.root.workspaceAddressDraft,'ssh://host.example:2222');assert.equal(f.root.workspaceAddressEditing,true);assert.deepEqual(f.calls,[]);f.run();assert.deepEqual(f.calls,['focus','select']);assert.equal(profile.options.host,'HOST.Example');assert.equal(profile.options.port,2222)
 })
 
+test('prefill raw IPv6 profile uses canonical brackets and selects full address',()=>{
+ const f=fixture({type:'ssh',options:{host:'2001:0DB8::0001',port:2222}});f.root.beginWorkspaceAddressEdit();assert.equal(f.root.workspaceAddressDraft,'ssh://[2001:db8::1]:2222');f.run();assert.deepEqual(f.calls,['focus','select'])
+})
+
 test('unavailable, non-SSH and invalid/ambiguous endpoints stay empty; no guessed port or credential URI',()=>{
  for(const profile of [undefined,{type:'serial',options:{host:'host',port:22}},{type:'local',options:{host:'host',port:22}},{type:'ssh',options:{host:'host'}},...['user:secret@host','host:22','[::1]','ssh://host','host\nother','127.1','host/path','host?x=1',''].map(host=>({type:'ssh',options:{host,port:22}})),...['22',null,0,65536,2.2,NaN].map(port=>({type:'ssh',options:{host:'host',port}}))]){
   const f=fixture(profile);f.root.beginWorkspaceAddressEdit();assert.equal(f.root.workspaceAddressDraft,'');f.run();assert.deepEqual(f.calls,['focus'])

@@ -1,5 +1,5 @@
 // Deliberately narrower than the profile selector. The address bar accepts
-// only unambiguous DNS/IPv4 SSH destinations, never URL credentials or commands.
+// only unambiguous DNS/IPv4/bracketed IPv6 SSH destinations, never credentials or commands.
 export interface WorkspaceSSHAddress {
     type: 'ssh'
     name: string
@@ -13,8 +13,21 @@ export function parseWorkspaceSSHAddress (input: string): WorkspaceSSHAddress|nu
     const query = input.trim()
     if (!query || query.length > 300 || /\s/.test(query)) { return null }
     const address = query.replace(/^ssh:\/\//i, '')
-    // The current native SSH socket path does not establish IPv6 address-bar
-    // semantics. Reject bracketed/unbracketed IPv6 instead of guessing.
+    // Brackets distinguish IPv6 literal from the port; never guess for raw
+    // colon-separated input. URL validates and canonicalizes the address only
+    // after strict literal syntax rules exclude scopes, paths and credentials.
+    const ipv6 = /^(\[[a-f0-9:.]+\])(?::([0-9]{1,5}))?$/i.exec(address)
+    if (ipv6) {
+        const port = ipv6[2] === undefined ? 22 : Number(ipv6[2])
+        if (port < 1 || port > 65535) { return null }
+        try {
+            const literal = new URL('http://' + ipv6[1]).hostname
+            if (!literal.startsWith('[') || !literal.endsWith(']')) { return null }
+            return { type: 'ssh', name: 'ssh://' + literal + ':' + port, options: { host: literal.slice(1, -1), port } }
+        } catch {
+            return null
+        }
+    }
     const match = /^([a-z0-9.-]+)(?::([0-9]{1,5}))?$/i.exec(address)
     if (!match) { return null }
     const host = match[1].toLowerCase()

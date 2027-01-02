@@ -91,7 +91,7 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
 
     .serial-payload-panel(*ngIf='xmodemPanelOpen || xmodemBusy')
         strong File transfer
-        .text-muted Upload X/Y/ZMODEM; receive X/YMODEM. No automatic detection. For XMODEM upload, select a file and manually start the receiver (e.g. U-Boot loadx) before clicking Start. No boot command is sent. Active transfer: use Cancel or Ctrl+C (unless reserved for copying).
+        .text-muted Upload X/Y/ZMODEM; receive X/Y/ZMODEM. No automatic detection. For XMODEM upload, select a file and manually start the receiver (e.g. U-Boot loadx) before clicking Start. No boot command is sent. Active transfer: use Cancel or Ctrl+C (unless reserved for copying).
         .serial-payload-controls
             select.form-select.form-select-sm([(ngModel)]='xmodemBlockSize', [disabled]='xmodemBusy', aria-label='XMODEM block size')
                 option([ngValue]='128') 128 bytes (compatible default)
@@ -107,7 +107,7 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
         .serial-payload-controls
             strong ZMODEM upload (manual, single file)
             button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event, true)', (keyup)='yReceiveLauncherKey($event, true)', (click)='yReceiveLauncherClick(true)', [disabled]='!zmodemUploadAvailable') Upload with ZMODEM
-        .text-muted ZMODEM sends only the selected file after explicit confirmation and a fresh receiver response. No automatic detection, remote command, download, or batch. Remote existing-file protection is requested, not guaranteed.
+        .text-muted ZMODEM sends only the selected file after explicit confirmation and a fresh receiver response. No automatic detection, remote command or batch. Remote existing-file protection is requested, not guaranteed.
         .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
             select.form-select.form-select-sm([(ngModel)]='xmodemReceiveMode', [disabled]='xmodemBusy', aria-label='XMODEM receive mode')
                 option([ngValue]="'crc'") CRC (128 / 1K)
@@ -118,6 +118,10 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             strong YMODEM receive (single file, CRC)
             button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event)', (keyup)='yReceiveLauncherKey($event)', (click)='yReceiveLauncherClick()', [disabled]='!ymodemReceiveAvailable') Receive with YMODEM
         .text-muted(*ngIf='xmodemReceiveAvailable') YMODEM uses the declared length, not padding. Select a new local destination, then confirm the exact serial session. No remote filename is used as a local path.
+        .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
+            strong ZMODEM receive (manual, single file)
+            button.btn.btn-sm.btn-outline-primary((keydown)="yReceiveLauncherKey($event, 'receive')", (keyup)="yReceiveLauncherKey($event, 'receive')", (click)="yReceiveLauncherClick('receive')", [disabled]='!zmodemReceiveAvailable') Receive with ZMODEM
+        .text-muted(*ngIf='xmodemReceiveAvailable') ZMODEM uses CRC16/32 and exact declared length. Select a new local destination and confirm this session. No automatic detection, batch, overwrite, or remote path.
         .text-muted(*ngIf='xmodemFile') {{xmodemFile.name}} ({{xmodemFile.size}} bytes; XMODEM wire blocks may be padded with 0x1A)
         progress.w-100(*ngIf='xmodemTotal', [value]='xmodemSent', [max]='xmodemTotal')
         .serial-payload-feedback(role='status') {{xmodemStatus}} {{xmodemSent}} / {{xmodemTotal}}

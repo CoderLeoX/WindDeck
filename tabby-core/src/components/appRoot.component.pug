@@ -83,7 +83,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
         #workspaceAddressButton='',
         type='button',
         [attr.aria-label]='"Enter SSH address"|translate',
-        [attr.title]='"Quick connect using current SSH settings (DNS or IPv4 only; IPv6 not supported)"|translate',
+        [attr.title]='"Quick connect using current SSH settings (DNS, IPv4 or bracketed IPv6)"|translate',
         (click)='beginWorkspaceAddressEdit()'
     )
         i.fas.fa-link(aria-hidden='true')
@@ -101,14 +101,14 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             (input)='workspaceAddressDraft = $any($event.target).value; workspaceAddressError = false',
             [attr.aria-label]='"SSH host address"|translate',
             placeholder='ssh://host:port',
-            [attr.title]='"Enter DNS hostname or IPv4 address without credentials. IPv6 is not supported here."|translate',
+            [attr.title]='"Enter DNS hostname, IPv4 or bracketed IPv6 without credentials."|translate',
             autocomplete='off',
             spellcheck='false',
             maxlength='300',
             [attr.aria-invalid]='workspaceAddressError',
             [class.is-invalid]='workspaceAddressError'
         )
-        span.visually-hidden(*ngIf='workspaceAddressError', role='alert', translate) Invalid SSH address. Enter DNS hostname or IPv4 without credentials. IPv6 is not supported here.
+        span.visually-hidden(*ngIf='workspaceAddressError', role='alert', translate) Invalid SSH address. Enter DNS hostname, IPv4 or bracketed IPv6 without credentials.
         button.btn.workspace-menu-button(type='submit', [attr.aria-label]='"Connect address"|translate', [attr.title]='"Review and connect using current SSH settings"|translate')
             i.fas.fa-arrow-right(aria-hidden='true')
         button.btn.workspace-menu-button(type='button', [attr.aria-label]='"Cancel address editing"|translate', [attr.title]='"Cancel address editing"|translate', (click)='cancelWorkspaceAddressEdit()')

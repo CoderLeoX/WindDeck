@@ -6,6 +6,8 @@ export interface RxRecord {
     omittedUnits: number
 }
 
+export type RxTimestampMode = 'local'|'utc'|'elapsed'|'hidden'
+
 const MAX_RECORDS = 1024
 const MAX_RECORD_UNITS = 4096
 const MAX_RETAINED_UNITS = 256 * 1024
@@ -31,6 +33,8 @@ function localTime (at: number): string {
 
 export class RxRecordTimeline {
     private records: (RxRecord|undefined)[] = new Array(MAX_RECORDS)
+    // Stable origin for this capture generation, even after ring eviction.
+    private firstCompletedAt?: number
     private head = 0
     private size = 0
     private retainedUnits = 0
@@ -47,6 +51,7 @@ export class RxRecordTimeline {
 
     reset (): void {
         this.records = new Array(MAX_RECORDS)
+        this.firstCompletedAt = undefined
         this.head = 0
         this.size = 0
         this.retainedUnits = 0
@@ -122,6 +127,7 @@ export class RxRecordTimeline {
         // Do not keep half of a valid non-BMP character at the length cap.
         if (units > text.length && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1)
         const omittedUnits = Math.max(0, units-text.length)
+        this.firstCompletedAt ??= completedAt
         const record: RxRecord = {completedAt, text: escapeRxRecord(text), partialStart: this.partialStart, omittedUnits}
         this.omittedLongUnits += omittedUnits
         while (this.size && (this.size >= MAX_RECORDS || this.retainedUnits + record.text.length > MAX_RETAINED_UNITS)) {
@@ -138,9 +144,23 @@ export class RxRecordTimeline {
         this.partialStart = false
     }
 
-    snapshot (): {text: string, records: number, partialUnits: number, evictedRecords: number, omittedLongUnits: number, omittedInputUnits: number, pausedUnits: number} {
+    private timestampPrefix (at: number, mode: RxTimestampMode): string {
+        if (mode === 'hidden') return ''
+        if (!Number.isFinite(new Date(at).valueOf())) return '[invalid receive time] '
+        if (mode === 'utc') return `[${new Date(at).toISOString()}] `
+        if (mode === 'elapsed') {
+            const delta = at-(this.firstCompletedAt ?? at)
+            if (!Number.isFinite(delta)) return '[invalid receive time] '
+            // Clock adjustments can make a later receive timestamp earlier;
+            // retain signed wall-clock delta instead of inventing monotonic time.
+            return `[${delta < 0 ? '-' : '+'}${(Math.abs(delta)/1000).toFixed(3)}s] `
+        }
+        return `[${localTime(at)}] `
+    }
+
+    snapshot (mode: RxTimestampMode = 'local'): {text: string, records: number, partialUnits: number, evictedRecords: number, omittedLongUnits: number, omittedInputUnits: number, pausedUnits: number} {
         return {
-            text: Array.from({length: this.size}, (_, i) => this.records[(this.head+i) % MAX_RECORDS]!).map(record => `[${localTime(record.completedAt)}] ${record.partialStart ? '[capture boundary] ' : ''}${record.text}${record.omittedUnits ? ` [${record.omittedUnits} UTF-16 units truncated]` : ''}`).join('\n'),
+            text: Array.from({length: this.size}, (_, i) => this.records[(this.head+i) % MAX_RECORDS]!).map(record => `${this.timestampPrefix(record.completedAt, mode)}${record.partialStart ? '[capture boundary] ' : ''}${record.text}${record.omittedUnits ? ` [${record.omittedUnits} UTF-16 units truncated]` : ''}`).join('\n'),
             records: this.size,
             partialUnits: this.partialUnits,
             evictedRecords: this.evictedRecords,
@@ -236,7 +256,7 @@ export class RxRecordCapture {
         this.revision++
     }
 
-    snapshot (): ReturnType<RxRecordTimeline['snapshot']> & {omittedReceiveBytes: number, pausedReceiveBytes: number, pendingUTF8Bytes: number} {
-        return {...this.timeline.snapshot(), omittedReceiveBytes: this.omittedReceiveBytes, pausedReceiveBytes: this.pausedReceiveBytes, pendingUTF8Bytes: this.pending.length}
+    snapshot (mode: RxTimestampMode = 'local'): ReturnType<RxRecordTimeline['snapshot']> & {omittedReceiveBytes: number, pausedReceiveBytes: number, pendingUTF8Bytes: number} {
+        return {...this.timeline.snapshot(mode), omittedReceiveBytes: this.omittedReceiveBytes, pausedReceiveBytes: this.pausedReceiveBytes, pendingUTF8Bytes: this.pending.length}
     }
 }

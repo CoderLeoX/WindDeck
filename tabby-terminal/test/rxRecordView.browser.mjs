@@ -221,6 +221,38 @@ try{
  await btn('Close find').click();assert.equal(await query.count(),0);await page.evaluate(()=>A.rx('LIVE resumed after find\r\n'));await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('LIVE resumed after find'))
  await btn('Find records').click();assert.equal(await query.inputValue(),'');await query.fill('ERROR');await query.focus();await page.keyboard.down('Enter');await page.evaluate(()=>{A.forceDestroyReader();A.xterm.focus()});await view().waitFor({state:'detached'});await page.keyboard.down('Enter');await page.keyboard.up('Enter');await checkFindNoTX()
  assert.deepEqual(await page.evaluate(()=>[A.session.receivedOutput$.observers.length,A.sessionChanged$.observers.length]),[0,0]);assert.deepEqual(errors,[])
+ // New timestamp presentation and explicitly held view do not change RX
+ // capture, terminal contents, or keyboard/peer transmission.
+ await active().getByRole('button',{name:'RX time',exact:true}).click();await view().waitFor()
+ await page.evaluate(async()=>{await A.rx('MODE 中文🙂\r');await A.rx('\n');await A.rx('MODE second\r\n')})
+ await btn('Refresh view').click()
+ const modeButton=view().getByRole('button',{name:'Cycle RX timestamp format'})
+ const localMode=await box().inputValue()
+ assert.match(localMode,/^\[\d{4}-\d{2}-\d{2} .* [+-]\d{2}:\d{2}\] \[capture boundary\] MODE 中文🙂/)
+ await modeButton.click()
+ assert.match(await box().inputValue(),/^\[\d{4}-\d{2}-\d{2}T.*Z\] \[capture boundary\] MODE 中文🙂/)
+ await modeButton.click()
+ assert.match(await box().inputValue(),/^\[\+0\.000s\] \[capture boundary\] MODE 中文🙂/)
+ await modeButton.click()
+ assert.equal(await box().inputValue(),'[capture boundary] MODE 中文🙂\nMODE second')
+ await btn('Hold view').click()
+ const heldView=await box().inputValue()
+ await page.evaluate(()=>A.rx('HELD still captured\r\n'))
+ await page.waitForTimeout(1100)
+ assert.equal(await box().inputValue(),heldView)
+ await btn('Resume live view').click()
+ await page.waitForFunction(()=>document.querySelector('fixture-pane:not([hidden]) textarea[aria-label="Read-only timestamped RX records"]').value.includes('HELD still captured'))
+ await modeButton.click()
+ assert.equal((await box().inputValue()).split('\n').slice(0,2).join('\n'),localMode)
+ // Search uses the current rendered offsets after formatting.
+ await btn('Find records').click();await query.fill('MODE');assert.equal((await result.textContent()).trim(),'0 / 2 matching records')
+ await modeButton.click();await btn('Next record').click();assert.match(await selectedRecord(),/^\[.*Z\] \[capture boundary\] MODE 中文🙂$/);await checkFindNoTX()
+ await btn('Close find').click();await modeButton.focus();await page.keyboard.down('Enter');await page.keyboard.down('Enter')
+ assert.match(await modeButton.textContent(),/utc/)
+ await page.keyboard.up('Enter');assert.match(await modeButton.textContent(),/elapsed/)
+ await modeButton.focus();await page.keyboard.down('Enter');await page.evaluate(()=>A.forceDestroyReader());await page.waitForFunction(()=>!document.querySelector('fixture-pane:not([hidden]) rx-record-view'));await page.evaluate(()=>A.xterm.focus())
+ await page.keyboard.down('Enter');await page.keyboard.up('Enter');await checkFindNoTX()
+ const timestampModes={localUTCElapsedHidden:true,immutableIdentity:true,holdCaptureResume:true,findReformattedOffsets:true,releaseOnlyAndHeldDestroyZeroTX:true}
  // DECSET 1004 intentionally requests terminal focus notifications. Viewer
  // does not change that existing VT contract; ensure only focus reports and
  // never accidental user key bytes while its controls own focus.
@@ -234,5 +266,5 @@ try{
  const focusProtocol=await page.evaluate(n=>terminalTX.slice(n),readerBaseline)
  assert.deepEqual(focusProtocol,baselineFocusProtocol);assert.deepEqual(focusProtocol,[{id:'A',bytes:[27,91,79]},{id:'A',bytes:[27,91,73]}]);assert.ok(focusProtocol.every(v=>v.id==='A'&&JSON.stringify(v.bytes)===JSON.stringify([27,91,v.bytes[2]])&&[73,79].includes(v.bytes[2])),JSON.stringify(focusProtocol))
  assert.deepEqual(await page.evaluate(()=>peerTX),[]);assert.deepEqual(errors,[])
- console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,findEvidence:{...findEvidence,heldPrintableEvidence},errors,state}))
+ console.log(JSON.stringify({angular:'PASS',recordIdentity:'PASS',focusAndClipboard:'PASS',reflowResetAlt:'PASS',paneReconnect:'PASS',pauseClose:'PASS',zeroTX:'PASS',positiveQ:true,positiveEnter:true,crossKeys,pointerHeld:true,blurHeld:true,externalDestroyHeld:true,freshSameKey:true,focusProtocol,baselineFocusProtocol,sustained,perf,timestampModes,findEvidence:{...findEvidence,heldPrintableEvidence},errors,state}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -493,7 +493,7 @@ export class AppRootComponent implements OnDestroy {
         // Seed only the current leaf's explicit, validated endpoint. Do not
         // read credentials, labels or inherited defaults from saved profiles.
         const draft = typeof options?.host === 'string' && typeof options.port === 'number' && Number.isInteger(options.port)
-            ? parseWorkspaceSSHAddress('ssh://' + options.host + ':' + options.port)?.name ?? '' : ''
+            ? parseWorkspaceSSHAddress('ssh://' + (options.host.includes(':') ? '[' + options.host + ']' : options.host) + ':' + options.port)?.name ?? '' : ''
         this.workspaceAddressDraft = draft
         this.workspaceAddressError = false
         this.workspaceAddressEditing = true

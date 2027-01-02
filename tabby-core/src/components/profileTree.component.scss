@@ -44,6 +44,42 @@ input {
     }
 
     .open-session-list {
+        .open-session-group {
+            display: flex;
+            align-items: stretch;
+            min-width: 0;
+            gap: .15rem;
+        }
+
+        .open-session-group-content {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .open-root-grip {
+            flex: 0 0 auto;
+            align-self: flex-start;
+            color: var(--theme-secondary-fg);
+            cursor: grab;
+            padding: .15rem .2rem;
+            touch-action: none;
+            user-select: none;
+        }
+
+        .open-session-group-label {
+            font-size: .72rem;
+            color: var(--theme-secondary-fg);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .open-session-split {
+            border-left: 2px solid var(--theme-secondary);
+            margin-block: .15rem;
+            padding-left: .1rem;
+        }
+
         .open-session-heading,
         .open-session-row {
             display: flex;
@@ -201,4 +237,8 @@ input {
         right: auto;
         left: -4px;
     }
+}
+
+:host(.open-root-dragging) .open-root-grip {
+    cursor: grabbing;
 }

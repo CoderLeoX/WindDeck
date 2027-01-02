@@ -62,10 +62,17 @@ test('strict address parser honors DNS/IPv4 SSH host and default port with norma
     assert.equal(parseWorkspaceSSHAddress('localhost:1')?.options.port,1)
 })
 
+test('bracketed IPv6 is canonical and port is unambiguous; credentials and scopes are not parsed',()=>{
+    assert.deepEqual(parseWorkspaceSSHAddress('ssh://[2001:0DB8:0:0:0:0:0:0001]:2222'), {type:'ssh',name:'ssh://[2001:db8::1]:2222',options:{host:'2001:db8::1',port:2222}})
+    assert.deepEqual(parseWorkspaceSSHAddress('[::1]'), {type:'ssh',name:'ssh://[::1]:22',options:{host:'::1',port:22}})
+    assert.deepEqual(parseWorkspaceSSHAddress('[::ffff:192.0.2.1]:65535'), {type:'ssh',name:'ssh://[::ffff:c000:201]:65535',options:{host:'::ffff:c000:201',port:65535}})
+    assert.equal(parseWorkspaceSSHAddress('ssh://2001:db8::1:2222'),null)
+})
+
 test('reject unsafe or ambiguous inputs before provider, history, credentials, or network',()=>{
     for(const input of ['', ' ', 'ssh://', 'http://host','telnet://host','serial://COM6','ssh://user:password@host',
         'user@host','host/path','host?cmd=x','host#fragment','host\\evil','host%2Ftest','host\nother','ho st',
-        'host:0','host:65536','host:','host:-2','host:abc','host:1e4','::1','[::1','[xxx]:22','[::1]abc','ssh://[::1]','ssh://[2001:db8::1]:22',
+        'host:0','host:65536','host:','host:-2','host:abc','host:1e4','::1','[::1','[xxx]:22','[::1]abc','ssh://[::1%25eth0]','ssh://[::1]:0','ssh://[::1]:65536','ssh://[::1]:','ssh://[::1]/','ssh://[::1]@host','ssh://[::1]#fragment','ssh://[::1]\n','ssh://[1::2::3]','ssh://[12345::1]','ssh://[fe80::1%eth0]',
         '192.168.0.256','127.1','0127.0.0.1','127.0.0.1.','0x7f000001','0x7f.1','2130706433',
         '\nssh://host','ssh://host\r','\tssh://host','ssh://host\x7f','ssh://host\x85','a..b','-host','host-','a'.repeat(64)+'.local','a'.repeat(301)]){
         assert.equal(parseWorkspaceSSHAddress(input),null,input)
@@ -176,14 +183,17 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     const tree=ts.createSourceFile('xtermFrontend.ts',read('../../tabby-terminal/src/frontends/xtermFrontend.ts'),ts.ScriptTarget.Latest,true)
     const cls=tree.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='XTermFrontend')
     const method=cls.members.find(x=>x.name?.getText(tree)==='focus').getText(tree)
-    const callbacks=[], focusCalls=[]
-    const document={activeElement:null}
+    const callbacks=[], focusCalls=[], pickerNodes=[]
+    let navigatorNode=null
+    const document={activeElement:null,
+        querySelectorAll:selector=>{assert.equal(selector,'selector-modal .terminal-picker-cancel, quickbar-command-editor, windterm-session-import-modal');return pickerNodes},
+        querySelector:selector=>{assert.equal(selector,'workspace-session-navigator-modal');return navigatorNode}}
     class HTMLElement {
-        constructor({address=null,modal=null,formControl=false}={}){Object.assign(this,{address,modal,formControl})}
-        closest(s){return s==='.workspace-address-form'?this.address:s==='ngb-modal-window'?this.modal:null}
+        constructor({address=null,modal=null,formControl=false,importLauncher=null}={}){Object.assign(this,{address,modal,formControl,importLauncher})}
+        closest(s){return s==='.workspace-address-form'?this.address:s==='ngb-modal-window'?this.modal:s==='.windterm-import-launcher'?this.importLauncher:null}
         matches(s){return s==='input, textarea, select'&&this.formControl}
     }
-    const Actual=new Function('document','HTMLElement','setTimeout',ts.transpileModule('class Actual{'+method+'} return Actual',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText)(document,HTMLElement,fn=>callbacks.push(fn))
+    const Actual=new Function('document','HTMLElement','setTimeout','getComputedStyle',ts.transpileModule('class Actual{'+method+'} return Actual',{compilerOptions:{target:ts.ScriptTarget.ES2016}}).outputText)(document,HTMLElement,fn=>callbacks.push(fn),node=>({visibility:node.visibility}))
     const f=new Actual(),terminal=new HTMLElement(),overlay=new HTMLElement({formControl:true}),other=new HTMLElement({formControl:true})
     f.element={parentElement:{contains:e=>e===overlay}}
     f.xterm={textarea:terminal,focus:()=>focusCalls.push('terminal')}
@@ -195,6 +205,33 @@ test('actual deferred xterm focus callback cannot steal visible address input/bu
     assert.deepEqual(focusCalls,[])
     run(terminal);run(other);run(new HTMLElement({address:hidden,formControl:true}));run(null)
     assert.deepEqual(focusCalls,['terminal','terminal','terminal','terminal'])
+    // Current production guard must not steal focus while the actual Picker
+    // control is visible, even when activeElement is the body/terminal.
+    pickerNodes.push({visibility:'visible',getClientRects:()=>[{}]})
+    run(null);run(terminal)
+    assert.deepEqual(focusCalls,['terminal','terminal','terminal','terminal'])
+    pickerNodes[0].visibility='hidden';run(terminal)
+    pickerNodes[0].visibility='visible';pickerNodes[0].getClientRects=()=>[];run(null)
+    assert.deepEqual(focusCalls,['terminal','terminal','terminal','terminal','terminal','terminal'])
+    // The combined selector also includes the new direct QuickBar editor.
+    pickerNodes.push({visibility:'visible',getClientRects:()=>[{}]})
+    run(terminal);run(null);assert.equal(focusCalls.length,6)
+    pickerNodes[1].visibility='hidden';run(terminal);assert.equal(focusCalls.length,7)
+    // Separate visible Navigator owns terminal focus even when activeElement
+    // is the xterm/body; hidden or unmounted Navigator keeps ordinary focus.
+    navigatorNode={visibility:'visible',getClientRects:()=>[{}]}
+    run(terminal);run(null);assert.equal(focusCalls.length,7)
+    navigatorNode.visibility='hidden';run(null);assert.equal(focusCalls.length,8)
+    navigatorNode={visibility:'visible',getClientRects:()=>[]};run(terminal);assert.equal(focusCalls.length,9)
+    navigatorNode=null;run(null);assert.equal(focusCalls.length,10)
+    // A visible migration modal owns body and terminal focus just like Picker;
+    // hidden/unmounted migration and the import launcher's visible control differ.
+    pickerNodes.push({visibility:'visible',getClientRects:()=>[{}]})
+    run(null);run(terminal);assert.equal(focusCalls.length,10)
+    pickerNodes[2].visibility='hidden';run(terminal);assert.equal(focusCalls.length,11)
+    pickerNodes[2].visibility='visible';pickerNodes[2].getClientRects=()=>[];run(null);assert.equal(focusCalls.length,12)
+    run(new HTMLElement({importLauncher:visible}));assert.equal(focusCalls.length,12)
+    run(new HTMLElement({importLauncher:hidden}));assert.equal(focusCalls.length,13)
 })
 
 test('modified, repeated or IME Enter does not submit; only ordinary Enter or explicit Go can submit',()=>{
@@ -215,7 +252,7 @@ test('real Pug, Angular template and CSS compile; input is local, preserves exis
     assert.match(raw,/locateWorkspaceSession\(\)/)
     assert.match(raw,/\(submit\)='submitWorkspaceAddress\(\$event\)'/)
     assert.match(raw,/autocomplete='off'/)
-    assert.match(raw,/IPv6 is not supported here/)
+    assert.match(raw,/bracketed IPv6/)
     assert.match(source,/using current SSH settings/)
     assert.match(source,/verifyHostKeys !== true/)
     assert.doesNotMatch(source,/HostListener\([^\n]*key(?:up|down)[^\n]*\).*workspaceAddress/)

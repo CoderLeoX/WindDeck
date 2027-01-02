@@ -164,6 +164,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         return this.platform.supportsLocalFileBrowser && this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
             !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
+    get zmodemReceiveAvailable (): boolean { return this.ymodemReceiveAvailable }
     payloadPanelOpen = false
     payloadMode: 'text'|'hex' = 'text'
     textPayload = ''
@@ -843,13 +844,14 @@ Start the remote sender manually before receiving. This sends protocol control b
         }
     }
 
-    yReceiveLauncherKey (event: KeyboardEvent, zUpload = false): void {
+    yReceiveLauncherKey (event: KeyboardEvent, zUpload: boolean | 'receive' = false): void {
         const activation = event.key === 'Enter' || event.key === ' '
         if (event.type === 'keyup') {
             if (yReceiveActivateOnRelease.has(event)) {
                 yReceiveActivateOnRelease.delete(event)
                 event.stopPropagation()
-                if (zUpload) void this.startZmodemUpload()
+                if (zUpload === 'receive') void this.startZmodemReceive()
+        else if (zUpload) void this.startZmodemUpload()
                 else void this.startYmodemReceive()
             }
             return
@@ -873,9 +875,10 @@ Start the remote sender manually before receiving. This sends protocol control b
             yReceivePending = { id, token }
         }
     }
-    yReceiveLauncherClick (zUpload = false): void {
+    yReceiveLauncherClick (zUpload: boolean | 'receive' = false): void {
         if (yReceiveHeldKeys.size) return
-        if (zUpload) void this.startZmodemUpload()
+        if (zUpload === 'receive') void this.startZmodemReceive()
+                else if (zUpload) void this.startZmodemUpload()
         else void this.startYmodemReceive()
     }
 
@@ -945,6 +948,83 @@ Start the remote sender manually before receiving. This sends protocol control b
             try {
                 await this.platform.saveLocalAtomicFile(destination, result.bytes, ownsSession)
                 if (ownsUI()) this.xmodemStatus = 'YMODEM received file saved. Exact declared byte count.'
+            } finally { this.xmodemSaving = false }
+        } catch (error) {
+            if (ownsUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            blur.unsubscribe()
+            lease?.release()
+            received?.fill(0)
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
+    async startZmodemReceive (): Promise<void> {
+        const session = this.session, endpoint = this.quickCommandEndpoint
+        if (!session || !endpoint || !this.zmodemReceiveAvailable) return
+        const generation = this.sessionGeneration, safety = this.inputSafetyGeneration
+        this.cancelPacedSend('ZMODEM receive preparing')
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        this.xmodemSent = 0
+        this.xmodemTotal = 0
+        this.xmodemStatus = 'Choose a new local file…'
+        const ownsUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsSession = () => ownsUI() && this.session === session && this.sessionGeneration === generation && this.quickCommandEndpoint === endpoint && session.open
+        let lease: ReturnType<SerialSession['reserveZmodemReceive']> | undefined
+        let received: Uint8Array | undefined
+        let invalidated = false, armed = false
+        const blur = this.blurred$.subscribe(() => { if (!armed) { invalidated = true; lease?.release() } })
+        const canArm = () => ownsSession() && this.hasFocus && !invalidated && !this.logBrowseMode && !this.alternateScreenActive &&
+            this.inputSafetyGeneration === safety && lease?.isCurrent() === true
+        try {
+            lease = session.reserveZmodemReceive()
+            const selected = await this.platform.pickLocalAtomicDestination('received-zmodem.bin')
+            if (!canArm() || !selected) {
+                if (ownsUI()) this.xmodemStatus = 'ZMODEM receive cancelled; no bytes sent.'
+                return
+            }
+            const destination = Object.freeze({ ...selected })
+            if (/[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(destination.path)) {
+                throw new Error('Choose an unambiguous local destination')
+            }
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning', message: 'Receive one file over ZMODEM?',
+                detail: `Session: ${endpoint} at ${lease.baudRate} baud
+Destination: ${destination.path}
+Mode: ZMODEM CRC16/32, single file, exact declared length (1 byte to 64 MiB, maximum 2 hours).
+Start the remote sender manually before receiving. This sends protocol control bytes only to this serial session. The remote filename is not used as a local path. Existing files are never overwritten. Cancelling an active receive closes this serial session for safety.`,
+                buttons: ['Cancel', 'Receive'], defaultId: 0, cancelId: 0,
+            })
+            if (!canArm() || confirmation.response !== 1) {
+                if (ownsUI()) this.xmodemStatus = 'ZMODEM receive cancelled; no bytes sent.'
+                return
+            }
+            // Synchronous reservation-to-transfer transition on the confirmed port.
+            armed = true
+            this.xmodemStatus = 'Waiting for ZMODEM CRC sender…'
+            const result = await lease.receive((count, total) => {
+                if (ownsSession()) {
+                    this.xmodemSent = count; this.xmodemTotal = total
+                    this.xmodemStatus = 'Receiving ZMODEM (exact declared bytes)…'
+                }
+            })
+            if (result.status !== 'success') {
+                if (ownsUI()) this.xmodemStatus = result.status + ': ' + result.error + (result.requiresClose ? ' Reconnect before retrying.' : '')
+                return
+            }
+            received = result.bytes
+            if (!ownsSession()) {
+                if (ownsUI()) this.xmodemStatus = 'Receive interrupted; no local file saved.'
+                return
+            }
+            this.xmodemSent = result.bytes.length
+            this.xmodemTotal = result.bytes.length
+            this.xmodemSaving = true
+            this.xmodemStatus = 'Saving received bytes (exact length)…'
+            try {
+                await this.platform.saveLocalAtomicFile(destination, result.bytes, ownsSession)
+                if (ownsUI()) this.xmodemStatus = 'ZMODEM received file saved. Exact declared byte count.'
             } finally { this.xmodemSaving = false }
         } catch (error) {
             if (ownsUI()) this.xmodemStatus = String(error.message ?? error)

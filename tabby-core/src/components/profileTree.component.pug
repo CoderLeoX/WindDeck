@@ -68,20 +68,43 @@
                         )
                             i.fas.fa-magnifying-glass(aria-hidden='true')
                     ng-container(*ngIf='!openSessionsCollapsed')
-                        button.open-session-row.btn.btn-sm.w-100(
-                            *ngFor='let entry of sessions; trackBy: trackOpenSession',
-                            type='button',
-                            (click)='activateOpenSession(entry)',
-                            (contextmenu)='openSessionContextMenu(entry, $event)',
-                            aria-haspopup='menu',
-                            [class.open-session-active]='entry.active',
-                            [attr.aria-current]='entry.active ? "true" : null',
-                            [attr.title]='entry.title'
+                        .open-session-group(
+                            *ngFor='let group of openSessionGroups; trackBy: trackOpenSessionGroup',
+                            [attr.data-open-session-root-index]='openSessionRootIndex(group.root)',
+                            [class.open-session-split]='group.entries[0].tab !== group.root'
                         )
-                            profile-icon.me-2([icon]='entry.tab.icon ?? "fas fa-terminal"', [color]='entry.tab.color ?? undefined')
-                            span.open-session-title {{ entry.title }}
-                            span.open-session-order.ms-1.text-muted(*ngIf='entry.duplicateCount > 1') {{ entry.ordinal }}/{{ entry.duplicateCount }}
-                            i.fas.fa-circle-check.ms-1(*ngIf='entry.active', [attr.aria-label]='"Current session"|translate')
+                            button.open-root-grip.btn.btn-sm(
+                                type='button',
+                                tabindex='-1',
+                                [attr.aria-label]='"Drag session group to reorder"|translate',
+                                [attr.title]='"Drag session group to reorder"|translate',
+                                (pointerdown)='startOpenRootDrag(group, $event)',
+                                (pointerup)='finishOpenRootDrag($event)',
+                                (pointercancel)='cancelOpenRootDrag($event)',
+                                (lostpointercapture)='cancelOpenRootDrag($event)',
+                                (click)='$event.preventDefault(); $event.stopPropagation()'
+                            )
+                                i.fas.fa-grip-vertical(aria-hidden='true')
+                            .open-session-group-content
+                                .open-session-group-label(*ngIf='group.entries[0].tab !== group.root', [attr.title]='group.root.displayTitle')
+                                    i.fas.fa-table-columns.me-1(aria-hidden='true')
+                                    span(translate) Split group
+                                    span.ms-1.text-muted {{ " " + group.entries.length }}
+                                button.open-session-row.btn.btn-sm.w-100(
+                                    *ngFor='let entry of group.entries; trackBy: trackOpenSession',
+                                    type='button',
+                                    (click)='activateOpenSession(entry)',
+                                    (contextmenu)='openSessionContextMenu(entry, $event)',
+                                    aria-haspopup='menu',
+                                    [class.open-session-active]='entry.active',
+                                    [attr.aria-current]='entry.active ? "true" : null',
+                                    [attr.title]='entry.title'
+                                )
+                                    profile-icon.me-2([icon]='entry.tab.icon ?? "fas fa-terminal"', [color]='entry.tab.color ?? undefined')
+                                    span.open-session-title {{ entry.title }}
+                                    span.open-session-order.ms-1.text-muted(*ngIf='entry.duplicateCount > 1') {{ entry.ordinal }}/{{ entry.duplicateCount }}
+                                    i.fas.fa-circle-check.ms-1(*ngIf='entry.active', [attr.aria-label]='"Current session"|translate')
+
 
             ng-container(*ngFor='let group of rootGroups')
                 ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: group, depth: 0, sessionIndex: sessionIndex}')

@@ -182,6 +182,18 @@ try{
   await page.evaluate(profile=>{window.fixture.currentConnectionTab={profile}},profile);await address.click();await page.waitForFunction(()=>window.snapshot().active==='SSH host address');assert.equal(await input.inputValue(),'');await cancel.click();await address.waitFor()
  }
  const prefillFinal=await snap();assert.equal(prefillFinal.launched.length,2);assert.equal(prefillFinal.dialogs.length,8);assert.deepEqual(prefillFinal.terminalKeys,['1b']);assert.equal(prefillFinal.terminalInput,'');assert.deepEqual(errors,[])
+ // Verify IPv6 via real input/confirmation controls; still a synthetic launch adapter.
+ await page.evaluate(()=>{window.fixture.currentConnectionTab={profile:{type:'ssh',options:{host:'2001:0DB8::01',port:2222}}}})
+ await address.click();await page.waitForFunction(()=>window.snapshot().active==='SSH host address')
+ assert.equal(await input.inputValue(),'ssh://[2001:db8::1]:2222')
+ await input.fill('ssh://[fe80::1%25eth0]:22');await go.click();assert.equal(await input.getAttribute('aria-invalid'),'true');assert.equal((await snap()).dialogs.length,8)
+ await input.fill('[::1]:2222');await go.click();await dialog.waitFor();assert.match(await dialog.innerText(),/ssh:\/\/\[::1\]:2222/)
+ assert.equal((await snap()).launched.length,2);await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});assert.equal((await snap()).launched.length,2)
+ await input.fill('[::1]:2222');await go.click();await dialog.waitFor()
+ await dialog.getByRole('button',{name:'Connect',exact:true}).click();await page.waitForFunction(()=>window.snapshot().launched.length===3)
+ assert.deepEqual((await snap()).launched[2],{type:'ssh',name:'ssh://[::1]:2222',options:{host:'::1',port:2222}})
+ const ipv6Final=await snap();assert.deepEqual(ipv6Final.config,{commandBlacklist:[],ssh:{verifyHostKeys:true}});assert.deepEqual(ipv6Final.terminalKeys,['1b']);assert.equal(ipv6Final.terminalInput,'');assert.deepEqual(errors,[])
+ console.log('WORKSPACE_ADDRESS_IPV6_PASS: canonical prefill, scoped invalid rejection, default Cancel, explicit exact IPv6 launch, no unintended TX')
  console.log('WORKSPACE_ADDRESS_PREFILL_PASS: exact endpoint selected, real typing replaces, serial/local/invalid blank, no extra dialogs/launch/terminal TX')
  console.log('WORKSPACE_ADDRESS_BROWSER_PASS: real Pug/Angular trusted buttons+keyboard, 800px/restore, exact 2 explicitly confirmed launch adapters, Cancel/return-to-editor protected against actual queued xterm focus and late window IPC, stale/tab/host-key/failure guarded, only deliberate terminal Escape TX')
 }finally{await browser?.close();server.close();rmSync(temp,{recursive:true,force:true})}
