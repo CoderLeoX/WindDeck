@@ -104,6 +104,8 @@ export class AppRootComponent implements OnDestroy {
     private navigatorLauncher?: WorkspaceNavigatorKeyboard
     // Match the existing per-device session tree width and folder preferences.
     workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
+    workspaceSidebarPinned = this.readWorkspaceSidebarPin()
+    workspaceSidebarRevealed = false
     private viewportWidth = window.innerWidth
     private logger: Logger
 
@@ -346,6 +348,70 @@ export class AppRootComponent implements OnDestroy {
         this.workspaceSidebarOnRight = !this.workspaceSidebarOnRight
         // Do not broadcast a config change: it would reload the session tree and clear its search.
         try { window.localStorage.profileTreeDockSide = this.workspaceSidebarOnRight ? 'right' : 'left' } catch { /* Layout works for this window even with storage unavailable. */ }
+    }
+
+    private readWorkspaceSidebarPin (): boolean {
+        try { return window.localStorage.profileTreePinned !== 'false' } catch { return true }
+    }
+
+    get workspaceSidebarAutoHideActive (): boolean {
+        return this.canDockWorkspaceSidebar && !this.workspaceSidebarPinned
+    }
+
+    get workspaceSidebarDrawerHidden (): boolean {
+        return this.workspaceSidebarAutoHideActive && !this.workspaceSidebarRevealed
+    }
+
+    private blurWorkspaceSidebarFocus (): void {
+        const active = document.activeElement as HTMLElement|null
+        if (active?.closest('profile-tree')) { active.blur() }
+    }
+
+    toggleWorkspaceSidebarPin (event?: Event): void {
+        if (!this.canDockWorkspaceSidebar) { return }
+        const launcher = event?.currentTarget as HTMLElement|null
+        // The rail disappears on pinning. Keep keyboard focus on a stable
+        // layout control if this window's rail button owned it, never xterm.
+        if (!this.workspaceSidebarPinned && launcher?.classList.contains('workspace-sidebar-pin') &&
+            document.activeElement === launcher) {
+            const layout = launcher.closest('app-root')?.querySelector<HTMLElement>('.workspace-layout-menu .workspace-menu-button')
+            layout?.focus()
+        }
+        if (this.workspaceSidebarPinned) { this.blurWorkspaceSidebarFocus() }
+        this.workspaceSidebarPinned = !this.workspaceSidebarPinned
+        this.workspaceSidebarRevealed = false
+        // Same device-local preference model as side and width; no config reload.
+        try { window.localStorage.profileTreePinned = String(this.workspaceSidebarPinned) } catch { /* Keep this window usable. */ }
+    }
+
+    toggleWorkspaceSidebarReveal (): void {
+        if (!this.workspaceSidebarAutoHideActive) { return }
+        if (this.workspaceSidebarRevealed) { this.blurWorkspaceSidebarFocus() }
+        this.workspaceSidebarRevealed = !this.workspaceSidebarRevealed
+    }
+
+    closeWorkspaceSidebarOnContentPointer (event: PointerEvent): void {
+        if (!this.workspaceSidebarAutoHideActive || !this.workspaceSidebarRevealed ||
+            event.button !== 0 || !event.isPrimary) { return }
+        this.blurWorkspaceSidebarFocus()
+        this.workspaceSidebarRevealed = false
+        // Keep the actual pointer event/default action intact; it belongs to the clicked terminal.
+    }
+
+    workspaceSidebarEscape (event: KeyboardEvent): void {
+        if (!this.workspaceSidebarAutoHideActive || event.key !== 'Escape' || event.isComposing) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.type !== 'keydown' || event.repeat || !this.workspaceSidebarRevealed) { return }
+        const source = event.currentTarget as HTMLElement|null
+        const rail = source?.closest('.window')?.querySelector<HTMLElement>('.workspace-sidebar-reveal')
+        // Move only to the stable local launcher before hiding. A held Escape
+        // subsequently reaches the same rail guard, not a terminal textarea.
+        if (rail) {
+            rail.focus()
+            if (document.activeElement !== rail) { return }
+        } else { return }
+        this.workspaceSidebarRevealed = false
     }
 
     async toggleSessionStatusBar (): Promise<void> {

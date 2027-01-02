@@ -128,6 +128,9 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarDock()')
                 i.fas.me-2([class.fa-arrow-left]='workspaceSidebarOnRight', [class.fa-arrow-right]='!workspaceSidebarOnRight', aria-hidden='true')
                 span {{(workspaceSidebarOnRight ? "Dock sidebar left" : "Dock sidebar right")|translate}}
+            button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarPin($event)')
+                i.fas.fa-thumbtack.me-2(aria-hidden='true')
+                span {{(workspaceSidebarPinned ? "Auto-hide session tree" : "Pin session tree")|translate}}
             button(ngbDropdownItem, *ngIf='quickBarProvider', [disabled]='workspaceFocusLayout', (click)='toggleQuickBarPanel()')
                 i.fas.fa-check.me-2([class.invisible]='!config.store.terminal.showQuickBarPanel || workspaceFocusLayout')
                 span(translate) Saved commands
@@ -212,11 +215,38 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
         i.fas.fa-cog
         span(translate) Settings
 
-.window.d-flex
+.window.d-flex([class.workspace-sidebar-auto-hide]='workspaceSidebarAutoHideActive')
+    .workspace-sidebar-rail(
+        *ngIf='workspaceSidebarAutoHideActive',
+        [class.workspace-sidebar-rail-right]='workspaceSidebarOnRight',
+        (keydown.escape)='workspaceSidebarEscape($event)',
+        (keyup.escape)='workspaceSidebarEscape($event)'
+    )
+        button.btn.btn-sm.workspace-sidebar-reveal(
+            type='button',
+            (click)='toggleWorkspaceSidebarReveal()',
+            [attr.aria-expanded]='workspaceSidebarRevealed',
+            [attr.aria-label]='"Session tree"|translate',
+            [attr.title]='(workspaceSidebarRevealed ? "Hide session tree" : "Reveal session tree")|translate'
+        )
+            i.fas.fa-folder-tree(aria-hidden='true')
+        button.btn.btn-sm.workspace-sidebar-pin(
+            type='button',
+            (click)='toggleWorkspaceSidebarPin($event)',
+            [attr.aria-label]='"Pin session tree"|translate',
+            [attr.title]='"Pin session tree"|translate'
+        )
+            i.fas.fa-thumbtack(aria-hidden='true')
     profile-tree(
         #workspaceProfileTree,
         *ngIf='ready && showProfileSidebar',
         [class.workspace-focus-hidden]='workspaceFocusLayout',
+        [class.workspace-sidebar-overlay]='workspaceSidebarAutoHideActive',
+        [class.workspace-sidebar-auto-hidden]='workspaceSidebarDrawerHidden',
+        [attr.inert]='workspaceFocusLayout || workspaceSidebarDrawerHidden ? "" : null',
+        [attr.aria-hidden]='workspaceFocusLayout || workspaceSidebarDrawerHidden ? "true" : null',
+        (keydown.escape)='workspaceSidebarEscape($event)',
+        (keyup.escape)='workspaceSidebarEscape($event)',
         [dockRight]='showWorkbench && workspaceSidebarOnRight',
         [class.mac-inset]='hostApp.platform == Platform.macOS \
         && !hostWindow.isFullscreen \
@@ -225,6 +255,7 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
 
     .content.main.h-100(
         *ngIf='ready',
+        (pointerdown)='closeWorkspaceSidebarOnContentPointer($event)',
         [class.tabs-on-top]='config.store.appearance.tabsLocation == "top" || config.store.appearance.tabsLocation == "left" || config.store.appearance.tabsLocation == "right"',
         [class.tabs-on-left]='hasVerticalTabs() && config.store.appearance.tabsLocation == "left"',
         [class.tabs-titlebar-enabled]='isTitleBarNeeded()',
