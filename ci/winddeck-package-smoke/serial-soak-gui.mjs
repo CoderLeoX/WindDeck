@@ -6,6 +6,7 @@ import {readFile,writeFile,readdir,copyFile,mkdir} from 'node:fs/promises'
 import {dirname,join} from 'node:path'
 import {installXmodemPeer} from './xmodem-1k-gui.mjs'
 import {scanThroughput,CAP_BYTES} from './serial-soak-scan.mjs'
+import {openResourceSampler} from './serial-soak-resource-client.mjs'
 import {poll,delay,samePath} from './smoke-lib.mjs'
 const js=JSON.stringify,key='__wdSerialLongSoakPeer',port='COM293',profile='WD-RC6-SERIAL-ASK',duration=1800000,interval=125
 const toolbar='serial-tab terminal-toolbar button',panel='serial-recording-panel'
@@ -18,7 +19,8 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
  assert.match(nonce,/^SMOKE_[a-f0-9]{16}$/)
  const initial=await readFile(configFile,'utf8');assert.ok(initial.includes(profile)&&!initial.includes(port),'Require prior deny-only profile, no prior synthetic port')
  const recordingDir=join(dirname(configFile),'WD-SERIAL-LONG-SOAK-logs');await mkdir(recordingDir,{recursive:false})
- const evidence={pass:false,syntheticNativeBoundary:true,physicalCOM:false,port,requestedWallMs:duration,nominalIntervalMs:interval,frameBytes:512,zeroTX:false,simulatedClock:false,checkpoints:[],clickAttempts:[],phases:[]}
+ const sampler=await openResourceSampler({dir:process.env.WD_SERIAL_RESOURCE_DIR,runnerTemp:process.env.RUNNER_TEMP,token:process.env.WD_SERIAL_RESOURCE_TOKEN,appPid,exe,logRoot:recordingDir})
+ const evidence={pass:false,resourceSampler:sampler.proof,syntheticNativeBoundary:true,physicalCOM:false,port,requestedWallMs:duration,nominalIntervalMs:interval,frameBytes:512,zeroTX:false,simulatedClock:false,checkpoints:[],clickAttempts:[],phases:[]}
  const wait=(label,fn,ms=20000)=>poll(fn,ms,100).catch(e=>{throw Error(label+': '+e.message)})
  const rpc=expr=>cdp.eval(`(()=>{const f=window[${js(key)}];if(!f)throw Error('Missing denied native boundary');return ${expr}})()`)
  const peer=()=>rpc('f.snapshot()')
@@ -64,19 +66,19 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   const attempts=[];evidence.resourceSamples??=[];evidence.resourceSamples.push({label,attempts})
   let native
   for(let attempt=1;attempt<=2;attempt++){
-   const begin=performance.now();let stage='exec'
+   const begin=performance.now();let stage='request'
    try{
-    const ps=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=@(Get-Process -Name WindDeck -ErrorAction SilentlyContinue|Where-Object {$_.Path -and $_.Path.Equals($env:WD_EXE,[StringComparison]::OrdinalIgnoreCase)}|ForEach-Object{[pscustomobject]@{pid=$_.Id;workingSet=$_.WorkingSet64;privateBytes=$_.PrivateMemorySize64;handles=$_.Handles;cpuSeconds=$_.CPU}});$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:WD_LOG_ROOT));[pscustomobject]@{processes=$p;freeBytes=$d.AvailableFreeSpace;totalBytes=$d.TotalSize}|ConvertTo-Json -Depth 4 -Compress"],{env:{...process.env,WD_EXE:exe,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:20000})
+    const sampled=await sampler.request('resources')
     stage='validate'
-    const value=JSON.parse(ps.stdout.trim());assert.ok(Array.isArray(value.processes)&&value.processes.some(p=>p.pid===appPid)&&value.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds)))
+    const value=sampled.payload;assert.ok(Array.isArray(value.processes)&&value.processes.some(p=>p.pid===appPid)&&value.processes.every(p=>p.workingSet>0&&p.privateBytes>0&&p.handles>0&&Number.isFinite(p.cpuSeconds)))
     assert.ok(Number.isFinite(value.freeBytes)&&value.freeBytes>=0&&Number.isFinite(value.totalBytes)&&value.totalBytes>0&&value.freeBytes<=value.totalBytes)
-    native=value;attempts.push({attempt,stage:'validated',pass:true,ms:Math.round(performance.now()-begin)});break
+    native=value;attempts.push({attempt,stage:'validated',pass:true,ms:Math.round(performance.now()-begin),samplerPid:sampled.samplerPid,requestId:sampled.id,queryMs:sampled.queryMs,responseMs:sampled.responseMs});break
    }catch(err){
     // No command line, path or stderr content in evidence; preserve only
     // sanitized exit/timeout metadata and stderr length/hash for diagnosis.
     const safe=x=>typeof x==='number'&&Number.isSafeInteger(x)?x:typeof x==='string'&&/^[A-Z0-9_-]{1,32}$/.test(x)?x:null
     const buf=Buffer.from(typeof err?.stderr==='string'?err.stderr:Buffer.isBuffer(err?.stderr)?err.stderr:[])
-    const detail={attempt,stage,pass:false,ms:Math.round(performance.now()-begin),code:safe(err?.code),killed:err?.killed===true,signal:safe(err?.signal),stderrBytes:buf.length,stderrSHA256:createHash('sha256').update(buf).digest('hex')}
+    const detail={attempt,stage,pass:false,ms:Math.round(performance.now()-begin),code:safe(err?.code),killed:err?.killed===true,signal:safe(err?.signal),stderrBytes:buf.length,stderrSHA256:createHash('sha256').update(buf).digest('hex'),samplerStage:typeof err?.samplerStage==='string'&&/^[a-z-]{1,48}$/.test(err.samplerStage)?err.samplerStage:null,samplerErrorType:typeof err?.samplerErrorType==='string'&&/^[A-Za-z0-9]{1,64}$/.test(err.samplerErrorType)?err.samplerErrorType:null}
     attempts.push(detail);console.log('SERIAL_SOAK_RESOURCE_ATTEMPT '+JSON.stringify(detail))
     if(attempt===2)throw Error('Host resource sampler failed twice; see sanitized resourceSamples '+JSON.stringify(detail))
    }
@@ -143,8 +145,8 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   evidence.throughput={pass:true,rawBytes,textBytes,bytesPerSecond:rate,rawFiles:raws.length,textFiles:texts.length,fullRawFiles:raws.filter(f=>f.bytes===CAP_BYTES).length,independentTextParts:texts.filter(f=>f.part>1).length,perGeneration:Object.fromEntries(Object.entries(sessions).map(([id,x])=>[id,{frames:x.count,rawBytes:x.count*512,maxInGenerationGapSeconds:x.maxGap,firstSent:x.first,lastSent:x.last}]))}
   await button(toolbar,'Logs (recording)');await button(panel+' button','Stop recording and flush');await wait('actual flushed Stop',()=>cdp.eval("[...document.querySelectorAll('serial-recording-panel [role=status]')].some(e=>e.textContent.trim()==='Stopped · flushed')"))
   const stopped=await sample('stop-drain',performance.now()-start,{freeze}),files=stopped.fileProof
-  const released=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$n=0;Get-ChildItem -LiteralPath $env:WD_LOG_ROOT -File|Where-Object {$_.Name -match '^WD-SOAK-A-COM293-.*\\.(raw|log)$'}|ForEach-Object {$f=[IO.File]::Open($_.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$f.Dispose();$n++};Write-Output $n"],{env:{...process.env,WD_LOG_ROOT:recordingDir},windowsHide:true,timeout:15000})
-  assert.equal(Number(released.stdout.trim()),Object.keys(files).length,'Exclusive release did not cover every actual capture');evidence.allFileHandlesReleased=true
+  const released=await sampler.request('exclusive')
+  assert.equal(released.payload.exclusiveCount,Object.keys(files).length,'Exclusive release did not cover every actual capture');assert.equal(released.samplerPid,sampler.proof.samplerPid);evidence.exclusiveHostProbe={samplerPid:released.samplerPid,requestId:released.id,queryMs:released.queryMs,responseMs:released.responseMs,exclusiveCount:released.payload.exclusiveCount};evidence.allFileHandlesReleased=true
   await button(toolbar,'Logs (closed)');const prior=sessions.A2.count;await send('A2');assert.equal(sessions.A2.count,prior+1)
   const marker='WD_SOAK_A2_'+String(prior+1).padStart(6,'0')+'_'
   await wait('actual post-Stop native RX visible xterm',()=>cdp.eval(`document.querySelector('serial-tab .xterm-rows')?.textContent.includes(${js(marker)})`));evidence.postStopVisible=true;await delay(1000)
@@ -153,7 +155,7 @@ export async function verifySerialSoakGui(cdp,{configFile,evidenceDir,appPid,exe
   await button('tab-header.active .buttons button','×');await wait('actual serial tab closed',()=>cdp.eval("!document.querySelector('serial-tab')"))
   const after=await scan({freeze});assert.deepEqual(after.fileProof,files,'Capture changed after teardown');await rpc('(f.dispose(),true)')
   evidence.allPeerClosed=true;evidence.zeroTX=true;evidence.routes=after;evidence.actualFiles=after.fileProof;evidence.frozenCounts=freeze
-  assert.ok(evidence.checkpoints.length>=30&&evidence.resourceSamples.length===evidence.checkpoints.length);assert.ok(evidence.resourceSamples.every((s,i)=>s.label===evidence.checkpoints[i].label&&s.attempts.length>=1&&s.attempts.length<=2&&s.attempts.at(-1).pass===true&&s.attempts.slice(0,-1).every(a=>a.pass===false)));evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
+  assert.ok(evidence.checkpoints.length>=30&&evidence.resourceSamples.length===evidence.checkpoints.length);assert.ok(evidence.resourceSamples.every((s,i)=>s.label===evidence.checkpoints[i].label&&s.attempts.length>=1&&s.attempts.length<=2&&s.attempts.at(-1).pass===true&&s.attempts.at(-1).samplerPid===sampler.proof.samplerPid&&s.attempts.slice(0,-1).every(a=>a.pass===false)));evidence.pass=true;await saveLogs('serial-synthetic-logs');await shot('serial-soak-stop.png');return evidence
  }catch(err){evidence.failure=String(err?.message??err).slice(0,500);try{evidence.peer=await peer();evidence.generator=snapshot()}catch{};await saveLogs('serial-synthetic-failure').catch(()=>undefined);await shot('serial-soak-failure.png').catch(()=>undefined);throw err}
  finally{await writeFile(join(evidenceDir,'serial-soak.json'),JSON.stringify(evidence,null,2))}
 }
