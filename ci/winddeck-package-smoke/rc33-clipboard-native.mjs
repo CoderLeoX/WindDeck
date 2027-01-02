@@ -5,7 +5,7 @@ import {delay} from './smoke-lib.mjs'
 
 // Windows OS clipboard, actual released keyboard chord, actual native
 // confirmation and synthetic isolated SSH bytes. Never use real endpoints.
-export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,configFile,mode='fixed',progress=async()=>{}}){
+export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,exe,run,q,text,dockTrustedClick,nonce,configFile,mode='fixed',progress=async()=>{}}){
  assert.equal(process.platform,'win32')
  const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async s=>[s,await tx(s)])))
  const open=async g=>{const prev=await connections();await click(launch(g),2);const s=await wait('clipboard fresh synthetic '+g,async()=>{const diff=(await connections()).filter(x=>!prev.includes(x));return diff.length===1&&diff[0].startsWith(g)?diff[0]:null});await ready(s);await focusS(s);assert.equal(await cdp.eval(`(()=>{window.__wdClipPanes??={};window.__wdClipPanes[${JSON.stringify(s)}]=${pane(s)};return !!window.__wdClipPanes[${JSON.stringify(s)}]})()`),true);return s}
@@ -73,13 +73,39 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
   await command('Settings');await wait('clipboard real Settings tab',()=>cdp.eval('!!document.querySelector("settings-tab")'))
  }
  const editBinding=async(enabled)=>{
-  await settings();await click(text('settings-tab .nav-pills a span','Hotkeys'))
+  await settings()
+  // The actual CI monitor may be narrower than the 1280px test window. Fit
+  // only this disposable owned window while editing hotkeys, then restore it.
+  const state=()=>cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow();return {bounds:w.getBounds(),content:w.getContentBounds(),maximized:w.isMaximized(),fullscreen:w.isFullScreen(),width:innerWidth,height:innerHeight}})()`)
+  const equalBounds=(a,b)=>['x','y','width','height'].every(k=>Math.abs(a[k]-b[k])<=2)
+  const probe=async()=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-Probe'],{windowsHide:true,timeout:15000});const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.probe&&r.ownerPid>0&&r.targetHwnd);return r}
+  const original=await state();assert.equal(original.maximized,false);assert.equal(original.fullscreen,false)
+  const initialProbe=await probe(),bounds=[initialProbe.display.monitor,initialProbe.display.work,initialProbe.display.virtual,initialProbe.display.clip]
+  const physical={left:Math.max(...bounds.map(r=>r.left))+8,top:Math.max(...bounds.map(r=>r.top))+8,right:Math.min(...bounds.map(r=>r.right))-8,bottom:Math.min(...bounds.map(r=>r.bottom))-8}
+  assert.ok(Object.values(physical).every(Number.isInteger)&&physical.right-physical.left>=640&&physical.bottom-physical.top>=360,'physical hotkey owned display/clip too small')
+  const fit=await cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow(),safe=${JSON.stringify(physical)};const a=r.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=r.screen.screenToDipPoint({x:safe.right,y:safe.bottom}),o=w.getBounds();const width=Math.min(o.width,b.x-a.x),height=Math.min(o.height,b.y-a.y);if(width<640||height<360)return null;const target={x:Math.max(a.x,Math.min(o.x,b.x-width)),y:Math.max(a.y,Math.min(o.y,b.y-height)),width,height};const changed=['x','y','width','height'].some(k=>target[k]!==o[k]);if(changed)w.setBounds(target);return {target,changed,dip:{left:a.x,top:a.y,right:b.x,bottom:b.y}}})()`)
+  assert.ok(fit,'could not safely fit disposable Hotkeys window')
+  const geometry={enabled,original,initialProbe,physical,fit,restored:false,points:[]};diagnostics.bindingDisplayFits??=[];diagnostics.bindingDisplayFits.push(geometry)
+  const physicalPoint=async point=>{
+   const mapping=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001||!w.isFocused()||!document.hasFocus())return null;return {point:remote.screen.dipToScreenPoint({x:b.x+Math.round(${point.x}),y:b.y+Math.round(${point.y})}),content:b,width:innerWidth,height:innerHeight}})()`)
+   assert.ok(mapping?.point&&Number.isInteger(mapping.point.x)&&Number.isInteger(mapping.point.y),'physical Hotkeys pointer mapping unavailable')
+   const current=await probe(),within=r=>mapping.point.x>=r.left&&mapping.point.x<r.right&&mapping.point.y>=r.top&&mapping.point.y<r.bottom
+   const witness={point,mapping,currentProbe:current,withinPhysical:within(physical)&&[current.display.monitor,current.display.work,current.display.virtual,current.display.clip].every(within)}
+   geometry.points.push(witness);await persist('hotkey-exact-owned-physical-point');assert.ok(witness.withinPhysical&&current.targetHwnd===initialProbe.targetHwnd,'actual Hotkeys target outside exact owned display; no click')
+   return witness
+  }
+  try{
+  geometry.fitted=await wait('physical Hotkeys window fit settled',async()=>{const w=await state();return equalBounds(w.bounds,fit.target)&&Math.abs(w.width-w.content.width)<=3&&Math.abs(w.height-w.content.height)<=3?w:false});await persist('hotkey-window-fit-settled')
+  await click(text('settings-tab .nav-pills a span','Hotkeys'))
   const search=q('hotkey-settings-tab input[type=search]')
   await click(search);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:'Paste from clipboard'})
   await wait('actual clipboard hotkey row',()=>cdp.eval(`!!(${hotkeyRow})`))
   if(enabled){
    assert.equal(await bindValue(),false)
-   await click(`(${hotkeyRow})?.querySelector('.add')`)
+   const add=`(${hotkeyRow})?.querySelector('.add')`
+   const addPoint=await wait('actual restore Hotkey physical target',()=>cdp.eval(`(()=>{const e=${add};if(!e||!e.getClientRects().length)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?{x,y}:null})()`))
+   await physicalPoint(addPoint)
+   await dockTrustedClick(add,'restore actual clipboard chord')
    await wait('actual hotkey input modal',()=>cdp.eval('!!document.querySelector("hotkey-input-modal")'))
    await key('V','KeyV',86,10)
    await wait('actual configured clipboard chord restored',async()=>await bindValue()&&!await cdp.eval('!!document.querySelector("hotkey-input-modal")'))
@@ -103,17 +129,20 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
     if(same(before,after))stable=after
    }
    assert.ok(stable,'clipboard remove target did not stabilize before dispatch')
-   assert.equal(await cdp.eval(`(()=>{window.__wdRemoveWitness=[];window.__wdRemoveObserve=v=>{const e=${remove};window.__wdRemoveWitness.push({type:v.type,trusted:v.isTrusted,button:v.button,within:!!e&&e.contains(v.target),target:v.target?.className??null})};window.addEventListener('mousedown',window.__wdRemoveObserve,true);return true})()`),true)
+   assert.equal(await cdp.eval(`(()=>{window.__wdRemoveWitness=[];window.__wdRemoveObserve=v=>{const e=${remove};window.__wdRemoveWitness.push({type:v.type,trusted:v.isTrusted,button:v.button,within:!!e&&e.contains(v.target),target:v.target?.className??null,clientX:v.clientX,clientY:v.clientY,screenX:v.screenX,screenY:v.screenY,tag:v.target?.tagName??null,path:v.composedPath().slice(0,5).map(n=>({tag:n.tagName??null,cls:typeof n.className==='string'?n.className:null})),hitAtEvent:document.elementFromPoint(v.clientX,v.clientY)?.className??null})};window.addEventListener('mousedown',window.__wdRemoveObserve,true);return true})()`),true)
    try{
-    const final=await exactHit();assert.ok(same(stable,final),'clipboard remove moved before dispatch')
-    removal.dispatchCount=1
+    const firstFinal=await exactHit();assert.ok(same(stable,firstFinal),'clipboard remove moved before physical probe')
+    removal.physical=await physicalPoint(firstFinal)
+    const final=await exactHit();assert.ok(same(firstFinal,final),'clipboard remove moved after physical probe; no click')
+    removal.dispatchPoint={x:final.x,y:final.y};removal.dispatchCount=1
     await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
     await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
    }finally{
     removal.witnesses=await cdp.eval(`(()=>{window.removeEventListener('mousedown',window.__wdRemoveObserve,true);return window.__wdRemoveWitness})()`)
     removal.uiAfterDispatch=await chordList();await persist('clipboard-remove-single-trusted-mousedown')
    }
-   assert.deepEqual(removal.witnesses,[{type:'mousedown',trusted:true,button:0,within:true,target:'remove'}],'actual precise clipboard removal mousedown missing')
+   assert.equal(removal.witnesses.length,1,'expected only one actual removal mousedown');const v=removal.witnesses[0]
+   assert.ok(v.type==='mousedown'&&v.trusted&&v.button===0&&v.within&&v.target==='remove'&&v.tag==='DIV'&&v.hitAtEvent==='remove'&&Math.abs(v.clientX-removal.dispatchPoint.x)<=2&&Math.abs(v.clientY-removal.dispatchPoint.y)<=2,'actual precise clipboard removal mousedown missing')
    assert.equal(removal.dispatchCount,1)
    await wait('actual configured clipboard chord removed',async()=>!(await bindValue()))
    assert.deepEqual(await chordList(),['Shift-Insert'],'unrelated clipboard chord changed')
@@ -130,6 +159,10 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
    }
    removal.persisted=await wait('actual persisted clipboard override preserves Shift-Insert',async()=>{const v=await persistedPaste();return v?.length===1&&v[0]==='Shift-Insert'?v:null})
    removal.uiAfter=await chordList();await persist('clipboard-remove-exact-ui-and-config')
+  }
+  }finally{
+   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();w.setBounds(${JSON.stringify(original.bounds)});return true})()`)
+   geometry.after=await wait('actual Hotkeys original window restored',async()=>{const w=await state();return equalBounds(w.bounds,original.bounds)&&Math.abs(w.width-original.width)<=2&&Math.abs(w.height-original.height)<=2?w:false});geometry.restored=true;await persist('hotkey-window-restored')
   }
   await command('Close tab');await witness()
  }
@@ -213,5 +246,5 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
   await exact(s,base[s])
  }
  await shot('rc33-clipboard-native-after.png')
- return {...evidence,bindingRemoval:diagnostics.bindingRemoval,pass:true,mappedAndNativePaths:true,readableDefaultCancel:true,exactSinglePayload:true,alternateWarningDisabled:true,embeddedTerminatorBothRejected:true,normalAndMultilineFramesExact:true,staleApprovalZeroTX:true,peerBZeroTX:true}
+ return {...evidence,bindingRemoval:diagnostics.bindingRemoval,bindingDisplayFits:diagnostics.bindingDisplayFits,pass:true,mappedAndNativePaths:true,readableDefaultCancel:true,exactSinglePayload:true,alternateWarningDisabled:true,embeddedTerminatorBothRejected:true,normalAndMultilineFramesExact:true,staleApprovalZeroTX:true,peerBZeroTX:true}
 }

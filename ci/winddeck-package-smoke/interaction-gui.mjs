@@ -2433,7 +2433,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
   evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
   evidence.checks.rc28NativeWindTermImportExactNoTX=true
-  evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,configFile,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-clipboard-native-progress.json'),JSON.stringify(value,null,2))}})
+  evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,exe,run,q,text,dockTrustedClick,nonce,configFile,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-clipboard-native-progress.json'),JSON.stringify(value,null,2))}})
   evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
   evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
 
