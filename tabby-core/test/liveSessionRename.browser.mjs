@@ -16,13 +16,13 @@ const extract=(p,n,methods)=>{const a=ast(p);return getClass(a,n).members.filter
 const transpile=s=>ts.transpileModule(s,{compilerOptions:{target:ts.ScriptTarget.ES2020,experimentalDecorators:true}}).outputText
 const modalAST=ast('renameTabModal.component.ts')
 const modalClass=getClass(modalAST,'RenameTabModalComponent').getText(modalAST).replace(/^@Component\([\s\S]*?\n\}\)\s*/,'').replace('export class','class')
-const tree=extract('profileTree.component.ts','ProfileTreeComponent',['currentOpenSession','openSessionContextMenu'])
+const tree=extract('profileTree.component.ts','ProfileTreeComponent',['currentOpenSession','openSessionContextMenu','openSessionGroups','trackOpenSessionGroup','openSessionRootIndex','isOpenRootCollapsed','toggleOpenRootCollapsed'])
 const app=extract('../services/app.service.ts','AppService',['renameTab'])
 const s=ast('../services/hotkeys.service.ts')
 const service=getClass(s,'HotkeysService').getText(s).replace(/^@Injectable[^\n]+\n/,'').replace('export class','class')
 const modalTemplate=pug.render(read('renameTabModal.component.pug'))
 const source=read('profileTree.component.pug').split('\n')
-const start=source.findIndex(x=>x.includes('button.open-session-row.btn'))
+const start=source.findIndex(x=>x.trim()==='.open-session-group(')
 const indent=source[start].match(/^\s*/)[0].length
 const end=source.findIndex((x,i)=>i>start&&x.trim()&&x.match(/^\s*/)[0].length<indent)
 assert.ok(start>=0&&end>start)
@@ -34,7 +34,7 @@ import {CommonModule} from '@angular/common';import {FormsModule} from '@angular
 import {bootstrapApplication} from '@angular/platform-browser'
 import {NgbModule,NgbModal,NgbActiveModal} from '@ng-bootstrap/ng-bootstrap'
 import {Subject,filter} from 'rxjs'
-import {savedProfileKey} from './profileTreeOpenSessions.ts'
+import {savedProfileKey,groupOpenSessions} from './profileTreeOpenSessions.ts'
 const process={platform:'win32'},deprecate=f=>f,HotkeyProvider=class{},Platform={Windows:'windows',Web:'web'}
 const WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick']
 ${transpile(read('../services/hotkeys.util.ts').replace(/export /g,'')+service)}
@@ -53,7 +53,7 @@ const hotkeys=new HotkeysService({run:f=>f()},config,[{provide:()=>[]}],{platfor
 hotkeys.hotkey$.subscribe(id=>{if(id==='home'||id==='end')tx.push({target:focus,id})})
 class Fixture extends ActualTree {
  constructor(){super();this.config=config;this.translate={instant:x=>x};this.platform={popupContextMenu:(items)=>{menu=items;this.visible=true}}
- this.visible=false;this.app=Object.assign(new ActualApp(),{ngbModal:inject(NgbModal),_activeTab:b,hostWindow:{setTitle:x=>windowTitles.push(x)},emitTabsChanged:()=>changes++})
+ this.visible=false;this.profileTreeDestroyed=false;this.collapsedOpenRoots=new WeakSet();this.app=Object.assign(new ActualApp(),{ngbModal:inject(NgbModal),_activeTab:b,tabs:[rootA,rootB],hostWindow:{setTitle:x=>windowTitles.push(x)},emitTabsChanged:()=>changes++})
  const zone=inject(NgZone)
  window.move=()=>zone.run(()=>{rows=[{tab:a,root:rootB},{tab:b,root:rootB}]})
  window.replace=()=>zone.run(()=>{rows=[{tab:replacement,root:rootA},{tab:b,root:rootB}]})
@@ -85,10 +85,11 @@ let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']})
  const page=await browser.newPage({viewport:{width:800,height:600}}),errors=[]
- page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE',e.message)});page.on('console',m=>{if(m.type()==='error')console.error('CONSOLE',m.text())})
+ page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE',e.message)});page.on('console',m=>{if(m.type()==='error'){errors.push(m.text());console.error('CONSOLE',m.text())}})
  await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.ready);page.setDefaultTimeout(10000)
  const snap=()=>page.evaluate(()=>window.snapshot()),rows=page.locator('.open-session-row')
  const rename=page.getByRole('button',{name:'Rename session...'}),input=page.locator('rename-tab-modal input')
+ const originalRows=await rows.elementHandles();assert.equal(originalRows.length,2)
  const open=async()=>{await rows.first().click({button:'right'});await rename.click();await input.waitFor();await page.waitForFunction(()=>document.activeElement===document.querySelector('rename-tab-modal input'))}
  const closed=async()=>{await input.waitFor({state:'detached'})}
  await open();await input.fill('IPC A')
@@ -96,6 +97,7 @@ try{
  await page.keyboard.down('Enter');assert.equal((await snap()).modal,true);assert.equal((await snap()).a,'')
  await page.keyboard.up('Enter');await closed();assert.equal((await snap()).a,'IPC A');assert.equal((await snap()).b,'')
  assert.deepEqual((await snap()).saved,['Saved a','Saved b']);assert.equal((await snap()).changes,1);assert.equal((await snap()).focus,'b')
+ assert.equal(await originalRows[0].evaluate(e=>e===document.querySelectorAll('.open-session-row')[0]),true);assert.equal(await originalRows[1].evaluate(e=>e===document.querySelectorAll('.open-session-row')[1]),true)
  await open();await input.fill('Stale');await page.evaluate(()=>window.move());await page.keyboard.press('Enter');await closed()
  assert.equal((await snap()).a,'IPC A');assert.equal((await snap()).changes,1)
  await page.evaluate(()=>window.restore())
@@ -130,5 +132,5 @@ try{
  await page.locator('#term').focus();await page.keyboard.press('Home',{delay:90});await page.keyboard.press('End',{delay:90})
  assert.deepEqual((await snap()).tx,[{target:'b',id:'home'},{target:'b',id:'end'}])
  assert.deepEqual(errors,[])
- console.log(JSON.stringify({pass:true,realAngularModal:true,actualMenuAndAppRename:true,exactIdentity:true,staleMoveReplacementRejected:true,localKeys:true,terminalPositiveControl:true,result:await snap()}))
+ console.log(JSON.stringify({pass:true,realAngularModal:true,actualGroupedRowTemplate:true,stableRowDOM:true,actualMenuAndAppRename:true,exactIdentity:true,staleMoveReplacementRejected:true,localKeys:true,terminalPositiveControl:true,result:await snap()}))
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

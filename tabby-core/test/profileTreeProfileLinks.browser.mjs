@@ -21,7 +21,7 @@ const style=sass.compileString(await readFile(new URL('profileTree.component.scs
 const ast=ts.createSourceFile('profileTree.component.ts',source,ts.ScriptTarget.Latest,true)
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='ProfileTreeComponent')
 assert.ok(cls)
-const names=['openSessions','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
+const names=['openSessions','openSessionGroups','trackOpenSessionGroup','openSessionRootIndex','isOpenRootCollapsed','toggleOpenRootCollapsed','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
     'focusOpenProfileSession','isWindowsProfileTree','navigateTree','launchProfile','currentOpenSession','openSessionContextMenu','closeOpenSession','canRevealSavedProfile','revealSavedProfile']
 const actual=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(actual.length,names.length)
@@ -33,7 +33,7 @@ import { Component, Pipe, Input, NgZone } from '@angular/core'
 import { CommonModule } from '@angular/common'
 import { FormsModule } from '@angular/forms'
 import { bootstrapApplication } from '@angular/platform-browser'
-import { getOpenSessions,indexOpenProfiles,nextOpenProfilePane,savedProfileKey,selectOpenSession } from './profileTreeOpenSessions.ts'
+import { groupOpenSessions,getOpenSessions,indexOpenProfiles,nextOpenProfilePane,savedProfileKey,selectOpenSession } from './profileTreeOpenSessions.ts'
 const Platform={Windows:'windows'}
 class SplitTabComponent{
     constructor(...tabs){this.tabs=tabs;this.focused=tabs[0]}
@@ -89,7 +89,7 @@ class Fixture extends Actual{
         this.platform={popupContextMenu:renderMenu,showMessageBox:renderDialog}
         this.filter=''
         this.profileTreeDestroyed=false;this.treeGeneration=0
-        this.openSessionsCollapsed=false
+        this.openSessionsCollapsed=false;this.collapsedOpenRoots=new WeakSet()
         this.canQuickConnect=false
         this.canManageProfiles=false
         this.profilesService={launchProfile(profile){launched.push(profile.id)}}

@@ -32,10 +32,11 @@ function extract(text,cls,names,label){
 }
 const baseMethods=['openSessions','trackOpenSession','activateOpenSession','openSessionAdapter','profileSessionIndex','profileSessionSummary',
     'focusOpenProfileSession','isWindowsProfileTree','canManageProfiles','profileContextMenu','showProfileEditor','launchProfile','openProfileManager']
+const groupMethods=['openSessionGroups','trackOpenSessionGroup','openSessionRootIndex','isOpenRootCollapsed','toggleOpenRootCollapsed']
 const visibilityMethods=['readProfileGroupCollapse','persistProfileGroupCollapse','saveProfileGroupCollapse','canChangeAllGroups','setAllGroupsCollapsed']
 const managementMethods=['managedProfile','moveFolderChoices','duplicateSavedEndpoint','canMoveWithoutDefaults','moveSavedProfile','hideSavedProfile']
 const treeBody=extract(await read('tabby-core/src/components/profileTree.component.ts'),'ProfileTreeComponent',
-    baseline?baseMethods:[...baseMethods,...managementMethods,...visibilityMethods],'Actual')
+    baseline?baseMethods:[...baseMethods,...groupMethods,...managementMethods,...visibilityMethods],'Actual')
 const serviceBody=baseline?'class SourceService {}':extract(await read('tabby-core/src/services/profiles.service.ts'),'ProfilesService',
     ['resolveEditableProfile','setProfileHidden','newProfile'],'SourceService')
 const settingsBody=baseline?'class Settings {}':extract(await read('tabby-settings/src/components/profilesSettingsTab.component.ts'),'ProfilesSettingsTabComponent',
@@ -47,7 +48,7 @@ import { Component, Pipe, Input, NgZone } from '@angular/core'
 import { CommonModule } from '@angular/common'
 import { FormsModule } from '@angular/forms'
 import { bootstrapApplication } from '@angular/platform-browser'
-import { getOpenSessions,indexOpenProfiles,nextOpenProfilePane,savedProfileKey,selectOpenSession } from './profileTreeOpenSessions.ts'
+import { groupOpenSessions,getOpenSessions,indexOpenProfiles,nextOpenProfilePane,savedProfileKey,selectOpenSession } from './profileTreeOpenSessions.ts'
 import { duplicateEndpointDraft,sessionFolderChoices } from './profileTreeManagement.ts'
 import { showWorkspaceProfileEditor,openWorkspaceProfileManager } from './workspaceProfileActions.ts'
 const Platform={Windows:'windows'}
@@ -104,7 +105,7 @@ class Fixture extends Actual{
         this.hostApp={platform:'windows'}
         this.app=active
         this.translate={instant:(s,values={})=>s.replace(/\\{(\\w+)\\}/g,(_,key)=>String(values[key]??''))}
-        this.filter='';this.profileTreeDestroyed=false;this.openSessionsCollapsed=false;this.canQuickConnect=false
+        this.filter='';this.profileTreeDestroyed=false;this.openSessionsCollapsed=false;this.collapsedOpenRoots=new WeakSet();this.canQuickConnect=false
         this.config={store:{profiles:[sourceProfile,sameName,consoleProfile],profileBlacklist:[]},
             enabledServices:xs=>xs,save:async()=>{saves++;this.rebuild()}}
         const service=new SourceService();service.config=this.config
