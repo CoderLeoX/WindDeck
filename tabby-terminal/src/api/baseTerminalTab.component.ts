@@ -1,4 +1,4 @@
-import { Observable, Subject, first, auditTime, debounce, interval } from 'rxjs'
+import { Observable, Subject, take, auditTime, debounce, interval } from 'rxjs'
 import { Spinner } from 'cli-spinner'
 import colors from 'ansi-colors'
 import { NgZone, OnInit, OnDestroy, Injector, ViewChild, HostBinding, Input, ElementRef, InjectFlags, Component } from '@angular/core'
@@ -205,6 +205,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     /** Shown OSC 99 notifications by ID */
     private closableNotifications = new Map<string, Notification>()
     private termContainerSubscriptions = new SubscriptionContainer()
+    private termContainerGeneration = 0
     private sessionHandlers = new SubscriptionContainer()
     private spinner = new Spinner({
         stream: {
@@ -377,11 +378,11 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         ) ? XTermWebGLFrontend : XTermFrontend
         this.frontend = new cls(this.injector)
 
-        this.frontendReady$.pipe(first()).subscribe(() => {
+        this.frontendReady$.pipe(take(1)).subscribe(() => {
             this.onFrontendReady()
         })
 
-        this.frontend.resize$.pipe(first()).subscribe(async ({ columns, rows }) => {
+        this.frontend.resize$.pipe(take(1)).subscribe(async ({ columns, rows }) => {
             this.size = { columns, rows }
             this.frontendReady.next()
             this.frontendReady.complete()
@@ -415,19 +416,8 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
             this.alternateScreenActive = x
         })
 
-        setImmediate(async () => {
-            if (this.hasFocus) {
-                await this.frontend?.attach(this.content.nativeElement, this.profile)
-                this.frontend?.configure(this.profile)
-            } else {
-                this.focused$.pipe(first()).subscribe(async () => {
-                    await this.frontend?.attach(this.content.nativeElement, this.profile)
-                    this.frontend?.configure(this.profile)
-                })
-            }
-        })
-
         this.attachTermContainerHandlers()
+        this.scheduleFrontendAttach()
 
         this.configure()
 
@@ -682,16 +672,18 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     /** @hidden */
     ngOnDestroy (): void {
         ++this.pasteSessionGeneration
+        this.detachTermContainerHandlers()
         super.ngOnDestroy()
         this.stopSpinner()
     }
 
     async destroy (): Promise<void> {
-        this.frontend?.detach(this.content.nativeElement)
+        this.detachTermContainerHandlers()
+        const host = this.content?.nativeElement
+        if (host) this.frontend?.detach(host)
         this.frontend?.destroy()
         this.frontend = undefined
-        this.content.nativeElement.remove()
-        this.detachTermContainerHandlers()
+        host?.remove()
         this.config.enabledServices(this.decorators).forEach(decorator => {
             try {
                 decorator.detach(this)
@@ -710,7 +702,39 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     protected detachTermContainerHandlers (): void {
+        ++this.termContainerGeneration
         this.termContainerSubscriptions.cancelAll()
+    }
+
+    private scheduleFrontendAttach (): void {
+        // ViewChild('content') is dynamic: during ngOnInit it is not resolved
+        // yet. Wire input synchronously in attachTermContainerHandlers, but
+        // install the native clipboard capture only when the real host exists,
+        // before xterm opens it. Obsolete callbacks must not attach to a pane.
+        const frontend = this.frontend
+        const generation = this.termContainerGeneration
+        const current = () => !!frontend && this.frontend === frontend && generation === this.termContainerGeneration
+        const attach = async () => {
+            const host = this.content?.nativeElement
+            if (!frontend || !host || !current()) return
+            this.attachClipboardPasteHandler(host)
+            await frontend.attach(host, this.profile)
+            if (current()) frontend.configure(this.profile)
+        }
+        setImmediate(() => {
+            if (!current()) return
+            if (this.hasFocus) {
+                void attach()
+            } else {
+                this.termContainerSubscriptions.subscribe(this.focused$.pipe(take(1)), () => { void attach() })
+            }
+        })
+    }
+
+    private attachClipboardPasteHandler (host: HTMLElement): void {
+        this.termContainerSubscriptions.addEventListener(host, 'paste', event => {
+            this.handleClipboardPasteEvent(event as ClipboardEvent)
+        }, true)
     }
 
     private rightMouseDownTime = 0
@@ -838,12 +862,6 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
                 }
             }
         })
-
-        // The OS can paste straight into xterm's helper textarea (e.g. its
-        // native middle-click selection). Capture it before xterm calls onData.
-        this.termContainerSubscriptions.addEventListener(this.content.nativeElement, 'paste', event => {
-            this.handleClipboardPasteEvent(event as ClipboardEvent)
-        }, true)
 
         this.termContainerSubscriptions.subscribe(this.frontend.input$, data => {
             this.sendInput(data)
