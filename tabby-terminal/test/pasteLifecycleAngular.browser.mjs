@@ -17,7 +17,7 @@ const base=ast('tabby-terminal/src/api/baseTerminalTab.component.ts')
 const cls=klass(base,'BaseTerminalTabComponent')
 const content=cls.members.find(x=>x.name?.getText(base)==='content').getText(base)
 assert.match(content,/@ViewChild\('content'\)/,'must use actual dynamic ViewChild declaration')
-const required=['ngOnInit','onFrontendReady','attachTermContainerHandlers','detachTermContainerHandlers','handleClipboardPasteEvent','sendInput','paste','ngOnDestroy','destroy','input$','alternateScreenActive$','frontendReady$','sessionChanged$','binaryOutput$','pasteSessionGeneration','pasteConfirmationPending']
+const required=['ngOnInit','onFrontendReady','attachTermContainerHandlers','detachTermContainerHandlers','cancelSearchCloseFocus','handleClipboardPasteEvent','sendInput','paste','ngOnDestroy','destroy','input$','alternateScreenActive$','frontendReady$','sessionChanged$','binaryOutput$','pasteSessionGeneration','pasteConfirmationPending']
 const optional=['scheduleFrontendAttach','attachClipboardPasteHandler','termContainerGeneration','ngAfterViewInit']
 const members=cls.members.filter(x=>required.includes(x.name?.getText(base))||optional.includes(x.name?.getText(base)))
 for(const n of required)assert.ok(members.some(x=>x.name?.getText(base)===n),'Missing production member '+n)
