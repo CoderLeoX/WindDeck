@@ -1,3 +1,4 @@
+import {verifyRC34ZBatch} from './rc34-zbatch-native.mjs'
 import {verifyZmodemReceiveGui} from './zmodem-receive-gui.mjs'
 import {verifyZmodemUploadGui} from './zmodem-upload-gui.mjs'
 import {verifyXmodem1kGui} from './xmodem-1k-gui.mjs'
@@ -225,6 +226,7 @@ try{
    phase='actual-rc27-ymodem-receive-gui';guiEvidence.ymodemReceive=await verifyYmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.ymodemReceive.pass);
    phase='actual-rc29-zmodem-upload-gui';guiEvidence.zmodemUpload=await verifyZmodemUploadGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.zmodemUpload.pass);
    phase='actual-rc32-zmodem-receive-gui';guiEvidence.zmodemReceive=await verifyZmodemReceiveGui(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.zmodemReceive.pass);
+   phase='actual-rc34-zmodem-batch-gui';guiEvidence.zmodemBatch=await verifyRC34ZBatch(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence,appPid:app.pid,exe,run,python:a.python});assert.ok(guiEvidence.zmodemBatch.pass);
    guiEvidence.layoutErrors=layoutErrorCount(cdp.events);console.error('WINDDECK_GUI_EVIDENCE '+JSON.stringify(guiEvidence));phase='real-gui-layout-errors';assert.equal(guiEvidence.layoutErrors,0,'GUI renderer layout exception(s)')}
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()

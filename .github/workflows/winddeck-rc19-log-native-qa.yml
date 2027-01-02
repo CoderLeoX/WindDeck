@@ -1,7 +1,7 @@
-name: WindDeck RC34 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
+name: WindDeck RC35 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
 on:
   push:
-    branches: [rc34-log-native-exact-qa]
+    branches: [rc35-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,8 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'a3b78eb92aa779a9b4efd66174eb0202dd605593b4da308e7594e910216a63b2'
+  WINDDECK_REQUIRE_CONTEXT_LOG_FORMAT: '1'
+  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -95,16 +96,20 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'xmodem-package-smoke.mjs'='f61ca1d64f686a31f43d002a165232c41311a9af1d6689165d2b1ee7cdc6eb9a'
+              'rc34-zbatch-native-confirm.ps1'='eea5febf7f85f6673102ff31d82bb7133010922732d51173d364c91684e79385'
+              'rc34-zbatch-native.mjs'='c38373f63707ca3ffd14aa224cd8d4128c86089496e92a4cdab2b2f5fe81e293'
+              'rc34-zbatch-peer.py'='daafe8513a3e8ef63ba4b28b610713b6b76afd3d05e1ad86dbbc6b8519f76ac9'
+              'xmodem-package-smoke.mjs'='c2702c3abb5b28c40022af38f1bf2ef501abf36f73c516eb144ab59697a5a347'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
-              'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
+              'serial-profile-gui.mjs'='b751b74a3f562aad780f454665cf6a180d2c9df791383c63749ed5aa44f88c83'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'intelligent-ctrlc-native-gui.mjs'='020c96d50c761a55f727c36a81ef2e0ca6d84c4fbafc9407b28ab908d0d7f940'
-              'xmodem-1k-gui.mjs'='75c9875aee5fc8651803b7b5c989eb8001dadb4346b43489646761abba3e7eac'
+              'xmodem-1k-gui.mjs'='df0f9d52bbae10c2a92b6fd4a3150bf64a9643796e4f6a09585981712c0c2fa2'
               'xmodem-receive-gui.mjs'='716228a87d9f7809f8dc34318fe1d633884bc1509ce0696919ec97be76d58e0c'
               'ymodem-upload-gui.mjs'='8a466a84118281f79a1f43cf83a10232017acaa7abe3143957c5066b3bffaa83'
               'ymodem-receive-gui.mjs'='82d2e21eb4f5142d959fd155af2cfa89f1f00b7db2d136721d75bdf3c3536531'
@@ -161,13 +166,21 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Serial GUI boundary guard tests failed'}
           & $python (Join-Path $m3 'host-fixture-test.py')
           if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
+          $tokens=$null;$parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc34-zbatch-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count){throw 'RC35 batch Native PS helper syntax failed'}
           & node.exe (Join-Path $m3 'xmodem-package-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
           $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
+          $form=$r.gui.serialProfile.contextLogSavedSerialForm
+          if(!$form.trustedPreset -or !$form.noPhysicalOpen -or $form.filename -notmatch '^Example \(sample date/ID\): COM[0-9]+_2026-12-30_12-34-56-' -or !$form.stamp){throw 'Missing RC35 actual saved serial contextual form'}
           $x=$r.gui.xmodem1k
+          $ctx=$x.contextLogLiveSerial
+          if(!$ctx.pass -or !$ctx.midnight -or !$ctx.zeroTX -or !$ctx.priorFilesUnchanged -or !$ctx.syntheticNativeBoundary -or $ctx.physicalCOM -ne $false -or $ctx.raw.Count -ne 2 -or $ctx.rawSHA256.Count -ne 2 -or $ctx.bytes -le 0){throw 'Missing RC35 live serial contextual exact names/rotation/bytes'}
+
           $cc=$x.intelligentCtrlC
           foreach($k in 'pass','trustedMouse','selectedHeldZeroTX','noSelectionHeldExactlyOnce','freshAfterReleaseExactlyOnce','localDraftZeroTX'){if($cc.$k -ne $true){throw "RC24 actual native serial Ctrl+C witness missing: $k"}}
           $frames=$cc.manualPhase.actual
@@ -248,6 +261,11 @@ jobs:
             if($case.name -in @('cancel-button','cancel-ctrlc','late','drain-failure') -and (!$case.closed -or !$case.heldDrain -or !$case.releasedDrain -or !$case.finalAck -or $case.lateBytes -ne $case.lateDelivered)){throw 'YMODEM held native final ACK failure/cancel/quarantine proof missing'}
           }
           if(!(Test-Path (Join-Path $evidence 'rc27-ymodem-receive-gui.json'))){throw 'Missing independent YMODEM receive actual GUI JSON evidence'}
+          $batch=$r.gui.zmodemBatch
+          if(!$batch.pass -or !$batch.independentPythonCrc -or $batch.physicalSerialOpenTested -ne $false -or $batch.physicalSerialRxTxTested -ne $false -or @($batch.checks.PSObject.Properties).Count -ne 10 -or @($batch.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Missing RC35 batch native acceptance'}
+          foreach($case in @($batch.crc16,$batch.crc32)){if(!$case.oneFinalOO -or ($case.completedFiles -join ',') -cne '0,1,2' -or $case.fileHashes.Count -ne 3 -or $case.writes.Count -ne 12){throw 'Invalid actual batch CRC exact witness'}}
+          if(($batch.crc16.fileHashes -join ',') -cne ($batch.crc32.fileHashes -join ',') -or !$batch.clipboardGuard.noExtraTX -or !$batch.clipboardGuard.noClipboardDialog -or $batch.clipboardGuard.clipboardBase64 -cne 'Aw==' -or !$batch.physicalCtrlC.noExtraTX -or $batch.peer.active -ne $false -or $batch.peer.opens.Count -ne 5 -or $batch.peer.remoteDisconnects -ne 1){throw 'Invalid RC35 batch clipboard/physical Ctrl+C/remote disconnect witness'}
+          if(!(Test-Path (Join-Path $evidence 'rc34-zbatch-native.json'))){throw 'Missing independent exact batch evidence'}
           $zr=$r.gui.zmodemReceive
           if(!$zr.pass -or !$zr.independentPythonCrc -or !$zr.syntheticNativeBoundary -or $zr.physicalSerialOpenTested -ne $false -or $zr.physicalSerialRxTxTested -ne $false){throw 'Missing RC32 actual ZMODEM receive scope and CRC proof'}
           foreach($k in 'unarmedZeroTX','confirmCancelZeroTX','success16','success32','destinationRaceNoOverwrite','protocolExcludedRawAndTextExact','cleanupNativeFilesAndDenyBoundary'){if($zr.checks.$k -ne $true){throw "Missing RC32 ZMODEM receive actual gate $k"}}
@@ -359,7 +377,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'logging-v2-smoke.mjs'='7a0bfbebe06771f647466abb430d4fcbba06ff5bdf440ceb85bb04cd04ecef7c'
-              'logging-v2-gui.mjs'='5ef9dc6dc5c138b5761a89d9a84e4c6a29c620e864bd253776f517845089e5bf'
+              'logging-v2-gui.mjs'='d9fa8b6125b7493d26f69c64b43fbeb5c68d26c02f441d62a89929d2f469cf82'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'native-log-menu.mjs'='6a4e7a3c53826a0a7fde72d2fb24bf65f3ebd27c1d35f1c1e9551f29b253f909'
               'logging-native-menu.ps1'='806d672545e281e7069f9bc79508ce27eee9d2e6d0dd4882f7dd5fda4bfd04c2'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
@@ -400,6 +419,9 @@ jobs:
           foreach($item in $r.gui.rawRevealNative){
             if(!$item.nativeExplorer -or !$item.singleSelection -or !$item.closedOwned -or $item.priorWindow -ne $false -or !$item.txUnchanged -or !$item.trustedClick -or $item.sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Invalid actual native RAW witness'}
           }
+          $form=$r.gui.contextLogSavedSshForm;$ctx=$r.gui.contextLogLiveSsh
+          if(!$form.trustedPreset -or !$form.filename -or !$form.stamp -or !$ctx.pass -or !$ctx.midnight -or !$ctx.zeroTX -or !$ctx.previousFilesUnchanged -or $ctx.raw.Count -ne 2){throw 'Missing RC35 saved and live SSH contextual logging'}
+          foreach($segment in $ctx.raw){if($segment.bytes -le 0 -or $segment.sha256 -notmatch '^[0-9a-f]{64}$' -or $segment.name -notmatch '^127\.0\.0\.1_[0-9]+_2030-01-0[12]_'){throw 'Missing exact RC35 contextual SSH log segment'}}
           if($r.gui.presets.formTXBytes -ne 0 -or $r.gui.presets.ordinaryTerminalTXHex -ne '1b4f481b4f46'){throw 'Missing exact SSH form-zero and ordinary-terminal navigation proof'}
           foreach($name in 'actualSshProfilePresetSelection','actualSshOnlineExplicitPresetSelection','actualPresetRecordingLockedAndExactBytes','actualPresetSaveRestartAndNoOverwrite','actualPresetNoUnintendedSshTX','actualNormalSshNavigationTXPreserved'){
             if($r.gui.checks.$name -ne $true){throw "Missing RC13 actual log preset GUI check $name"}

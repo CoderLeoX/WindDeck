@@ -1,5 +1,6 @@
 import { createNativeLogMenu, verifyNativeLogCycle, verifyNativeLogCancel } from './native-log-menu.mjs'
 import assert from 'node:assert/strict'
+import {contextualLogRequired,chooseEndpointPreset,assertLogExamples,endpointPattern,profileStamp} from './context-log-native.mjs'
 import {readFile,readdir,writeFile,stat,realpath} from 'node:fs/promises'
 import {join,basename} from 'node:path'
 import {createHash} from 'node:crypto'
@@ -290,12 +291,20 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    const original=await presetValues(profileScope)
    assert.equal(original.name,'PERSIST_%n_%Y-%m-%d');assert.equal(original.stamp,'[%S] %v')
    assert.equal(original.raw,'7');assert.equal(original.text,'3');assert.equal(original.timestamp,true);assert.equal(original.auto,false)
+   if(contextualLogRequired){
+      const ep='127.0.0.1:'+String((await status()).ports.A)
+      await chooseEndpointPreset(cdp,profileScope)
+      await fill(q(profileScope+' input[aria-label="Log timestamp format"]'),profileStamp)
+      ev.contextLogSavedSshForm={...await assertLogExamples(cdp,profileScope,'WD-PRESET-TEST',ep),trustedPreset:true}
+      await fill(q(profileScope+' input[aria-label="Log timestamp format"]'),original.stamp)
+   }
    await choosePreset(profileScope,'Log file name preset','Home','Log file name pattern',presetPattern)
    assert.deepEqual(await presetValues(profileScope),{...original,name:presetPattern})
    await choosePreset(profileScope,'Log timestamp preset','Home','Log timestamp format',presetStamp)
    const savedPreset={...original,name:presetPattern,stamp:presetStamp}
    assert.deepEqual(await presetValues(profileScope),savedPreset)
-   assert.ok(await cdp.eval(`document.querySelector('ngb-modal-window').textContent.includes('Example: Session_')&&document.querySelector('ngb-modal-window').textContent.includes('Sample RX')`))
+   if(contextualLogRequired)await assertLogExamples(cdp,profileScope,'WD-PRESET-TEST','127.0.0.1:'+String((await status()).ports.A),presetPattern,presetStamp)
+   else assert.ok(await cdp.eval(`document.querySelector('ngb-modal-window').textContent.includes('Example: Session_')&&document.querySelector('ngb-modal-window').textContent.includes('Sample RX')`))
    await shot('rc13-preset-ssh-profile.png')
    await click(text('ngb-modal-window .modal-footer button','Save'))
    await wait('profile settings modal dismissed',()=>cdp.eval("!document.querySelector('ngb-modal-window')"))
@@ -331,6 +340,41 @@ export async function verifyLoggingGui(cdp,{status,control,app,exe,run,evidenceD
    await assertNoPresetTX('A8','closed profile after Save and restart')
    ev.checks.actualPresetNoUnintendedSshTX=true
    ev.presets={profileAndOnline:true,realGuiKeyboard:true,initial:savedPreset,afterRestart:{...savedPreset,auto:true},cases:[a8,a9]}
+   if(contextualLogRequired){
+      const port=String((await status()).ports.A), ep='127.0.0.1:'+port
+      await chooseEndpointPreset(cdp,panelSel)
+      await fill(stampField,profileStamp)
+      const examples=await assertLogExamples(cdp,panelSel,'WD-PRESET-TEST',ep)
+      await assertNoPresetTX('A9','context example and preset')
+      const oldFiles=await actualRaw(),oldSet=new Set(oldFiles.map(x=>x.name))
+      const oldCount=await rx('A9')
+      await clock(1);await action('Start recording');await stateIs('Recording · waiting for RX')
+      await writeFile(control,'RX_RUN')
+      await wait('first contextual endpoint file actual RX',async()=>(await actualRaw()).some(x=>!oldSet.has(x.name)&&seq(x.b,'A9').length>=5))
+      await pauseRX('A9');const midCount=await rx('A9')
+      await wait('first contextual RX flushed from peer',async()=>(await actualRaw()).filter(x=>!oldSet.has(x.name)).flatMap(x=>seq(x.b,'A9')).length===midCount-oldCount)
+      await clock(2);await writeFile(control,'RX_RUN')
+      await wait('contextual endpoint midnight rollover',async()=>(await actualRaw()).some(x=>!oldSet.has(x.name)&&x.name.includes('2030-01-02')&&seq(x.b,'A9').length>=5))
+      await pauseRX('A9');const endCount=await rx('A9')
+      await action('Stop recording and flush');await stateIs('Stopped · flushed')
+      const children=(await actualRaw()).filter(x=>!oldSet.has(x.name))
+      assert.equal(children.length,2)
+      const prefix='127.0.0.1_'+port, firstPrefix=prefix+'_2030-01-01_23-59-50-',secondPrefix=prefix+'_2030-01-02_00-00-10-'
+      const id=children[0].name.slice(firstPrefix.length,-'-0001.raw'.length)
+      assert.match(id,/^[a-f0-9]+$/)
+      assert.deepEqual(children.map(x=>x.name),[firstPrefix+id+'-0001.raw',secondPrefix+id+'-0002.raw'])
+      const expected=(start,end)=>Buffer.from(Array.from({length:end-start},(_,i)=>'WD_RX_A9_'+String(start+i+1).padStart(5,'0')+'\r\n').join(''))
+      const parts=[expected(oldCount,midCount),expected(midCount,endCount)]
+      for(let i=0;i<2;i++){
+          assert.deepEqual(children[i].b,parts[i])
+          const txt=await readFile(join(recordingDir,children[i].name.replace(/\.raw$/,'.log')))
+          assert.deepEqual(txt,Buffer.from(parts[i].toString().split(/(?<=\n)/).filter(Boolean).map(l=>'[WD-PRESET-TEST] '+l).join('')))
+      }
+      for(const old of oldFiles)assert.equal(sha(await readFile(join(recordingDir,old.name))),sha(old.b),'previous generation changed')
+      await assertNoPresetTX('A9','contextual endpoint midnight and Stop')
+      ev.contextLogLiveSsh={pass:true,examples,raw:children.map(x=>({name:x.name,bytes:x.b.length,sha256:sha(x.b)})),midnight:true,zeroTX:true,previousFilesUnchanged:true}
+      await restoreClock()
+   }
    // Exact ordinary terminal Home/End should still emit one protocol escape
    // each with the xterm textarea focused; no command is executed by this peer.
    await openLogPanel();await click(menuButton())

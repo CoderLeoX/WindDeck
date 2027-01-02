@@ -2,6 +2,7 @@
 // Import from an immutable-package smoke on a disposable Windows runner. Never
 // invoke on a user workstation or claim the synthetic open is a physical test.
 import assert from 'node:assert/strict'
+import {contextualLogRequired,chooseEndpointPreset,assertLogExamples,profileStamp} from './context-log-native.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { poll, delay, samePath } from './smoke-lib.mjs'
@@ -219,6 +220,16 @@ export async function verifySerialProfileGui (cdp, { configFile, evidenceDir }) 
         await fill(cdp, device, serialFixturePorts[1])
         const defaults = await assertLineDefaults(cdp)
         await fill(cdp, nameInput, cancelledName)
+        if(contextualLogRequired){
+            await click(cdp,'ngb-modal-window a.nav-link','Logging')
+            const scope='ngb-modal-window serial-log-settings'
+            await chooseEndpointPreset(cdp,scope)
+            const check=scope+' .form-line.flex-column input[type="checkbox"]'
+            if(!await cdp.eval(`document.querySelector(${js(check)})?.checked`))await click(cdp,check)
+            await fill(cdp,scope+' input[aria-label="Log timestamp format"]',profileStamp)
+            evidence.contextLogSavedSerialForm={...await assertLogExamples(cdp,scope,cancelledName,serialFixturePorts[1]),trustedPreset:true,noPhysicalOpen:true}
+            assert.deepEqual((await stats(cdp)).opens,[])
+        }
         await dismissEditor(cdp)
         assert.ok(!(await readFile(configFile,'utf8')).includes(cancelledName), 'Cancelled new profile was saved')
         evidence.delayedEnumerationManualInput = true
