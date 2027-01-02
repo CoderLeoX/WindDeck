@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne '915c438c7e039c8b3fc93876bb3c275289044d67'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'b0291f5dde498d79780b0f3223e65e19acc76970'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne '7cd47fe77ba4fe8baad56b2c9654963d4889cf24'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne '5e255d2ab27d453b15f7a3b3bcc93ceac2c08236'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '52edcd5b36559f54d87ca21cd33064ff265741467f55afaed2d384d982d6a4b8'
+    Pin $manifest 'b0aff092e185b554998e88ab5139641cd1e84719bb77f1853805cb88acbdc51d'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -142,7 +142,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/src/components/serialTab.component.pug') 'f4abc63cb3698a8e872bd06e0eaf33003a6624d7b9c7a55f450831f4da21b9c6'
     Pin (Join-Path $work 'tabby-serial/test/serialRecordingPanelOverflow.browser.mjs') '59781678a2558c42440aa7b3897e303785f645912ec07b8ea516defde6031323'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=52edcd5b36559f54d87ca21cd33064ff265741467f55afaed2d384d982d6a4b8" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=b0aff092e185b554998e88ab5139641cd1e84719bb77f1853805cb88acbdc51d" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -653,6 +653,12 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         if(!$legacyMgmt.passed -or !$legacyMgmt.actualPug -or !$legacyMgmt.actualAngular -or !$legacyMgmt.exactDuplication -or !$legacyMgmt.moveCancelAndSave -or !$legacyMgmt.hideCancelAndShow -or $legacyMgmt.managementAutolaunches -ne 0 -or $legacyMgmt.explicitRunLaunches -ne 1){throw 'Legacy actual profile management witness failed'}
         Tool rc33-paste-safety-jit node.exe @('tabby-terminal/test/pasteSafety.browser.mjs')
         if(@(Get-Content -LiteralPath "$logs\rc33-paste-safety-jit.log" | Where-Object {$_ -ceq 'CLIPBOARD_SAFETY_BROWSER_PASS trusted xterm native clipboard + mapped shortcut, controls cancel/approve, bracket marker refusal, multiline framing, stale target, local input unchanged, no duplicate TX'}).Count -ne 1){throw 'Missing RC33 exact trusted clipboard guard witness'}
+        Tool rc33-paste-lifecycle-jit node.exe @('tabby-terminal/test/pasteLifecycleAngular.browser.mjs')
+        $lifecycleLines=@(Get-Content -LiteralPath "$logs\rc33-paste-lifecycle-jit.log" | Where-Object {$_ -match '^\{"pass":true,"actualAngularDynamicViewChild":true'})
+        if($lifecycleLines.Count -ne 1){throw 'Missing actual Angular ViewChild lifecycle proof'}
+        $lifecycle=$lifecycleLines[0] | ConvertFrom-Json
+        foreach($name in 'pass','actualAngularDynamicViewChild','actualNgOnInitAndAttach','realXterm','ordinaryInsertTextAndKey','nativePasteControls','localSiblingUntouched','reattachNoDuplicate','staleFocusedAndPreAttachDestroy','validDelayedFocus','lateInputAndListenerCleanup'){if($lifecycle.$name -ne $true){throw "Missing terminal lifecycle proof $name"}}
+        if($lifecycle.txA -ne 26 -or ($lifecycle.txD -join ',') -cne '68'){throw 'Terminal lifecycle ordinary TX evidence drift'}
         Tool rc32-layout-root-jit node.exe @('tabby-core/test/profileTreeRootGroups.browser.mjs')
         if(@(Get-Content -LiteralPath "$logs\rc32-layout-root-jit.log" | Where-Object {$_ -ceq 'PASS actual group section: collapse/expand preserves row identity and focus, trusted root drag/preview, hidden root order, cross-pin/outside/stale abort, pane click, zero TX'}).Count -ne 1){throw 'Missing exact RC32 grouped sidebar drag witness'}
         $spatialLines=@(Get-Content -LiteralPath "$logs\rc31-spatial-pane-jit.log" | Where-Object {$_ -match '^\{"pass":true,"actualAngularDropdown":'})
