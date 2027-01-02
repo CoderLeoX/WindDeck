@@ -11,9 +11,7 @@ const syntax=p=>ts.createSourceFile(p,read(p),ts.ScriptTarget.Latest,true)
 const cls=(s,n)=>s.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text===n)
 const methods=(s,c,n)=>n.map(name=>cls(s,c).members.find(x=>x.name?.getText(s)===name).getText(s)).join('\n')
 const base=syntax('tabby-terminal/src/api/baseTerminalTab.component.ts')
-const attach=cls(base,'BaseTerminalTabComponent').members.find(x=>x.name?.getText(base)==='attachTermContainerHandlers')
-const registration=attach.body.statements.find(x=>x.getText(base).includes("this.content.nativeElement, 'paste'")).getText(base)
-const paste=methods(base,'BaseTerminalTabComponent',['pasteSessionGeneration','pasteConfirmationPending','paste','handleClipboardPasteEvent','sendInput'])
+const paste=methods(base,'BaseTerminalTabComponent',['pasteSessionGeneration','pasteConfirmationPending','paste','handleClipboardPasteEvent','attachClipboardPasteHandler','sendInput'])
 const helpers=read('tabby-terminal/src/helpers.ts')
 const normalize=helpers.slice(helpers.indexOf('export function normalizePasteLineEndings')).replace('export function','function')
 const s=syntax('tabby-core/src/services/hotkeys.service.ts')
@@ -43,7 +41,7 @@ const term=new Terminal({cols:80,rows:10}),host=document.querySelector('#termina
 const tx=[],calls=[],events=[],notices=[];let resolveDialog,clipboard='';
 class Pane {
   ${paste}
-  init(){${registration}}
+  init(){this.attachClipboardPasteHandler(this.content.nativeElement)}
 }
 const pane=Object.assign(new Pane(),{config,logBrowseMode:false,alternateScreenActive:false,content:{nativeElement:host},
   termContainerSubscriptions:{addEventListener:(el,n,cb,opts)=>el.addEventListener(n,cb,opts)},
