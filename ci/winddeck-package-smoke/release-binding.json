@@ -1,48 +1,62 @@
 {
   "schema": 1,
-  "version": "0.1.0-rc.19",
+  "version": "0.1.0-rc.33",
   "source": {
-    "commit": "ae305022be6b93c57afe81ad4dc6079d74914661",
-    "tree": "0ce346bb9c407202bd545616e6e3fdc32b0c8b50",
-    "projection": "880b85fb19a81d36081e8a56f80d35ba8880ed3ff4a086aa6dd38da03398aa9b"
+    "commit": "f5e923fc6d5d69e32243c9dc09cee21ddc8ca752",
+    "tree": "84ada1bcb10c0b20b33b060d53542cfc612daa93",
+    "projection": "a620bc71a824453fb56d1b831be93672eb972a0843affd4583b8051ae10be31d"
   },
   "build": {
-    "run_id": 52823634258,
-    "ci_commit": "a57fe307ddaa7715c024d63d492a16b6286cdd5d"
+    "run_id": 53255606157,
+    "ci_commit": "3e124ec2b26287aed531ec7ba94e5333480483c9"
   },
   "artifacts": {
     "candidate": {
-      "id": 18272061074,
-      "sha256": "b5ec48784c09ff12156c1bc5f639b97ee569801ca3959b912ab5befeb8ae5dd1",
-      "bytes": 355526672,
-      "name": "winddeck-windows-v0.1-rc19-windterm-parity-candidate-unverified"
+      "id": 18449830229,
+      "sha256": "2da3f96b906d5beb5208f9c73a66f62b72ed67b1a07ca0b3258522f6f7d2f629",
+      "bytes": 356390998,
+      "name": "winddeck-windows-v0.1-rc33-windterm-parity-candidate-unverified"
     },
     "source_evidence": {
-      "id": 18271409135,
-      "sha256": "80d5e36286a904a4cb1ca509e645b517267bf0fc672ca9f579e8975d975537f3",
-      "bytes": 74339,
-      "name": "winddeck-rc19-windterm-parity-source-build-evidence"
+      "id": 18448364356,
+      "sha256": "47ce42431059c7d7b85533633e89bb7483abacf5014fd2f84e0db05c16f85aef",
+      "bytes": 117458,
+      "name": "winddeck-rc33-windterm-parity-source-build-evidence"
     }
   },
   "tap": {
     "payload-test.log": 11,
-    "ssh-unit.log": 88,
-    "candidate-tests.log": 171,
-    "next-enhancements.log": 89,
+    "ssh-unit.log": 89,
+    "rc32-layout-root-source.log": 5,
+    "rc32-zreceive-source.log": 13,
+    "rc32-ipv6-socket-source.log": 1,
+    "candidate-tests.log": 223,
+    "rc22-native-receive-tests.log": 23,
+    "rc23-ymodem-protocol-tests.log": 11,
+    "rc27-ymodem-receive-protocol-tests.log": 18,
+    "rc29-zmodem-protocol-memory.log": 13,
+    "rc23-tab-order-tests.log": 6,
+    "rc24-layout-rx-source-tests.log": 29,
+    "next-enhancements.log": 123,
+    "rc28-session-import-source.log": 8,
+    "rc25-workspace-navigator-source.log": 4,
+    "rc24-selector-startup-di-test.log": 2,
     "split-layout-lifecycle.log": 4,
     "template-compiler.log": 13,
     "workspace-connection.log": 9,
-    "rc7-new-feature-tests.log": 41,
+    "rc7-new-feature-tests.log": 45,
     "rc8-interaction-tests.log": 13,
     "rc9-recording-entry-tests.log": 16,
     "rc10-log-format-tests.log": 13,
     "rc10-session-management-tests.log": 15,
-    "rc11-explorer-and-search-tests.log": 9,
+    "rc11-explorer-and-search-tests.log": 18,
     "rc12-focus-layout-tests.log": 6,
-    "rc13-session-address-tests.log": 15,
+    "rc13-session-address-tests.log": 16,
+    "rc30-address-prefill-source.log": 6,
+    "rc31-spatial-pane-source.log": 4,
     "rc13-form-focus-tests.log": 1,
     "rc13-navigation-tests.log": 3,
-    "rc14-workflow-tests.log": 10,
+    "rc14-workflow-tests.log": 11,
     "independent-identity.log": 12
   },
   "scripts": {

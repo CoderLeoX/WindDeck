@@ -6,7 +6,7 @@ $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path (Join-Path $env:RUNNER_TEMP 'windterm-build-evidence') $Label
 New-Item -ItemType Directory -Path $evidence | Out-Null
 $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne 'b37398388f8f5fe6da4b4e58e2ecde951b2b0b4df259074c732bd098bf972da4'){throw 'Unexpected immutable portable archive'}
+if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne '804c56f734e42f2a7496c2f0185c08ffd802eceb8e0a27894614838238996855'){throw 'Unexpected immutable portable archive'}
 $extract=Join-Path $env:RUNNER_TEMP ('wallclock-exact-'+[guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
 $python=Join-Path $env:RUNNER_TEMP 'wallclock-venv\Scripts\python.exe'
