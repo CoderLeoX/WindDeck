@@ -2,7 +2,7 @@ import { Observable, Subject, take, auditTime, debounce, interval } from 'rxjs'
 import { Spinner } from 'cli-spinner'
 import colors from 'ansi-colors'
 import { NgZone, OnInit, OnDestroy, Injector, ViewChild, HostBinding, Input, ElementRef, InjectFlags, Component } from '@angular/core'
-import { trigger, transition, style, animate, AnimationTriggerMetadata } from '@angular/animations'
+import { trigger, transition, style, animate, AnimationEvent, AnimationTriggerMetadata } from '@angular/animations'
 import { AppService, ConfigService, BaseTabComponent, HostAppService, HotkeysService, NotificationsService, Platform, LogService, Logger, SplitTabComponent, SubscriptionContainer, MenuItemOptions, PlatformService, HostWindowService, ResettableTimeout, TranslateService, ThemesService, FullyDefined, CommandLocation, CommandService } from 'tabby-core'
 
 import { BaseSession } from '../session'
@@ -110,6 +110,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     @Input() zoom = 0
 
     @Input() showSearchPanel = false
+    private searchCloseFocus?: {frontend: Frontend, panel: HTMLElement, cleanup: () => void}
 
     showRxRecordView = false
 
@@ -445,6 +446,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontend.focus()
 
         this.blurred$.subscribe(() => {
+            this.cancelSearchCloseFocus()
             ++this.pasteSessionGeneration
             this.multifocus.cancel()
         })
@@ -637,13 +639,67 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
         this.frontend?.setZoom(this.zoom)
     }
 
+    private cancelSearchCloseFocus (): void {
+        this.searchCloseFocus?.cleanup()
+        this.searchCloseFocus = undefined
+    }
+
+    closeSearchPanel (): void {
+        this.cancelSearchCloseFocus()
+        const frontend = this.frontend
+        const panel = document.activeElement?.closest<HTMLElement>('search-panel')
+        this.showSearchPanel = false
+        frontend?.cancelSearch(false)
+        if (!frontend || !this.hasFocus || !panel || !this.element.nativeElement.contains(panel)) { return }
+        // Only the departing local control owns focus restoration. A deliberate
+        // pointer/focus move, window blur or pane switch cancels the pending handoff.
+        const outside = (event: Event) => {
+            if (event.target instanceof Node && panel.contains(event.target)) { return }
+            if (event.type === 'focusin' && event.target === document.body) { return }
+            this.cancelSearchCloseFocus()
+        }
+        const blur = () => this.cancelSearchCloseFocus()
+        const cleanup = () => {
+            window.removeEventListener('focusin', outside, true)
+            window.removeEventListener('pointerdown', outside, true)
+            window.removeEventListener('mousedown', outside, true)
+            window.removeEventListener('blur', blur)
+        }
+        this.searchCloseFocus = {frontend, panel, cleanup}
+        window.addEventListener('focusin', outside, true)
+        window.addEventListener('pointerdown', outside, true)
+        window.addEventListener('mousedown', outside, true)
+        window.addEventListener('blur', blur)
+    }
+
+    finishSearchPanelClose (event: AnimationEvent): void {
+        const pending = this.searchCloseFocus
+        if (!pending || event.toState !== 'void' || event.element !== pending.panel) { return }
+        // The ordinary focus guard intentionally refuses to steal from a
+        // visible search control. Wait until its leave animation has ended,
+        // then revalidate once inside xterm's own deferred focus callback.
+        const restore = () => {
+            const active = document.activeElement
+            const valid = this.searchCloseFocus === pending && !this.showSearchPanel && this.hasFocus &&
+                this.frontend === pending.frontend && document.hasFocus() &&
+                (!active || active === document.body || active === document.documentElement || pending.panel.contains(active))
+            if (this.searchCloseFocus === pending) { this.cancelSearchCloseFocus() }
+            return valid
+        }
+        if (pending.frontend instanceof XTermFrontend) pending.frontend.focus(restore)
+        else if (restore()) pending.frontend.focus()
+    }
+
     showSearch (): void {
+        this.cancelSearchCloseFocus()
         const frontend = this.frontend
         const selectedText = (frontend?.getSelection() ?? '').trim()
         this.showSearchPanel = true
         setImmediate(() => {
             if (!this.showSearchPanel || !this.hasFocus || this.frontend !== frontend) { return }
-            const input = this.element.nativeElement.querySelector('.search-input')
+            // During a rapid reopen, the previous animated view can still be
+            // in the DOM; the live Angular query is the current input.
+            const input = this.searchPanel?.inputElement ?? this.element.nativeElement.querySelector('.search-input')
             if (input && selectedText.length && this.searchPanel) {
                 this.searchPanel.setQueryFromSelection(selectedText)
                 // Reflect the model immediately so select() covers the new text
@@ -702,6 +758,7 @@ export class BaseTerminalTabComponent<P extends BaseTerminalProfile> extends Bas
     }
 
     protected detachTermContainerHandlers (): void {
+        this.cancelSearchCloseFocus()
         ++this.termContainerGeneration
         this.termContainerSubscriptions.cancelAll()
     }

@@ -649,8 +649,9 @@ export class XTermFrontend extends Frontend {
         this.xterm.clearSelection()
     }
 
-    focus (): void {
+    focus (guard?: () => boolean): void {
         setTimeout(() => {
+            if (guard && !guard()) { return }
             // Don't steal focus from modal dialogs (e.g. the SSH password prompt)
             // or the tab's own overlay inputs - the deferred focus from a window
             // focus event would otherwise land right after the user clicks into one

@@ -8,7 +8,8 @@ search-panel(
     @toolbarSlide,
     [@.disabled]='!config.store.accessibility.animations',
     [frontend]='frontend',
-    (close)='showSearchPanel = false; frontend.cancelSearch()'
+    (@toolbarSlide.done)='finishSearchPanelClose($event)',
+    (close)='closeSearchPanel()'
 )
 
 rx-record-view(*ngIf='showRxRecordView', [tab]='this', (close)='closeRxRecordView()')
