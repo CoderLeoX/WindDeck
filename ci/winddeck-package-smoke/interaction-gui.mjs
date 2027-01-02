@@ -1,3 +1,5 @@
+import {verifyRC33Clipboard} from './rc33-clipboard-native.mjs'
+import {verifyRC33OneKey} from './rc33-onekey-native.mjs'
 import {verifyRC28QuickBarMultiline} from './rc28-quickbar-multiline-native.mjs'
 import {verifyRC26QuickBarRemove} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC25QuickBarModify} from './rc25-quickbar-modify-native.mjs'
@@ -1228,6 +1230,82 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc23NativeInactiveRootOrderPinBoundaryExactZeroTX=true
   evidence.checks.rc23NativeOrderRecoveryTokensExactRestored=true
   await shot('rc23-native-tab-order-restored.png')
+  // RC32 sidebar groups: use real pointer gestures on a distinct grip.
+  // Non-session Welcome is hidden from the sidebar but remains in root ordinals.
+  const rc32Group=id=>`document.querySelector('.open-session-list .open-session-group[data-open-session-root-index="'+${js(rc23LiveOrder.indexOf(id))}+'"]')`
+  const rc32Groups=()=>cdp.eval(`(()=>[...document.querySelectorAll('.open-session-list .open-session-group')].map(e=>({index:Number(e.dataset.openSessionRootIndex),split:e.classList.contains('open-session-split'),rows:e.querySelectorAll('.open-session-row').length,grip:!!e.querySelector('.open-root-grip'),label:e.querySelector('.open-session-group-label')?.textContent.trim()??''})))()`)
+  const checkGroups=async()=>{
+   const g=await rc32Groups();assert.equal(g.length,4);assert.ok(g.every(x=>x.grip&&x.rows>=1))
+   assert.deepEqual(g.map(x=>x.index),rc23LiveOrder.flatMap((id,i)=>id==='W'?[]:[i]))
+   const split=g.find(x=>x.split);assert.equal(split?.index,rc23LiveOrder.indexOf('A'));assert.equal(split?.rows,2);assert.match(split?.label??'',/Split group/)
+   assert.equal(g.reduce((n,x)=>n+x.rows,0),5)
+   return g
+  }
+
+  // The preceding exact Locate/native menu cases legitimately scrolled the
+  // local profile tree. Start new group-only pointer gestures at its actual
+  // top and recheck both hit targets before sending any trusted mouse input.
+  const showOpenGroups=async()=>{assert.equal(await cdp.eval(`(()=>{const e=document.querySelector('profile-tree .profile-tree');if(!e)return false;e.scrollTop=0;return true})()`),true);await wait('open-session group list scrolled top',()=>cdp.eval(`document.querySelector('profile-tree .profile-tree')?.scrollTop===0`))}
+  await showOpenGroups()
+  const splitLabel=`(${rc32Group('A')})?.querySelector('button.open-session-group-label')`
+  const collapseSnapshot=()=>cdp.eval(`(()=>{const g=${rc32Group('A')},b=${splitLabel};if(!g||!b)return null;const children=g.querySelector('.open-session-group-children'),rows=[...g.querySelectorAll('.open-session-row')];return {expanded:b.getAttribute('aria-expanded'),hidden:children?.hidden,rows:rows.length,visible:rows.filter(e=>!!e.getClientRects().length).length,sameRows:rows.every((r,i)=>r===window.__wdRc33SidebarRows[i])}})()`)
+  assert.equal(await cdp.eval(`(()=>{const g=${rc32Group('A')};if(!g)return false;window.__wdRc33SidebarRows=[...g.querySelectorAll('.open-session-row')];return window.__wdRc33SidebarRows.length===2})()`),true)
+  const collapseBefore=await collapseSnapshot();assert.deepEqual(collapseBefore,{expanded:'true',hidden:false,rows:2,visible:2,sameRows:true})
+  await dockTrustedClick(splitLabel,'RC33 collapse split label')
+  await wait('RC33 collapsed children hidden but retained',async()=>JSON.stringify(await collapseSnapshot())===JSON.stringify({expanded:'false',hidden:true,rows:2,visible:0,sameRows:true}))
+  await rc23Check(rc23LiveOrder,rc23LivePins)
+  await dockTrustedClick(splitLabel,'RC33 expand split label')
+  await wait('RC33 same two children visible',async()=>JSON.stringify(await collapseSnapshot())===JSON.stringify(collapseBefore))
+  await rc23Check(rc23LiveOrder,rc23LivePins)
+  evidence.rc33SidebarCollapse={before:collapseBefore,after:await collapseSnapshot(),configUnchanged:true,zeroTX:true}
+  evidence.checks.rc33NativeSidebarCollapsePreservesExactPanesNoTX=true
+  const rc32DragProof=[]
+  const rc32Drag=async(from,to,mode='Move')=>{
+   await showOpenGroups()
+   await checkGroups()
+   const source=`(${rc32Group(from)})?.querySelector('.open-root-grip')`
+   const target=mode==='Outside'?q('.window .content.main'):`(${rc32Group(to)})?.querySelector('.open-session-row')`
+   const exactPoints=()=>cdp.eval(`(()=>{const s=${source},t=${target};if(!s||!t)return null;const x=e=>{const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width&&r.height&&e.contains(document.elementFromPoint(x,y))?{x,y}:null};const a=x(s),b=x(t);return a&&b?{a,b}:null})()`)
+   const first=await wait('RC32 simultaneous visible drag targets '+mode,exactPoints)
+   await cdp.call('Input.dispatchMouseEvent',{...first.a,type:'mouseMoved',button:'none',buttons:0});await delay(100)
+   const points=await wait('RC33 exact stable simultaneous drag targets '+mode,exactPoints)
+   for(const k of ['a','b'])assert.ok(Math.abs(points[k].x-first[k].x)<1&&Math.abs(points[k].y-first[k].y)<1,'Root group target moved during hover')
+   assert.ok(Math.hypot(points.a.x-points.b.x,points.a.y-points.b.y)>6)
+   assert.equal(await cdp.eval(`(()=>{const e=${source};if(!e)return false;window.__wdSidebarDragKeys=[];for(const type of ['pointerdown','pointerup'])e.addEventListener(type,v=>window.__wdSidebarDragKeys.push({type,trusted:v.isTrusted,button:v.button}),{once:true,capture:true});return true})()`),true)
+   await cdp.call('Input.dispatchMouseEvent',{...points.a,type:'mouseMoved',button:'none',buttons:0})
+   await cdp.call('Input.dispatchMouseEvent',{...points.a,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   for(const f of [.25,.5,.75,1])await cdp.call('Input.dispatchMouseEvent',{x:points.a.x+(points.b.x-points.a.x)*f,y:points.a.y+(points.b.y-points.a.y)*f,type:'mouseMoved',button:'none',buttons:1})
+
+   // Preview before release cannot change live topology.
+   const preview=await cdp.eval(`[...document.querySelectorAll('.open-session-drop-target')].map(e=>Number(e.dataset.openSessionRootIndex))`)
+   assert.deepEqual(preview,mode==='Move'?[rc23LiveOrder.indexOf(to)]:[])
+   assert.deepEqual((await rc23Order()).map(x=>x.id),rc23LiveOrder)
+   await cdp.call('Input.dispatchMouseEvent',{...points.b,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   const witness=await cdp.eval('window.__wdSidebarDragKeys');assert.deepEqual(witness,[{type:'pointerdown',trusted:true,button:0},{type:'pointerup',trusted:true,button:0}])
+   const expected=[...rc23LiveOrder]
+   if(mode==='Move'){const a=expected.indexOf(from),b=expected.indexOf(to);expected.splice(a,1);expected.splice(b,0,from)}
+   await rc23Check(expected,rc23LivePins)
+   assert.equal(await cdp.eval("document.querySelectorAll('.open-session-drop-target').length"),0)
+   rc23LiveOrder=expected;rc32DragProof.push({mode,from,to,witness,preview,previewCleared:true,order:expected,groups:await checkGroups(),zeroTX:true})
+  }
+  await checkGroups()
+  const rc32Target=rc23LiveOrder.filter(id=>id!=='W'&&id!=='A').at(-1)
+  await rc32Drag('A',rc32Target)
+  await rc32Drag('A','A','SameRoot')
+  await rc32Drag('A','A','Outside')
+  await rc23Do('A','Pin tab')
+  await rc32Drag('A','B','CrossPin')
+  await rc23Do('A','Pin tab')
+  for(let i=0;i<rc23OriginalOrder.length;i++){
+   const id=rc23OriginalOrder[i]
+   while(rc23LiveOrder.indexOf(id)>i)await rc23Do(id,'Move earlier')
+  }
+  await rc23Check(rc23OriginalOrder,[]);await checkGroups()
+  evidence.rc32SidebarGroupDrag={gestures:rc32DragProof,restored:true,peerCount:rc22Peers.length}
+  evidence.checks.rc32NativeSidebarGroupDragAndBoundaryExactNoTX=true
+  evidence.checks.rc33NativeSidebarPreviewAndCleanup=true
+  await shot('rc32-native-sidebar-group-drag.png')
+
   }finally{
    if(rc23Fit.changed)await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setBounds(${js(rc23OriginalWindow.bounds)});return true})()`)
    const restored=await wait('RC23 exact original disposable window geometry restored',async()=>{const w=await rc23WindowState();return rc23BoundsEqual(w.bounds,rc23OriginalWindow.bounds)&&Math.abs(w.width-rc23OriginalWindow.width)<=3&&Math.abs(w.height-rc23OriginalWindow.height)<=3?w:false})
@@ -1847,6 +1925,25 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const splitA=await feed(a,'split')
    let v=await wait('RX exact CJK A record',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_split_中文🙂')?z:null})
    assert.equal(v.value.split('\n').length,1);verifyStamp(v.value,splitA);assert.ok(!v.value.includes('\ufffd')&&!v.value.includes('WD_RX_')&&!v.value.includes('WD_REC_'+b))
+   // RC32 timestamp presentation cycles without changing underlying RX.
+   const formatButton=s=>inner(root(s),'button[aria-label="Cycle RX timestamp format"]')
+   const rc32Snapshot=v.value
+   const recordText='WD_REC_'+a+'_split_中文🙂'
+   await pointer(formatButton(a),'RC32 UTC stamp')
+   const utc=await wait('actual UTC mode',async()=>{const z=await readable(a);return z&&/^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /.test(z.value)?z:null})
+   assert.equal(Date.parse(utc.value.slice(1,utc.value.indexOf(']'))),Date.parse(rc32Snapshot.match(clockLine)[1].replace(' ','T').replace(' ','')));assert.ok(utc.value.endsWith(recordText))
+   await pointer(formatButton(a),'RC32 elapsed stamp')
+   const elapsed=await wait('actual elapsed mode',async()=>{const z=await readable(a);return z?.value.startsWith('[+0.000s] ')?z:null});assert.ok(elapsed.value.endsWith(recordText))
+   await pointer(formatButton(a),'RC32 hidden stamp')
+   await wait('actual hidden stamp mode',async()=>(await readable(a))?.value===recordText)
+   await pointer(formatButton(a),'RC32 restore local stamp')
+   await wait('actual local stamp exact restoration',async()=>(await readable(a))?.value===rc32Snapshot);await noTX()
+
+   await pointer(button(a,'Copy records'),'RC33 copy immutable displayed record')
+   await wait('RC33 copy status',()=>cdp.eval(`(${inner(root(a),'[aria-label="RX copy status"]')})?.textContent.trim()==='Copied 1 displayed records'`))
+   const {stdout:rc33Clip}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"Add-Type -AssemblyName System.Windows.Forms;[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText())))"],{windowsHide:true,timeout:10000})
+   assert.equal(Buffer.from(rc33Clip.trim(),'base64').toString('utf8').replace(/\r\n/g,'\n'),v.value)
+   await noTX()
    await pointer(box(a),'readonly clipboard A');await wait('RX actual textarea focus A',()=>cdp.eval(`document.activeElement===${box(a)}`))
    const localSentinel='WD_LOCAL_READER_'+nonce
    await cdp.call('Input.insertText',{text:localSentinel})
@@ -1862,7 +1959,14 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('actual resumed button in paused A',()=>cdp.eval(`!!(${button(a,'Resume capture')})`))
    await feed(a,'paused')
    const paused=await refresh(a);assert.equal(paused.value,v.value);assert.match(paused.status,/[1-9]\d* paused bytes skipped/)
-   await pointer(button(a,'Resume capture'),'resume A');const bulkStart=await feed(a,'bulk')
+   await pointer(button(a,'Resume capture'),'resume A')
+   await pointer(button(a,'Hold view'),'RC32 hold view A')
+   await wait('RC32 resume live visible',()=>cdp.eval(`!!(${button(a,'Resume live view')})`))
+   const bulkStart=await feed(a,'bulk')
+   assert.equal((await readable(a)).value,v.value,'RC32 held view changed despite receiving exact raw bulk')
+   await pointer(button(a,'Resume live view'),'RC32 resume live A')
+   evidence.rc32RxPresentation={utcExactEpoch:true,elapsedZero:true,hiddenExactText:true,localExactRestored:true,heldThroughRawBulk:true,resumeLive:true,zeroTX:true}
+   evidence.checks.rc32NativeRxTimestampPresentationAndHoldNoTX=true
    const bulk=await wait('actual bounded view contains latest bulk only',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_bulk_1099')?z:null},30000)
    const lines=bulk.value.split('\n');assert.equal(lines.length,1024);assert.match(bulk.status,/^1024 retained records · [1-9]\d* older records evicted/)
    assert.ok(!bulk.value.includes('_bulk_0000')&&!bulk.value.includes('_paused_')&&!bulk.value.includes('WD_REC_'+b))
@@ -1940,6 +2044,10 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    evidence.rc25RXFind={actualInput:true,exactRecordClipboard:true,wrapAndReveal:true,frozenRefresh:true,caseAndUnicodeLiteral:true,isolatedPane:true,heldKeys:heldFind,caseKeyboardReleaseOnly:true,caseKeys,heldPrintableZeroTX:true,printableKeys,boundedMatchingRecords:1024,beforeRefreshMatches:1024,afterRefreshMatches:1023,exactRawCheckedByPriorGate:true,zeroTX:true}
    evidence.checks.rc25NativeRxRecordFindExactSnapshotAndLocalNavigation=true
 
+
+   assert.equal(await cdp.eval(`(${button(a,'Copy records')})?.disabled`),true,'empty snapshot copy must be disabled')
+   await pointer(formatButton(a),'RC33 prefer UTC on pane A')
+   await wait('RC33 actual UTC button selected',()=>cdp.eval(`(${formatButton(a)})?.textContent.trim()==='Time: utc'`))
    const close=button(a,'Close RX records');await pointer(box(a),'focus readonly A before cross-key')
    // Real held Enter on readonly entry, then Escape, then repeat Enter after
    // pointer attempts closing. Neither old release nor repeat may reach SSH.
@@ -1952,12 +2060,18 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('same pane actual terminal focused after close',()=>cdp.eval(`document.activeElement===${inner(anchored(a),'.xterm-helper-textarea')}`));await keyLetter('q')
    const positive=Buffer.concat([baseA,Buffer.from('q')]);await noTX(positive)
    await show(a);const freshTime=await feed(a,'fresh')
-   const fresh=await wait('only fresh received CJK A after clear/reopen',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_fresh_中文🙂')?z:null})
+   const freshUtc=await wait('only fresh received CJK A after clear/reopen, retained UTC preference',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_fresh_中文🙂')&&/^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /.test(z.value)?z:null})
+   assert.equal(freshUtc.value.split('\n').length,1);assert.ok(!freshUtc.value.includes('_bulk_')&&!freshUtc.value.includes('_split_'))
+   await pointer(formatButton(a),'RC33 cycle UTC to elapsed');await pointer(formatButton(a),'RC33 cycle elapsed to hidden');await pointer(formatButton(a),'RC33 restore local')
+   const fresh=await wait('RC33 exact fresh local record',async()=>{const z=await readable(a);return z&&clockLine.test(z.value)?z:null})
    verifyStamp(fresh.value,freshTime);assert.equal(fresh.value.split('\n').length,1);assert.ok(!fresh.value.includes('_bulk_')&&!fresh.value.includes('_split_'))
    await shot('rc24-rx-records-exact-local-clock.png')
    await pointer(button(a,'Close RX records'),'final close A')
    await command('Close focused pane');await wait('RX A peer closed',async()=>(await status()).sessions[a].closed);await n(0,1);await exact(a,positive)
-   await actualSelect('B',b);await pointer(button(b,'Close RX records'),'close isolated B')
+   await actualSelect('B',b);assert.equal(await cdp.eval(`(${formatButton(b)})?.textContent.trim()`),'Time: local')
+   evidence.rc33RxCopyAndPreference={clipboardExact:true,zeroTX:true,emptyCopyDisabled:true,retainedPaneMode:true,noPriorRecordCarryover:true,otherPaneLocal:true}
+   evidence.checks.rc33NativeRxCopyAndPerPanePreferenceNoTX=true
+   await pointer(button(b,'Close RX records'),'close isolated B')
    await command('Close focused pane');await wait('RX B peer closed',async()=>(await status()).sessions[b].closed);await n(0,0);await exact(b,baseB)
    for(const s of [a,b])assert.ok((await readFile(join(recordingDir,names[s]))).equals(Buffer.concat([prefixes[s],...suffix[s]])),'RAW changed after viewer close '+s)
    for(const s of prior)await exact(s,priorTX[s])
@@ -2178,8 +2292,14 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.rc28QuickBarMultiline=await verifyRC28QuickBarMultiline(cdp,{wait,click,key,command,status,connections,tx,exact,focusTextarea,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress:value=>{evidence.rc28QuickBarMultilineDiagnostic=value}})
   evidence.checks.rc28NativeQuickBarMultilineDraftPreviewHeldNoTX=true
   evidence.checks.rc28NativeQuickBarMultilineExactTarget=true
+  evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+  evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
   evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
   evidence.checks.rc28NativeWindTermImportExactNoTX=true
+  evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce})
+  evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
+  evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
+
   const restartDock=await dockTo(true)
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}

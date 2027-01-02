@@ -40,6 +40,19 @@ def serve(conn,s):
   while t.is_active():
    command=read_control()
    if command=='STOP':break
+   if command=='RC33_CLOSE_'+s:add(s,'rc33-explicit-peer-disconnect');break
+   # Exact terminal mode witness for independent clipboard fixture. This is
+   # never a shell command, only display-mode bytes sent by the synthetic peer.
+   if command.startswith('CLIP_MODE_'+s+'_'):
+    mode=command.rsplit('_',1)[-1];event='rc33-clip-'+mode
+    if event not in sessions[s]['events']:
+     if mode=='raw':ch.sendall(b'\x1b[?1049l\x1b[?2004l')
+     elif mode=='bracketed':ch.sendall(b'\x1b[?2004h')
+     elif mode=='alternate':ch.sendall(b'\x1b[?2004l\x1b[?1049h')
+     elif mode=='normal':ch.sendall(b'\x1b[?1049l\x1b[?2004h')
+     else:raise RuntimeError('invalid clipboard fixture mode')
+     ch.sendall(('WD_CLIP_MODE_'+s+'_'+mode+'\r\n').encode('ascii'));add(s,event)
+
    # Only synthetic A1's outgoing marker stream pauses. ACK is published
    # after previous send/report has completed; receive/TX and other peers
    # stay live. Ignore transient empty control-file reads during replacement.
