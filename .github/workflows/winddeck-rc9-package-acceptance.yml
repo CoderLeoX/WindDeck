@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '2e56ae8edf6b86b69e91edefd2bed5a87067eebb387f2a83aaabe9f92fd7ff98'
+  WD_BINDING_SHA256: 'a3b78eb92aa779a9b4efd66174eb0202dd605593b4da308e7594e910216a63b2'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -366,7 +366,11 @@ jobs:
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'smoke.mjs'='554fd2e0e28325e0538d3727149fa1cda8327b693b32516105c56ef429524dd6'
+              'ordinary-input-probe.mjs'='b0c09642b89bcf26345a040ae448949a97260f589806d2fe57f86ec146e7851b'
+              'smoke.mjs'='9788f7a316ea6292a61429ce437109fb31bca8b7263c0d809d14087909f48bb2'
+              'serial-bootstrap-peer.mjs'='3d136cb566e9eca1cacdbbcc6ee78e98469ca7c56ef5a6cc30ddbf644fcdc698'
+              'serial-bootstrap-peer.test.mjs'='b398c90dfece6f27bce494136226863a0af44e33c155b26d28b3fa162123a5ac'
+              'serial-bootstrap-native.mjs'='c56b563c197c98bc7a9eb3ac516b5c9de5aed7e33b0e134d8bb8b19ec41cbb33'
               'ssh_fixture.py'='a5688440fded2a530e5dd43205ed9ce15fb625cf284d3984c33580def3a9a6dc'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -386,11 +390,27 @@ jobs:
           }
           & node.exe --test --test-reporter=tap "$m3\serial-profile-gui.test.mjs" 2>&1 | Tee-Object "$evidence\serial-profile-guard.log"
           if($LASTEXITCODE -ne 0){throw 'Serial GUI boundary guard tests failed'}
+          & node.exe --test --test-reporter=tap "$m3\serial-bootstrap-peer.test.mjs" 2>&1 | Tee-Object "$evidence\serial-bootstrap-peer.log"
+          if($LASTEXITCODE -ne 0){throw 'Synthetic serial ordinary bootstrap boundary test failed'}
+          $bootTap=Get-Content -LiteralPath "$evidence\serial-bootstrap-peer.log" -Raw
+          foreach($line in '# tests 4','# pass 4','# fail 0','# skipped 0'){if($bootTap -notmatch ('(?m)^'+[regex]::Escape($line)+'\r?$')){throw "Missing exact bootstrap boundary TAP $line"}}
           & $python (Join-Path $m3 'host-fixture-test.py')
           if($LASTEXITCODE -ne 0){throw 'Independent Paramiko host peer test failed'}
           & node.exe (Join-Path $m3 'smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\package-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual packaged connectivity gate failed'}
           $r=Get-Content -LiteralPath "$evidence\package-connectivity.json" -Raw | ConvertFrom-Json
+          $ordinary=$r.ordinaryInput
+          $sshInput=@($ordinary.events | Where-Object {$_.type -ceq 'input'})
+          if($ordinary.kind -cne 'ssh' -or !$ordinary.peerVerified -or !$ordinary.stillFocused -or $ordinary.overflow -or $ordinary.bytes -ne 22 -or $sshInput.Count -ne 1 -or !$sshInput[0].trusted -or !$sshInput[0].target -or $sshInput[0].inputType -cne 'insertText' -or !$sshInput[0].dataMatches -or @($ordinary.events|Where-Object {$_.type -cnotin @('input','beforeinput')}).Count){throw 'Missing exact trusted actual ordinary SSH input (not paste) witness'}
+          $sshBoot=Get-Content -LiteralPath "$evidence\native-ssh-ordinary-bootstrap.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+          if(!$sshBoot.pass -or !$sshBoot.renderedEchoVerified -or ($sshBoot.sshEvents -join ',') -cne ($r.sshEvents -join ',') -or ($sshBoot.ordinaryInput|ConvertTo-Json -Depth 10 -Compress) -cne ($ordinary|ConvertTo-Json -Depth 10 -Compress)){throw 'Missing standalone exact original SSH ordinary input/echo evidence'}
+          $ser=$r.gui.serialOrdinaryBootstrap
+          foreach($k in 'pass','syntheticNativeBoundary','renderedEcho','noExtraTX','exactNativeEcho','closedReleased','nativeBindingRestored','configUnchanged','priorSSHRestored'){if($ser.$k -ne $true){throw "Missing actual synthetic ordinary serial bootstrap $k"}}
+          if($ser.physicalSerialOpenTested -ne $false -or $ser.physicalSerialRxTxTested -ne $false -or $ser.port -cne 'COM293' -or $ser.opens.Count -ne 1 -or $ser.opens[0].baudRate -ne 115200 -or $ser.opens[0].dataBits -ne 8 -or $ser.opens[0].stopBits -ne 1 -or $ser.opens[0].parity -cne 'none'){throw 'Wrong exact isolated synthetic serial ordinary bootstrap boundary'}
+          if($ser.txBytes -ne $ser.expectedTXBytes -or $ser.txSHA256 -cne $ser.expectedTXSHA256 -or $ser.echoBytes -ne $ser.expectedEchoBytes -or $ser.echoSHA256 -cne $ser.expectedEchoSHA256 -or $ser.txSHA256 -notmatch '^[0-9a-f]{64}$' -or $ser.echoSHA256 -notmatch '^[0-9a-f]{64}$'){throw 'Synthetic actual serial ordinary TX/RX digest mismatch'}
+          $serialInput=@($ser.inputProof.events|Where-Object {$_.type -ceq 'input'})
+          if(!$ser.inputProof.peerVerified -or !$ser.inputProof.stillFocused -or $ser.inputProof.overflow -or $ser.inputProof.kind -cne 'serial' -or $serialInput.Count -ne 1 -or !$serialInput[0].trusted -or !$serialInput[0].target -or $serialInput[0].inputType -cne 'insertText' -or !$serialInput[0].dataMatches -or @($ser.inputProof.events|Where-Object {$_.type -cnotin @('input','beforeinput')}).Count -or !(Test-Path (Join-Path $evidence 'native-serial-ordinary-bootstrap.json'))){throw 'Missing exact trusted actual synthetic serial input (not paste) witness'}
+
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
