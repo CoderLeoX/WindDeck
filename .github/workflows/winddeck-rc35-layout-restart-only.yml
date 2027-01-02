@@ -1,0 +1,114 @@
+name: WindDeck RC35 supplemental native layout restart (immutable package)
+on:
+  push:
+    branches: [rc35-layout-restart-only]
+    paths:
+      - '.github/workflows/winddeck-rc35-layout-restart-only.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
+jobs:
+  binding-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact independent QA branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          path: checkpoint
+          persist-credentials: false
+      - name: Validate one immutable binding before Windows fan-out
+        shell: bash
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          cd checkpoint
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path('ci/winddeck-package-smoke/release-binding.json')
+          raw=p.read_bytes()
+          if hashlib.sha256(raw).hexdigest()!=os.environ['WD_BINDING_SHA256']: raise SystemExit('Wrong immutable release binding')
+          lock=json.loads(raw)
+          script=pathlib.Path('ci/winddeck-package-smoke/release-binding-preflight.py')
+          if hashlib.sha256(script.read_bytes()).hexdigest()!=lock['scripts']['preflight_sha256']: raise SystemExit('Wrong binding preflight script')
+          PY
+          python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
+  restart-only:
+    needs: binding-preflight
+    outputs:
+      evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
+      evidence_digest: ${{ steps.acceptance_evidence.outputs.artifact-digest }}
+    runs-on: windows-2022
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact independent CI branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          path: checkpoint
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Node x64
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903
+        with:
+          node-version: '22.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify exact source evidence and same immutable package
+        shell: powershell
+        env:
+          GH_ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $fixture=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\rc9-exact.ps1'
+          $bindingPath=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke\release-binding.json'
+          if((Get-FileHash -LiteralPath $bindingPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:WD_BINDING_SHA256){throw 'Wrong immutable release binding'}
+          $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
+          & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
+      - name: Actual isolated float restart and restored legacy right dock (supplemental only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
+          $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
+          $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
+          if($archive.Count -ne 1){throw 'Expected one portable ZIP'}
+          $extract=Join-Path $env:RUNNER_TEMP ('layout-restart-only-'+[guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
+          $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
+          $fixtureHashes=[ordered]@{
+              'rc35-layout-restart-only.mjs'='4c4fdaaf5f2bc8c67a36fe908a3fb42964549c21d308ec19e4feb325c4ae37be'
+              'rc35-36-layout-native.mjs'='087de7c913270af5426dc7e5f8673cf18279213848e5c4e14b1344f778ec6219'
+              'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
+              'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
+              'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
+          }
+          foreach($name in $fixtureHashes.Keys){
+            if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash.ToLowerInvariant() -cne $fixtureHashes[$name]){throw "Wrong exact supplemental fixture: $name"}
+          }
+          & node.exe (Join-Path $m3 'rc35-layout-restart-only.mjs') --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY | Tee-Object "$evidence\rc35-layout-restart-only-result.json"
+          if($LASTEXITCODE -ne 0){throw 'Actual package supplemental layout restart failed'}
+          $r=Get-Content -LiteralPath "$evidence\rc35-layout-restart-only-evidence.json" -Raw | ConvertFrom-Json
+          if($r.pass -ne $true -or $r.scope -cne 'RC35 floating and legacy right-dock restart only; NOT full Workbench' -or $r.syntheticNoSessions -ne $true -or $r.physicalDevice -ne $false){throw 'Wrong native supplemental restart evidence scope'}
+          foreach($name in 'floatActualProcessRestart','legacyRightDockOriginalWidth','noSessionRecovery','noTerminalTXPossible','configUnchanged','zeroLayoutErrors','realLegacyPathsAbsent','externalConfigOverridesIgnored'){if($r.checks.$name -ne $true){throw "Missing supplemental restart check $name"}}
+          if(!$r.first.pid -or !$r.restarted.pid -or $r.first.pid -eq $r.restarted.pid -or !$r.first.normal -or !$r.restarted.normal -or !$r.first.isolatedPortableIdentity -or !$r.restarted.isolatedPortableIdentity -or $r.first.name -cne 'WindDeck' -or $r.restarted.name -cne 'WindDeck'){throw 'New exact process identity not witnessed'}
+          if(!$r.floating.pass -or !$r.floating.noSessionRecovery -or !$r.floating.configUnchanged -or $r.prepared.includeToolbar -ne $false -or $r.prepared.configSha256 -cnotmatch '^[0-9a-f]{64}$' -or $r.prepared.configBytes -le 0){throw 'Floating restart config or recovery witness missing'}
+          if($r.prepared.side -cne 'right' -or $r.floating.restartedFloating.side -cne 'right' -or $r.floating.restartedFloating.floating -cne 'true' -or $r.floating.restartedFloating.point -cne $r.prepared.rawPoint -or $r.floating.restoredOldDock.floating -cne 'false' -or $r.floating.restoredOldDock.side -cne 'right' -or $r.floating.restoredOldDock.width -cne $r.prepared.width -or $r.floating.restoredOldDock.pin -cne $r.prepared.pin){throw 'Persisted floating point or restored previous dock preference mismatch'}
+          foreach($d in @($r.beforeDock,$r.afterDock)){if($d.side -cne 'right' -or $d.innerWidth -ne 1280 -or $d.sessionTabs -ne 0 -or $d.focus -cne 'false' -or $d.documentWidth -gt ($d.innerWidth+1) -or [math]::Abs($d.sidebarWidth-$d.width) -gt 2){throw 'Legacy exact right-dock geometry mismatch'}}
+          if($r.beforeDock.width -ne $r.afterDock.width -or @($r.clicks).Count -ne 2 -or @($r.clicks|Where-Object {!$_.witness.trusted -or !$_.witness.within -or $_.witness.button -ne 0}).Count -ne 0){throw 'Old dock width or actual trusted Dock clicks missing'}
+      - name: Preserve supplemental layout restart evidence
+        id: acceptance_evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: winddeck-rc35-layout-restart-only-evidence
+          path: ${{ runner.temp }}/windterm-build-evidence
+          if-no-files-found: error
+          retention-days: 7
