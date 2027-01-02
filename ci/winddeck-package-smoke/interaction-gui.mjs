@@ -15,7 +15,7 @@ import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
 import {verifyRC28WindTermImport} from './rc28-windterm-import-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
-export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile,clipboardOnly=false}){
+export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile,onekeyOnly=false}){
  const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
@@ -52,18 +52,22 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
   await prepareRC25NavigatorCatalog(cdp,{wait,click,text})
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
-  if(clipboardOnly){
-   // Dedicated supplemental gate: exact same clipboard fixture, fresh zero-peer
-   // state and native helpers. This is not a substitute for Workbench history.
+  if(onekeyOnly){
+   // Supplemental actual native gate on fresh, zero-peer state. The exact
+   // historical full Workbench fixture remains separately mandatory.
    assert.deepEqual(await connections(),[])
-   evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-clipboard-native-progress.json'),JSON.stringify(value,null,2))}})
-   evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
-   evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
+   evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+   evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
    const peers=await connections()
-   assert.equal(peers.length,3)
-   for(const s of peers)assert.equal((await status()).sessions[s].closed,true)
-   await wait('all dedicated clipboard panes closed',()=>cdp.eval('document.querySelectorAll("ssh-tab").length===0'))
-   evidence.clipboardOnly=true;evidence.pass=true
+   assert.deepEqual(peers,['A1','A2','B1'])
+   const expected=Buffer.from(evidence.rc33OneKey.exactTXHex,'hex')
+   for(const peer of peers){
+    assert.equal((await status()).sessions[peer].closed,true)
+    await exact(peer,peer==='A2'?expected:Buffer.alloc(0))
+   }
+   evidence.onekeyWire={A1:(await tx('A1')).length,A2:(await tx('A2')).toString('hex'),B1:(await tx('B1')).length,allOwnedPeersClosed:true}
+   await wait('all dedicated OneKey panes closed',()=>cdp.eval('document.querySelectorAll("ssh-tab").length===0'))
+   evidence.onekeyOnly=true;evidence.pass=true
    if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2))
    return evidence
   }

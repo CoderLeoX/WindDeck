@@ -19,7 +19,7 @@ import {parseArgs} from 'node:util'
 import {poll,delay,fixtureConfig,snapshot,CDP,samePath,inside,SSH_EVENTS,checkEventPrefix,validatePage,watchChild,stopOwned,portableFixturePaths} from './smoke-lib.mjs'
 import {openGuiSsh,waitRenderedText,layoutErrorCount} from './gui-smoke-lib.mjs'
 import {discoverPrograms,installOutboundGate,removeOutboundGate,checkListener,artifactProcesses} from './win-isolation.mjs'
-const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},'clipboard-only':{type:'boolean',default:false},evidence:{type:'string'},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
+const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},'onekey-only':{type:'boolean',default:false},evidence:{type:'string'},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
 assert.equal(process.platform,'win32','Only run installed-package smoke on disposable Windows runner')
 assert.ok(process.env.GITHUB_ACTIONS==='true'||process.env.ALLOW_DISPOSABLE_SMOKE==='yes','Require isolated runner acknowledgement')
 for(const k of ['exe','expected-name','config-env'])assert.ok(a[k],k+' required')
@@ -144,9 +144,9 @@ try{
  if(native?.nativeProbeFailure)throw Error('Packaged native '+native.nativeProbeFailure+' '+native.errorType+': '+native.errorText)
  assert.ok(native.sameModules,'Actual rendered modules differ from package-resolved modules');assert.ok(inside(identity.resources,native.sshPath)&&inside(identity.resources,native.serialPath));assert.ok(typeof native.sshBinary==='string'&&typeof native.serialBinary==='string'&&inside(identity.resources,native.sshBinary)&&inside(identity.resources,native.serialBinary),'Actual packaged native binaries not loaded');assert.ok(native.kexCount>0);assert.ok(native.portsArePaths&&Number.isInteger(native.portCount))
  phase='actual-rc8-interaction-gui'
- guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password,configFile:fixturePaths.configFile,clipboardOnly:a['clipboard-only']})
+ guiEvidence=await verifyInteractionGui(cdp,{status,control,app,exe,env,run,nonce,evidenceDir:a.evidence,recordingDir,password,configFile:fixturePaths.configFile,onekeyOnly:a['onekey-only']})
  assert.ok(guiEvidence.pass);guiEvidence.layoutErrors=layoutErrorCount(cdp.events);assert.equal(guiEvidence.layoutErrors,0)
- if(a['clipboard-only']){assert.equal(guiEvidence.clipboardOnly,true)}else{
+ if(a['onekey-only']){assert.equal(guiEvidence.onekeyOnly,true)}else{
  restartDiagnostic.started=Date.now();restartPhase('rc14-restart-preconditions')
  assert.equal(guiEvidence.dockRestartPrepared?.right,true)
  assert.equal(guiEvidence.dockRestartPrepared?.originalPeersClosed,true)

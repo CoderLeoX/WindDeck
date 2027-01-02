@@ -1,7 +1,7 @@
-name: WindDeck RC33 actual Windows GUI clipboard safety (supplemental immutable package)
+name: WindDeck RC33 actual Windows OneKey safety (supplemental immutable package)
 on:
   push:
-    branches: [rc33-clipboard-native-isolated]
+    branches: [rc33-onekey-native-isolated]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
           if hashlib.sha256(script.read_bytes()).hexdigest()!=lock['scripts']['preflight_sha256']: raise SystemExit('Wrong binding preflight script')
           PY
           python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
-  clipboard-control:
+  onekey-control:
     needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
@@ -72,7 +72,7 @@ jobs:
           $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
-      - name: Actual mapped and native Windows clipboard control safety
+      - name: Actual explicit OneKey authoring, cancel, stale target and exact wire safety
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -102,12 +102,12 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='888c8dbd6c763ceb14b5a8e8b25f4c727510f0070196e36c3a13a0712d535f9e'
+              'interaction-gui.mjs'='bce606535056bff7be1cfefa267768c4981264ff0ba12a03238a0a392ed98a91'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='79779b61be6c99c2ef5af8b3397372fbf011d21eb9325bfcea5ad556116ffa2c'
+              'interaction-smoke.mjs'='591501e1c3d2912adab6e7cf17c4681127ac2318356c32fc834d5aa528b69dcf'
               'rc20-quickbar-native-confirm.ps1'='38e2249dc5775b6add7935b5fbae086655beed01c4e3acbf8da98f752fbe46e4'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -128,24 +128,23 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc20-quickbar-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
           if($parseErrors.Count -ne 0){throw 'Native exact multiline confirmation helper syntax failed'}
 
-          & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --clipboard-only --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
+          & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --onekey-only --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
           $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged GUI interaction evidence missing'}
-          if($r.gui.clipboardOnly -ne $true){throw 'Dedicated supplemental mode missing'}
-          foreach($k in 'rc33NativeClipboardControlCancelApproveSingleTX','rc33NativeClipboardTerminatorAndStaleApprovalZeroTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC33 native gate $k"}}
-          $clip=$r.gui.rc33Clipboard
-          foreach($k in 'pass','mappedAndNativePaths','readableDefaultCancel','exactSinglePayload','alternateWarningDisabled','embeddedTerminatorBothRejected','normalAndMultilineFramesExact','staleApprovalZeroTX','peerBZeroTX'){if($clip.$k -ne $true){throw "Missing RC33 clipboard witness $k"}}
-          if($clip.nativeDialogs.Count -ne 12 -or ($clip.nativeDialogs.action -join ',') -cne 'Observe,Cancel,Observe,Paste,Observe,Cancel,Observe,Paste,Observe,Paste,Observe,Paste' -or @($clip.nativeDialogs|Where-Object {!$_.pass -or !$_.defaultCancel -or !$_.matchingCommandText}).Count){throw 'RC33 actual owned clipboard prompt sequence missing'}
-          if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
-          if($clip.eventWitnesses.Count -ne 9 -or $clip.exactWrites.Count -ne 3 -or $clip.exactWrites[0] -cne $clip.exactWrites[1] -or $clip.exactWrites[0] -notmatch '^[0-9a-f]+0373616665$' -or $clip.exactWrites[2] -notmatch '^1b5b3230307e[0-9a-f]+0d6e6578741b5b3230317e$'){throw 'RC33 exact approved control and CR-framing evidence missing'}
-          if(!(Test-Path (Join-Path $evidence 'rc33-clipboard-native-after.png'))){throw 'Missing actual native clipboard screenshot'}
-      - name: Preserve actual dedicated clipboard evidence
+          if($r.gui.onekeyOnly -ne $true -or $r.gui.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend -ne $true){throw 'Dedicated supplemental OneKey mode missing'}
+          $one=$r.gui.rc33OneKey
+          foreach($k in 'explicitPreview','originalRowsPreserved','creatingSaveNoTX','otherPeerZero','priorPeersUnchanged'){if($one.$k -ne $true){throw "Missing RC33 OneKey witness $k"}}
+          foreach($modal in @($one.cancel,$one.stale,$one.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'Missing RC33 native OneKey exact dialogue witness'}}
+          if($one.exactTXHex -notmatch '^[0-9a-f]+0de4b8ade69687f09f99820d$'){throw 'Missing exact OneKey ASCII + Unicode + CR payload'}
+          if($r.gui.onekeyWire.A1 -ne 0 -or $r.gui.onekeyWire.B1 -ne 0 -or $r.gui.onekeyWire.A2 -cne $one.exactTXHex -or !$r.gui.onekeyWire.allOwnedPeersClosed){throw 'Missing exact fresh-only OneKey TX and closure evidence'}
+          if(!(Test-Path (Join-Path $evidence 'rc33-onekey-native-exact.png'))){throw 'Missing actual native OneKey screenshot'}
+      - name: Preserve actual dedicated OneKey evidence
         id: acceptance_evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc33-clipboard-native-isolated-evidence
+          name: winddeck-rc33-onekey-native-isolated-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
