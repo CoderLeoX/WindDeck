@@ -39,6 +39,11 @@ export class MultiHotkeyInputComponent {
         })
     }
 
+    trackHotkey (index: number, hotkey: Hotkey): string {
+        // The parent recreates Hotkey objects during change detection, including between pointerdown and mousedown.
+        return JSON.stringify([index, typeof hotkey.strokes === 'string' ? [hotkey.strokes] : hotkey.strokes])
+    }
+
     removeItem (index: number, event?: MouseEvent): void {
         if (event && event.button !== 0) { return } // Ignore non-left clicks
         this.hotkeys = this.hotkeys.filter((_, i) => i !== index)
