@@ -681,7 +681,8 @@ export class XTermFrontend extends Frontend {
                 active instanceof HTMLElement
                 && active !== this.xterm.textarea
                 && active.matches('input, textarea, select')
-                && ((tabHost?.contains(active) ?? false) || active.closest('ngb-modal-window') !== null)
+                // Sidebar form controls are outside the terminal host but own native editing.
+                && ((tabHost?.contains(active) ?? false) || active.closest('ngb-modal-window') !== null || !!active.closest('profile-tree')?.getClientRects().length)
             ) {
                 return
             }
