@@ -4,7 +4,7 @@ if($env:GITHUB_ACTIONS -ne 'true'){throw 'Disposable Actions Windows runner only
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne '29bb2c5a587435187a363034749ef378d7a2e98a4404d09fe4e389a59cb3441f'){throw 'Unexpected immutable repaired RC24 portable'}
+if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne '4547a23f577ea200644f67e9e5968d6481385456ccab569a3ebae42a10a85c83'){throw 'Unexpected immutable repaired RC33 portable'}
 $extract=Join-Path $env:RUNNER_TEMP ('serial-soak-exact-'+[guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
 $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
@@ -37,7 +37,7 @@ try{
   if($s.phases.Count -ne 1 -or $s.phases[0].kind -cne 'actual-same-port-writer-reuse' -or $s.phases[0].nativeOpens.Count -ne 2){throw 'Missing verified same-port writer continuity'}
   foreach($id in 'A1','A2'){if($s.routes.$id.count -ne $s.frozenCounts.$id.count -or $s.routes.$id.rawSHA256 -cne $s.frozenCounts.$id.sha -or $s.routes.$id.textSHA -cne $s.frozenCounts.$id.textSHA){throw "Exact frozen $id generation evidence absent"}}
   foreach($cp in $s.checkpoints){if(!$cp.native.processes.Count -or $cp.native.total.privateBytes -le 0 -or $cp.native.total.workingSet -le 0 -or $cp.native.total.handles -le 0){throw 'Missing exact process resource sample'}}
-  "RC24 actual synthetic COM293 30-minute soak PASS, natural local midnight=$($s.calendar.naturalMidnight); RAW=$($s.throughput.rawBytes)B Text=$($s.throughput.textBytes)B, 1MiB rotations, zero TX, exact same-port reconnect and Stop freeze. Physical COM not tested."|Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+  "RC33 actual synthetic COM293 30-minute soak PASS, natural local midnight=$($s.calendar.naturalMidnight); RAW=$($s.throughput.rawBytes)B Text=$($s.throughput.textBytes)B, 1MiB rotations, zero TX, exact same-port reconnect and Stop freeze. Physical COM not tested."|Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8
 }finally{
   Remove-Item Env:WD_SERIAL_EXPECT_MIDNIGHT,Env:WD_SERIAL_EXPECT_START_DATE,Env:WD_SERIAL_EXPECT_END_DATE,Env:WD_SERIAL_EXPECT_OFFSET -ErrorAction SilentlyContinue
   if($changed){Set-TimeZone -Id $original;[TimeZoneInfo]::ClearCachedData()}
