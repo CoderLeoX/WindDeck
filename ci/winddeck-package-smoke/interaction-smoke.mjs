@@ -1,3 +1,4 @@
+import {verifyRC35LayoutAfterRestart} from './rc35-36-layout-native.mjs'
 import {verifyRC28QuickBarMultilineAfterRestart} from './rc28-quickbar-multiline-native.mjs'
 import {verifyRC26QuickBarRemoveAfterRestart} from './rc26-quickbar-remove-native.mjs'
 import {verifyRC28WindTermImportAfterRestart} from './rc28-windterm-import-native.mjs'
@@ -178,6 +179,11 @@ try{
  await poll(()=>{appWatch.check();return normal||cdp.events.some(x=>x.includes('TABBY_NORMAL_BOOTSTRAP_COMPLETE'))},15000)
  restartPhase('rc14-restart-content-size')
  await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setContentSize(1280,660);return true})()`)
+ restartPhase('rc35-actual-floating-restored')
+ const floatingWait=(label,fn)=>poll(fn,20000,100).catch(e=>{throw Error(label+': '+e.message)})
+ const floatingShot=async name=>{if(a.evidence){await cdp.call('Page.enable');const png=Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png',fromSurface:true})).data,'base64');assert.ok(png.length>1000&&png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));await writeFile(join(a.evidence,name),png)}}
+ guiEvidence.rc35FloatingRestart=await verifyRC35LayoutAfterRestart(cdp,{wait:floatingWait,configFile:fixturePaths.configFile,evidence:guiEvidence.rc35FloatingRestartPrepared,shot:floatingShot})
+ guiEvidence.checks.rc35NativeFloatingRestoresActualProcessAndOldDock=true
  restartPhase('rc14-restart-dock-geometry')
  const restartedDock=await poll(async()=>{appWatch.check();const sample=await cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),m=document.querySelector('.window>.content.main'),g=t?.querySelector('.grabber');const witness={innerWidth,innerHeight,tree:!!t,main:!!m,grabber:!!g,visible:!!t?.getClientRects().length,treeRight:t?.classList.contains('workspace-dock-right')??false,treeRect:t?{left:t.getBoundingClientRect().left,width:t.getBoundingClientRect().width}:null,mainLeft:m?.getBoundingClientRect().left??null,grabberLeft:g?.getBoundingClientRect().left??null};if(!t||!m||!g||!t.getClientRects().length||innerWidth!==1280)return {witness,result:null};const tr=t.getBoundingClientRect(),mr=m.getBoundingClientRect(),gr=g.getBoundingClientRect();if(!t.classList.contains('workspace-dock-right')||mr.left>=tr.left||gr.left>tr.left+2)return {witness,result:null};return {witness,result:{storedSide:localStorage.profileTreeDockSide,storedWidth:Number(localStorage.profileTreeWidth??300),sidebarWidth:tr.width,contentWidth:mr.width,sessionTabs:document.querySelectorAll('ssh-tab,serial-tab').length,focus:document.querySelector('.workspace-focus-toggle')?.getAttribute('aria-pressed'),documentWidth:document.documentElement.scrollWidth,innerWidth}}})()`);restartDiagnostic.dockSamples.push({at:new Date().toISOString(),...sample.witness});if(restartDiagnostic.dockSamples.length>10)restartDiagnostic.dockSamples.shift();return sample.result},20000)
  restartPhase('rc14-restart-dock-assertions')

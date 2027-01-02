@@ -1,3 +1,4 @@
+import {verifyRC35FloatingSidebar,prepareRC35LayoutRestart} from './rc35-36-layout-native.mjs'
 import {verifyRC33Clipboard} from './rc33-clipboard-native.mjs'
 import {verifyRC34AutoHide} from './rc34-autohide-native.mjs'
 import {verifyRC34Search} from './rc34-search-native.mjs'
@@ -454,6 +455,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.rc34Autohide=await verifyRC34AutoHide(cdp,{wait,dockTrustedClick,dockTo,activateFocus,key,q,layoutButton,layoutMenuItem,treeSearch,pane,focusS,connections,status,tx,exact,configFile,shot})
   evidence.checks.rc34NativeAutoHidePreservesViewportTreeAndHeldEscapeNoTX=true
   evidence.checks.rc34NativeAutoHideMirrorsFocusAndPinWithoutConfigChange=true
+  evidence.rc35Floating=await verifyRC35FloatingSidebar(cdp,{wait,dockTrustedClick,activateFocus,key,pane,focusS,focusTextarea,connections,status,tx,exact,configFile,shot})
+  evidence.checks.rc35NativeFloatingViewportIdentityAndHeldKeysZeroTX=true
 
 
   // RC20 additive: menu actions must target existing tabs/panes, not launch
@@ -2349,6 +2352,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   assert.equal(await cdp.eval('document.querySelectorAll("ssh-tab").length'),0)
   evidence.dockRestartPrepared={right:true,storedSide:restartDock.storedSide,storedWidth:restartDock.storedWidth,originalPeersClosed:true}
   await shot('rc14-dock-before-restart.png')
+  evidence.rc35FloatingRestartPrepared=await prepareRC35LayoutRestart(cdp,{wait,configFile,includeToolbar:false,shot})
   evidence.pass=true;if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2));return evidence
  }catch(error){if(evidenceDir){let fixtureDom;try{fixtureDom=await cdp.eval(`(()=>({width:innerWidth,sidebar:!!document.querySelector('profile-tree'),rows:[...document.querySelectorAll('profile-tree a.tree-item[data-tree-depth]')].map(e=>({text:e.textContent.trim(),depth:e.dataset.treeDepth,next:e.nextElementSibling?.className,expanded:e.getAttribute('aria-expanded')})),active:document.activeElement?.tagName,locked:document.querySelectorAll('.log-browse-resume').length}))()`);await shot('rc8-interaction-failure.png')}catch{};await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify({...evidence,fixtureDom,failed:String(error?.message??error)},null,2))};throw error}
  finally{await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command','Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.Clipboard]::Clear()'],{windowsHide:true,timeout:10000});await writeFile(control,'STOP')}
