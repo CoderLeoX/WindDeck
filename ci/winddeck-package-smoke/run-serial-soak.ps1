@@ -4,7 +4,7 @@ if($env:GITHUB_ACTIONS -ne 'true'){throw 'Disposable Actions Windows runner only
 $out=Join-Path $env:RUNNER_TEMP 'windterm-unsigned-packages'
 $evidence=Join-Path $env:RUNNER_TEMP 'windterm-build-evidence'
 $archive=@(Get-ChildItem $out -File -Filter '*-portable-x64-with-crt.zip')
-if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne '4547a23f577ea200644f67e9e5968d6481385456ccab569a3ebae42a10a85c83'){throw 'Unexpected immutable repaired RC33 portable'}
+if($archive.Count -ne 1 -or (Get-FileHash -LiteralPath $archive[0].FullName -Algorithm SHA256).Hash -ne 'c95b2cc5cb72cb34659c87ae7eb7a7fd136d380b65585dfd6f73b063ef1aa26b'){throw 'Unexpected immutable repaired RC33 portable'}
 $extract=Join-Path $env:RUNNER_TEMP ('serial-soak-exact-'+[guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $extract
 $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
