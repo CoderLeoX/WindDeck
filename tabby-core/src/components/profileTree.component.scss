@@ -67,11 +67,29 @@ input {
         }
 
         .open-session-group-label {
+            display: block;
+            width: 100%;
+            text-align: left;
+            padding: .12rem .25rem;
             font-size: .72rem;
             color: var(--theme-secondary-fg);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        .open-session-group-label:focus-visible {
+            outline: 2px solid var(--theme-primary);
+            outline-offset: -2px;
+        }
+
+        .open-session-group-children[hidden] {
+            display: none !important;
+        }
+
+        .open-session-drop-target {
+            outline: 2px solid var(--theme-primary);
+            outline-offset: -2px;
         }
 
         .open-session-split {
