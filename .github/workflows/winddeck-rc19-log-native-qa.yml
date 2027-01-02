@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '2e56ae8edf6b86b69e91edefd2bed5a87067eebb387f2a83aaabe9f92fd7ff98'
+  WD_BINDING_SHA256: 'a3b78eb92aa779a9b4efd66174eb0202dd605593b4da308e7594e910216a63b2'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
