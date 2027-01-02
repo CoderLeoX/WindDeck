@@ -1,7 +1,7 @@
-name: WindDeck RC34 immutable Windows pane and address acceptance
+name: WindDeck RC35 immutable Windows pane and address acceptance
 on:
   push:
-    branches: [rc34-connection-address-qa]
+    branches: [rc35-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,8 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'a3b78eb92aa779a9b4efd66174eb0202dd605593b4da308e7594e910216a63b2'
+  WINDDECK_REQUIRE_CONTEXT_LOG_FORMAT: '1'
+  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -184,7 +185,8 @@ jobs:
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='5af3e31638281ef546ead72d09b1c6366473a518c6977bb987cb4425253ceb1a'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
-              'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
+              'serial-profile-gui.mjs'='b751b74a3f562aad780f454665cf6a180d2c9df791383c63749ed5aa44f88c83'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
               'pane-connection-serial-gui.mjs'='f303550e8234f2f844c183e25800ff9136ddc68ea0a3bfb429025f260e75c4e1'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
@@ -213,6 +215,7 @@ jobs:
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
+          if(!$r.gui.serialProfile.contextLogSavedSerialForm.trustedPreset -or !$r.gui.serialProfile.contextLogSavedSerialForm.noPhysicalOpen){throw 'Missing RC35 native contextual serial saved form'}
           $x=$r.gui.xmodem1k
           # Exact single-dispatch Cancel target proof from both actual cases.
           $cancelClicks=@($x.clickAttempts|Where-Object {$_.label -ceq 'Cancel'})
