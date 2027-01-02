@@ -1,7 +1,7 @@
-name: WindDeck RC31 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
+name: WindDeck RC34 exact native Log, serial Ctrl+C, XMODEM/YMODEM upload and receive acceptance
 on:
   push:
-    branches: [rc31-log-native-exact-qa]
+    branches: [rc34-log-native-exact-qa]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '353a6661baf7159fdf8913fd7fe1a3439e5ecdbc4ed870530c71121fd93c9d59'
+  WD_BINDING_SHA256: '2e56ae8edf6b86b69e91edefd2bed5a87067eebb387f2a83aaabe9f92fd7ff98'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -46,7 +46,7 @@ jobs:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - name: Checkout exact independent CI branch
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
@@ -90,10 +90,12 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
+              'zmodem-receive-gui.mjs'='882a4eac9f410c745535761ad2e8718112df0d18a82f57fa115700826c11e932'
+              'rc32-zmodem-receive-native-dialog.ps1'='e642906d3896ee376128c8d7601acc989472ebf3b293da6b51ccf66e3b5051bf'
               'host-fixture-test.py'='00d95e068fed62e38d60c4fc9aff46d02a903a0814c69644237dcfab73f1a37c'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'smoke-lib.test.mjs'='3f204bcadd72b298f82bf1f15925ea49074162a39b509ee672b0bf4e598968cf'
-              'xmodem-package-smoke.mjs'='d90cdd2ecf8e981257f36578d5fcddca5596d445ebf5ef51b431be9e158bcbea'
+              'xmodem-package-smoke.mjs'='f61ca1d64f686a31f43d002a165232c41311a9af1d6689165d2b1ee7cdc6eb9a'
               'ssh_fixture.py'='9f5dc5c76c1d87895461315fb19bd2d3818aeffe740d6310a7c3fe77eab52836'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
@@ -246,6 +248,21 @@ jobs:
             if($case.name -in @('cancel-button','cancel-ctrlc','late','drain-failure') -and (!$case.closed -or !$case.heldDrain -or !$case.releasedDrain -or !$case.finalAck -or $case.lateBytes -ne $case.lateDelivered)){throw 'YMODEM held native final ACK failure/cancel/quarantine proof missing'}
           }
           if(!(Test-Path (Join-Path $evidence 'rc27-ymodem-receive-gui.json'))){throw 'Missing independent YMODEM receive actual GUI JSON evidence'}
+          $zr=$r.gui.zmodemReceive
+          if(!$zr.pass -or !$zr.independentPythonCrc -or !$zr.syntheticNativeBoundary -or $zr.physicalSerialOpenTested -ne $false -or $zr.physicalSerialRxTxTested -ne $false){throw 'Missing RC32 actual ZMODEM receive scope and CRC proof'}
+          foreach($k in 'unarmedZeroTX','confirmCancelZeroTX','success16','success32','destinationRaceNoOverwrite','protocolExcludedRawAndTextExact','cleanupNativeFilesAndDenyBoundary'){if($zr.checks.$k -ne $true){throw "Missing RC32 ZMODEM receive actual gate $k"}}
+          foreach($success in @($zr.success16,$zr.success32)){if($success.bytes -ne 1025 -or $success.sha256 -cne '6f3ffe215809bd9f15d621207f962185c1f3a44eafe9114e1ebb4bdd45d6c18b' -or ($success.writes -join ',') -cne '21,21,21,20,20,21,20'){throw 'Wrong exact ZMODEM receive payload or writes'}}
+          if($zr.peer.active -ne $false -or $zr.peer.opens.Count -ne 1 -or $zr.peer.opens[0].path -cne 'COM298' -or $zr.peer.opens[0].baudRate -ne 115200 -or $zr.peer.scenarios.Count -ne 6 -or @($zr.peer.faults).Count -ne 0 -or @($zr.peer.unexpectedTx).Count -ne 0 -or $zr.peer.unarmedDelivered -ne $zr.peer.unarmedBytes){throw 'Missing RC32 synthetic deny boundary'}
+          if(($zr.peer.scenarios.name -join ',') -cne 'success16,success32,race,replay,overlap,conflict' -or ($zr.peer.scenarios[2].writes -join ',') -cne '21,21,20,20,21,20' -or !$zr.peer.scenarios[2].finalAck -or !$zr.peer.scenarios[2].heldTrailer){throw 'Missing RC32 exact collision and wire proof'}
+          if($zr.nativeDialogs.Count -ne 14 -or ($zr.nativeDialogs.action -join ',') -cne 'SaveSelect,ConfirmCancel,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive,SaveSelect,ConfirmReceive'){throw 'Wrong RC32 actual native dialog sequence'}
+          foreach($n in $zr.nativeDialogs){if(!$n.pass -or !$n.owned){throw 'RC32 ZMODEM native dialogue not owned and successful'};if($n.action -eq 'SaveSelect'){if(!$n.ownedFocusedEdit -or !$n.nativePointerFocus -or !$n.keyboardInput){throw 'Missing exact native save focus proof'}}else{if(!$n.defaultCancel -or !$n.exactPrompt -or !$n.exactEndpoint -or !$n.exactDestination){throw 'Missing exact native receive consent'}}}
+          if($zr.logging.rawBytes -ne 31 -or $zr.logging.rawSHA256 -cne 'db17a3dc4ab55f29b357b6b1b230d8ed56435d4a5dc3e1ea720bdeaf35f282f4' -or $zr.logging.protocolExcludedBytes -ne 6916 -or !$zr.logging.exactOrdinary -or $zr.logging.textSHA256 -notmatch '^[0-9a-f]{64}$'){throw 'Wrong RC32 normal RX/protocol exclusion proof'}
+          foreach($k in 'duplicateReplayExactNoDuplicateBytes','partialOverlapValidatedAndOnlyTailAppended','conflictingReplayRejectedNoFileNoAck'){if($zr.checks.$k -ne $true){throw "Missing RC33 native ZMODEM replay gate $k"}}
+          if(@($zr.checks.PSObject.Properties).Count -ne 10 -or @($zr.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 10 RC33 receive checks'}
+          foreach($ok in @($zr.replay,$zr.overlap)){if($ok.bytes -ne 1025 -or $ok.sha256 -cne '6f3ffe215809bd9f15d621207f962185c1f3a44eafe9114e1ebb4bdd45d6c18b'){throw 'RC33 replay/overlap exact file mismatch'}}
+          $replay=$zr.peer.scenarios[3];$overlap=$zr.peer.scenarios[4];$conflict=$zr.peer.scenarios[5]
+          if(!$replay.finalAck -or !$overlap.finalAck -or $replay.step -ne 7 -or $overlap.step -ne 6 -or ($replay.writes -join ',') -cne '21,21,20,20,20,21,20' -or ($overlap.writes -join ',') -cne '21,21,20,20,21,20' -or $conflict.step -ne 3 -or ($conflict.writes -join ',') -cne '21,21,20' -or $conflict.finalAck -ne $false -or !$conflict.closed){throw 'RC33 exact replay acknowledgements/conflict quarantine missing'}
+          if(!(Test-Path (Join-Path $evidence 'rc32-zmodem-receive-gui.json'))){throw 'Missing independent RC32 ZMODEM receive JSON'}
           $z=$r.gui.zmodemUpload
           if(!$z.pass -or !$z.independentPythonCrc -or $z.physicalSerialOpenTested -ne $false -or $z.physicalSerialRxTxTested -ne $false -or $z.source.bytes -ne 1025 -or $z.source.sha256 -cne 'da32dd07522cdf12e6486bced6ef6a956730382210ad4193f0112a9c76b15436'){throw 'Actual ZMODEM source and synthetic scope proof missing'}
           foreach($check in @('unarmedZeroTX','heldReleaseOnlyDefaultCancelZeroTX','preDrainNoReplay','rewind-crc16','rewind-crc32','remoteProtectRequestAndNoOverwriteSimulation','cancel-button','cancel-ctrlc','drain-failure','late','cleanupSourceNativeHandlesAndDenyBoundary')){
