@@ -65,7 +65,29 @@ export async function verifyRC25Navigator(cdp,ctx){
  const beforeConfig=await readFile(configFile)
  const beforeCollapse=await cdp.eval('localStorage.profileGroupCollapsed')
  const isOpen=()=>cdp.eval('!!document.querySelector('+js(modal)+')')
- const open=async()=>{await click(q(opener));await wait('actual Browse sessions modal',isOpen);await wait('RC25 search initial focus',()=>cdp.eval('document.activeElement===document.querySelector('+js(search)+')'))}
+ // A detached modal's old hidden/finally cleanup still owns its launcher for
+ // a turn. The actual Angular fixture proved 40/40 detaches before release,
+ // with two ignored immediate trusted clicks in twenty repetitions. Wait for
+ // ordinary UI clearance and a stable real hit before the single positive click;
+ // never retry a dispatched click or bypass any held-key refusal below.
+ const open=async()=>{
+  const sample=begin=>cdp.eval(`(()=>{const e=document.querySelector(${js(opener)});if(!e||!e.isConnected||e.disabled||e.closest('[inert]')||!e.getClientRects().length||document.querySelector('ngb-modal-window,ngb-modal-backdrop'))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(!e.contains(document.elementFromPoint(x,y)))return null;if(${begin})window.__wdNavigatorOpenerCandidate=e;return {same:window.__wdNavigatorOpenerCandidate===e,x,y,w:r.width,h:r.height}})()`)
+  const observed=await wait('exact stable modal-free Browse sessions launcher',async()=>{
+   const before=await sample(true);if(!before?.same)return null
+   const started=Date.now()
+   await cdp.call('Input.dispatchMouseEvent',{x:before.x,y:before.y,type:'mouseMoved',button:'none',buttons:0});await delay(120)
+   const after=await sample(false);if(!after?.same||Date.now()-started<100||['x','y','w','h'].some(k=>Math.abs(before[k]-after[k])>=.5))return null
+   return {before,after,stableMs:Date.now()-started}
+  })
+  const p=observed.after
+  assert.equal(await cdp.eval(`(()=>{const e=document.querySelector(${js(opener)});if(!e||e!==window.__wdNavigatorOpenerCandidate||!e.isConnected||e.disabled||e.closest('[inert]')||document.querySelector('ngb-modal-window,ngb-modal-backdrop'))return false;const r=e.getBoundingClientRect();if(Math.abs(r.x+r.width/2-${p.x})>=.5||Math.abs(r.y+r.height/2-${p.y})>=.5||!e.contains(document.elementFromPoint(${p.x},${p.y})))return false;window.__wdNavigatorClick=null;e.addEventListener('click',ev=>{window.__wdNavigatorClick={trusted:ev.isTrusted,exact:e.contains(ev.target),button:ev.button}},{capture:true,once:true});return true})()`),true)
+  await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+  await cdp.call('Input.dispatchMouseEvent',{x:p.x,y:p.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+  const trusted=await wait('actual trusted exact Browse sessions launcher click',()=>cdp.eval('window.__wdNavigatorClick'))
+  assert.deepEqual(trusted,{trusted:true,exact:true,button:0})
+  out.openReadiness??=[];out.openReadiness.push({...observed,trusted})
+  await wait('actual Browse sessions modal',isOpen);await wait('RC25 search initial focus',()=>cdp.eval('document.activeElement===document.querySelector('+js(search)+')'))
+ }
  const close=async()=>{await key('Escape','Escape',27);await wait('Browse sessions closed',async()=>!(await isOpen()))}
  const describe=()=>cdp.eval('[...document.querySelectorAll('+js(rows)+')].map(e=>({title:e.querySelector(".open-finder-title")?.textContent.trim(),detail:e.querySelector(".open-finder-detail")?.textContent.trim(),action:e.querySelector(".text-bg-primary")?.textContent.trim(),active:e.getAttribute("aria-current")==="true",disabled:e.disabled}))')
  const filter=async value=>{

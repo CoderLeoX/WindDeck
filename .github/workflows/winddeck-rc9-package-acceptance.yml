@@ -90,7 +90,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'rc33-clipboard-native.mjs'='031c75128bfd0735730bba7d31993408890d24f635b554953b08cbc80811f175'
+              'rc33-clipboard-native.mjs'='11b13e3e2cf1b5ff6a856807ac974f3f9394f0febe535a3a9c1190dcb2390df7'
               'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
               'rc33-onekey-native.mjs'='4faf488f95b9297f02aaed2b035132b12de8954d8dcb02b80f018e075b0ad9c0'
@@ -99,7 +99,7 @@ jobs:
               'rc28-windterm-import-native.mjs'='a126ceb9fe245dc7434e3d868d46d4f26afc0c0f8be5858c02aef1d0721e3397'
               'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
-              'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
+              'rc25-navigator-gui.mjs'='cb73da24228b856b09a8e785b407306dbc6e63aae466cd79e496da45d25fc3f1'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
               'interaction-gui.mjs'='ceacbc2140b051308e202da9ee5734b34a58196135e4829111d0012ffb32e8bb'
@@ -289,6 +289,8 @@ jobs:
           foreach($modal in @($one.cancel,$one.stale,$one.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'Missing RC33 native OneKey exact dialogue witness'}}
           if($one.exactTXHex -notmatch '^[0-9a-f]+0de4b8ade69687f09f99820d$'){throw 'Missing exact OneKey ASCII + Unicode + CR payload'}
           $clip=$r.gui.rc33Clipboard
+          $removal=$clip.bindingRemoval
+          if(!$removal -or $removal.dispatchCount -ne 1 -or $removal.witnesses.Count -ne 1 -or $removal.witnesses[0].type -cne 'mousedown' -or !$removal.witnesses[0].trusted -or $removal.witnesses[0].button -ne 0 -or !$removal.witnesses[0].within -or $removal.witnesses[0].target -cne 'remove' -or (($removal.uiBefore|Sort-Object) -join ',') -cne 'Ctrl-Shift-V,Shift-Insert' -or ($removal.uiAfter -join ',') -cne 'Shift-Insert' -or ($removal.persisted -join ',') -cne 'Shift-Insert'){throw 'Missing one actual exact clipboard remove mousedown and persisted unrelated chord witness'}
           foreach($k in 'pass','mappedAndNativePaths','readableDefaultCancel','exactSinglePayload','alternateWarningDisabled','embeddedTerminatorBothRejected','normalAndMultilineFramesExact','staleApprovalZeroTX','peerBZeroTX'){if($clip.$k -ne $true){throw "Missing RC33 clipboard witness $k"}}
           if($clip.nativeDialogs.Count -ne 12 -or ($clip.nativeDialogs.action -join ',') -cne 'Observe,Cancel,Observe,Paste,Observe,Cancel,Observe,Paste,Observe,Paste,Observe,Paste' -or @($clip.nativeDialogs|Where-Object {!$_.pass -or !$_.defaultCancel -or !$_.matchingCommandText}).Count){throw 'RC33 actual owned clipboard prompt sequence missing'}
           if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
