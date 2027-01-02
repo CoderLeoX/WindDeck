@@ -56,7 +56,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // Supplemental actual native gate on fresh, zero-peer state. The exact
    // historical full Workbench fixture remains separately mandatory.
    assert.deepEqual(await connections(),[])
-   evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n})
+   evidence.rc33OneKey=await verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-onekey-draft-progress.json'),JSON.stringify(value,null,2))}})
    evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
    const peers=await connections()
    assert.deepEqual(peers,['A1','A2','B1'])
