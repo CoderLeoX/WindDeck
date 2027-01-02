@@ -1,7 +1,7 @@
-name: WindDeck RC31 immutable Windows pane and address acceptance
+name: WindDeck RC33 immutable Windows pane and address acceptance
 on:
   push:
-    branches: [rc31-connection-address-qa]
+    branches: [rc33-connection-address-qa]
     paths:
       - '.github/workflows/winddeck-rc19-connection-address-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '353a6661baf7159fdf8913fd7fe1a3439e5ecdbc4ed870530c71121fd93c9d59'
+  WD_BINDING_SHA256: '72ea8186ac6be57775a3a6d4b0df6c86c2404dffe0fb651aecf10ed4cd111d6c'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -304,9 +304,9 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'address-native-confirm.ps1'='6a12aa15a7a9b26d540311975012ea2d97a123aeaa5a39310e3c474d2547c511'
-              'address-entry-peer.py'='602383670bfdcf3591d650a6a7f4b529c029ff19b82f1a188c6848e637c1d3e1'
-              'address-entry-gui.mjs'='52ed128254d411550aeea550aee20f5915e0ac55a2d3a97a74131015532a2ada'
+              'address-native-confirm.ps1'='18ac8cceeb216ce3ca3f85b4346403033fdfc426a51c5879894228333ca4b6fc'
+              'address-entry-peer.py'='e2ca0fca6cd7305ecb5d8afd3a82e46b3f94f91781652633cb2715e3d2159fd2'
+              'address-entry-gui.mjs'='9e9d40269a98151818a1ff1c2e7bc27c717cf72d38ab3c0931d89aaec04068da'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
@@ -332,7 +332,11 @@ jobs:
           if(!$esc.trusted -or $esc.key -cne 'Escape' -or !$esc.address -or $esc.terminal -ne $false -or !$esc.editorClosed -or $esc.extraPeerTX -ne 0){throw 'Native Cancel trusted Escape was not zero-TX editor close'}
           $terminal=$r.gui.steps[3].deliberateTerminalEscape
           if(!$terminal.trusted -or $terminal.key -cne 'Escape' -or $terminal.address -ne $false -or !$terminal.terminal -or $terminal.drainHex -cne '1b' -or $terminal.bytes -ne 1 -or !$terminal.editorStillVisible -or $terminal.unexpectedTX -ne 0){throw 'Missing exact deliberate terminal positive-control evidence'}
-          if($r.gui.native.Count -lt 4 -or ($r.gui.native|Where-Object {$_.action -eq 'Connect'}|Measure-Object).Count -ne 1){throw 'Expected only one explicitly approved real native Connect'}
+          if($r.gui.native.Count -lt 8 -or ($r.gui.native|Where-Object {$_.action -eq 'Connect'}|Measure-Object).Count -ne 2){throw 'Expected exactly the approved IPv4 and IPv6 native Connect'}
+          $ipv6=$r.gui.rc32IPv6
+          foreach($k in 'independentIPv6OnlyLoopback','defaultCancelNoPeer','exactHostKey','passwordPrompt','exactEcho','canonicalRecent','configUnchanged'){if($ipv6.$k -ne $true){throw "Missing RC32 IPv6 proof $k"}}
+          if(!$ipv6.prefill.exact -or !$ipv6.prefill.allSelected){throw 'Missing exact IPv6 selected prefill'}
+          if(!(Test-Path (Join-Path $evidence 'address-approved-ipv6-echo.png'))){throw 'Missing IPv6 actual screenshot'}
           foreach($n in $r.gui.native){if(!$n.pass -or !$n.defaultCancel -or !$n.matchingDisclosure -or !$n.matchingEndpoint){throw 'Address native confirmation disclosure/default Cancel missing'}}
           foreach($witness in $r.gui.witnesses){if(!$witness.trusted -or !$witness.within -or $witness.button -ne 0){throw 'Missing trusted address button witness'}}
       - name: Preserve actual interaction evidence

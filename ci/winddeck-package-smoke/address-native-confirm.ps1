@@ -5,7 +5,7 @@ param(
  [ValidateSet('Inspect','Cancel','Connect')][string]$Action
 )
 $ErrorActionPreference='Stop'
-if($Endpoint -notmatch '^ssh://127\.0\.0\.1:[0-9]{1,5}$'){throw 'Expected isolated fixture'}
+if($Endpoint -notmatch '^ssh://(?:127\.0\.0\.1|\[::1\]):[0-9]{1,5}$'){throw 'Expected isolated fixture'}
 $owner=Get-Process -Id $OwnerPid -ErrorAction Stop
 if($owner.ProcessName -ne 'WindDeck'){throw 'Expected only disposable WindDeck parent'}
 Add-Type -AssemblyName UIAutomationClient

@@ -29,8 +29,8 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
  async function open(){await click(address,1,'Address');await wait('actual focused address input',()=>cdp.eval(`document.activeElement===(${input})`))}
  async function prefill(expected){const observed=await wait('actual fully selected current SSH endpoint',()=>cdp.eval(`(()=>{const e=${input};return e&&document.activeElement===e&&e.value===${js(expected)}&&e.selectionStart===0&&e.selectionEnd===e.value.length?{value:e.value,start:e.selectionStart,end:e.selectionEnd}:null})()`));assert.deepEqual(observed,{value:expected,start:0,end:expected.length});return {exact:observed.value===expected,allSelected:true}}
  async function fill(value){await click(input);await key('a','KeyA',65,2);await cdp.call('Input.insertText',{text:value});await wait('input reflects exact fixture draft',()=>cdp.eval(`(${input})?.value===${js(value)}`))}
- async function native(action){
-  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./address-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',endpoint,'-Action',action],{windowsHide:true,timeout:25000})
+ async function native(action,target=endpoint){
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./address-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',target,'-Action',action],{windowsHide:true,timeout:25000})
   const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.action===action&&r.defaultCancel&&r.matchingDisclosure&&r.matchingEndpoint);ev.native.push(r);return r
  }
  async function noNew(){await noTX();assert.deepEqual(await ids(),['A1']);assert.equal((await snapshot()).A1.closed,false)}
@@ -51,9 +51,9 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   const {stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-Command',"$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Windows.Forms;$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"+b+"'));[Windows.Forms.Clipboard]::SetText($s);[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([Windows.Forms.Clipboard]::GetText()))"],{windowsHide:true,timeout:10000})
   assert.equal(stdout.trim(),b)
  }
- async function waitBHost(){
+ async function waitBHost(peer='B1'){
   const r=await wait('exact B1 host key prompt',()=>cdp.eval(`(()=>{const e=[...document.querySelectorAll('ngb-modal-window')].find(x=>x.textContent.includes('Host key verification'));return !!e&&[...e.querySelectorAll('code')].some(c=>c.textContent.trim()===${js(info.digest)})})()`))
-  assert.equal(r,true);const p=(await snapshot()).B1;assert.ok(p&&!p.events.includes('password-auth')&&!p.events.includes('shell'));assert.equal(tx(p).length,0)
+  assert.equal(r,true);const p=(await snapshot())[peer];assert.ok(p&&!p.events.includes('password-auth')&&!p.events.includes('shell'));assert.equal(tx(p).length,0)
  }
  try{
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setContentSize(1280,800);return true})()`)
@@ -71,7 +71,9 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   await noNew();assert.equal(await recent(),beforeRecent);await fill('ssh://synthetic:address-secret@127.0.0.1');await click(go,1,'Reject credentials');await wait('invalid credential cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
   await fill('127.0.0.1:65536');await click(go,1,'Reject invalid port');await wait('invalid port cleared',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
   await fill('0x7f000001');await click(go,1,'Reject numeric shorthand');await wait('ambiguous address rejected',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&(${input})?.value===''`));await noNew()
-  await fill('ssh://[::1]:22');await key('Enter','Enter',13);await wait('IPv6 visibly unsupported',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&document.querySelector('.workspace-address-form [role=alert]')?.textContent.includes('IPv6')`));await noNew()
+  for(const bad of ['ssh://::1:22','ssh://[::1%1]:22','ssh://[::1]:65536','ssh://[::1]:22/drop']){
+   await fill(bad);await key('Enter','Enter',13);await wait('malformed IPv6 visibly rejected',()=>cdp.eval(`(${input})?.getAttribute('aria-invalid')==='true'&&!!document.querySelector('.workspace-address-form [role=alert]')?.textContent`));await noNew()
+  }
   // Real native clipboard paste: single-line HTML can normalize CR/LF before
   // the parser. Either it is rejected, or canonical endpoint is reviewed;
   // under no circumstances may paste or the first submit open a peer.
@@ -119,10 +121,34 @@ await click(`(${bPane})?.querySelector('.xterm-screen')`,1,'Deliberate B termina
   ev.steps.push({approvedExactOne:true,hostKeyPrompt:true,passwordPrompt:true,oldPeerLive:true,oldPeerTX:0,oldPeerTotalTX:expectedA1.length,deliberateOldPeerTXHex:expectedA1.toString('hex'),bFocusedOnConnect,explicitNonceBytes:Buffer.byteLength(nonce),exactEcho:true,recentSanitized:true,configUnchanged:true})
   await save('address-approved-echo.png')
   await click(text('tab-body.active ssh-tab terminal-toolbar button','Disconnect'),1,'Close B');await wait('B native closed',async()=> (await snapshot()).B1.closed)
+  // Independent IPv6-only TCP listener on ::1; no mapped IPv4 fallback.
+  const ipv6='ssh://[::1]:'+info.ports.C
+  const prevRecent=await recent(),prevConfig=await readFile(configFile)
+  const unchangedPeers=async()=>{await delay(250);const s=await snapshot();assert.deepEqual(Object.keys(s).sort(),['A1','B1']);assert.ok(tx(s.A1).equals(expectedA1)&&tx(s.B1).equals(Buffer.from(nonce)));assert.equal(s.B1.closed,true)}
+  await open();await fill(ipv6);await click(go,1,'IPv6 review');await native('Inspect',ipv6);await unchangedPeers();await native('Cancel',ipv6);await unchangedPeers()
+  assert.equal(await recent(),prevRecent);assert.ok((await readFile(configFile)).equals(prevConfig))
+  await click(cancel,1,'Close cancelled IPv6 editor');await open();await fill(ipv6);await key('Enter','Enter',13)
+  await native('Inspect',ipv6);await unchangedPeers();await native('Connect',ipv6)
+  await wait('exact isolated IPv6 C1 accepted',async()=>JSON.stringify(await ids())==='["A1","B1","C1"]');await waitBHost('C1')
+  await click(text('ngb-modal-window button','Accept just this once'),1,'Accept exact C IPv6 key')
+  await wait('C real password prompt',()=>cdp.eval(`!!document.querySelector('ngb-modal-window input[type=password]')`));const pendingC=(await snapshot()).C1;assert.ok(!pendingC.events.includes('password-auth')&&!pendingC.events.includes('shell'))
+  await click(q('ngb-modal-window input[type=password]'));await cdp.call('Input.insertText',{text:password});await click(text('ngb-modal-window button','OK'),1,'Explicit C password')
+  const cPane=`[...document.querySelectorAll('tab-body.active ssh-tab')].find(e=>e.querySelector('.xterm-rows')?.textContent.includes('WD_RX_C1_'))`
+  await wait('C ready and rendered IPv6 marker',async()=>{const c=(await snapshot()).C1;return c?.events.includes('ready-sent')&&c.rx>=3&&await cdp.eval(`!!(${cPane})`)})
+  assert.equal(tx((await snapshot()).C1).length,0)
+  await open();const ipv6Prefill=await prefill(ipv6);await click(cancel,1,'Cancel IPv6 prefill')
+  await click(`(${cPane})?.querySelector('.xterm-screen')`,1,'Deliberate C terminal click');await wait('C terminal focus',()=>activeTerminal(cPane))
+  await cdp.call('Input.insertText',{text:nonce});await wait('exact deliberate C nonce echoed',async()=>{const c=(await snapshot()).C1;return c?.events.includes('explicit-nonce-echo')&&tx(c).equals(Buffer.from(nonce))})
+  await wait('visible C IPv6 echo',()=>cdp.eval(`(${cPane})?.querySelector('.xterm-rows')?.textContent.includes(${js('WD_ECHO:'+nonce)})`))
+  const cEntry=JSON.parse(await recent()||'[]').find(x=>x.name===ipv6)
+  assert.deepEqual(cEntry,{type:'ssh',name:ipv6,options:{host:'::1',port:info.ports.C,algorithms:{},input:{},recording:{}}})
+  assert.ok((await readFile(configFile)).equals(prevConfig))
+  ev.rc32IPv6={independentIPv6OnlyLoopback:true,defaultCancelNoPeer:true,exactHostKey:true,passwordPrompt:true,exactEcho:true,canonicalRecent:true,prefill:ipv6Prefill,configUnchanged:true}
+  await save('address-approved-ipv6-echo.png');await click(text('tab-body.active ssh-tab terminal-toolbar button','Disconnect'),1,'Close C');await wait('C native closed',async()=>(await snapshot()).C1.closed)
   const badge=`(()=>{const g=${text('profile-tree a.tree-item[data-tree-depth]','WD-RC8-GROUP-A')};return g?.nextElementSibling?.querySelector('button.profile-open-switch')})()`
   await click(badge,1,'Select old A');await click(text('tab-body.active ssh-tab terminal-toolbar button','Disconnect'),1,'Close A')
-  await wait('all two isolated peers closed',async()=>{const a=await snapshot();return Object.keys(a).length===2&&Object.values(a).every(v=>v.closed)})
-  const final=await snapshot();assert.ok(tx(final.A1).equals(expectedA1));assert.ok(tx(final.B1).equals(Buffer.from(nonce)));ev.pass=true;ev.zeroUnexpectedTX=true
+  await wait('all three isolated peers closed',async()=>{const a=await snapshot();return Object.keys(a).length===3&&Object.values(a).every(v=>v.closed)})
+  const final=await snapshot();assert.ok(tx(final.A1).equals(expectedA1));assert.ok(tx(final.B1).equals(Buffer.from(nonce)));assert.ok(tx(final.C1).equals(Buffer.from(nonce)));ev.pass=true;ev.zeroUnexpectedTX=true
   if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2))
   return ev
  }catch(err){ev.failure=String(err?.message??err).replaceAll(password,'[redacted]').replaceAll(nonce,'[nonce]');try{ev.failureState=await cdp.eval(`(()=>{const e=${input};return {inputPresent:!!e,active:document.activeElement?.getAttribute('aria-label')==='SSH host address',invalid:e?.getAttribute('aria-invalid')??null,length:e?.value?.length??null}})()`)}catch{};if(evidenceDir)await writeFile(join(evidenceDir,'address-entry-gui.json'),JSON.stringify(ev,null,2));throw err}

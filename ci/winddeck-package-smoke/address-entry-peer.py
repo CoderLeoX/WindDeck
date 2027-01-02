@@ -60,7 +60,7 @@ def serve(conn,s):
     sessions[s]['tx']+=data
     if len(sessions[s]['tx'])>65536:raise RuntimeError('too much TX')
     report()
-   if s=='B1' and bytes(sessions[s]['tx'])==args.nonce.encode():
+   if s in ('B1','C1') and bytes(sessions[s]['tx'])==args.nonce.encode():
     ch.sendall(('WD_ECHO:'+args.nonce+'\r\n').encode());add(s,'explicit-nonce-echo')
  except Exception as e:add(s,'peer-error:'+type(e).__name__)
  finally:
@@ -76,8 +76,10 @@ def listen(sock,label):
   th=threading.Thread(target=serve,args=(conn,s),daemon=True);threads.append(th);th.start()
  sock.close()
 listeners=[]
-for label in ('A','B'):
- sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(8);sock.settimeout(.2);ports[label]=sock.getsockname()[1];counts[label]=0;listeners.append((sock,label))
+for label in ('A','B','C'):
+ sock=socket.socket(socket.AF_INET6 if label=='C' else socket.AF_INET)
+ if label=='C':sock.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_V6ONLY,1)
+ sock.bind(('::1' if label=='C' else '127.0.0.1',0));sock.listen(8);sock.settimeout(.2);ports[label]=sock.getsockname()[1];counts[label]=0;listeners.append((sock,label))
 report()
 for x in listeners:
  th=threading.Thread(target=listen,args=x,daemon=True);th.start()
