@@ -1,6 +1,7 @@
 import type { PartialProfile, Profile, ProfileGroup } from '../api/profileProvider'
 import { savedProfileKey } from './profileTreeOpenSessions'
 import { profileTreeEndpoint } from './profileTreeSearch'
+import { parseWorkspaceSSHAddress } from './workspaceAddress'
 
 export type NavigatorScope = 'folder'|'level'|'protocol'|'all'
 export interface NavigatorFolder {
@@ -105,6 +106,17 @@ export function navigatorRows<T> (
         if (matches.length > 1) { matches.forEach((row, i) => { row.ordinal = (i + 1) + '/' + matches.length }) }
     }
     return rows
+}
+
+/** Saved SSH connect is a separate explicit action, never a row default.
+ * Require an explicit valid destination, not a guessed profile default. */
+export function navigatorConnectAddress<T> (row: NavigatorRow<T>): string|null {
+    if (row.kind !== 'saved' || row.protocol !== 'ssh' || !row.enabled || row.profile?.type !== 'ssh' ||
+        row.identity !== row.profile || !row.profileKey || !row.endpoint) { return null }
+    const port = row.profile.options?.port
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) { return null }
+    const address = parseWorkspaceSSHAddress(row.endpoint)
+    return address?.options.port === port ? address.name : null
 }
 
 export function navigatorScopeMatches<T> (row: NavigatorRow<T>, scope: NavigatorScope, protocol: 'ssh'|'serial', folder?: NavigatorFolder): boolean {

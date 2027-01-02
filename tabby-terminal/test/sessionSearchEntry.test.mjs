@@ -216,3 +216,42 @@ test('pane-local Find mark uses exact enabled literal and existing search withou
     assert.equal(s.panel.multiMark,false);assert.equal(s.panel.options.caseSensitive,false);assert.equal(s.panel.options.wholeWord,true)
     s.panel.ngOnDestroy()
 })
+
+test('all search modes report the tracked highlight cap and unknown selection index truthfully',()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    for(const [multiMark,regex] of [[false,false],[false,true],[true,true]]){
+        s.panel.multiMark=multiMark;s.panel.options.regex=regex
+        s.panel.state={resultCount:999,resultIndex:5}
+        assert.equal(s.panel.searchCounter,'6 / 999')
+        assert.doesNotMatch(s.panel.searchCounterTitle,/At least/)
+        s.panel.state={resultCount:1000,resultIndex:999}
+        assert.equal(s.panel.searchCounter,'1000 / 1000+')
+        assert.match(s.panel.searchCounterTitle,/At least 1000.*tracked and highlighted/)
+        s.panel.state={resultCount:1000,resultIndex:-1}
+        assert.equal(s.panel.searchCounter,'– / 1000+')
+        s.panel.state={resultCount:1}
+        assert.equal(s.panel.searchCounter,'– / 1')
+    }
+    s.panel.ngOnDestroy()
+})
+
+test('malformed regex clears only prior search result, skips addon, then restores literal/mark without saving settings',async()=>{
+    const s=suite(source('components/searchPanel.component.ts'),source('api/baseTerminalTab.component.ts'),source('frontends/xtermFrontend.ts'))
+    let clearSelection=0;s.frontend.clearSelection=()=>clearSelection++
+    s.panel.options.regex=true;s.panel.query='WARN';s.panel.findNext()
+    assert.equal(s.panel.state.resultCount,3)
+    const before=s.calls.filter(x=>x[0]==='find').length
+    s.panel.query='[';s.panel.onQueryChange();s.panel.findNext();s.panel.findPrevious()
+    await s.settle()
+    assert.equal(s.panel.invalidRegex,true);assert.equal(s.panel.invalidMark,false)
+    assert.equal(s.panel.searchCounter,'Invalid regex');assert.equal(s.panel.state.resultCount,0)
+    assert.equal(clearSelection,1);assert.equal(s.calls.filter(x=>x[0]==='find').length,before)
+    assert.equal(s.decorations(),1);assert.equal(s.focus(),0)
+    s.panel.toggleMultiMark();await s.settle()
+    assert.equal(s.panel.invalidRegex,false);assert.equal(s.panel.options.regex,true)
+    assert.equal(s.calls.filter(x=>x[0]==='find').at(-1)[1],String.raw`\[`)
+    s.panel.toggleMultiMark();await s.settle()
+    assert.equal(s.panel.query,'[');assert.equal(s.panel.invalidRegex,true);assert.equal(s.panel.options.regex,true)
+    assert.equal(s.calls.filter(x=>x[0]==='save').length,0)
+    s.panel.ngOnDestroy()
+})

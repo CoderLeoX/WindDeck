@@ -20,5 +20,8 @@ test('dual-pane SFTP template parses and preserves actual explicit desktop trans
     assert.match(html, /onLocalRowKeyDown\(\$event, item\)/)
     assert.match(html, /aria-label="Remote file browser"/)
     assert.match(html, /aria-label="Local file browser"/)
+    assert.match(html, /aria-label="Copy remote directory path"/)
+    assert.match(html, /copyRemoteDirectory\(\)/)
+    assert.match(html, /canCopyRemoteDirectory/)
     for (const method of ['goBack', 'goForward', 'refreshRemote', 'refreshLocal', 'editPath']) assert.ok(html.includes(method + "()"))
 })

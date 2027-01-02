@@ -30,7 +30,7 @@ const template=pug.render(top+'\n'+sidebar+main+'\n'+bottom,{doctype:'html'})
 const src=read('tabby-core/src/components/appRoot.component.ts')
 const ast=ts.createSourceFile('appRoot.component.ts',src,ts.ScriptTarget.Latest,true)
 const cls=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.getText(ast)==='AppRootComponent')
-const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar','workspaceSidebarOnRight','readWorkspaceSidebarDock','canDockWorkspaceSidebar','toggleWorkspaceSidebarDock','runWorkspaceAction','canNavigateWorkspaceTabs','canNavigateWorkspacePanes','setWorkspaceTabLocation']
+const names=['showWorkbench','showWindowsProfileControls','showProfileSidebar','showSessionStatusBar','toggleWorkspaceFocusLayout','toggleProfileTree','toggleQuickBarPanel','toggleSessionStatusBar','workspaceSidebarOnRight','readWorkspaceSidebarDock','canDockWorkspaceSidebar','toggleWorkspaceSidebarDock','runWorkspaceAction','canNavigateWorkspaceTabs','canNavigateWorkspacePanes','canFocusWorkspacePane','workspaceNavigatorLauncherBlur','setWorkspaceTabLocation']
 const methods=cls.members.filter(x=>names.includes(x.name?.getText(ast))).map(x=>x.getText(ast))
 assert.equal(methods.length,names.length)
 const body=ts.transpileModule('class ActualRoot{'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
@@ -51,6 +51,8 @@ import {Component,Pipe,Input,HostBinding,HostListener} from '@angular/core';impo
 import {bootstrapApplication} from '@angular/platform-browser';import {NgbDropdownModule} from '@ng-bootstrap/ng-bootstrap';
 import {canShowWindowsProfileTree,windowsProfileTreeWidth} from './tabby-core/src/components/profileTreeLayout.ts';
 const Platform={Windows:'windows',macOS:'macOS'}
+// This fixture uses the ordinary single-tab adapter; spatial split behavior has its own real-browser gate.
+class SplitTabComponent {}
 ${body}
 ${treeBody}
 let nextId=0,destroyed=0
@@ -94,7 +96,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 let browser
 try{
  browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']})
- const page=await browser.newPage({viewport:{width:1024,height:660}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
+ const page=await browser.newPage({viewport:{width:1024,height:660}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',e=>{if(e.type()==='error')errors.push(e.text())})
  await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.snapshot)
  const snap=()=>page.evaluate(()=>window.snapshot())
  const sidebar=page.locator('profile-tree'),status=page.locator('.workspace-session-status'),saved=page.locator('.workspace-quickbar-panel')
@@ -152,7 +154,7 @@ try{
  assert.equal(await saved.count(),0);assert.equal(await status.count(),0);assert.equal((await snap()).saves,2)
  // Resize below sidebar minimum: Layout remains accessible, disabled tree preference preserved.
  await page.setViewportSize({width:800,height:620})
- await layout.click();assert.equal(await page.locator('.workspace-layout-menu').getByRole('button',{name:'Session tree'}).isDisabled(),true)
+ await layout.click();assert.equal(await page.locator('.workspace-layout-menu').getByRole('button',{name:'Session tree',exact:true}).isDisabled(),true)
  assert.equal((await snap()).config.showProfileTree,true)
  assert.equal(await page.getByRole('button',{name:'Dock sidebar left',exact:true}).isDisabled(),true)
  await layout.click();assert.equal(await focus.isVisible(),true)
@@ -167,6 +169,7 @@ try{
  const maximum=await side();assert.equal(Math.round(maximum.tree.width),600);assert.equal(Math.round(maximum.term.width),680)
  assert.equal(Number((await snap()).storedWidth),600)
  await page.setViewportSize({width:840,height:360});await sidebar.waitFor()
+ await page.waitForFunction(()=>Math.round(document.querySelector('profile-tree').getBoundingClientRect().width)===200)
  const minimum=await side();assert.equal(Math.round(minimum.tree.width),200);assert.equal(Math.round(minimum.term.width),640);assert.equal(Number((await snap()).storedWidth),600)
  await page.setViewportSize({width:839,height:360});await sidebar.waitFor({state:'detached'})
  assert.equal((await snap()).storedSide,'right');assert.equal(Number((await snap()).storedWidth),600)

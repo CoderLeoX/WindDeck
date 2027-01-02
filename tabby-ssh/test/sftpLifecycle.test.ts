@@ -293,3 +293,56 @@ test('late listings are not added to remote history and history cannot operate a
     await panel.goBack()
     assert.equal(panel.path, '/fast')
 })
+
+test('SFTP clipboard exact raw path and POSIX shell quoting via actual context provider, no remote I/O', async () => {
+    const item = { name: "a b'$(x).txt", fullPath: "/original/a b'$(x).txt", isDirectory: false }
+    const clipboard = [], reads = []
+    const {panel}=await panelFixture({setClipboard: c=>clipboard.push(c.text)}, {readdir: async p=>{reads.push(p);return [item]}})
+    panel.session.open=true
+    const Provider=fromSource(source('../../tabby-electron/src/sftpContextMenu.ts'), 'EditSFTPContextMenu', {
+        CommandProvider: class {}, CommandLocation: {SFTPItemMenu:'sftp-item-menu'},
+    })
+    const provider=new Provider({instant:x=>x},panel.platform)
+    const choices=await provider.provide({sftpItem:item,sftpPanel:panel})
+    assert.deepEqual(clipboard,[])
+    const raw=choices.find(c=>c.id==='electron:sftp-copy-full-path')
+    const shell=choices.find(c=>c.id==='electron:sftp-copy-shell-path')
+    assert.equal(raw.label,'Copy full path');assert.equal(shell.label,'Copy shell-quoted path')
+    panel.copyRemoteDirectory()
+    await raw.run();await shell.run();await raw.run()
+    assert.deepEqual(clipboard,['/original',item.fullPath,"'/original/a b'"+String.fromCharCode(92,39,39)+"$(x).txt'"])
+    assert.deepEqual(reads,['/original'])
+})
+
+test('SFTP captured clipboard action rejects stale listing, item, filter, path, session or closed connection', async () => {
+    for(const kind of ['navigate','refresh','filter','item','list','session','disconnect','close']){
+        const item={name:'old.txt',fullPath:'/original/old.txt',isDirectory:false}
+        const clipboard=[]
+        const {panel}=await panelFixture({setClipboard:c=>clipboard.push(c.text)},{readdir:async()=>[item]})
+        panel.session.open=true
+        const action=panel.createRemotePathCopy(item,true);assert.ok(action)
+        if(kind==='navigate')await panel.navigate('/elsewhere')
+        if(kind==='refresh')await panel.refreshRemote()
+        if(kind==='filter')panel.filteredFileList=[]
+        if(kind==='item')item.fullPath='/original/replaced.txt'
+        if(kind==='list')panel.fileList=[item]
+        if(kind==='session')panel.session={...panel.session}
+        if(kind==='disconnect')panel.session.open=false
+        if(kind==='close')panel.invalidate()
+        action();assert.deepEqual(clipboard,[],kind)
+    }
+})
+
+test('SFTP clipboard preserves legal Unicode punctuation but rejects ambiguous/control and unsafe multiline paths',async()=>{
+    const item={name:'path',fullPath:'/original/path',isDirectory:false},clipboard=[]
+    const {panel}=await panelFixture({setClipboard:c=>clipboard.push(c.text)},{readdir:async()=>[item]})
+    panel.session.open=true
+    for(const bad of ['relative','a/relative','/a\nb','/a\rb','/a\tb','/a\0b','/a\x1bb','/a\x7fb','/a\x85b','/a\u202eb','/a\u2066b','/a\u206fb','/a\u200fb','/a\u061cb','/a\u2028b','/a\ud800b','/'+ 'x'.repeat(16384)]){
+        item.fullPath=bad;assert.equal(panel.createRemotePathCopy(item),null,bad)
+        assert.equal(panel.createRemotePathCopy(item,true),null,bad)
+    }
+    item.fullPath='/original/正常 文件🙂 #$;\\x';const copy=panel.createRemotePathCopy(item,true);assert.ok(copy);copy()
+    assert.deepEqual(clipboard,["'/original/正常 文件🙂 #$;\\x'"])
+    assert.equal(panel.createRemotePathCopy({...item}),null)
+    panel.path='/bad\npath';assert.equal(panel.canCopyRemoteDirectory,false);panel.copyRemoteDirectory();assert.equal(clipboard.length,1)
+})

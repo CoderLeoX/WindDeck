@@ -2,7 +2,7 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
     button.btn.btn-sm.btn-link(type='button', *ngIf='p.available || expanded', (click)='toggle()', [attr.aria-expanded]='expanded') {{expanded ? "Hide text preview" : "Preview latest text log"}}
     ng-container(*ngIf='expanded')
         button.btn.btn-sm.btn-secondary.me-2(type='button', (click)='refresh()', [attr.aria-disabled]='!p.available || p.opening') {{p.opening ? "Reading…" : "Refresh preview"}}
-        .small.text-muted Read-only pages of up to 64 KiB in the current text slice only; not a whole-file search or terminal screen timestamps. Pages overlap 512 bytes. Refresh to include recent writes or after rotation; earlier slices are available via Open log directory. No automatic reads.
+        .small.text-muted Read-only pages of up to 64 KiB in the current text slice only; not an automatic whole-file search or terminal screen timestamps. Pages overlap 512 bytes. Refresh to include recent writes or after rotation; earlier slices are available via Open log directory. No automatic reads.
         .small.text-warning(role='status', *ngIf='!p.result && !p.opening && !p.error') No current text snapshot. Refresh after the next logged data or rotation.
         .small.text-warning(role='alert', *ngIf='p.error') {{p.error}}
         ng-container(*ngIf='p.result as result')
@@ -22,11 +22,14 @@ div.my-2.log-tail-preview(*ngIf='preview as p', (click)='$event.stopPropagation(
         //- invalidates the displayed snapshot. Do not send a reader back to xterm.
         button.btn.btn-sm.btn-secondary.me-2(*ngIf='p.result', type='button', (click)='toggleFind()', [attr.aria-expanded]='findOpen') {{findOpen ? "Hide log Find" : "Find in snapshot"}}
         .log-find-controls(*ngIf='findOpen && p.result')
-            input.form-control.form-control-sm(type='text', #findInput, aria-label='Find literal in log snapshot', maxlength='128', autocomplete='off', [value]='findQuery', (input)='setFindQuery($any($event.target).value)')
+            input.form-control.form-control-sm(type='text', #findInput, aria-label='Find literal in log snapshot', maxlength='128', autocomplete='off', [value]='findQuery', [readonly]='scanning', (input)='setFindQuery($any($event.target).value)')
             label.small
-                input(type='checkbox', [checked]='findMatchCase', (change)='setFindMatchCase($any($event.target).checked)')
+                input(type='checkbox', [checked]='findMatchCase', [disabled]='scanning', (change)='setFindMatchCase($any($event.target).checked)')
                 |  Match case
-            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(-1)', [disabled]='!findMatches.length') Previous match
-            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(1)', [disabled]='!findMatches.length') Next match
-            .small(role='status') {{findQuery ? (findMatches.length + (findCapped ? "+" : "") + " matches" + (findIndex >= 0 ? " · " + (findIndex+1) : "")) : "Literal search of this page only; overlapping pages may repeat matches"}}
+            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(-1)', [disabled]='!findMatches.length || p.opening') Previous match
+            button.btn.btn-sm.btn-secondary(type='button', (click)='navigateFind(1)', [disabled]='!findMatches.length || p.opening') Next match
+            button.btn.btn-sm.btn-secondary(type='button', (click)='scanPages("older")', [disabled]='!canScan("older")', title='Search up to 16 adjacent pages towards older data') Scan earlier
+            button.btn.btn-sm.btn-secondary(type='button', (click)='scanPages("newer")', [disabled]='!canScan("newer")', title='Search up to 16 adjacent pages towards newer data') Scan later
+            .small(aria-live='polite', aria-label='Log page scan status') {{scanning ? "Scanning up to 16 pages…" : scanStatus}}
+            .small(role='status') {{findQuery ? (findMatches.length + (findCapped ? "+" : "") + " matches" + (findIndex >= 0 ? " · " + (findIndex+1) : "")) : "Search this page or explicitly scan up to 16 adjacent pages; overlapping pages may repeat matches"}}
         textarea.form-control.form-control-sm(readonly, #textPreview, [value]='p.result?.text || ""', aria-label='Read-only text log preview', spellcheck='false', wrap='off')

@@ -3,9 +3,9 @@ import {test} from 'node:test'
 import {readFileSync} from 'node:fs'
 import ts from 'typescript'
 const source=p=>readFileSync(new URL('../src/components/'+p,import.meta.url),'utf8')
-const code=['profileTreeOpenSessions.ts','profileTreeSearch.ts','workspaceSessionNavigator.ts'].map(p=>source(p).replace(/^import.*$/gm,'').replace(/^export /gm,'')).join('\n')
+const code=['profileTreeOpenSessions.ts','profileTreeSearch.ts','workspaceAddress.ts','workspaceSessionNavigator.ts'].map(p=>source(p).replace(/^import.*$/gm,'').replace(/^export /gm,'')).join('\n')
 const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
-const {navigatorFolder,navigatorRows,navigatorScopeMatches,sameNavigatorRow}=new Function(js+';return {navigatorFolder,navigatorRows,navigatorScopeMatches,sameNavigatorRow}')()
+const {navigatorFolder,navigatorRows,navigatorScopeMatches,sameNavigatorRow,navigatorConnectAddress}=new Function(js+';return {navigatorFolder,navigatorRows,navigatorScopeMatches,sameNavigatorRow,navigatorConnectAddress}')()
 const groups=[{id:'parent',name:'Lab'},{id:'a',name:'Room',parentGroupId:'parent'},{id:'b',name:'Room',parentGroupId:'parent'},{id:'other',name:'Other'}]
 const a={id:'a1',type:'ssh',name:'Same',group:'a',options:{host:'a.local',port:22,password:'NOT-VISIBLE'}},b={id:'b1',type:'serial',name:'Same',group:'b',options:{port:'COM3'}},c={id:'c1',type:'ssh',name:'Same',group:'other',options:{host:'c.local',port:22}},bad={id:'dup',type:'ssh',name:'Duplicate',options:{host:'user:secret'}}
 const t1={},t2={},t3={}
@@ -45,4 +45,22 @@ test('same displayed saved rows get deterministic ordinals; invalid folder canno
  const before=data.find(r=>r.identity===invalid);invalid.group='another-missing'
  assert.equal(rows().some(r=>sameNavigatorRow(before,r)),false)
  saved.pop();saved.pop()
+})
+
+test('Connect eligibility exposes only exact enabled saved SSH endpoint and explicit valid port',()=>{
+ const data=rows(),row=data.find(r=>r.kind==='saved'&&r.identity===a)
+ assert.equal(navigatorConnectAddress(row),'ssh://a.local:22')
+ assert.equal(navigatorConnectAddress(data.find(r=>r.kind==='live'&&r.identity===t1)),null)
+ assert.equal(navigatorConnectAddress(data.find(r=>r.identity===b)),null)
+ assert.equal(navigatorConnectAddress(data.find(r=>r.identity===c)),null)
+ for(const port of [undefined,0,65536,1.5,NaN,'22']){
+  const prior=a.options.port;a.options.port=port
+  assert.equal(navigatorConnectAddress(rows().find(r=>r.kind==='saved'&&r.identity===a)),null);a.options.port=prior
+ }
+ for(const host of ['127.1','user:secret@host','host/path','host\nother','host:22','']){
+  const prior=a.options.host;a.options.host=host
+  assert.equal(navigatorConnectAddress(rows().find(r=>r.kind==='saved'&&r.identity===a)),null);a.options.host=prior
+ }
+ assert.equal(navigatorConnectAddress({...row,identity:{...a}}),null)
+ assert.equal(navigatorConnectAddress({...row,profileKey:undefined}),null)
 })

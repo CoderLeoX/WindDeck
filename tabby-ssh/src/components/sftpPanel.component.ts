@@ -116,6 +116,50 @@ export class SFTPPanelComponent {
         }
     }
 
+    private safeClipboardPath (value: string): boolean {
+        // Preserve the exact remote POSIX path; do not normalize or interpret
+        // escapes. Control/bidi characters and malformed Unicode cannot be
+        // represented safely as a single clipboard path for manual shell use.
+        return typeof value === 'string' && value.startsWith('/') && value.length <= 16384 &&
+            !/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u206f\ud800-\udfff]/u.test(value)
+    }
+
+    get canCopyRemoteDirectory (): boolean {
+        return !!this.captureTarget() && this.session.open && this.fileList !== null && this.safeClipboardPath(this.path)
+    }
+
+    copyRemoteDirectory (): void {
+        this.createRemotePathCopy()?.()
+    }
+
+    /** Return one explicit clipboard action bound to this exact listing.
+     * A delayed native context menu after navigation, refresh or disconnect
+     * must never overwrite the clipboard with a stale or substituted path. */
+    createRemotePathCopy (item?: SFTPFile, shellQuoted = false): (() => void)|null {
+        const target = this.captureTarget()
+        const listing = this.fileList
+        const generation = this.navigationGeneration
+        const value = item ? item.fullPath : this.path
+        if (!target || !this.session.open || listing === null || !this.safeClipboardPath(value) ||
+            (item && (!listing.includes(item) || !this.filteredFileList.includes(item)))) { return null }
+        // POSIX shell single quoting: terminate quote, escaped apostrophe,
+        // reopen quote. Clipboard-only; never send or paste into a terminal.
+        const text = shellQuoted ? "'" + value.replace(/'/g, "'\\''") + "'" : value
+        let used = false
+        return () => {
+            if (used) { return }
+            used = true
+            if (!this.isCurrentTarget(target) || !this.session.open || this.navigationGeneration !== generation ||
+                this.path !== target.directory || this.fileList !== listing ||
+                (item && (!listing.includes(item) || !this.filteredFileList.includes(item) || item.fullPath !== value))) { return }
+            try {
+                this.platform.setClipboard({ text })
+            } catch {
+                this.notifications.error('Could not copy remote path')
+            }
+        }
+    }
+
     get canGoBack (): boolean {
         return !!this.captureTarget() && this.fileList !== null && this.historyIndex > 0
     }

@@ -48,6 +48,7 @@ ${plain('class SerialAdapter{'+nav+' init(){'+hook+';'+baseHook+'}}')}
 class MarkFrontend {
  constructor(id,host){this.id=id;this.element=host;this.xterm=new Terminal({cols:40,rows:8,scrollback:2500,allowProposedApi:true});this.xterm.open(host);this.search=new SearchAddon();this.xterm.loadAddon(this.search);this.searchResults=new Subject();this.searchResults$=this.searchResults;this.pinnedMarkResults=new Subject();this.pinnedMarkResults$=this.pinnedMarkResults;this.searchState={resultCount:0};this.search.onDidChangeResults(s=>{this.searchState=s;this.searchResults.next(s)});this.xterm.onData(s=>terminalTX.push({id,bytes:[...new TextEncoder().encode(s)]}))}
  getSelection(){return this.xterm.getSelection()}
+ clearSelection(){this.xterm.clearSelection()}
  write(s){return new Promise(r=>this.xterm.write(s,r))}
  marks(){return (this.pinnedMarks?.marks??[]).map(m=>({id:m.marker.id,row:m.marker.line,x:m.x,width:m.width,color:m.color,disposed:m.decoration.isDisposed||m.marker.isDisposed}))}
  close(){this.setPinnedMarks(null);this.xterm.dispose();this.searchResults.complete();this.pinnedMarkResults.complete()}
@@ -152,5 +153,54 @@ try{
  await page.locator('search-panel > button').last().click();await drawer.waitFor({state:'detached'})
  await page.evaluate(()=>b.xterm.focus());await page.keyboard.down('Space');await page.keyboard.up('Space');await noTX()
  await page.evaluate(()=>window.reopen());await query.waitFor();await page.evaluate(()=>window.switchPane('A'))
- await noTX();await page.evaluate(()=>a.xterm.focus());await page.keyboard.press('q');const positive=await page.evaluate(()=>terminalTX.slice());assert.deepEqual(positive,[{id:'A2',bytes:[113]}]);assert.deepEqual(errors,[]);console.log(JSON.stringify({angular:'PASS',gpu,perPattern:'PASS',findPinnedLiteral:'PASS',findHeldCrossingNoTX:true,findHeldCloseNoTX:true,findWindowBlurNoAction:true,findOptionsRestore:true,freshAfterFindHold,paneIsolation:'PASS',zeroTX:'PASS',visualWidths:[1280,800,640],positive,errors}))
+ // Actual 10k-row buffer, >1000 tracked matches, and independent literal,
+ // regex and escaped multi-literal modes. Use existing production controls.
+ await page.evaluate(async()=>{a.xterm.options.scrollback=10000;await a.write(Array.from({length:10000},(_,i)=>i<1100?'WD_DENSE '+i:'plain row '+i).join('\r\n')+'\r\n'+'WD_DENSE end [invalid\r\n')})
+ const counter=page.locator('.result-counter')
+ const regex=page.getByRole('button',{name:'Regular expression',exact:true})
+ await query.fill('WD_DENSE')
+ await page.waitForFunction(()=>a.searchState.resultCount===1000)
+ assert.match(await counter.textContent(),/\/ 1000\+/)
+ assert.match(await counter.getAttribute('title'),/tracked and highlighted/)
+ // Previous/next can choose a match outside the capped highlight tracker;
+ // never manufacture index 1 when the addon reports resultIndex=-1.
+ await page.evaluate(()=>a.xterm.select(0,a.xterm.buffer.active.length-1,0))
+ await query.press('ArrowUp')
+ await page.waitForFunction(()=>a.searchState.resultIndex===-1)
+ assert.equal((await counter.textContent()).trim(),'– / 1000+')
+ assert.equal(await page.evaluate(()=>a.getSelection()),'WD_DENSE')
+ await regex.click();await query.fill('WD_DENSE.*')
+ await page.waitForFunction(()=>a.searchState.resultCount===1000)
+ assert.match(await counter.textContent(),/1000\+/);assert.equal(await regex.getAttribute('aria-pressed'),'true')
+ await query.fill('[invalid')
+ await page.waitForFunction(()=>document.querySelector('.result-counter')?.textContent.includes('Invalid regex'))
+ assert.equal(await query.getAttribute('aria-invalid'),'true');assert.equal(await page.evaluate(()=>a.getSelection()),'')
+ await query.press('ArrowUp');await query.press('ArrowDown');await page.waitForTimeout(350)
+ assert.equal((await counter.textContent()).trim(),'Invalid regex');await noTX()
+ // The same characters are a valid literal in Mark, while the original
+ // ordinary regex query and saved preference remain unchanged.
+ await mark.click();await page.waitForFunction(()=>a.searchState.resultCount===1)
+ assert.equal(await regex.isDisabled(),true);assert.equal(await regex.getAttribute('aria-pressed'),'false')
+ assert.equal(await query.getAttribute('aria-invalid'),'false');assert.equal(await page.evaluate(()=>a.getSelection()),'[invalid')
+ await mark.click()
+ assert.equal(await regex.getAttribute('aria-pressed'),'true');assert.equal(await query.inputValue(),'[invalid')
+ assert.equal((await counter.textContent()).trim(),'Invalid regex')
+ await regex.click();await page.waitForFunction(()=>a.getSelection()==='[invalid' && document.querySelector('.result-counter')?.textContent.includes('/ 1'))
+ assert.equal(await page.evaluate(()=>a.getSelection()),'[invalid')
+ // A bounded colored scan advertises painted, partial counts, not an
+ // exact total: keep the two-pane workflow and resize safety intact.
+ await mark.click();await query.fill('WD_DENSE|plain row');await page.waitForFunction(()=>a.searchState.resultCount===1000)
+ assert.match(await counter.textContent(),/1000\+/)
+ await page.getByRole('button',{name:'Pin',exact:true}).click()
+ await page.waitForFunction(()=>a.getPinnedMarkSnapshot()?.limited===true)
+ await page.getByRole('button',{name:'Marks',exact:true}).click();await drawer.waitFor()
+ assert.match(await drawer.locator('.pinned-mark-caption').textContent(),/painted matches.*partial counts/)
+ assert.match(await drawer.locator('.pinned-mark-count').first().getAttribute('title'),/not the total scrollback count/)
+ await page.evaluate(()=>a.xterm.resize(30,8));await page.waitForFunction(()=>a.getPinnedMarkSnapshot()?.limited===true)
+ assert.equal(await page.evaluate(()=>a.marks().every(m=>!m.disposed&&m.x+m.width<=a.xterm.cols)),true)
+ await page.evaluate(()=>window.switchPane('B'));assert.equal(await query.inputValue(),'')
+ assert.equal(await counter.count(),0);assert.equal(await page.evaluate(()=>b.getPinnedMarkSnapshot().patterns[0].text),'TAIL')
+ await page.evaluate(()=>window.switchPane('A'));await noTX()
+ const searchCapEvidence={dense10k:true,literalRegexMarkCap:true,outsideCapUnknownIndex:true,invalidRegexClears:true,markLiteralPreservesRegex:true,pinnedPartialCounts:true,resizePaneIsolation:true}
+ await noTX();await page.evaluate(()=>a.xterm.focus());await page.keyboard.press('q');const positive=await page.evaluate(()=>terminalTX.slice());assert.deepEqual(positive,[{id:'A2',bytes:[113]}]);assert.deepEqual(errors,[]);console.log(JSON.stringify({angular:'PASS',gpu,perPattern:'PASS',findPinnedLiteral:'PASS',findHeldCrossingNoTX:true,findHeldCloseNoTX:true,findWindowBlurNoAction:true,findOptionsRestore:true,searchCapEvidence,freshAfterFindHold,paneIsolation:'PASS',zeroTX:'PASS',visualWidths:[1280,800,640],positive,errors}))
 }finally{await browser?.close();await new Promise(r=>server.close(r))}

@@ -48,6 +48,8 @@ const x=syntax('tabby-terminal/src/frontends/xtermFrontend.ts')
 let keyboard,action
 function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(x)==='keyboardEventHandler')keyboard=n.initializer.getText(x);if(ts.isCallExpression(n)&&n.expression.getText(x)==='this.xterm.attachCustomKeyEventHandler')action=n.arguments[0].getText(x);ts.forEachChild(n,visit)}
 visit(x);assert.ok(keyboard&&action)
+const editSyntax=syntax('tabby-electron/src/sftpContextMenu.ts')
+const editProvide=method(editSyntax,cls(editSyntax,'EditSFTPContextMenu'),'provide').getText(editSyntax)
 const fixture = `
 import 'zone.js';
 import '@angular/compiler';
@@ -59,7 +61,7 @@ import { Terminal } from '@xterm/xterm';
 import { Subject, filter } from 'rxjs';
 const C={S_IFDIR:16384,S_IRUSR:256,S_IWUSR:128,S_IXUSR:64,S_IRGRP:32,S_IWGRP:16,S_IXGRP:8,S_IROTH:4,S_IWOTH:2,S_IXOTH:1}
 const path={dirname:p=>p==='/'?'/':p.slice(0,p.lastIndexOf('/'))||'/',basename:p=>p.split('/').at(-1),join:(...p)=>p.join('/').replace(/\\/+/g,'/'),resolve:(...p)=>p.join('/')}
-const reads=[],localReads=[],errors=[],tx=[],siblingTx=[],globalKeys=[],matched=[],rawMatched=[];
+const clipboard=[],reads=[],localReads=[],errors=[],tx=[],siblingTx=[],globalKeys=[],matched=[],rawMatched=[];
 const process={platform:'win32'}, deprecate=f=>f, Platform={Web:'web',Windows:'windows',Linux:'linux',macOS:'macOS'};
 const WHEEL_EVENT_INTERVAL_MS=250,HANDLED_EVENT_NAMES=['keydown','keyup','wheel','mouseup','auxclick'];
 ${hotkeyUtil}
@@ -80,7 +82,7 @@ const peer=(target,active)=>Object.assign(new SSHFixture(),{hostApp:{platform:Pl
 const pane=peer(tx,true),sibling=peer(siblingTx,false);pane.initBase();pane.init();sibling.initBase();sibling.init();
 
 const file=(p,name,isDirectory=false)=>({name,isDirectory,isSymlink:false,fullPath:p==='/'?p+name:p+'/'+name,mode:420,size:12,modified:new Date(0)})
-const names=p=>p==='/'?[file('/','a',true),file('/','b',true),file('/','top.txt')]:p==='/a'?[file('/a','child',true),file('/a','a.txt')]:p==='/b'?[file('/b','b.txt')]:p==='/slow'?[file('/slow','slow.txt')]:[file(p,'child.txt')]
+let clipboardRows=false;const names=p=>p==='/'?[file('/','a',true),file('/','b',true),file('/','top.txt'),...(clipboardRows?[file('/',"file with 'quotes.txt"),file('/','unsafe\\npath')]:[])]:p==='/a'?[file('/a','child',true),file('/a','a.txt')]:p==='/b'?[file('/b','b.txt')]:p==='/slow'?[file('/slow','slow.txt')]:[file(p,'child.txt')]
 let releaseSlow;
 const sftp={readdir:async p=>{
  reads.push(p);
@@ -92,11 +94,18 @@ const fixtureSession={open:true,openSFTP:async()=>sftp};
 const platform={supportsLocalFileBrowser:true,listLocalFiles:async (p,id)=>{
  localReads.push([p,id??null]);const dir=p==='L:/root'?{name:'child',isDirectory:true,fullPath:'L:/root/child',identity:'child-id'}:null;
  return {path:p,parent:p==='L:/root/child'?'L:/root':null,identity:p==='L:/root'?'root-id':'child-id',entries:[...(dir?[dir]:[]),{name:'local.txt',isDirectory:false,fullPath:p+'/local.txt',identity:'file-id',size:7}]}
-},pickDirectory:async()=>null,openExternal:()=>{}};
+},pickDirectory:async()=>null,openExternal:()=>{},setClipboard:c=>clipboard.push(c.text),
+ popupContextMenu:items=>{
+  document.querySelector('#fixture-context-menu')?.remove();const menu=document.createElement('div');menu.id='fixture-context-menu'
+  for(const item of items){const b=document.createElement('button');b.textContent=item.label;b.onclick=()=>{menu.remove();void item.run()};menu.append(b)}
+  document.body.appendChild(menu)
+ }};const CommandLocation={SFTPItemMenu:'sftp-item-menu'}
+ const contextProvider={translate:{instant:x=>x},${editProvide}}
+
 const modal={open(){throw Error('unrequested modal')}}, notifications={error:e=>errors.push(e),notice:()=>{}};
 ${body}
 class TestPanel extends SFTPPanelComponent {
- constructor(){super(modal,notifications,platform,{});this.session=fixtureSession;this.cwdDetectionAvailable=true;window.panel=this}
+ constructor(){super(modal,notifications,platform,{buildContextMenu:async contexts=>contextProvider.provide(contexts[0])});this.session=fixtureSession;this.cwdDetectionAvailable=true;window.panel=this}
 }
 Component(${deco})(TestPanel);
 class FormatPipe { transform(v){return String(v)} }
@@ -114,7 +123,8 @@ window.stopBroadcast=()=>multifocus.cancel();
 window.startBroadcast=()=>multifocus.start(pane,[pane,sibling]);
 
 document.addEventListener('keydown',e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&(e.key==='F5'||e.key==='Backspace'||e.altKey&&['Enter','ArrowLeft','ArrowRight','d','D'].includes(e.key)))globalKeys.push({key:e.key,alt:e.altKey,target:e.target?.tagName,trusted:e.isTrusted})});
-window.state=()=>({reads:[...reads],localReads:[...localReads],errors:[...errors],tx:[...tx],siblingTx:[...siblingTx],matched:[...matched],rawMatched:[...rawMatched],globalKeys:[...globalKeys],path:window.panel?.path,back:window.panel?.canGoBack,forward:window.panel?.canGoForward,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.textContent?.trim()?.slice(0,40),editing:window.panel?.editingPath,local:window.panel?.localListing?.path});
+window.addClipboardRows=()=>{clipboardRows=true;return window.panel.refreshRemote()};
+window.state=()=>({clipboard:[...clipboard],reads:[...reads],localReads:[...localReads],errors:[...errors],tx:[...tx],siblingTx:[...siblingTx],matched:[...matched],rawMatched:[...rawMatched],globalKeys:[...globalKeys],path:window.panel?.path,back:window.panel?.canGoBack,forward:window.panel?.canGoForward,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.textContent?.trim()?.slice(0,40),editing:window.panel?.editingPath,local:window.panel?.localListing?.path});
 window.release=()=>releaseSlow?.();window.termFocus=()=>term.focus();
 window.clearWitness=()=>{globalKeys.splice(0);tx.splice(0);siblingTx.splice(0);matched.splice(0);rawMatched.splice(0)};
 window.trusted=[];for(const name of ['keydown','keyup'])document.querySelector('sftp-panel').addEventListener(name,e=>window.trusted.push({type:name,key:e.key,trusted:e.isTrusted}),true);
@@ -221,6 +231,25 @@ try {
  const ime=await page.evaluate(()=>{const row=document.querySelector('sftp-panel .body .list-group-item[tabindex="0"]');row.focus();window.clearWitness();const e=new KeyboardEvent('keydown',{key:'Home',code:'Home',isComposing:true,bubbles:true,cancelable:true});row.dispatchEvent(e);return {composing:e.isComposing,defaultPrevented:e.defaultPrevented,tx:window.state().tx,siblingTx:window.state().siblingTx}})
  assert.deepEqual(ime,{composing:true,defaultPrevented:false,tx:[],siblingTx:[]})
  assert.deepEqual(failures,[])
+ // Clipboard-only controls through actual Pug and Electron context provider.
+ await page.evaluate(()=>window.addClipboardRows());await page.waitForFunction(()=>window.panel.fileList?.length===5)
+ let copyReads=(await state()).reads.length
+ await page.getByRole('button',{name:'Copy remote directory path'}).click()
+ assert.deepEqual((await state()).clipboard,['/'])
+ const context=page.locator('#fixture-context-menu'),quoteRow=remoteRow("file with 'quotes.txt")
+ await quoteRow.click({button:'right'});await context.getByRole('button',{name:'Copy full path'}).click()
+ await quoteRow.click({button:'right'});await context.getByRole('button',{name:'Copy shell-quoted path'}).click()
+ const copied=['/',"/file with 'quotes.txt","'/file with "+String.fromCharCode(39,92,39,39)+"quotes.txt'"]
+ assert.deepEqual((await state()).clipboard,copied);assert.equal((await state()).reads.length,copyReads)
+ const invalid=page.locator('sftp-panel .body .list-group-item[tabindex="0"]').filter({hasText:/unsafe/})
+ await invalid.click({button:'right'});assert.equal(await context.getByRole('button',{name:'Copy full path'}).count(),0);assert.equal(await context.getByRole('button',{name:'Copy shell-quoted path'}).count(),0)
+ await quoteRow.click({button:'right'});await remoteRow('a').click();await page.waitForFunction(()=>window.panel.path==='/a'&&window.panel.fileList!==null)
+ await context.getByRole('button',{name:'Copy shell-quoted path'}).click();assert.deepEqual((await state()).clipboard,copied)
+ await page.getByRole('button',{name:'Remote parent directory'}).click();await quoteRow.click({button:'right'});await page.evaluate(()=>window.panel.session.open=false);await page.getByRole('button',{name:'Filter',exact:true}).click()
+ assert.equal(await page.getByRole('button',{name:'Copy remote directory path'}).isDisabled(),true)
+ await context.getByRole('button',{name:'Copy full path'}).click();assert.deepEqual((await state()).clipboard,copied)
+ assert.deepEqual((await state()).tx,[]);assert.deepEqual((await state()).siblingTx,[]);assert.deepEqual(failures,[])
+ console.log('SFTP_CLIPBOARD_PATH_PASS: trusted copy controls, exact raw and POSIX quoted path, invalid/stale/disconnected writes rejected, no network reads during copy, zero terminal TX')
  console.log(JSON.stringify({pass:true,results:results.map(([name,s])=>({name,path:s.path,reads:s.reads.length})),localReads:end.localReads,terminalTx,dualPeerHomeEnd:homeEnd,protectedIds,protectedKeys,imeBoundary:ime,nonPaneUiAction:'toggle-fullscreen',trusted:trusted.length,errors:failures}))
  }
 } finally { await browser.close() }

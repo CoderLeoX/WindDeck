@@ -22,17 +22,27 @@ export class EditSFTPContextMenu extends CommandProvider {
         if (!item || !panel) {
             return []
         }
-        const commands: Command[] = [
-            {
+        const commands: Command[] = []
+        const copyPath = panel.createRemotePathCopy(item)
+        const copyShellPath = panel.createRemotePathCopy(item, true)
+        if (copyPath) {
+            commands.push({
                 id: 'electron:sftp-copy-full-path',
                 group: 'electron:sftp-item',
                 label: this.translate.instant('Copy full path'),
                 locations: [CommandLocation.SFTPItemMenu],
-                run: async () => this.platform.setClipboard({
-                    text: item.fullPath,
-                }),
-            },
-        ]
+                run: async () => copyPath(),
+            })
+        }
+        if (copyShellPath) {
+            commands.push({
+                id: 'electron:sftp-copy-shell-path',
+                group: 'electron:sftp-item',
+                label: this.translate.instant('Copy shell-quoted path'),
+                locations: [CommandLocation.SFTPItemMenu],
+                run: async () => copyShellPath(),
+            })
+        }
         if (!item.isDirectory) {
             commands.push({
                 id: 'electron:sftp-edit-locally',

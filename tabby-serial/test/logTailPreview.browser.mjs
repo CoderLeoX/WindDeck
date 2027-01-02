@@ -22,7 +22,7 @@ const controller=new SerialRecordingController(undefined,(o,n)=>new DailySession
 const helper=new LogTailPreview(controller)
 assert.ok(controller.start({directory:dir,timestampText:true,timestampFormat:'%v'},'fixture','COM-FAKE'))
 controller.append(Buffer.from('初始 <script>literal</script>🙂\n'),false,before);await controller.flush()
-let previews=0,pages=0,jumps=0
+let previews=0,pages=0,jumps=0,scans=0
 const state=()=>({path:controller.currentLogPath})
 const src=read('tabby-terminal/src/components/logTailPreview.component.ts')
 const html=pug.render(read('tabby-terminal/src/components/logTailPreview.component.pug'),{doctype:'html'})
@@ -40,11 +40,14 @@ class ProxyPreview {
  get available(){return this.recording.path?.endsWith('.log')===true}
  get result(){return this.snapshot?.path===this.recording.path?this.snapshot:undefined}
  close(){this.snapshot=null;this.closed=true}
- async read(action,paging=false){this.opening=true;const old=this.result;try{const d=await request(action);if(!this.closed){this.recording.path=d.path;if(paging&&old&&d.result?.anchor?.path===old.anchor.path&&d.result.anchor.size===old.anchor.size)d.result.anchor=old.anchor;this.snapshot=d.result;this.error=d.error}}finally{this.opening=false;window.app?.tick()}}
+ async read(action,paging=false){this.opening=true;const old=this.result;try{const d=await request(action);if(!this.closed){this.recording.path=d.path;if(paging&&old&&d.result?.anchor?.path===old.anchor.path&&d.result.anchor.size===old.anchor.size)d.result.anchor=old.anchor;this.snapshot=d.result;this.error=d.error;return d.scanProgress}}finally{this.opening=false;window.app?.tick()}}
  async refresh(){if(this.opening)return;this.snapshot=undefined;await this.read('preview')}
  async page(direction){const s=this.result;if(!s||this.opening)return;const n=direction==='older'?s.page+1:direction==='newer'?s.page-1:0;if(n<0||n>s.lastPage||n===s.page)return;await this.read('page/'+direction,true)}
  canJump(value,anchor){const s=this.result,n=Number(value)-1;return !!s&&s.anchor===anchor&&!this.opening&&/^[1-9][0-9]{0,15}$/.test(value)&&Number.isSafeInteger(n)&&n>=0&&n<=s.lastPage&&n!==s.page}
  async jump(value,anchor){if(this.canJump(value,anchor))await this.read('jump/'+value,true)}
+ canScan(direction,query,anchor){const s=this.result;return !!s&&s.anchor===anchor&&!this.opening&&findHelper.validLogTailQuery(query)&&(direction==='older'?s.page<s.lastPage:direction==='newer'&&s.page>0)}
+ async scan(direction,query,matchCase,anchor){if(this.canScan(direction,query,anchor))return this.read('scan/'+direction+'/'+Number(matchCase)+'/'+encodeURIComponent(query),true)}
+
 }
 const findHelper={};new Function('exports',${JSON.stringify(ts.transpileModule(read('tabby-terminal/src/recording/logTailFind.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2016}}).outputText)})(findHelper);
 const exp={};new Function('require','exports','CommonModule',${JSON.stringify(code)})(k=>k==='@angular/core'?ng:k.endsWith('logTailFind')?findHelper:{LogTailPreview:ProxyPreview},exp,CommonModule);
@@ -79,8 +82,10 @@ const server=createServer(async(req,res)=>{
   if(path==='/api/preview'){previews++;await helper.refresh()}
   if(path==='/api/append'){controller.append(Buffer.from('AFTER-ANCHOR\n'),false,after);await controller.flush()}
   if(path.startsWith('/api/page/')){pages++;await helper.page(path.split('/').at(-1))}
+  let scanProgress
+  if(path.startsWith('/api/scan/')){scans++;const [direction,caseFlag,encoded]=path.slice('/api/scan/'.length).split('/');scanProgress=await helper.scan(direction,decodeURIComponent(encoded),caseFlag==='1',helper.result?.anchor)}
   if(path.startsWith('/api/jump/')){jumps++;await helper.jump(path.split('/').at(-1),helper.result?.anchor)}
-  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...state(),result:helper.result,error:helper.error}))
+  res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...state(),result:helper.result,error:helper.error,scanProgress}))
  }catch(e){res.statusCode=500;res.end(String(e))}
 })
 await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -239,6 +244,26 @@ try{
  assert.equal(jumps,1);assert.equal(await area.inputValue(),olderText);assert.equal(await query.inputValue(),'EARLY中文🙂')
  await jumpInput.fill('1');await jumpButton.click();await large.waitForFunction(value=>document.querySelector('[aria-label="Text log page range"]')?.textContent.trim()===value,originalRange)
  assert.equal(jumps,2);assert.equal(await area.inputValue(),originalTail);assert.equal(await query.inputValue(),'EARLY中文🙂');assert.equal(pages,4)
+ // Explicit adjacent-page search in the real helper is bounded and
+ // retains this exact anchor. Buttons use existing physical key custody.
+ const scanOlder=large.getByRole('button',{name:'Scan earlier'}),scanNewer=large.getByRole('button',{name:'Scan later'}),scanStatus=large.locator('[aria-label="Log page scan status"]')
+ assert.equal(await scanNewer.isDisabled(),true)
+ await scanOlder.focus();await large.keyboard.down('Enter');await large.locator('#tb .xterm-screen').click()
+ await large.keyboard.down('Enter');await large.keyboard.up('Enter');assert.equal(scans,0)
+ assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
+ await scanOlder.click();await large.waitForFunction(()=>document.querySelector('[aria-label="Text log page range"]')?.textContent.includes('Page 2 / 2'))
+ await large.waitForFunction(()=>document.querySelector('[aria-label="Log page scan status"]')?.textContent.includes('Match found after 1 page'))
+ assert.equal(scans,1);assert.equal(await area.inputValue(),olderText);assert.equal(await query.inputValue(),'EARLY中文🙂')
+ await large.getByRole('button',{name:'Next match'}).click()
+ assert.equal(await area.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'EARLY中文🙂')
+ await query.fill('ABSENT original slice');await scanNewer.click()
+ await large.waitForFunction(()=>document.querySelector('[aria-label="Log page scan status"]')?.textContent.includes('reached this slice edge'))
+ assert.equal(scans,2);assert.equal(await range.innerText(),originalRange);assert.equal(await area.inputValue(),originalTail)
+ assert.equal(await large.getByRole('button',{name:'Next match'}).isDisabled(),true)
+ assert.equal(await scanNewer.isDisabled(),true);assert.equal(await query.inputValue(),'ABSENT original slice')
+ assert.equal(pages,4);assert.equal(jumps,2)
+ assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],[]])
+ const boundedPageScanEvidence={exactAnchor:true,retainedQuery:true,foundExactUTF8:true,noMatchEdge:true,heldScanNoTX:true,reads:scans}
  // Explicit refresh includes appended bytes and clears the old query/anchor.
  await large.getByRole('button',{name:'Refresh preview'}).click()
  await large.waitForFunction(()=>document.querySelector('textarea[aria-label="Read-only text log preview"]')?.value.includes('AFTER-ANCHOR'))
@@ -254,7 +279,7 @@ try{
  assert.deepEqual(await large.evaluate(()=>[window.witness.txA,window.witness.txB]),[[],['b','c']])
  assert.deepEqual(errors,[])
  samples.sort((a,b)=>a-b)
- console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,explicitPageReads:pages,explicitJumpReads:jumps,anchoredDirectJump:true,heldJumpNoTX:true,anchoredPageFind:true,pageClipboard:true,heldPageActivationNoTX:true,terminalUnintendedTX:0,find:true,capped:4096,largeSnapshotBytes,queryEditP95ms:samples[18]}))
+ console.log(JSON.stringify({pass:true,widths:[800,1280],explicitReads:previews,explicitPageReads:pages,explicitJumpReads:jumps,boundedPageScanEvidence,anchoredDirectJump:true,heldJumpNoTX:true,anchoredPageFind:true,pageClipboard:true,heldPageActivationNoTX:true,terminalUnintendedTX:0,find:true,capped:4096,largeSnapshotBytes,queryEditP95ms:samples[18]}))
  await large.close()
 }finally{
  await browser?.close();await new Promise(r=>server.close(r));helper.close();await controller.stop();rmSync(dir,{recursive:true,force:true})

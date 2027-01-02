@@ -23,7 +23,7 @@ import { WorkspaceConnectionAction, WorkspaceConnectionControl, WorkspaceConnect
 import { WorkspaceQuickBarItem, WorkspaceQuickBarProvider } from '../api/workspaceQuickBar'
 import { describeWorkspaceSession, WorkspaceSessionStatus } from './workspaceSessionStatus'
 import { getOpenSessions, OpenSessionAdapter, savedProfileKey, selectOpenSession } from './profileTreeOpenSessions'
-import { navigatorRows, navigatorScopeMatches, NavigatorRow, sameNavigatorRow } from './workspaceSessionNavigator'
+import { navigatorConnectAddress, navigatorRows, navigatorScopeMatches, NavigatorRow, sameNavigatorRow } from './workspaceSessionNavigator'
 import { WorkspaceNavigatorKeyboard } from './workspaceNavigatorKeyboard'
 import { WorkspaceNavigatorSelection, WorkspaceSessionNavigatorModalComponent } from './workspaceSessionNavigatorModal.component'
 import { parseWorkspaceSSHAddress } from './workspaceAddress'
@@ -104,6 +104,8 @@ export class AppRootComponent implements OnDestroy {
     private navigatorLauncher?: WorkspaceNavigatorKeyboard
     // Match the existing per-device session tree width and folder preferences.
     workspaceSidebarOnRight = this.readWorkspaceSidebarDock()
+    workspaceSidebarPinned = this.readWorkspaceSidebarPin()
+    workspaceSidebarRevealed = false
     private viewportWidth = window.innerWidth
     private logger: Logger
 
@@ -346,6 +348,70 @@ export class AppRootComponent implements OnDestroy {
         this.workspaceSidebarOnRight = !this.workspaceSidebarOnRight
         // Do not broadcast a config change: it would reload the session tree and clear its search.
         try { window.localStorage.profileTreeDockSide = this.workspaceSidebarOnRight ? 'right' : 'left' } catch { /* Layout works for this window even with storage unavailable. */ }
+    }
+
+    private readWorkspaceSidebarPin (): boolean {
+        try { return window.localStorage.profileTreePinned !== 'false' } catch { return true }
+    }
+
+    get workspaceSidebarAutoHideActive (): boolean {
+        return this.canDockWorkspaceSidebar && !this.workspaceSidebarPinned
+    }
+
+    get workspaceSidebarDrawerHidden (): boolean {
+        return this.workspaceSidebarAutoHideActive && !this.workspaceSidebarRevealed
+    }
+
+    private blurWorkspaceSidebarFocus (): void {
+        const active = document.activeElement as HTMLElement|null
+        if (active?.closest('profile-tree')) { active.blur() }
+    }
+
+    toggleWorkspaceSidebarPin (event?: Event): void {
+        if (!this.canDockWorkspaceSidebar) { return }
+        const launcher = event?.currentTarget as HTMLElement|null
+        // The rail disappears on pinning. Keep keyboard focus on a stable
+        // layout control if this window's rail button owned it, never xterm.
+        if (!this.workspaceSidebarPinned && launcher?.classList.contains('workspace-sidebar-pin') &&
+            document.activeElement === launcher) {
+            const layout = launcher.closest('app-root')?.querySelector<HTMLElement>('.workspace-layout-menu .workspace-menu-button')
+            layout?.focus()
+        }
+        if (this.workspaceSidebarPinned) { this.blurWorkspaceSidebarFocus() }
+        this.workspaceSidebarPinned = !this.workspaceSidebarPinned
+        this.workspaceSidebarRevealed = false
+        // Same device-local preference model as side and width; no config reload.
+        try { window.localStorage.profileTreePinned = String(this.workspaceSidebarPinned) } catch { /* Keep this window usable. */ }
+    }
+
+    toggleWorkspaceSidebarReveal (): void {
+        if (!this.workspaceSidebarAutoHideActive) { return }
+        if (this.workspaceSidebarRevealed) { this.blurWorkspaceSidebarFocus() }
+        this.workspaceSidebarRevealed = !this.workspaceSidebarRevealed
+    }
+
+    closeWorkspaceSidebarOnContentPointer (event: PointerEvent): void {
+        if (!this.workspaceSidebarAutoHideActive || !this.workspaceSidebarRevealed ||
+            event.button !== 0 || !event.isPrimary) { return }
+        this.blurWorkspaceSidebarFocus()
+        this.workspaceSidebarRevealed = false
+        // Keep the actual pointer event/default action intact; it belongs to the clicked terminal.
+    }
+
+    workspaceSidebarEscape (event: KeyboardEvent): void {
+        if (!this.workspaceSidebarAutoHideActive || event.key !== 'Escape' || event.isComposing) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.type !== 'keydown' || event.repeat || !this.workspaceSidebarRevealed) { return }
+        const source = event.currentTarget as HTMLElement|null
+        const rail = source?.closest('.window')?.querySelector<HTMLElement>('.workspace-sidebar-reveal')
+        // Move only to the stable local launcher before hiding. A held Escape
+        // subsequently reaches the same rail guard, not a terminal textarea.
+        if (rail) {
+            rail.focus()
+            if (document.activeElement !== rail) { return }
+        } else { return }
+        this.workspaceSidebarRevealed = false
     }
 
     async toggleSessionStatusBar (): Promise<void> {
@@ -616,6 +682,7 @@ export class AppRootComponent implements OnDestroy {
     get canLocateWorkspaceSession (): boolean {
         const profile = this.currentSavedWorkspaceProfile
         return !!profile && this.showProfileSidebar && !this.workspaceFocusLayout &&
+            !this.workspaceSidebarDrawerHidden &&
             this.workspaceProfileTree?.canRevealSavedProfile(profile) === true
     }
 
@@ -627,7 +694,7 @@ export class AppRootComponent implements OnDestroy {
         if (!profile || !key || !tab) { return }
         this.workspaceProfileTree?.revealSavedProfile(profile, () =>
             this.currentConnectionTab === tab && savedProfileKey(this.currentSavedWorkspaceProfile) === key &&
-            this.showProfileSidebar && !this.workspaceFocusLayout)
+            this.showProfileSidebar && !this.workspaceFocusLayout && !this.workspaceSidebarDrawerHidden)
     }
 
     get canBrowseWorkspaceSessions (): boolean {
@@ -703,6 +770,7 @@ export class AppRootComponent implements OnDestroy {
         }))
         return navigatorRows(groups, saved, live, resolve, profile =>
             this.showProfileSidebar && !this.workspaceFocusLayout &&
+            !this.workspaceSidebarDrawerHidden &&
             this.workspaceProfileTree?.canRevealSavedProfile(profile) === true)
     }
 
@@ -712,6 +780,15 @@ export class AppRootComponent implements OnDestroy {
         const rows = this.workspaceNavigatorRows()
         const source = rows.find(row => row.kind === 'live' && row.identity === sourceTab)
         if (!sourceTab || !source) { return }
+        const canConnect = () => this.config.store.ssh?.verifyHostKeys === true &&
+            !this.config.store.commandBlacklist.includes('core:profile-selector')
+        let connectStale = false
+        const subscriptions = [
+            this.config.changed$.subscribe(() => { connectStale = true }),
+            this.app.activeTabChange$.subscribe(() => { if (this.currentConnectionTab !== sourceTab) { connectStale = true } }),
+            sourceTab.blurred$.subscribe(() => { connectStale = true }),
+            sourceTab.destroyed$.subscribe(() => { connectStale = true }),
+        ]
         this.workspaceNavigatorOpen = true
         this.hotkeys.clearCurrentKeystrokes()
         this.hotkeys.disable()
@@ -723,6 +800,7 @@ export class AppRootComponent implements OnDestroy {
             })
             dialog = modal.componentInstance as WorkspaceSessionNavigatorModalComponent
             dialog.rows = rows
+            dialog.connectAllowed = canConnect()
             dialog.protocol = source.protocol
             dialog.folder = source.folder
             dialog.scope = source.folder ? 'folder' : 'protocol'
@@ -741,7 +819,29 @@ export class AppRootComponent implements OnDestroy {
             }
             const row = current()
             if (!row) { return }
-            if (row.kind === 'live') {
+            if (selected.action === 'connect') {
+                const endpoint = navigatorConnectAddress(row)
+                if (connectStale || !endpoint || !row.profile || !canConnect()) { return }
+                const options = row.profile.options
+                const choice = await this.platform.showMessageBox({
+                    type: 'warning',
+                    message: this.translate.instant('Connect saved SSH session?'),
+                    detail: [row.folder?.path, row.title, row.ordinal, endpoint].filter(Boolean).join(' / ') +
+                        '\n\nUses the existing saved profile, including ordinary SSH authentication, proxy, jump host, login scripts and forwarding settings. Host key verification is required. The current session is not changed.',
+                    buttons: [this.translate.instant('Connect'), this.translate.instant('Cancel')],
+                    defaultId: 1,
+                    cancelId: 1,
+                }).catch(() => null)
+                const approved = current()
+                if (choice?.response !== 0 || connectStale || !canConnect() || !approved?.profile ||
+                    approved.profile !== row.profile || approved.profile.options !== options ||
+                    navigatorConnectAddress(approved) !== endpoint) { return }
+                // Open the exact saved profile using the established provider,
+                // without adding a second credential-bearing Recent profile.
+                await this.profiles.openNewTabForProfile(approved.profile).catch(() => this.logger.warn('Saved SSH session could not launch'))
+            } else if (selected.action !== undefined) {
+                return
+            } else if (row.kind === 'live') {
                 selectOpenSession(() => this.app.tabs, row.identity as BaseTabComponent, this.workspaceNavigatorAdapter(),
                     root => this.app.selectTab(root),
                     (root, leaf) => { if (root instanceof SplitTabComponent) { root.focus(leaf) } })
@@ -749,6 +849,7 @@ export class AppRootComponent implements OnDestroy {
                 this.workspaceProfileTree?.revealSavedProfile(row.profile, () => !!current())
             }
         } finally {
+            subscriptions.forEach(subscription => subscription.unsubscribe())
             this.hotkeys.clearCurrentKeystrokes()
             this.hotkeys.enable()
             this.workspaceNavigatorOpen = false

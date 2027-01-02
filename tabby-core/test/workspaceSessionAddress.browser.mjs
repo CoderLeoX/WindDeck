@@ -24,7 +24,7 @@ const rawLayout=rp.slice(rp.indexOf('    .workspace-layout-menu'),rp.indexOf('  
 const rootTemplate=pug.render('nav.workspace-menubar\n'+rawAddress+rawLayout+'\nprofile-tree(#workspaceProfileTree, *ngIf="showProfileSidebar", [hidden]="workspaceFocusLayout", [dockRight]="showWorkbench && workspaceSidebarOnRight")\nbutton(type="button", (click)="select(0)") SSH A\nbutton(type="button", (click)="select(1)") SSH B\nbutton(type="button", (click)="select(2)") Serial\nbutton(type="button", (click)="select(3)") Quick\nbutton(type="button", (click)="workspaceFocusLayout=!workspaceFocusLayout") Focus\nbutton(type="button", (click)="config.store.showProfileTree=!config.store.showProfileTree") Sidebar\n',{doctype:'html'})
 const entry=`
 import 'zone.js'; import '@angular/compiler'; import '@angular/localize/init';
-import {Component,Pipe,Input,ViewChild} from '@angular/core'; import {CommonModule} from '@angular/common'; import {FormsModule} from '@angular/forms';
+import {Component,Pipe,Input,ViewChild,enableProdMode} from '@angular/core'; import {CommonModule} from '@angular/common'; import {FormsModule} from '@angular/forms';
 import {bootstrapApplication} from '@angular/platform-browser'; import {NgbDropdownModule} from '@ng-bootstrap/ng-bootstrap';
 import {savedProfileKey} from ${JSON.stringify(resolve(root,src+'profileTreeOpenSessions.ts'))};
 import {describeWorkspaceSession} from ${JSON.stringify(resolve(root,src+'workspaceSessionStatus.ts'))};
@@ -34,7 +34,7 @@ ${rootBody}${treeBody}${svcBody}
 const profiles=[{id:'same-ssh-A',type:'ssh',name:'Same',group:'Achild',options:{password:'not displayed'}},{id:'same-ssh-B',type:'ssh',name:'Same',group:'B'},{id:'same-serial',type:'serial',name:'Same',group:'Achild'}]
 const groups=[{id:'A',name:'Lab',collapsed:true,profiles:[],children:[]},{id:'Achild',name:'Servers',parentGroupId:'A',collapsed:true,profiles:[profiles[0],profiles[2]],children:[]},{id:'B',name:'Office',collapsed:true,profiles:[profiles[1]],children:[]}]
 groups[0].children.push(groups[1])
-const config={store:{profiles,groups,profileBlacklist:[],showProfileTree:true},enabledServices:x=>x,save:()=>{saves++}}
+const config={store:{profiles,groups,profileBlacklist:[],commandBlacklist:[],showProfileTree:true,appearance:{tabsLocation:'top'},terminal:{showQuickBarPanel:true}},enabledServices:x=>x,save:()=>{saves++}}
 const svc=new ActualService();svc.config=config;svc.getProviders=()=>[{id:'ssh'},{id:'serial'}]
 let launches=0,saves=0,scrolls=[],clicked=[]
 const originalScroll=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(opts){scrolls.push(this.dataset.savedProfileId);return originalScroll.call(this,opts)}
@@ -57,7 +57,8 @@ class Root extends ActualRoot{
 }
 ViewChild('workspaceProfileTree')(Root.prototype,'workspaceProfileTree')
 Component({selector:'app-root',standalone:true,imports:[CommonModule,NgbDropdownModule,Translate,Tree],template:${JSON.stringify(rootTemplate)}})(Root)
-bootstrapApplication(Root)
+// Match the packaged app's production-mode ViewChild lifecycle.
+enableProdMode();bootstrapApplication(Root)
 `
 const temp=mkdtempSync(join(tmpdir(),'wd-address-')),entryPath=join(temp,'fixture.mjs'),out=join(temp,'app.js');writeFileSync(entryPath,entry)
 await build({entryPoints:[entryPath],outfile:out,bundle:true,format:'iife',nodePaths:[resolve(root,'node_modules')],logLevel:'warning'})
@@ -69,7 +70,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r))
 let browser
 try{
  browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']})
- const page=await browser.newPage({viewport:{width:1024,height:660}}),errors=[];page.on('pageerror',e=>errors.push(e.message))
+ const page=await browser.newPage({viewport:{width:1024,height:660}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',e=>{if(e.type()==='error')errors.push(e.text())})
  await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.snapshot)
  const address=page.locator('.workspace-address-text'),locate=page.getByRole('button',{name:'Locate saved session'}),snap=()=>page.evaluate(()=>window.snapshot())
  await address.waitFor();assert.equal(await address.textContent(),'SSH / Lab / Servers / Same');assert.ok(!(await address.textContent()).includes('password'))

@@ -41,6 +41,10 @@ export class LogTailPreviewComponent {
     findCapped = false
     findIndex = -1
     jumpValue = ''
+    scanStatus = ''
+    private scanStatusPage?: number
+    private activeScan?: LogTailPreview
+    get scanning (): boolean { return !!this.activeScan && this.activeScan === this.preview }
     private currentRecording?: SerialRecordingController
     private snapshot?: LogTailPreview['result']
     private heldKeys = new Map<string, EventTarget>()
@@ -69,6 +73,7 @@ export class LogTailPreviewComponent {
         const result = this.preview?.result
         if (this.snapshot !== result) {
             this.jumpValue = result ? String(result.page+1) : ''
+            if (result?.page !== this.scanStatusPage) this.scanStatus = ''
             if (this.snapshot && result && this.snapshot.anchor === result.anchor) {
                 // An explicit adjacent page uses the same anchored current
                 // file. Keep the local query, but never its previous offsets.
@@ -89,6 +94,8 @@ export class LogTailPreviewComponent {
         this.findMatches = []
         this.findIndex = -1
         this.findCapped = false
+        this.scanStatus = ''
+        this.scanStatusPage = undefined
         this.snapshot = undefined
         this.pending = undefined
     }
@@ -106,13 +113,13 @@ export class LogTailPreviewComponent {
     }
 
     async refresh (): Promise<void> {
-        if (!this.preview || !this.expanded) return
+        if (!this.preview || !this.expanded || this.preview.opening) return
         this.resetFind()
         await this.preview.refresh()
     }
 
     toggleFind (): void {
-        if (!this.expanded || !this.preview?.result) return
+        if (!this.expanded || !this.preview?.result || this.preview.opening) return
         if (this.findOpen) this.resetFind()
         else {
             this.snapshot = this.preview.result
@@ -126,13 +133,44 @@ export class LogTailPreviewComponent {
     }
 
     setFindQuery (value: string): void {
+        if (this.scanning) return
+        this.scanStatus = ''
         this.findQuery = value.slice(0, 128).split('').join('')
         this.updateFind()
     }
 
     setFindMatchCase (enabled: boolean): void {
+        if (this.scanning) return
+        this.scanStatus = ''
         this.findMatchCase = enabled
         this.updateFind()
+    }
+
+    canScan (direction: 'older'|'newer'): boolean {
+        const preview = this.preview, result = preview?.result
+        return !!preview && !!result && this.findOpen && !this.scanning &&
+            preview.canScan(direction, this.findQuery, result.anchor)
+    }
+
+    async scanPages (direction: 'older'|'newer'): Promise<void> {
+        const preview = this.preview, start = preview?.result
+        if (!preview || !start || !this.canScan(direction)) return
+        const query = this.findQuery, matchCase = this.findMatchCase
+        this.activeScan = preview
+        this.scanStatus = ''
+        try {
+            const progress = await preview.scan(direction, query, matchCase, start.anchor)
+            // A closed/replaced/rotated preview cannot publish status or
+            // select text in a different view, even if an I/O promise resolves.
+            if (!progress || this.preview !== preview || !this.expanded || !this.findOpen ||
+                preview.result?.anchor !== start.anchor || query !== this.findQuery || matchCase !== this.findMatchCase) return
+            this.scanStatusPage = preview.result!.page
+            this.scanStatus = progress.found ? `Match found after ${progress.examined} page(s)` :
+                progress.exhausted ? `No match in ${progress.examined} page(s); reached this slice edge` :
+                    `No match in ${progress.examined} page(s); continue to scan more`
+        } finally {
+            if (this.activeScan === preview) this.activeScan = undefined
+        }
     }
 
     private updateFind (): void {

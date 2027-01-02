@@ -287,3 +287,119 @@ test('explicit one-based page jump uses the same anchor, one bounded sparse wind
     await rename(path,path+'.old');await writeFile(path,'not the owned file')
     await replacement.jump(target,replacementAnchor);assert.equal(replacement.result,undefined);assert.match(replacement.error!,/Could not preview/)
 }))
+
+test('bounded cross-page Find locates UTF8 overlap, preserves exact writer files and avoids extra flushes',()=>temp(async dir=>{
+    const {logPreviewOverlap,logPreviewScanPages}=await import('../../tabby-terminal/src/recording/logTailPreview')
+    const {findLogTailMatches}=await import('../../tabby-terminal/src/recording/logTailFind')
+    const {createHash}=await import('node:crypto')
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan','port'))
+    const step=logPreviewLimit-logPreviewOverlap,size=logPreviewLimit+step*20+100
+    const bytes=Buffer.alloc(size,0x41),literal='中'.repeat(126)+'🙂',encoded=Buffer.from(literal)
+    const markerOffset=size-logPreviewLimit-190
+    encoded.copy(bytes,markerOffset);bytes.write('FIRST',0);bytes.write('TAIL',size-4)
+    for(let offset=0;offset<bytes.length;offset+=32768){assert.ok(c.append(bytes.subarray(offset,offset+32768)));await c.flush()}
+    await c.stop()
+    const path=c.currentLogPath!,raw=c.currentRawLogPath!
+    const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex')
+    const original=sha(bytes)
+    assert.equal(sha(await readFile(path)),original);assert.equal(sha(await readFile(raw)),original)
+    let flushes=0;const flush=c.flush.bind(c);c.flush=()=>{flushes++;return flush()}
+    const p=new LogTailPreview(c);await p.refresh();const anchor=p.result!.anchor,tail=p.result
+    assert.equal(findLogTailMatches(tail!.text,literal,true).matches.length,0)
+    for(const q of ['', 'x\n','\ud800','x'.repeat(129)]){assert.equal(p.canScan('older',q,anchor),false);assert.equal(await p.scan('older',q,false,anchor),undefined)}
+    assert.equal(p.result,tail)
+    const pending=p.scan('older',literal,true,anchor)
+    assert.equal(p.opening,true);assert.equal(p.canScan('older','FIRST',anchor),false)
+    assert.equal(await p.scan('older','FIRST',true,anchor),undefined)
+    await p.page('older');assert.equal(p.result,tail,'no intermediate page publication')
+    assert.deepEqual(await pending,{examined:1,found:true,exhausted:false})
+    const first=p.result!;assert.equal(first.page,1);assert.equal(first.anchor,anchor)
+    assert.equal(findLogTailMatches(first.text,literal,true).matches.length,1)
+    assert.ok(!first.text.includes('\ufffd'))
+    let scan=await p.scan('older','FIRST',true,anchor)
+    assert.deepEqual(scan,{examined:logPreviewScanPages,found:false,exhausted:false});assert.equal(p.result!.page,1+logPreviewScanPages)
+    assert.equal(findLogTailMatches(p.result!.text,'FIRST',true).matches.length,0)
+    scan=await p.scan('older','FIRST',true,anchor)
+    assert.deepEqual(scan,{examined:4,found:true,exhausted:true});assert.equal(p.result!.readStart,0)
+    assert.ok(p.result!.text.startsWith('FIRST'))
+    assert.equal(p.canScan('older','FIRST',anchor),false)
+    assert.deepEqual(await p.scan('newer','TAIL',true,anchor),{examined:16,found:false,exhausted:false})
+    assert.deepEqual(await p.scan('newer','TAIL',true,anchor),{examined:5,found:true,exhausted:true})
+    assert.ok(p.result!.text.endsWith('TAIL'));assert.equal(flushes,1)
+    assert.equal(sha(await readFile(path)),original);assert.equal(sha(await readFile(raw)),original)
+}))
+
+test('16-page absent literal scan on sparse multi-GiB file has fixed work and direct jump stays bounded',()=>temp(async dir=>{
+    const {open,stat}=await import('node:fs/promises')
+    const {logPreviewScanPages}=await import('../../tabby-terminal/src/recording/logTailPreview')
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan-sparse','port'));c.append(Buffer.from('seed'));await c.stop()
+    const path=c.currentLogPath!,size=process.platform==='linux'?4*1024*1024*1024+19:8*1024*1024+19
+    const file=await open(path,'r+');try{await file.truncate(size);await file.write(Buffer.from('FIRST'),0,5,0);await file.write(Buffer.from('TAIL'),0,4,size-4)}finally{await file.close()}
+    const p=new LogTailPreview(c);await p.refresh();const anchor=p.result!.anchor,last=p.result!.lastPage
+    const jumpMS:number[]=[],scanMS:number[]=[]
+    for(let i=0;i<12;i++){
+        let t=performance.now();await p.jump(String(last+1),anchor);jumpMS.push(performance.now()-t);assert.ok(p.result!.text.startsWith('FIRST'))
+        await p.jump('1',anchor)
+        t=performance.now();const found=await p.scan('older','MISSING 😀 [literal]',true,anchor);scanMS.push(performance.now()-t)
+        assert.deepEqual(found,{examined:logPreviewScanPages,found:false,exhausted:false})
+        assert.equal(p.result!.page,logPreviewScanPages);assert.equal(p.result!.readEnd-p.result!.readStart,logPreviewLimit)
+        await p.jump('1',anchor)
+    }
+    const p95=(ms:number[])=>ms.sort((a,b)=>a-b)[Math.ceil(ms.length*.95)-1]
+    console.log(JSON.stringify({sparseBytes:size,directJumpP95MS:p95(jumpMS),scan1MiBP95MS:p95(scanMS),maxReadBytes:logPreviewScanPages*logPreviewLimit,iterations:12}))
+    const current=await stat(path);assert.equal(current.size,size)
+    if(process.platform==='linux')assert.ok(current.blocks*512<1024*1024)
+}))
+
+test('scan no-match edge, close/reopen, active rotation and stale anchor do not publish previous or new slice',()=>temp(async dir=>{
+    const c=new SerialRecordingController(undefined,(opt,notify)=>new DailySessionLog(opt,notify,{now:()=>before}))
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan-rotate','port'))
+    for(let i=0;i<4;i++){c.append(Buffer.alloc(logPreviewLimit,0x41),false,before);await c.flush()}
+    const p=new LogTailPreview(c);await p.refresh();const anchor=p.result!.anchor,oldPath=p.result!.path
+    const noMatch=await p.scan('older','missing',true,anchor)
+    assert.equal(noMatch?.found,false);assert.equal(noMatch?.exhausted,true);assert.equal(p.result!.readStart,0)
+    await p.page('tail')
+    const reading=p.scan('older','missing',true,anchor);assert.equal(p.opening,true)
+    p.close();const reopened=new LogTailPreview(c);assert.equal(reopened.opening,true)
+    await reopened.refresh();assert.equal(reopened.result,undefined)
+    assert.equal(await reading,undefined);assert.equal(reopened.opening,false);await reopened.refresh()
+    assert.notEqual(reopened.result!.anchor,anchor);assert.equal(await reopened.scan('older','missing',true,anchor),undefined)
+    const reading2=reopened.scan('older','missing',true,reopened.result!.anchor)
+    assert.ok(c.append(Buffer.from('NEW text after rotation\n'),false,after));await c.flush()
+    await reading2;assert.notEqual(c.currentLogPath,oldPath);assert.equal(reopened.result,undefined)
+    await reopened.refresh();assert.equal(reopened.result!.text,'NEW text after rotation\n')
+    assert.equal(reopened.result!.page,0);assert.equal(reopened.canScan('older','missing',reopened.result!.anchor),false)
+    await c.stop()
+}))
+
+test('scan rejects replacement and same-size mutation using original file identity',()=>temp(async dir=>{
+    for(const mutation of ['replacement','same-size']){
+        const {open,utimes}=await import('node:fs/promises')
+        const c=new SerialRecordingController()
+        assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan-'+mutation,'port'));c.append(Buffer.alloc(logPreviewLimit*2,0x41));await c.stop()
+        const p=new LogTailPreview(c);await p.refresh();const anchor=p.result!.anchor,path=p.result!.path
+        if(mutation==='replacement'){await rename(path,path+'.old');await writeFile(path,'forbidden')}
+        else{const f=await open(path,'r+');try{await f.write(Buffer.of(0x42),0,1,0)}finally{await f.close()};await utimes(path,new Date(2000,0,1),new Date(2000,0,1))}
+        assert.equal(await p.scan('older','forbidden',true,anchor),undefined)
+        assert.equal(p.result,undefined);assert.match(p.error!,/Could not preview/)
+    }
+}))
+
+test('session generation replacement while scan is awaiting I/O cannot publish either generation',()=>temp(async dir=>{
+    const c=new SerialRecordingController()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan-generation-old','port'))
+    c.append(Buffer.alloc(logPreviewLimit*3,0x41));await c.flush()
+    const p=new LogTailPreview(c);await p.refresh();const old=p.result!.anchor
+    const pending=p.scan('older','NEW',true,old);assert.equal(p.opening,true)
+    await c.stop()
+    assert.ok(c.start({directory:dir,timestampText:true,timestampFormat:'%v'},'scan-generation-new','port'))
+    c.append(Buffer.from('NEW generation only\n'));await c.flush()
+    await pending;assert.equal(p.result,undefined)
+    await p.refresh();assert.equal(p.result!.text,'NEW generation only\n')
+    assert.notEqual(p.result!.anchor,old)
+    assert.equal(await p.scan('older','NEW',true,old),undefined)
+    assert.equal(p.result!.text,'NEW generation only\n')
+    await c.stop()
+}))

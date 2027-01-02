@@ -3,11 +3,14 @@ import { lstat, open } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 import type { SerialRecordingController } from './serialRecording'
 import { waitForSerialOperation } from './serialDeadline'
+import { hasLogTailMatch, validLogTailQuery } from './logTailFind'
 
 export const logPreviewLimit = 64 * 1024
 // 128 UTF-16 units need at most 384 UTF-8 bytes. Keep enough overlap
 // for one whole literal (plus the at-most-three byte UTF-8 edge cut).
 export const logPreviewOverlap = 512
+// Actual read bound includes every overlapping page: 16 × 64KiB.
+export const logPreviewScanPages = 16
 const pageStep = logPreviewLimit - logPreviewOverlap
 // A collapsed/reopened panel cannot multiply outstanding native reads.
 const activePreviews = new WeakSet<SerialRecordingController>()
@@ -21,6 +24,8 @@ interface Anchor {
     observedSize: number
     observedMtimeMs: number
 }
+
+export interface LogPageScanResult { examined: number, found: boolean, exhausted: boolean }
 
 interface Preview {
     generation: object
@@ -82,8 +87,43 @@ export class LogTailPreview {
         if (this.canJump(value, anchor)) await this.read(Number(value)-1, anchor)
     }
 
-    private async read (page: number, anchor?: Anchor): Promise<void> {
+    canScan (direction: 'older'|'newer', query: string, anchor: Anchor): boolean {
+        const s = this.result
+        return !!s && s.anchor === anchor && !this.opening && validLogTailQuery(query) &&
+            (direction === 'older' ? s.page < s.lastPage : direction === 'newer' && s.page > 0)
+    }
+
+    async scan (direction: 'older'|'newer', query: string, matchCase: boolean, anchor: Anchor): Promise<LogPageScanResult|undefined> {
+        if (!this.canScan(direction, query, anchor)) return
+        const start = this.result!
+        const step = direction === 'older' ? 1 : -1
+        let examined = 0
+        let last: Preview|undefined
+        let found = false
+        // One lock across the entire scan, including between asynchronous
+        // pages: another panel cannot multiply reads while this one closes.
         activePreviews.add(this.recording)
+        try {
+            for (let page = start.page+step; examined < logPreviewScanPages && page >= 0 && page <= start.lastPage; page += step) {
+                if (this.result !== start) return
+                const candidate = await this.read(page, anchor, true)
+                if (!candidate || this.result !== start) return
+                examined++
+                last = candidate
+                if (hasLogTailMatch(candidate.text, query, matchCase)) { found = true; break }
+            }
+            if (!last || this.result !== start) return
+            // Publish only the final matching/last examined page, not transient
+            // intermediate pages that might invalidate the UI's find offsets.
+            this.snapshot = last
+            return {examined, found, exhausted: last.page === (step === 1 ? start.lastPage : 0)}
+        } finally {
+            activePreviews.delete(this.recording)
+        }
+    }
+
+    private async read (page: number, anchor?: Anchor, scanning = false): Promise<Preview|undefined> {
+        if (!scanning) activePreviews.add(this.recording)
         this.errorMessage = null
         const generation = anchor?.generation ?? this.recording.recordingGeneration
         const current = () => !this.destroyed && generation === this.recording.recordingGeneration
@@ -131,8 +171,10 @@ export class LogTailPreview {
                 const pendingUTF8 = decoder.end().length > 0
                 fixed.observedSize = after.size
                 fixed.observedMtimeMs = after.mtimeMs
-                this.snapshot = { generation, path, text, omittedBytes: offset+start, pendingUTF8,
+                const preview = { generation, path, text, omittedBytes: offset+start, pendingUTF8,
                     anchor:fixed, page, lastPage, readStart:offset, readEnd:end }
+                if (!scanning) this.snapshot = preview
+                return preview
             } finally {
                 await file.close()
             }
@@ -143,7 +185,8 @@ export class LogTailPreview {
                 this.errorMessage = 'Could not preview the current text log. Try Refresh or Open log.'
             }
         } finally {
-            activePreviews.delete(this.recording)
+            if (!scanning) activePreviews.delete(this.recording)
         }
+        return undefined
     }
 }

@@ -14,6 +14,10 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     query = ''
     multiMark = false
     invalidMark = false
+    invalidRegex = false
+    // @xterm/addon-search's default highlight/result tracker cap. Navigation
+    // may still find a matching selection outside this tracked set.
+    readonly highlightLimit = 1000
     pinned = false
     pinnedState: PinnedMarkSnapshot|null = null
     showPinnedPatterns = false
@@ -99,7 +103,7 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
             if (!this.destroyed) { this.ngZone.run(() => this.applyPinnedState(state)) }
         })
         this.resultsSubscription = this.frontend?.searchResults$?.subscribe(state => {
-            if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark) {
+            if (!this.pendingQuery && !this.destroyed && this.query && !this.invalidMark && !this.invalidRegex) {
                 this.ngZone.run(() => { this.state = state })
             }
         })
@@ -153,7 +157,14 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
     }
 
     private searchTerm (): string | null {
-        if (!this.multiMark) { return this.query }
+        if (!this.multiMark) {
+            if (this.options.regex && this.query) {
+                // SearchAddon constructs a JS RegExp when scanning; malformed
+                // user input must not escape the debounce or navigation path.
+                try { new RegExp(this.query, this.options.caseSensitive ? 'g' : 'gi') } catch { return null }
+            }
+            return this.query
+        }
         const terms = this.markTerms()
         if (terms === null) { return null }
         const pattern = terms.sort((a, b) => b.length - a.length)
@@ -305,12 +316,35 @@ export class SearchPanelComponent implements OnChanges, OnDestroy {
         this.savePinnedPatterns(patterns)
     }
 
+    get searchCounter (): string {
+        if (this.invalidRegex) { return 'Invalid regex' }
+        if (this.invalidMark) { return 'Mark limit' }
+        const index = this.state.resultIndex
+        return `${index !== undefined && index >= 0 ? index + 1 : '–'} / ${this.state.resultCount}${this.state.resultCount >= this.highlightLimit ? '+' : ''}`
+    }
+
+    get searchCounterTitle (): string {
+        if (this.invalidRegex) { return 'Invalid regular expression' }
+        if (this.invalidMark) { return 'Mark limit: 16 terms, 128 characters each, 1024 total' }
+        if (this.state.resultCount >= this.highlightLimit) {
+            return 'At least 1000 matches; at most 1000 are tracked and highlighted. Navigation can select a match beyond the tracked set (–).'
+        }
+        return 'Tracked search matches'
+    }
+
     onQueryChange (): void {
         const term = this.searchTerm()
+        const hadResult = this.state.resultCount > 0
         this.pendingQuery = true
-        this.invalidMark = term === null
+        this.invalidMark = this.multiMark && term === null
+        this.invalidRegex = !this.multiMark && term === null
         this.state = { resultCount: 0 }
-        if (!term) { this.frontend.cancelSearch(false) }
+        if (!term) {
+            this.frontend.cancelSearch(false)
+            // Invalid regex is not a search result; avoid leaving the previous
+            // highlighted search selection looking like a current match.
+            if (this.invalidRegex && hadResult) { this.frontend.clearSelection() }
+        }
         this.queryChanged.next(this.query)
     }
 

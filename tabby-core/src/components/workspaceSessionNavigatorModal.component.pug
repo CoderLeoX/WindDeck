@@ -10,22 +10,29 @@
         option(value='all', translate) All sessions
     label.form-label.mt-3(for='workspace-navigator-search', translate) Filter sessions
     input#workspace-navigator-search.form-control(type='text', #search='', [(ngModel)]='query', ngbAutofocus)
-    p.small.text-muted.my-2(translate) Focus opens an existing session. Locate reveals a saved session without connecting. Folder level includes sibling folders.
+    p.small.text-muted.my-2(translate) Focus opens an existing session. Locate reveals a saved session without connecting. Connect saved SSH requires separate confirmation. Folder level includes sibling folders.
     p.small.text-muted.mb-1(role='status') {{filtered.length}} {{"matching sessions"|translate}}
     p.small.text-muted(*ngIf='filtered.length > 200', role='status', translate) Showing the first 200 matches. Refine the filter to find other sessions.
     .open-finder-results.list-group(*ngIf='matches as entries')
-        button.list-group-item.list-group-item-action.open-finder-row.workspace-navigator-row(
-            *ngFor='let row of entries; trackBy: trackRow',
-            type='button',
-            [disabled]='!row.enabled',
-            [attr.aria-current]='row.active ? "true" : null',
-            (click)='choose(row)'
-        )
-            span.open-finder-label
-                span.open-finder-title {{ row.title }}
-                span.open-finder-detail {{ row.protocol }} · {{ row.folder?.path || ("Ungrouped or unsaved"|translate) }} {{row.endpoint}}
-            span.badge.text-bg-secondary(*ngIf='row.ordinal') {{row.ordinal}}
-            span.badge.text-bg-primary {{ (row.kind === "live" ? "Focus" : "Locate")|translate }}
+        .d-flex.align-items-stretch(*ngFor='let row of entries; trackBy: trackRow')
+            button.list-group-item.list-group-item-action.open-finder-row.workspace-navigator-row.flex-grow-1(
+                type='button',
+                [disabled]='!row.enabled',
+                [attr.aria-current]='row.active ? "true" : null',
+                (click)='choose(row)'
+            )
+                span.open-finder-label
+                    span.open-finder-title {{ row.title }}
+                    span.open-finder-detail {{ row.protocol }} · {{ row.folder?.path || ("Ungrouped or unsaved"|translate) }} {{row.endpoint}}
+                span.badge.text-bg-secondary(*ngIf='row.ordinal') {{row.ordinal}}
+                span.badge.text-bg-primary {{ (row.kind === "live" ? "Focus" : "Locate")|translate }}
+            button.btn.btn-outline-primary.ms-1.workspace-navigator-connect(
+                *ngIf='row.kind === "saved" && row.protocol === "ssh"',
+                type='button',
+                [disabled]='!canConnect(row)',
+                [attr.aria-label]='("Connect saved SSH"|translate) + ": " + row.title + " — " + row.endpoint',
+                (click)='choose(row, "connect")'
+            ) {{ "Connect saved SSH"|translate }}
         p.text-muted.mb-0(*ngIf='!entries.length', role='status', translate) No matching sessions.
 .modal-footer
     button.btn.btn-secondary(type='button', (click)='cancel()', translate) Cancel

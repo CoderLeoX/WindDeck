@@ -1,12 +1,13 @@
 import { Component, ElementRef, HostListener, Input, OnDestroy, OnInit, ViewChild } from '@angular/core'
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap'
 import type { BaseTabComponent } from './baseTab.component'
-import { NavigatorFolder, NavigatorRow, NavigatorScope, navigatorScopeMatches } from './workspaceSessionNavigator'
+import { NavigatorFolder, NavigatorRow, NavigatorScope, navigatorConnectAddress, navigatorScopeMatches } from './workspaceSessionNavigator'
 import { WorkspaceNavigatorKeyboard } from './workspaceNavigatorKeyboard'
 
 export interface WorkspaceNavigatorSelection {
     row: NavigatorRow<BaseTabComponent>
     scope: NavigatorScope
+    action?: 'connect'
 }
 
 @Component({
@@ -19,6 +20,7 @@ export class WorkspaceSessionNavigatorModalComponent implements OnInit, OnDestro
     @Input() protocol: 'ssh'|'serial' = 'ssh'
     @Input() folder?: NavigatorFolder
     @Input() scope: NavigatorScope = 'protocol'
+    @Input() connectAllowed = false
     @ViewChild('search') search?: ElementRef<HTMLInputElement>
     query = ''
     private readonly keyboard: WorkspaceNavigatorKeyboard
@@ -42,10 +44,15 @@ export class WorkspaceSessionNavigatorModalComponent implements OnInit, OnDestro
 
     trackRow (_index: number, row: NavigatorRow<BaseTabComponent>): NavigatorRow<BaseTabComponent> { return row }
 
-    choose (row: NavigatorRow<BaseTabComponent>): void {
-        if (!this.canDismiss() || this.selected || !row.enabled || !this.matches.includes(row)) { return }
+    canConnect (row: NavigatorRow<BaseTabComponent>): boolean {
+        return this.connectAllowed && navigatorConnectAddress(row) !== null
+    }
+
+    choose (row: NavigatorRow<BaseTabComponent>, action?: 'connect'): void {
+        if (!this.canDismiss() || this.selected || !row.enabled || !this.matches.includes(row) ||
+            (action === 'connect' && !this.canConnect(row))) { return }
         this.selected = true
-        const result: WorkspaceNavigatorSelection = { row, scope: this.scope }
+        const result: WorkspaceNavigatorSelection = { row, scope: this.scope, ...(action === 'connect' ? { action } : {}) }
         this.modal.close(result)
     }
 
