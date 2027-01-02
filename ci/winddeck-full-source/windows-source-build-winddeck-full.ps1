@@ -37,14 +37,14 @@ try {
     if($LASTEXITCODE -ne 0 -or $ciWorkflows.Count -ne 1 -or $ciWorkflows[0] -cne '.github/workflows/winddeck-windows-stage14.yml'){throw 'Unexpected workflow inherited into independent build branch'}
     Set-Location $work
     $sourceCommit=(git.exe rev-parse HEAD).Trim()
-    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'a3485677c01651b823bc9d200c308167f4537b88'){throw 'Wrong exact independent repository source commit'}
+    if($LASTEXITCODE -ne 0 -or $sourceCommit -ne 'cbef359eaee27b3c153ab8a225cf36faab39bdb2'){throw 'Wrong exact independent repository source commit'}
     if(git.exe status --porcelain){throw 'Independent source checkout is not clean'}
     $tree=(git.exe write-tree).Trim()
-    if($LASTEXITCODE -ne 0 -or $tree -ne 'ba48b88220905678e59019d6f796b8fbb063c789'){throw 'Wrong exact independent repository source tree'}
+    if($LASTEXITCODE -ne 0 -or $tree -ne '952f1fd56d5bc35017043dcd4965e3949dca73c5'){throw 'Wrong exact independent repository source tree'}
     $sourceWorkflows=@(git.exe ls-tree -r HEAD --name-only -- .github/workflows)
     if($LASTEXITCODE -ne 0 -or $sourceWorkflows.Count){throw 'Independent initial source must not contain CI workflows'}
     $manifest=Join-Path $ci 'ci/winddeck-full-source/winddeck-source-lock.txt'
-    Pin $manifest '78a58acc73461dffdbfe83691d50f44937cb5513d0c26b5578a968bcca94806f'
+    Pin $manifest 'ba3a4997606fb9ea6fabb98b730590e5e025a8ba8f9cad651f6bddccf7bb7ed8'
     $docOnly='^(?:README(?:\.(?:de-DE|es-ES|id-ID|it-IT|ja-JP|ko-KR|pl-PL|pt-BR|ru-RU|zh-CN))?\.md|(?:CHANGELOG|CONTRIBUTING|GITHUB-METADATA|NOTICE|SECURITY|THIRD-PARTY-NOTICES)\.md|SHA256SUMS|tabby-web-demo/data/README\.winddeck\.md|extras/automator-workflows/README\.winddeck\.md|docs/(?:BUILDING\.md|RELEASE-CHECKLIST\.md|SOURCE-PROVENANCE\.md|upstream-ci/(?:build|codeql-analysis|docs|release)\.reference\.yml|kofi\.png|readme(?:-ssh|-terminal)?\.png)|\.github/(?:FUNDING\.yml|dependabot\.yml|stale\.yml|pull_request_template\.md|ISSUE_TEMPLATE/(?:config\.yml|bug_report\.yml|feature_request\.yml|feature_request\.md|issue-report\.md)|workflows/(?:build|codeql-analysis|docs|release)\.yml))$'
     $entries=@(git.exe ls-tree -r HEAD)
     if($LASTEXITCODE -ne 0){throw 'Cannot read source Git tree'}
@@ -86,6 +86,7 @@ try {
     Pin (Join-Path $work 'tabby-terminal/test/pasteLifecycleAngular.browser.mjs') '4a6ea2fcb51fd631e15d27ddc1dfbedc48a737875b1632ca78fc79d5803c4cec'
     Pin (Join-Path $work 'tabby-terminal/test/searchEscapeAnimation.browser.mjs') 'dc0b2f1e29935e040ef3d615ad716da2da5bd9daeb877cea7575540eb8552ad3'
     Pin (Join-Path $work 'tabby-terminal/test/sidebarWindowFocus.browser.mjs') 'd982ddc68c4204ee206d7cd8c430868aa3fbde834fdbe4dfe246ea711a0d3923'
+    Pin (Join-Path $work 'tabby-settings/test/multiHotkeyPointer.browser.mjs') '37d8bafc31b4c4557eec9887aed5996a60ff13f9fa0c702f44b655829eaa4946137'
     Pin (Join-Path $work 'tabby-core/test/liveSessionRename.browser.mjs') 'e5c37290012d6bf9ab7a0ee55db1bd4ceaf490f685199dfad095893f964066b2'
     Pin (Join-Path $work 'tabby-terminal/test/pinnedMarkManager.browser.mjs') '763c75689e89f5642bc3670930c32affd9d70d2804785d1eef147ab7dfdadaaf'
     Pin (Join-Path $work 'tabby-terminal/test/quickBar.browser.mjs') 'c69764e755b94448b833106aaf7477583d6c4a71abffb900d7218c0e4e8084b6'
@@ -147,7 +148,7 @@ try {
     Pin (Join-Path $work 'tabby-serial/src/components/serialTab.component.pug') '21a041e832b75b5acceffe6f59418fd8b0fa9a2657c3cfe773262b6eadc63f23'
     Pin (Join-Path $work 'tabby-serial/test/serialRecordingPanelOverflow.browser.mjs') 'b26990c543a0e0ed0db25fad17b63e5665543724d298f338eb352a6926d84f9c'
     Tool source-diff-check git.exe @('diff','--cached','--check')
-    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=78a58acc73461dffdbfe83691d50f44937cb5513d0c26b5578a968bcca94806f" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
+    "MODE=$Mode TREE=$tree DESCRIBE=$tag UPSTREAM=$base SOURCE_COMMIT=$sourceCommit CI_COMMIT=$ciHead FUNCTIONAL_SOURCE_PROJECTION=ba3a4997606fb9ea6fabb98b730590e5e025a8ba8f9cad651f6bddccf7bb7ed8" | Set-Content -LiteralPath "$logs\source.txt" -Encoding UTF8
     # Official Tabby vars.mjs transforms any hyphen into '-c' for its nightly
     # git-describe convention. Our actual version tag is a legitimate explicit
     # semver RC. Preserve its exact value in this runner only (no product source
@@ -650,6 +651,8 @@ console.log('Locked actual Pug 3.0.4 and Angular compiler 15.2.10')
         $sidebar=$sidebarLines[0] | ConvertFrom-Json
         foreach($name in 'actualXterm','exactAppWindowFocusCallback','simulatedHostWindowFocus','trustedLocalCopy','localSelectionPreserved','trustedLocalBackspace','localNoTX','queuedOwnerRevalidated','existingAddressQuickbarModalPreserved','hiddenAndDetachedEditorReleased'){if($sidebar.$name -ne $true){throw "Missing sidebar focus witness $name"}}
         if($sidebar.exactClipboard -cne 'RC24_FORM' -or ($sidebar.explicitPaneB -join ',') -cne '122' -or ($sidebar.explicitPaneA -join ',') -cne '113' -or @($sidebar.errors).Count -ne 0){throw 'Sidebar window focus actual clipboard/TX/error witness drift'}
+        Tool rc34-hotkey-pointer-reactivity-jit node.exe @('tabby-settings/test/multiHotkeyPointer.browser.mjs')
+        if(@(Get-Content -LiteralPath "$logs\rc34-hotkey-pointer-reactivity-jit.log" | Where-Object {$_ -ceq 'hotkey-pointer-reactivity: 6 actual trusted gestures; exact removal/edit/add/duplicates/multi-stroke, zero terminal input, zero page errors'}).Count -ne 1){throw 'Missing actual hotkey pointer reactivity exact trusted witness'}
         Tool rc33-search-escape-animation-jit node.exe @('tabby-terminal/test/searchEscapeAnimation.browser.mjs')
         $escapeLines=@(Get-Content -LiteralPath "$logs\rc33-search-escape-animation-jit.log" | Where-Object {$_ -match '^\{"actualAngularAnimation":true,"actualXterm":true'})
         if($escapeLines.Count -ne 1){throw 'Missing actual search Escape animation focus proof'}
