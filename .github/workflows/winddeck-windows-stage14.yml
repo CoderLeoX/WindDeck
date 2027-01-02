@@ -1,8 +1,8 @@
-# Activate one immutable RC32 source build.
-name: WindDeck Windows — RC32 spatial pane navigation, pinned Find and file-transfer discoverability source and binary build (unverified until package acceptance)
+# Activate one immutable RC33 source build.
+name: WindDeck Windows — RC33 explicit clipboard guards, grouped panes, dual CRC ZMODEM RX/replay, IPv6, and OneKey source and binary build (unverified until package acceptance)
 on:
   push:
-    branches: [rc32-prepared-not-activated]
+    branches: [rc33-prepared-not-activated]
     paths:
       - '.github/workflows/winddeck-windows-stage14.yml'
       - 'ci/winddeck-full-source/windows-source-build-winddeck-full.ps1'
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/rc32-prepared-not-activated'
+    if: github.ref == 'refs/heads/rc33-prepared-not-activated'
     runs-on: windows-2022
     outputs:
       candidate_id: ${{ steps.candidate.outputs.artifact-id }}
@@ -34,11 +34,11 @@ jobs:
           path: checkpoint
           fetch-depth: 0
           persist-credentials: false
-      - name: Checkout frozen RC32 integrated source
+      - name: Checkout frozen RC33 integrated source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           repository: CoderLeoX/WindDeck
-          ref: e71451c6d93262db5590332e3afd2daf4ee39076
+          ref: 2ca7a750ff65ffdb21e1408652bd04fd20932608
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -48,7 +48,7 @@ jobs:
           node-version: '22.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: RC32 integrated independent identity and installed co-existence acceptance
+      - name: RC33 integrated independent identity and installed co-existence acceptance
         shell: powershell
         run: .\checkpoint\ci\winddeck-full-source\windows-source-build-winddeck-full.ps1 -Mode Package
       - name: Preserve candidate binaries for diagnostics (NOT verified)
@@ -56,7 +56,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-windows-v0.1-rc32-windterm-parity-candidate-unverified
+          name: winddeck-windows-v0.1-rc33-windterm-parity-candidate-unverified
           path: ${{ runner.temp }}/windterm-unsigned-packages
           if-no-files-found: error
           retention-days: 3
@@ -65,7 +65,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: winddeck-rc32-windterm-parity-source-build-evidence
+          name: winddeck-rc33-windterm-parity-source-build-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: warn
           retention-days: 7
