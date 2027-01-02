@@ -2389,9 +2389,9 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await key('c','KeyC',67,2);add([a,b],[3]);await witness()
    await cancelBroadcastOn(a);await wait('RC24 broadcast disabled again',async()=>!(await rootMode()))
    // Preserve the old real local Copy/Backspace check; strengthen it with
-   // exact local ownership and a genuine bounded OS host blur/focus cycle.
-   const localProof={samples:[],native:null,windowEvents:[],backspaceEvents:[],terminalKeyEvents:[],clipboardExact:false,zeroTX:false}
-   evidence.rc24LocalFormHostFocus=localProof
+   // exact local ownership. Real OS interruption is a separate same-package gate.
+   const localProof={scope:"local-clipboard-only",nativeFocusInterruption:false,samples:[],backspaceEvents:[],terminalKeyEvents:[],clipboardExact:false,zeroTX:false}
+   evidence.rc24LocalFormOwnership=localProof
    await dockTrustedClick(treeSearch,'RC24 actual local session search before clipboard')
    assert.equal(await cdp.eval(`(()=>{const e=${treeSearch};if(!e||document.activeElement!==e||!e.getClientRects().length)return false;window.__wdLocalFormOwner=e;return true})()`),true)
    const local=()=>cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;return {same:e===${treeSearch}&&!!e?.isConnected,visible:!!e?.getClientRects().length&&!e.closest('[inert]'),focused:document.activeElement===e,documentFocused:document.hasFocus(),value:e?.value,start:e?.selectionStart,end:e?.selectionEnd}})()`)
@@ -2400,25 +2400,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await selectedLocal('before-local-copy');await key('c','KeyC',67,2)
    assert.equal(await clipboardRead(),'RC24_FORM');localProof.clipboardExact=true
    await selectedLocal('after-native-clipboard-read');await witness()
-   assert.equal(await cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;if(!e||document.activeElement!==e)return false;window.__wdHostFocusEvents=[];window.__wdHostFocusListen=ev=>{if(ev.target===window)window.__wdHostFocusEvents.push({type:ev.type,trusted:ev.isTrusted,documentFocused:document.hasFocus(),localStillMounted:e.isConnected})};for(const k of ['blur','focus'])window.addEventListener(k,window.__wdHostFocusListen);return true})()`),true)
-   try{
-    let stdout
-    try{({stdout}=await run('powershell.exe',['-NoProfile','-STA','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc24-local-form-native-focus.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe],{windowsHide:true,timeout:25000}))}
-    catch(err){
-     // Persist only the helper's bounded numeric HWND/PID/phase records.
-     // The outer sanitized diagnostics intentionally omit unrelated stderr.
-     localProof.nativeFailurePhases=String(err?.stderr??'').split(/\r?\n/).filter(x=>x.startsWith('FOCUS_PHASE ')).slice(0,32).map(x=>JSON.parse(x.slice('FOCUS_PHASE '.length)))
-     if(evidenceDir)await writeFile(join(evidenceDir,'rc24-local-form-focus-diagnostic.json'),JSON.stringify(localProof.nativeFailurePhases,null,2))
-     throw err
-    }
-    localProof.native=JSON.parse(stdout.trim());const f=localProof.native;assert.ok(f.pass&&f.exactAppBefore&&f.temporaryOwned&&f.actualOwnForeground&&f.exactAppAfter&&f.nativeFocusInterruption&&f.distinctTemporary&&f.temporaryDisposed&&f.appForegroundAfterCleanup&&f.ownerPid===app.pid&&f.temporaryPid!==f.targetPid)
-    const phases=f.nativePhases;assert.ok(Array.isArray(phases)&&phases.length>=6&&phases.every(x=>!x.phase.endsWith('-unexpected')),'Exact native own-window phase diagnostics missing')
-    const first=phases[0],held=phases.find(x=>x.phase==='own-temporary-held'),closed=phases.find(x=>x.phase==='own-temporary-close-request'),returned=phases.find(x=>x.phase==='own-app-return-after-dispose'),last=phases.at(-1)
-    assert.ok(first.phase==='initial-exact-app'&&first.exactApp&&first.currentPid===f.targetPid&&held?.exactTemporary&&held.currentPid===f.temporaryPid&&closed?.exactTemporary&&closed.currentHwnd===held.currentHwnd&&closed.method==='dispose-own-foreground'&&returned?.exactApp&&returned.currentPid===f.targetPid&&last.phase==='final-observed-foreground'&&last.exactApp&&last.currentHwnd===first.currentHwnd&&last.currentPid===f.targetPid,'Native foreground ownership phases do not prove exact return')
-    await wait('genuine renderer host blur and subsequent focus',()=>cdp.eval(`(()=>{const a=window.__wdHostFocusEvents,b=a.findIndex(x=>x.type==='blur'&&x.trusted);return b>=0&&a.slice(b+1).some(x=>x.type==='focus'&&x.trusted)})()`))
-    await selectedLocal('immediate-after-owned-host-return');await delay(350);await selectedLocal('stable-350ms-after-owned-host-return')
-   }finally{localProof.windowEvents=await cdp.eval(`(()=>{for(const k of ['blur','focus'])window.removeEventListener(k,window.__wdHostFocusListen);return window.__wdHostFocusEvents??[]})()`)}
-   const hostBlur=localProof.windowEvents.findIndex(e=>e.type==='blur'&&e.trusted&&e.localStillMounted);assert.ok(hostBlur>=0&&localProof.windowEvents.slice(hostBlur+1).some(e=>e.type==='focus'&&e.trusted&&e.localStillMounted&&e.documentFocused));await witness()
+   await delay(350);await selectedLocal('stable-350ms-after-local-copy');await witness()
    // A lost local owner must fail before a key can ever reach the peer.
    await selectedLocal('exact-pre-backspace');assert.equal(await cdp.eval(`(()=>{const e=window.__wdLocalFormOwner;if(!e||document.activeElement!==e)return false;window.__wdFormBackspace=[];window.__wdFormBackspaceListen=ev=>{if(ev.code==='Backspace')window.__wdFormBackspace.push({type:ev.type,trusted:ev.isTrusted,target:ev.target===e,repeat:ev.repeat})};for(const k of ['keydown','keyup'])document.addEventListener(k,window.__wdFormBackspaceListen,true);return true})()`),true)
    try{await key('Backspace','Backspace',8)}finally{localProof.backspaceEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdFormBackspaceListen,true);return window.__wdFormBackspace})()`)}
@@ -2432,7 +2414,6 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    try{await keyLetter('q')}finally{localProof.terminalKeyEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdFormTerminalQListen,true);return window.__wdFormTerminalQ})()`)}
    assert.deepEqual(localProof.terminalKeyEvents,[{type:'keydown',trusted:true,target:true,repeat:false},{type:'keyup',trusted:true,target:true,repeat:false}]);await exact(a,freshExpected);for(const k of live.filter(k=>k!==a))await exact(k,expected[k]);for(const k of prior)await exact(k,priorTx[k])
    const got=await tx(a);localProof.freshTerminal={target:a,deltaHex:got.subarray(priorA).toString('hex'),bytes:got.length-priorA,otherPeersUnchanged:true};add([a],[0x71]);await witness()
-   evidence.checks.rc24NativeLocalFormHostRefocusNoUnintendedTx=true
    evidence.rc24IntelligentCtrlC={token:selected.token,actualTrusted:observed,actualRelease:releaseObserved,selectedAllPeersZero:true,heldNoExtra:true,freshFocusedOnce:true,rootBroadcastOnce:true,splitBroadcastOnce:true,lockedSiblingZero:true,formZero:true}
    evidence.checks.rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope=true
 
