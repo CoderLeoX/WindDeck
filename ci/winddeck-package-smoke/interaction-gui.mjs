@@ -1998,15 +1998,21 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const formatButton=s=>inner(root(s),'button[aria-label="Cycle RX timestamp format"]')
    const rc32Snapshot=v.value
    const recordText='WD_REC_'+a+'_split_中文🙂'
+   // Capture starts after transport RX has already begun. Keep the explicit
+   // capture-boundary annotation in every mode; only the clock prefix changes.
+   const expectedRecord='[capture boundary] '+recordText
+   assert.equal(rc32Snapshot.slice(rc32Snapshot.match(clockLine)[0].length),expectedRecord)
+   const stampMode=()=>cdp.eval(`(${formatButton(a)})?.textContent.trim()`)
+   assert.equal(await stampMode(),'Time: local')
    await pointer(formatButton(a),'RC32 UTC stamp')
    const utc=await wait('actual UTC mode',async()=>{const z=await readable(a);return z&&/^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] /.test(z.value)?z:null})
-   assert.equal(Date.parse(utc.value.slice(1,utc.value.indexOf(']'))),Date.parse(rc32Snapshot.match(clockLine)[1].replace(' ','T').replace(' ','')));assert.ok(utc.value.endsWith(recordText))
+   assert.equal(Date.parse(utc.value.slice(1,utc.value.indexOf(']'))),Date.parse(rc32Snapshot.match(clockLine)[1].replace(' ','T').replace(' ','')));assert.equal(utc.value.slice(utc.value.indexOf(']')+2),expectedRecord);assert.equal(await stampMode(),'Time: utc')
    await pointer(formatButton(a),'RC32 elapsed stamp')
-   const elapsed=await wait('actual elapsed mode',async()=>{const z=await readable(a);return z?.value.startsWith('[+0.000s] ')?z:null});assert.ok(elapsed.value.endsWith(recordText))
+   const elapsed=await wait('actual elapsed mode',async()=>{const z=await readable(a);return z?.value.startsWith('[+0.000s] ')?z:null});assert.equal(elapsed.value,'[+0.000s] '+expectedRecord);assert.equal(await stampMode(),'Time: elapsed')
    await pointer(formatButton(a),'RC32 hidden stamp')
-   await wait('actual hidden stamp mode',async()=>(await readable(a))?.value===recordText)
+   await wait('actual hidden stamp mode',async()=>(await readable(a))?.value===expectedRecord);assert.equal(await stampMode(),'Time: hidden')
    await pointer(formatButton(a),'RC32 restore local stamp')
-   await wait('actual local stamp exact restoration',async()=>(await readable(a))?.value===rc32Snapshot);await noTX()
+   await wait('actual local stamp exact restoration',async()=>(await readable(a))?.value===rc32Snapshot);assert.equal(await stampMode(),'Time: local');await noTX()
 
    await pointer(button(a,'Copy records'),'RC33 copy immutable displayed record')
    await wait('RC33 copy status',()=>cdp.eval(`(${inner(root(a),'[aria-label="RX copy status"]')})?.textContent.trim()==='Copied 1 displayed records'`))
@@ -2034,7 +2040,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const bulkStart=await feed(a,'bulk')
    assert.equal((await readable(a)).value,v.value,'RC32 held view changed despite receiving exact raw bulk')
    await pointer(button(a,'Resume live view'),'RC32 resume live A')
-   evidence.rc32RxPresentation={utcExactEpoch:true,elapsedZero:true,hiddenExactText:true,localExactRestored:true,heldThroughRawBulk:true,resumeLive:true,zeroTX:true}
+   evidence.rc32RxPresentation={utcExactEpoch:true,elapsedZero:true,hiddenExactText:true,captureBoundaryPreserved:true,localExactRestored:true,heldThroughRawBulk:true,resumeLive:true,zeroTX:true}
    evidence.checks.rc32NativeRxTimestampPresentationAndHoldNoTX=true
    const bulk=await wait('actual bounded view contains latest bulk only',async()=>{const z=await readable(a);return z?.value.includes('WD_REC_'+a+'_bulk_1099')?z:null},30000)
    const lines=bulk.value.split('\n');assert.equal(lines.length,1024);assert.match(bulk.status,/^1024 retained records · [1-9]\d* older records evicted/)
