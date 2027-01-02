@@ -12,6 +12,8 @@ import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import {poll,delay,fixtureConfig,snapshot,CDP,samePath,inside,SSH_EVENTS,checkEventPrefix,validatePage,watchChild,stopOwned,portableFixturePaths} from './smoke-lib.mjs'
 import {openGuiSsh,waitRenderedText,layoutErrorCount} from './gui-smoke-lib.mjs'
+import {performOrdinaryInputProbe} from './ordinary-input-probe.mjs'
+import {verifySerialOrdinaryBootstrap} from './serial-bootstrap-native.mjs'
 import {discoverPrograms,installOutboundGate,removeOutboundGate,checkListener,artifactProcesses} from './win-isolation.mjs'
 const {values:a}=parseArgs({options:{gui:{type:'boolean',default:false},evidence:{type:'string'},exe:{type:'string'},'expected-name':{type:'string'},'config-env':{type:'string'},'runtime-config-env':{type:'string',default:'TABBY_CONFIG_DIRECTORY'},python:{type:'string',default:'python'},'expected-userdata-leaf':{type:'string',default:'data-winddeck'}}})
 assert.equal(process.platform,'win32','Only run installed-package smoke on disposable Windows runner')
@@ -201,9 +203,12 @@ try{
  await poll(()=>cdp.eval(`(()=>{const el=document.querySelector('ssh-tab .xterm-helper-textarea');if(!el)return false;el.focus();return document.activeElement===el})()`),15000)
  // Real focused xterm input. The fixture echoes nonce bytes; never runs a shell command.
  phase='real-xterm-nonce-and-peer-echo'
- await cdp.call('Input.insertText',{text:nonce})
- const result=await poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)
+ const {result,proof:ordinaryInput}=await performOrdinaryInputProbe(cdp,{kind:'ssh',text:nonce,waitPeer:()=>poll(async()=>{appWatch.check();const s=await status();return s&&checkEventPrefix(s.events)===SSH_EVENTS.length?s:null},15000)})
  if(a.gui){phase='real-rendered-peer-echo';await waitRenderedText(cdp,'ECHO:'+nonce);guiEvidence.renderedEchoVerified=true;
+   if(a.evidence)await writeFile(join(a.evidence,'native-ssh-ordinary-bootstrap.json'),JSON.stringify({pass:true,renderedEchoVerified:true,ordinaryInput,sshEvents:result.events},null,2));
+   assert.equal(await cdp.eval(`(()=>{const a=[...document.querySelectorAll('tab-body.active ssh-tab .xterm-helper-textarea')].filter(e=>e.isConnected&&e.getClientRects().length);if(a.length!==1)return false;window.__wdNativeBootstrapSshBefore=a[0];return true})()`),true,'Missing original actual SSH textarea before serial bootstrap');
+   phase='actual-native-serial-ordinary-bootstrap';guiEvidence.serialOrdinaryBootstrap=await verifySerialOrdinaryBootstrap(cdp,{configFile:fixturePaths.configFile,evidenceDir:a.evidence});assert.ok(guiEvidence.serialOrdinaryBootstrap.pass);assert.deepEqual((await status()).events,SSH_EVENTS,'Serial bootstrap affected the verified SSH peer');
+   await poll(()=>cdp.eval(`(()=>{const e=window.__wdNativeBootstrapSshBefore;return !!e?.isConnected&&e===document.querySelector('tab-body.active ssh-tab .xterm-helper-textarea')})()`),15000);await cdp.eval('delete window.__wdNativeBootstrapSshBefore');guiEvidence.serialOrdinaryBootstrap.priorSSHRestored=true;
    phase='actual-direct-quickbar-rx';guiEvidence.quickbarDirect=await actualQuickBarAndRx(cdp,info);
    if(a.evidence){
     phase='connected-workbench-status-and-screenshot';
@@ -217,7 +222,7 @@ try{
  phase='verify-old-sentinels'
  await assertRealLegacyAbsent()
  assert.deepEqual(await snapshot(old),beforeOld);assert.deepEqual(await snapshot(legacy),beforeTerminus);assert.deepEqual(await snapshot(newOverride),beforeNewOverride)
- report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
+ report={pass:true,identity:{name:identity.name,plugins:identity.plugins,normal:true,isolated:true},native:{kexCount:native.kexCount,serialEnumeration:true,portCount:native.portCount,physicalCOMTested:false,packageModuleIdentity:true,packagedNativeBinariesVerified:true,rendererRequireResolveType:native.rendererRequireResolveType},sshEvents:result.events,ordinaryInput,programScopedOutboundBlocked:true,loopbackSSHVerified:true,renderedEchoNotVerified:!a.gui,gui:guiEvidence,oldSentinelsUnchanged:true,externalConfigOverridesIgnored:true,realLegacyPathsAbsent:true}
   if(a.evidence)await writeFile(join(a.evidence,'package-feature-evidence.json'),JSON.stringify(report,null,2))
  }catch(err){
  try{await summarizeFailure(err)}catch{console.error('PACKAGED_SMOKE_DIAGNOSTIC unable to collect sanitized details')}
