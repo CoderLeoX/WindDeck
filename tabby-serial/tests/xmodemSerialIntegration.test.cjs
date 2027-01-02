@@ -1270,3 +1270,49 @@ for(const [i,mode] of ['skip','cancel','blur'].entries())test('ZMODEM actual ser
   await p;await until(()=>!s.open);assert.deepEqual(native.recording,Buffer.concat(tx));assert.equal(t.xmodemSent,5);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/);assert.equal(t.zmodemBatchFiles.length,0)
  }finally{await t.destroy()}
 })
+
+// Cross-feature proof using the production terminal clipboard methods (requires clipboard safety).
+function installProductionClipboardActions(){
+ const baseFile=resolve(__dirname,'../../tabby-terminal/src/api/baseTerminalTab.component.ts'),helperFile=resolve(__dirname,'../../tabby-terminal/src/helpers.ts')
+ const base=ts.createSourceFile(baseFile,readFileSync(baseFile,'utf8'),ts.ScriptTarget.Latest,true),helper=ts.createSourceFile(helperFile,readFileSync(helperFile,'utf8'),ts.ScriptTarget.Latest,true)
+ const klass=base.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='BaseTerminalTabComponent')
+ const paste=klass.members.find(m=>m.name?.getText(base)==='paste').getText(base),send=klass.members.find(m=>m.name?.getText(base)==='sendInput').getText(base)
+ const normalize=helper.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='normalizePasteLineEndings').getText(helper).replace(/^export /,'')
+ const body=ts.transpileModule(normalize+'\nclass ClipboardActions { '+paste+'\n'+send+' }',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+ const proto=new Function('OSC_FOCUS_IN','OSC_FOCUS_OUT',body+'\nreturn ClipboardActions.prototype')(Buffer.from('\x1b[I'),Buffer.from('\x1b[O'))
+ ConnectableComponent.prototype.paste=proto.paste;ConnectableComponent.prototype.sendInput=proto.sendInput
+}
+function setupClipboardSerial(t,files,show){
+ installProductionClipboardActions();const questions=setupZBatch(t,files,show)
+ t.pasteSessionGeneration=0;t.pasteConfirmationPending=false
+ t.config={store:{terminal:{bracketedPaste:false,warnOnMultilinePaste:true,trimWhitespaceOnPaste:false,replaceNewlinesWithSpacesOnPaste:false,scrollOnInput:false}}}
+ t.frontend.supportsBracketedPaste=()=>false;t.platform.readClipboard=()=>'\x03'
+ return questions
+}
+test('Serial clipboard review owns input before transfer; all UI and direct transfer entry points remain inert',async()=>{
+ const f=tabFixture('COM1320'),t=f.tab;await t.initializeSession()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile),confirm=deferred(),questions=setupClipboardSerial(t,files,()=>confirm.promise)
+  t.xmodemFile=files[0]
+  const pending=t.paste('\x03');await until(()=>questions.length===1);assert.match(questions[0].message,/control characters/);assert.equal(questions[0].defaultId,1)
+  await Promise.all([t.startXmodem(),t.startXmodemReceive(),t.startYmodemUpload(),t.startYmodemReceive(),t.startZmodemUpload(),t.startZmodemReceive(),t.startZmodemBatchUpload()]);assert.equal(questions.length,1);assert.equal(t.xmodemBusy,false)
+  assert.throws(()=>s.reserveZmodemBatchUpload(batchInputs().map(f=>({name:f.name,size:f.bytes.length}))));assert.throws(()=>s.reserveZmodemReceive());await assert.rejects(s.sendXmodem(Buffer.of(1),()=>{}));assert.equal(native.recording.length,0)
+  confirm.resolve({response:0});await pending;await until(()=>native.recording.length===1);assert.deepEqual(native.recording,Buffer.of(3))
+  const lease=s.reserveZmodemReceive();lease.release();assert.equal(s.ordinaryInputAvailable,true)
+ }finally{await t.destroy()}
+})
+for(const [i,state] of ['pre-read','active'].entries())test('Serial clipboard Ctrl-C cannot cancel '+state+' batch while physical Ctrl-C still cancels',async()=>{
+ const f=tabFixture('COM'+(1321+i)),t=f.tab;await t.initializeSession()
+ const readGate=deferred(),confirm=deferred()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile)
+  if(state==='pre-read'){const original=files[0].arrayBuffer;files[0].arrayBuffer=()=>readGate.promise.then(original)}
+  const q=setupClipboardSerial(t,files,()=>confirm.promise),transfer=t.startZmodemBatchUpload()
+  if(state==='active'){await until(()=>q.length===1);confirm.resolve({response:1});await until(()=>s.isTransferActive)}
+  else await until(()=>!s.ordinaryInputAvailable)
+  await t.paste('\x03');assert.equal(q.length,state==='active'?1:0);assert.equal(native.recording.length,0)
+  assert.equal(s.isTransferActive,state==='active');s.feedFromTerminal(Buffer.of(3));readGate.resolve();await transfer
+  assert.equal(native.recording.length,0);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
+  if(state==='pre-read'){assert.equal(s.open,true);assert.equal(s.ordinaryInputAvailable,true)}else await until(()=>!s.open)
+ }finally{readGate.resolve();confirm.resolve({response:1});await t.destroy()}
+})

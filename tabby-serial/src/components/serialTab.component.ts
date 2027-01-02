@@ -155,20 +155,33 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
     private xmodemGeneration = 0
     private xmodemSession: SerialSession | null = null
     get xmodemBusy (): boolean { return !!this.xmodemSession }
+    private serialClipboardPending = false
+
+    /** Clipboard-origin control bytes must never act as transfer cancellation. */
+    async paste (...args: Parameters<ConnectableTerminalTabComponent<SerialProfile>['paste']>): Promise<void> {
+        if (this.serialClipboardPending || this.xmodemBusy || !this.session) return
+        const release = this.session.tryReserveClipboardPaste()
+        if (!release) return
+        this.serialClipboardPending = true
+        try { await super.paste(...args) } finally {
+            this.serialClipboardPending = false
+            release()
+        }
+    }
     get ymodemUploadAvailable (): boolean {
         return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable && !!this.xmodemFile &&
-            !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
+            !this.serialClipboardPending && !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
     get zmodemUploadAvailable (): boolean { return this.ymodemUploadAvailable }
     get ymodemReceiveAvailable (): boolean {
         return this.platform.supportsLocalFileBrowser && this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
-            !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
+            !this.serialClipboardPending && !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
     zmodemBatchFiles: File[] = []
     private activeBatchSelection?: File[]
     get zmodemBatchUploadAvailable (): boolean {
         return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
-            this.zmodemBatchFiles.length >= 2 && !this.xmodemBusy && !this.changingBaud &&
+            this.zmodemBatchFiles.length >= 2 && !this.serialClipboardPending && !this.xmodemBusy && !this.changingBaud &&
             !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
     get zmodemReceiveAvailable (): boolean { return this.ymodemReceiveAvailable }
@@ -620,7 +633,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         const session = this.session
         const file = this.xmodemFile
         const generation = this.sessionGeneration
-        if (!session?.open || !file || this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
+        if (!session?.open || !file || this.serialClipboardPending || this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
         this.cancelPacedSend('XMODEM starting')
         this.xmodemSession = session
         const transferGeneration = ++this.xmodemGeneration
@@ -873,7 +886,7 @@ Mode: ZMODEM CRC16/32, one explicit batch, maximum 2 hours. Start a compatible r
         const endpoint = this.quickCommandEndpoint
         const generation = this.sessionGeneration
         if (!this.platform.supportsLocalFileBrowser || !endpoint || !session?.ordinaryInputAvailable ||
-            this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
+            this.serialClipboardPending || this.xmodemBusy || this.changingBaud || this.tabClosing || this.logBrowseMode) return
         this.cancelPacedSend('XMODEM receiving')
         this.xmodemSession = session
         const operation = ++this.xmodemGeneration
@@ -979,7 +992,7 @@ Start the remote sender manually before receiving. This sends protocol control b
         if (yReceiveHeldKeys.size) return
         if (zUpload === 'batch') void this.startZmodemBatchUpload()
         else if (zUpload === 'receive') void this.startZmodemReceive()
-                else if (zUpload) void this.startZmodemUpload()
+        else if (zUpload) void this.startZmodemUpload()
         else void this.startYmodemReceive()
     }
 

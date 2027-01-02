@@ -129,6 +129,15 @@ export class SerialSession extends BaseSession {
     private xmodem = new SerialXModemController()
     private readonly xmodemUnsafeTerminalMode: boolean
     get isTransferActive (): boolean { return this.xmodem.active }
+    private clipboardPasteToken?: symbol
+
+    /** Keep clipboard review and native file transfer ownership mutually exclusive. */
+    tryReserveClipboardPaste (): (() => void) | null {
+        if (this.clipboardPasteToken || this.xmodem.blocksOrdinaryInput || this.closingRequested || !this.open || !this.serial?.isOpen) return null
+        const token = Symbol('serial clipboard paste')
+        this.clipboardPasteToken = token
+        return () => { if (this.clipboardPasteToken === token) this.clipboardPasteToken = undefined }
+    }
     get ordinaryInputAvailable (): boolean {
         const options = this.profile.options
         return !this.xmodem.blocksOrdinaryInput && !this.closingRequested && !this.baudOperation && this.open && this.serial?.isOpen === true &&
@@ -312,7 +321,7 @@ export class SerialSession extends BaseSession {
 
     private xmodemPort (): SerialPortStream {
         const serial = this.serial
-        if (!this.open || this.closingRequested || !serial?.isOpen || this.baudRateChanging || this.xmodem.blocksOrdinaryInput) {
+        if (!this.open || this.closingRequested || !serial?.isOpen || this.baudRateChanging || this.clipboardPasteToken || this.xmodem.blocksOrdinaryInput) {
             throw new Error('The serial port is not available for transfer.')
         }
         if (serial.settings.dataBits !== 8 || serial.settings.xon || serial.settings.xoff || serial.settings.xany ||
