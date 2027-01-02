@@ -15,7 +15,7 @@ import {verifyRC26TabDrag} from './rc26-tab-drag-native.mjs'
 import {verifyRC28WindTermImport} from './rc28-windterm-import-native.mjs'
 const js=JSON.stringify
 const visible='e=>!!e&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden"'
-export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile}){
+export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce,evidenceDir,recordingDir,password,configFile,clipboardOnly=false}){
  const evidence={pass:false,checks:{},syntheticLoopbackOnly:true,physicalDevice:false}
  const q=s=>`document.querySelector(${js(s)})`
  const text=(s,t)=>`[...document.querySelectorAll(${js(s)})].find(e=>(${visible})(e)&&e.textContent.trim()===${js(t)})`
@@ -52,6 +52,22 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await cdp.eval(`(()=>{const w=require('@electron/remote').getCurrentWindow();if(w.isMaximized())w.unmaximize();w.setSize(1280,800);return true})()`)
   await prepareRC25NavigatorCatalog(cdp,{wait,click,text})
   await wait('two same-name saved profiles in separate groups',()=>cdp.eval(`!!(${row('A')})&&!!(${row('B')})`));await n(0,0)
+  if(clipboardOnly){
+   // Dedicated supplemental gate: exact same clipboard fixture, fresh zero-peer
+   // state and native helpers. This is not a substitute for Workbench history.
+   assert.deepEqual(await connections(),[])
+   evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce})
+   evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
+   evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
+   const peers=await connections()
+   assert.equal(peers.length,3)
+   for(const s of peers)assert.equal((await status()).sessions[s].closed,true)
+   await wait('all dedicated clipboard panes closed',()=>cdp.eval('document.querySelectorAll("ssh-tab").length===0'))
+   evidence.clipboardOnly=true;evidence.pass=true
+   if(evidenceDir)await writeFile(join(evidenceDir,'interaction-gui.json'),JSON.stringify(evidence,null,2))
+   return evidence
+  }
+
   await click(launch('A'));await delay(250);assert.deepEqual(await connections(),[],'single click unexpectedly launches saved session')
   await click(launch('A'),2);await ready('A1');await n(1,0);await focusS('A1')
   await click(launch('B'));await key('Enter','Enter',13);await ready('B1');await n(1,1);await focusS('B1')

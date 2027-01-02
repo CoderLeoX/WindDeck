@@ -1,7 +1,7 @@
-name: WindDeck RC33 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC33 actual Windows GUI clipboard safety (supplemental immutable package)
 on:
   push:
-    branches: [rc33-workbench-parity-acceptance]
+    branches: [rc33-clipboard-native-isolated]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
           if hashlib.sha256(script.read_bytes()).hexdigest()!=lock['scripts']['preflight_sha256']: raise SystemExit('Wrong binding preflight script')
           PY
           python3 ci/winddeck-package-smoke/release-binding-preflight.py --repo . --binding ci/winddeck-package-smoke/release-binding.json --sha256 "$WD_BINDING_SHA256" --verify-api
-  interaction:
+  clipboard-control:
     needs: binding-preflight
     outputs:
       evidence_id: ${{ steps.acceptance_evidence.outputs.artifact-id }}
@@ -46,7 +46,7 @@ jobs:
       GIT_CONFIG_COUNT: '1'
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
-    timeout-minutes: 65
+    timeout-minutes: 15
     steps:
       - name: Checkout exact independent CI branch
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
@@ -72,7 +72,7 @@ jobs:
           $binding=Get-Content -LiteralPath $bindingPath -Raw -Encoding UTF8 | ConvertFrom-Json
           if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant() -cne $binding.scripts.verifier_sha256){throw 'Wrong exact artifact verification script'}
           & $fixture -Mode Gui -BindingPath $bindingPath -BindingSHA256 $env:WD_BINDING_SHA256
-      - name: Actual saved-profile pane targeting and read-only log browsing
+      - name: Actual mapped and native Windows clipboard control safety
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -102,12 +102,12 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='e4f153ecaeda8aa56dbbbc52911d9dd35a3e47721d4824578be77767c5ecf840'
+              'interaction-gui.mjs'='0ce6794949a4e2e89aa4f8353e0ab4e1ca9e35207f8a8a31051d399e9117799b'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
-              'interaction-smoke.mjs'='7ba58cd047462a4ce3d6bf2fa71f1b190dd60fa19ae14f6095dfd1c549c8df4f'
+              'interaction-smoke.mjs'='79779b61be6c99c2ef5af8b3397372fbf011d21eb9325bfcea5ad556116ffa2c'
               'rc20-quickbar-native-confirm.ps1'='38e2249dc5775b6add7935b5fbae086655beed01c4e3acbf8da98f752fbe46e4'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -128,200 +128,24 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'rc20-quickbar-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
           if($parseErrors.Count -ne 0){throw 'Native exact multiline confirmation helper syntax failed'}
 
-          & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
+          & node.exe (Join-Path $m3 'interaction-smoke.mjs') --gui --clipboard-only --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\interaction-connectivity.json"
           if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
           $r=Get-Content -LiteralPath "$evidence\interaction-package-evidence.json" -Raw | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged GUI interaction evidence missing'}
-          if(!$r.gui.rc16WelcomePrecondition.activeWelcomeMenuEnabled -or !$r.gui.rc16WelcomePrecondition.closedThroughTrustedMenu -or !$r.gui.rc16WelcomePrecondition.zeroRootTabs -or !$r.gui.rc16WelcomePrecondition.zeroNewPeers){throw 'Exact Welcome-to-empty precondition missing'}
-          $keyWitness=@($r.gui.rc16FocusKeyTxWitness)
-          if($keyWitness.Count -ne 4 -or ($keyWitness.stage -join ',') -ne 'AltEnter-enter,AltEnter-exit,F11-enter,F11-exit'){throw 'Exact four layout shortcut witnesses missing'}
-          for($i=0;$i -lt $keyWitness.Count;$i++){
-            $w=$keyWitness[$i];$expectedFullscreen=($i -eq 2)
-            if($w.peer -ne $keyWitness[0].peer -or $w.beforeBytes -ne $w.afterBytes -or [string]$w.deltaHex -ne '' -or $w.nativeFullscreen -ne $expectedFullscreen){throw "Unintended exact peer TX or incorrect native fullscreen state at $($w.stage)"}
-            if($i -gt 0 -and $w.beforeBytes -ne $keyWitness[$i-1].afterBytes){throw 'Unexpected peer TX between shortcut stages'}
-          }
-          if($r.gui.rc16SplitGeometry.Count -ne 4 -or ($r.gui.rc16SplitGeometry.direction -join ',') -ne 'r,b,l,t'){throw 'Missing exact stable four-direction geometry witness'}
-          foreach($name in 'sameNameDifferentID','singleClickNoConnection','doubleClickEnterRealLaunch','badgeNoConnectionOrTX','exactSplitPaneCycling','homeBrowsesLocally','pageAndArrowNavigateLocally','historyViewportStable','endBrowsesLocally','manualKeysAndClipboardNoTX','RXContinuous','broadcastDoesNotReachLockedPane','resumeOneExplicitTX','oldLaunchGesturesStillOpenNew','closedPaneRemoved','defaultCaptureHealthNoSidecar','searchSelectedHistoryLocalNoTX','searchStablePeerGeometry','searchA1ResumedBeforeLiveBrowse','explorerFocusAndExactCloseNativeDefaultCancel','focusHidesMountedPanelsAndKeyboardExit','focusLayoutPreferencesIndependentlyPersist','focusLiveRxRawPrefixNoTxNoReconnect','focusActualStopDrainsAndSSHStaysOpen','splitActualCdkDragCancelAndExactMove','splitDragClipRestoredAndNoWrongPeerTx','breadcrumbExactSameNameGroupsAndSplitLeaf','breadcrumbRealLocateExactSavedRowNoSaveOrTx','breadcrumbSearchFilterPreserved','breadcrumbDisabledFocusNarrowHiddenTree','navigationBroadcastAcrossTabsExactOnceLockedPaneZero','navigationFocusedOnlyExactOnceAfterCancel','navigationBroadcastWithinSplitExactOnceUnselectedZero','finderExactDuplicateAndSavedFilterPreserved','finderSidebarUniqueEnterReleaseExactSplit','finderFocusNarrowEscapeAndNoUnexpectedTx','finderClosedExactLeafNoLongerListed','dockTrustedLayoutFlipSearchScrollSameTreeNoTx','dockMirroredDragFocusAndNarrowWidthPersistence','dockRawPrefixExactSameThreePeers','dockRightAndWidthPersistActualProcessRestart','rc16MenuNoSessionGuard','rc16AltEnterFocusF11NativeFullscreenNoTX','rc16SessionMenuRenameExact','rc16PinAndPinnedCloseGuard','rc16DuplicateAndCloseExactPeer','rc16FourWaySplitActualGeometryNoUnexpectedTx','rc16AllNewPeersClosedAndNoRecovery','rc20TabPaneMenuGeometryPersistNoTX','rc20ActualMultiMarkNavigationNoTX','rc20NativeEscapeAndLiteralExactOnceCancelZeroTX','rc20NativeUtf8RotationRawTextExact','rc21NativePinColorsPersistenceAndFocusedControlsZeroTX','rc21NativeQuickBarGroupFilterAliasZeroWrongTX','rc21ActualLogPreviewClipboardNoTX','rc21ActualPreviewCurrentRotationUnicode','rc21DirectFinderArrowTraversalNoTX','rc22ExplorerInactiveLeafRenameCancelKeyupNoTX','rc22ExplorerLocateInactiveExactSavedNoLaunch','rc22ExplorerNativeFourItemsExact','rc23QuickBarDataOnlyExportDuplicateInvalidCancelNoWriteOrTX','rc23QuickBarImportedCommandNativeCancelAndExactSelectedTX','rc23QuickBarPersistenceActualProcessRestartWithoutSession','rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX','rc23NativeInactiveRootOrderPinBoundaryExactZeroTX','rc23NativeOrderRecoveryTokensExactRestored'){
-            if($r.gui.checks.$name -ne $true){throw "Missing real GUI interaction check $name"}
-          }
-          foreach($name in 'rc24LayoutCredentialGuardAndLocalKeysZeroTX','rc24LayoutSnapshotFolderAndExplicitRecoveryExact','rc24LayoutPersistenceActualProcessRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing native saved layout gate: $name"}}
-          foreach($name in 'rc25NativeQuickBarModifyExactDraftAndHeldInputNoTX','rc25NativeQuickBarModifiedCommandDefaultCancelAndExactTarget','rc25NativeQuickBarModifyPersistsActualRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing RC25 direct QuickBar native gate: $name"}}
-          $qb=$r.gui.rc25QuickBarModify
-          foreach($name in 'offlineCancelNoWrite','rightClickOnlyLocal','heldOpenerNoTX','outsideARepeatZeroTX','earlierPencilPrintableZeroTX','explicitSaveZeroTX','unrelatedItemExact','exportExact','otherPeerZero'){if($qb.$name -ne $true){throw "Missing RC25 direct Modify witness: $name"}}
-          $held=@($qb.heldWitness)
-          if($held.Count -ne 6 -or @($held|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($held.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($held.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($held.target -join ',') -cne 'pencil,pencil,terminal,terminal,terminal,terminal' -or $held[0].repeat -or $held[1].repeat -or !$held[2].repeat -or $held[3].repeat -or !$held[4].repeat -or $held[5].repeat){throw 'RC25 direct Modify trusted hold ownership incomplete'}
-          foreach($modal in @($qb.cancelled,$qb.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC25 direct Modify native exact target/default Cancel proof missing'}}
-          $expectedHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$qb.newMarker)).Replace('-','').ToLowerInvariant()+'03'
-          if(!$qb.newMarker -or $qb.exactTargetHex -cne $expectedHex -or $qb.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC25 direct Modify exact TX/config hash evidence missing'}
-          foreach($name in 'actualNewProcess','editableOffline','oldAbsent','otherRetained','noAutoSession'){if($qb.restart.$name -ne $true){throw "Missing RC25 direct Modify process restart witness: $name"}}
-          foreach($name in 'rc26NativeQuickBarRemoveDraftHeldAndSaveZeroTX','rc26NativeQuickBarSurvivorExplicitTargetExact','rc26NativeQuickBarRemovalPersistsActualRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing RC26 direct Remove native gate: $name"}}
-          $rm=$r.gui.rc26QuickBarRemove
-          foreach($name in 'offlineCancelNoWrite','rightClickOnlyLocal','heldOpenerNoTX','heldRemovalIntentNoWrite','outsideARepeatZeroTX','earlierPencilPrintableZeroTX','explicitRemovalSaveZeroTX','survivorExact','exportExact','otherPeerZero','priorPeersUnchanged'){if($rm.$name -ne $true){throw "Missing RC26 direct Remove witness: $name"}}
-          $heldRemove=@($rm.heldWitness)
-          if($heldRemove.Count -ne 6 -or @($heldRemove|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($heldRemove.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($heldRemove.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($heldRemove.target -join ',') -cne 'pencil,pencil,terminal,terminal,terminal,terminal' -or $heldRemove[0].repeat -or $heldRemove[1].repeat -or !$heldRemove[2].repeat -or $heldRemove[3].repeat -or !$heldRemove[4].repeat -or $heldRemove[5].repeat){throw 'RC26 direct Remove trusted hold ownership incomplete'}
-          foreach($modal in @($rm.cancelled,$rm.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC26 direct Remove survivor native exact target/default Cancel proof missing'}}
-          $expectedRemoveHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$rm.newMarker)).Replace('-','').ToLowerInvariant()+'03'
-          if(!$rm.newMarker -or $rm.exactTargetHex -cne $expectedRemoveHex -or $rm.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC26 direct Remove exact TX/config hash evidence missing'}
-          foreach($name in 'actualNewProcess','editableOffline','removedAbsent','otherRetained','noAutoSession'){if($rm.restart.$name -ne $true){throw "Missing RC26 direct Remove process restart witness: $name"}}
-          $migration=$r.gui.rc28WindTermImport
-          if($r.gui.checks.rc28NativeWindTermImportExactNoTX -ne $true -or $r.gui.checks.rc28WindTermImportActualRestartExact -ne $true){throw 'Missing RC28 actual WindTerm local import/restart gates'}
-          foreach($name in 'heldCancelZero','invalidRefused','explicitExactSave','repeatZero','noUnintendedTX','noDuplicateConnections','closed'){if($migration.checks.$name -ne $true){throw "Missing RC28 migration witness: $name"}}
-          if($migration.preview.source -ne 6 -or $migration.preview.ready -ne 2 -or $migration.preview.skipped -ne 4 -or $migration.preview.conflicts -ne 2 -or @($migration.keyboard).Count -lt 5 -or @($migration.keyboard|Where-Object {!$_.trusted}).Count){throw 'RC28 exact migration preview or trusted keyboard witness missing'}
-          $ssh=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SSH'});$serial=@($migration.saved.profiles|Where-Object {$_.name -ceq 'WD-RC28-MIGRATION-SERIAL'})
-          if($ssh.Count -ne 1 -or $serial.Count -ne 1 -or $ssh[0].type -cne 'ssh' -or $ssh[0].host -cne '127.0.0.1' -or $ssh[0].user -cne 'migration_fixture' -or $serial[0].type -cne 'serial' -or $serial[0].port -cne 'COM192' -or $serial[0].baudrate -ne 115200 -or @($ssh[0].path).Count -ne 3 -or @($serial[0].path).Count -ne 2){throw 'RC28 exact imported profile identity/path/coordinates missing'}
-          foreach($p in $migration.saved.profiles){if(!$p.scriptsEmpty -or !$p.credentialFree -or !$p.recordingOff -or $p.hasSourceMarker){throw 'RC28 unsafe imported source value/default'}}
-          if($migration.deliberate.peer -cnotmatch '^A[0-9]+$' -or $migration.deliberate.hex -cne '76' -or !$migration.restart.actualNewProcess -or !$migration.restart.profilesPersistedExact -or !$migration.restart.noRecoveredSessions){throw 'RC28 deliberate peer or actual isolated process persistence missing'}
-          foreach($name in 'rc28NativeQuickBarMultilineDraftPreviewHeldNoTX','rc28NativeQuickBarMultilineExactTarget','rc28NativeQuickBarMultilinePersistsActualRestartWithoutSession'){if($r.gui.checks.$name -ne $true){throw "Missing RC28 native multiline gate: $name"}}
-          $multi=$r.gui.rc28QuickBarMultiline
-          foreach($name in 'offlineCancelNoWrite','actualTextareaEnter','explicitCRLFPreviewExact','heldDraftNoTX','applyNoWriteOrTX','explicitSaveZeroTX','exportExact','otherPeerZero','priorPeersUnchanged'){if($multi.$name -ne $true){throw "Missing RC28 multiline witness: $name"}}
-          $heldMulti=@($multi.heldWitness)
-          if($heldMulti.Count -ne 6 -or @($heldMulti|Where-Object {!$_.trusted -or !$_.focused}).Count -ne 0 -or ($heldMulti.code -join ',') -cne 'KeyX,Enter,Enter,Enter,KeyX,KeyX' -or ($heldMulti.type -join ',') -cne 'keydown,keydown,keydown,keyup,keydown,keyup' -or ($heldMulti.target -join ',') -cne 'local,local,terminal,terminal,terminal,terminal' -or $heldMulti[0].repeat -or $heldMulti[1].repeat -or !$heldMulti[2].repeat -or $heldMulti[3].repeat -or !$heldMulti[4].repeat -or $heldMulti[5].repeat){throw 'RC28 multiline native trusted held key ownership incomplete'}
-          $multiDiag=$r.gui.rc28QuickBarMultilineDiagnostic
-          if(!$multiDiag.configUnchanged -or !$multiDiag.connectionsExact -or $multiDiag.configBeforeSha256 -cnotmatch '^[0-9a-f]{64}$' -or $multiDiag.configBeforeSha256 -cne $multiDiag.configAfterSha256 -or @($multiDiag.rows).Count -ne 6 -or @($multiDiag.rows|Where-Object {!$_.trusted -or !$_.focused}).Count -or @($multiDiag.peerTX).Count -lt 2 -or @($multiDiag.peerTX|Where-Object {!$_.exact -or $_.expected -cne $_.actual}).Count){throw 'RC28 trusted multiline held-key peer/config trace missing'}
-          foreach($modal in @($multi.cancelled,$multi.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'RC28 native multiline exact decoded target/default Cancel missing'}}
-          $expectedMultiHex=[BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes([string]$multi.marker)).Replace('-','').ToLowerInvariant()+'206c69746572616c205c6e0d0ae4b8ade69687f09f99820d0a6c6173745c0d0a'
-          if(!$multi.marker -or $multi.exactTargetHex -cne $expectedMultiHex -or ([string]$multi.hex).Replace(' ','').ToLowerInvariant() -cne $expectedMultiHex -or $multi.byteLength -ne ($expectedMultiHex.Length/2) -or $multi.configSha256 -cnotmatch '^[0-9a-f]{64}$'){throw 'RC28 actual multiline exact UTF-8/CRLF target or config hash missing'}
-          foreach($name in 'actualNewProcess','commandOffline','editableOffline','otherRetained','noAutoSession'){if($multi.restart.$name -ne $true){throw "Missing RC28 multiline actual restart witness: $name"}}
-          $drag=$r.gui.rc26TabDrag
-          if($r.gui.checks.rc26NativeTabDragCancelAndRecoveryExact -ne $true){throw 'Missing actual tab drag gate'}
-          foreach($name in 'horizontal','outside','noop','pinnedBoundary','vertical','noUnintendedTX','noDuplicateConnections','exactRecovery','closed'){if($drag.checks.$name -ne $true){throw "Missing RC26 drag witness: $name"}}
-          if($drag.checks.deliberate.peer -cnotmatch '^A[0-9]+$' -or $drag.checks.deliberate.hex -cne '76'){throw 'RC26 deliberate exact active terminal byte missing'}
-          if(($drag.gestures.label -join '|') -cne 'horizontal-inactive-left|horizontal-outside-cancel|same-slot-noop|unpinned-boundary-cancel|single-pinned-boundary-cancel|vertical-inactive-earlier|vertical-outside-cancel' -or @($drag.orders).Count -ne 11){throw 'RC26 exact gesture/order sequence missing'}
-          foreach($gesture in $drag.gestures){if(!$gesture.preview -or @($gesture.events).Count -lt 4 -or @($gesture.events|Where-Object {!$_.trusted}).Count -or @($gesture.events|Where-Object {$_.type -ceq 'mousedown' -and $_.buttons -eq 1}).Count -ne 1 -or @($gesture.events|Where-Object {$_.type -ceq 'mouseup' -and $_.buttons -eq 0}).Count -ne 1){throw 'RC26 real CDK drag/focus trusted mouse evidence incomplete'}}
-          if(@($drag.gestures|Where-Object {$_.outside}).Count -ne 2 -or @($drag.gestures|Where-Object {$_.vertical}).Count -ne 2){throw 'RC26 horizontal/vertical outside release evidence incomplete'}
-          if(($drag.orders[-1].actual -join ',') -cne '1,2,0' -or (@($drag.orders[-1].persisted|ForEach-Object {$_.ids[0]}) -join ',') -cne 'ssh:custom:wd-rc8-B,ssh:custom:wd-rc8-A,ssh:custom:wd-rc8-A'){throw 'RC26 final exact root recovery order missing'}
-          $nav=$r.gui.rc25Navigator
-          if($r.gui.checks.rc25AddressNavigatorNativeScopeAndZeroTX -ne $true -or !$nav.checks.noUnintendedTX -or !$nav.checks.noDuplicateConnections -or !$nav.checks.closed -or !$nav.checks.filterPreserved -or !$nav.checks.hiddenLocateDisabled){throw 'RC25 native navigator scope, exact target or cleanup gate missing'}
-          if(@($nav.scopeCounts.folder).Count -ne 3 -or $nav.scopeCounts.all.rendered -ne 200 -or $nav.scopeCounts.all.count -le 200 -or !$nav.scopeCounts.level -or !$nav.scopeCounts.protocol){throw 'RC25 native folder/protocol/200 cap evidence missing'}
-          if($nav.actions.catalog.id -cne 'ssh:custom:wd-rc25-navigator-204' -or $nav.actions.savedB.id -cne 'ssh:custom:wd-rc8-B' -or $nav.actions.serial.id -cne 'serial:custom:wd-rc25-navigator-serial' -or $nav.actions.serial.type -cne 'serial' -or $nav.actions.liveB -cnotmatch '^B[0-9]+$'){throw 'RC25 exact saved/live navigator identities missing'}
-          if(!$nav.keyboard.escape -or !$nav.keyboard.mouse -or !$nav.keyboard.launcher -or $nav.actions.deliberate.peer -cne $nav.actions.liveB -or $nav.actions.deliberate.hex -cne '76'){throw 'RC25 native held keys or positive deliberate target missing'}
-          $layout=$r.gui.rc24SavedLayout;$template=$layout.initial.saved
-          if(!$layout.negative.inlinePasswordRefused -or !$layout.negative.configUnchanged -or !$layout.negative.zeroTX -or $layout.negative.noticeContainsSecret -or !$layout.nativeBlur.trusted -or $layout.prompts -ne 6){throw 'RC24 credential rejection/prompt or native blur missing'}
-          $layoutKeys=@($layout.keys)
-          if(($layoutKeys.label -join '|') -cne 'Enter-blur-Escape|Space-Escape|held-Enter-outside-terminal|held-Escape-mouse-cancel'){throw 'RC24 expected native held key cases missing'}
-          foreach($case in $layoutKeys){if(@($case.events).Count -lt 4 -or @($case.events|Where-Object {!$_.trusted}).Count){throw 'RC24 trusted key witness incomplete'}}
-          if(!(@($layoutKeys[2].events|Where-Object {$_.target -ceq 'terminal' -and $_.repeat -and $_.key -ceq 'Enter'}).Count -eq 1)){throw 'RC24 actual xterm held repeat witness missing'}
-          if($template.type -cne 'split-layout' -or $template.group -cne 'wd-rc24-layout-folder' -or $template.hasInlinePassword -or $template.hasHistory -or $template.hasSecret -or $template.hash -notmatch '^[0-9a-f]{64}$' -or @($template.sourceProfiles).Count -ne 3 -or $template.shape.orientation -cne 'h' -or $template.shape.children[1].orientation -cne 'v'){throw 'RC24 exact saved template data/credential/history witness missing'}
-          foreach($p in $template.sourceProfiles){if($p.id -cne 'ssh:custom:wd-rc24-layout' -or $p.host -cne '127.0.0.1' -or $p.auth -cne 'password'){throw 'RC24 template used wrong session identity'}}
-          if(!$layout.initial.pinned -or !$layout.initial.snapshotIndependentAfterConfigSave -or !$layout.initial.rxContinued -or !$layout.initial.zeroTX -or !$layout.initial.noAutoConnections -or @($layout.initial.changedGeometry).Count -ne 3 -or !$layout.restored.actualNewPeers -or !$layout.restored.onlyExplicitLaunch -or !$layout.restored.noWrongTX -or !$layout.restored.sameSnapshot -or !$layout.restored.unpinnedFreshRoot -or $layout.restored.peerCount -ne 3 -or $layout.restored.positiveByte -cne '7a'){throw 'RC24 layout exact capture/relaunch/live resize evidence missing'}
-          if(!$layout.restart.actualNewProcess -or !$layout.restart.exactSnapshot -or !$layout.restart.noAutoSession -or $layout.restart.id -cne $template.id -or $layout.restart.type -cne 'split-layout'){throw 'RC24 native layout restart identity missing'}
-          $rx=$r.gui.rc24RXRecords
-          foreach($k in 'actualClipboard','readonly','localOffsetTimestamp','splitCJK','preopenExcluded','paneIsolated','evicted','pausedSkipped','heldCrossKey','freshEscape','clearReopen','rawExact'){if($rx.$k -ne $true){throw "missing RC24 RX record witness: $k"}}
-          if($rx.retained -ne 1024 -or $rx.unintendedTX -ne $false -or $rx.positiveHex -ne '71'){throw 'RC24 RX bounded record/peer wire witness failed'}
-          foreach($k in 'rc24NativeIntelligentCtrlCClipboardHeldAndExactPeerScope','rc24NativeQuickBarOptInPickerReleaseAndTargetConfirmation','rc24NativeQuickBarPickerBindingPersistsActualRestart','rc24NativeRxRecordsTimestampIsolationBoundedNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC24 actual gate: $k"}}
-          if($r.gui.checks.rc25NativeRxRecordFindExactSnapshotAndLocalNavigation -ne $true){throw 'Missing RC25 native RX Find gate'}
-          $rf=$r.gui.rc25RXFind
-          foreach($k in 'actualInput','exactRecordClipboard','wrapAndReveal','frozenRefresh','caseAndUnicodeLiteral','isolatedPane','caseKeyboardReleaseOnly','heldPrintableZeroTX','exactRawCheckedByPriorGate','zeroTX'){if($rf.$k -ne $true){throw "Missing RC25 RX Find witness: $k"}}
-          if($rf.boundedMatchingRecords -ne 1024 -or $rf.beforeRefreshMatches -ne 1024 -or $rf.afterRefreshMatches -ne 1023 -or @($rf.heldKeys).Count -ne 5 -or @($rf.heldKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys).Count -ne 10 -or @($rf.caseKeys|Where-Object {!$_.trusted -or !$_.exact}).Count -or @($rf.caseKeys|Where-Object {$_.repeat}).Count -ne 2){throw 'RC25 RX Find bounded or trusted keyboard evidence invalid'}
-          if(@($rf.printableKeys).Count -ne 3 -or @($rf.printableKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($rf.printableKeys.target -join ',') -cne 'query,terminal,terminal' -or !$rf.printableKeys[1].repeat){throw 'RC25 held printable terminal quarantine witness invalid'}
-          if($r.gui.checks.rc26NativePersistedLogTailFindBoundedLocalNoTX -ne $true){throw 'Missing RC26 persisted log-tail Find native gate'}
-          $lf=$r.gui.rc26LogFind
-          foreach($k in 'literalCase','exactClipboard','wrap','noAdditionalTX','omittedPrefix','unicodeClipboard','refreshClears','exactRaw','zeroTX','rotationClears'){if($lf.$k -ne $true){throw "Missing RC26 persisted log Find proof: $k"}}
-          if($lf.cap -ne 4096 -or $lf.boundedBytes -le 65000 -or $lf.boundedBytes -gt 65536 -or @($lf.heldLogKeys).Count -ne 3 -or @($lf.heldLogKeys|Where-Object {!$_.trusted -or $_.code -cne 'KeyA'}).Count -or ($lf.heldLogKeys.target -join ',') -cne 'query,terminal,terminal' -or ($lf.heldLogKeys.type -join ',') -cne 'keydown,keydown,keyup' -or $lf.heldLogKeys[0].repeat -or !$lf.heldLogKeys[1].repeat -or $lf.heldLogKeys[2].repeat){throw 'RC26 log Find bounded or held-key native witness invalid'}
-          if($r.gui.checks.rc28NativePersistedLogPagesExactAnchoredLocalNoTX -ne $true){throw 'Missing RC28 actual persisted log pages native gate'}
-          if($r.gui.checks.rc30NativeOwnedLogPageJumpExactNoTX -ne $true -or $r.gui.checks.rc30NativeLogPageJumpRotationRejectsStale -ne $true){throw 'Missing RC30 owned page jump native checks'}
-          $jump=$r.gui.rc30LogJump
-          if(!$jump.invalidCurrentNoNav -or !$jump.enterNoAction -or !$jump.actualExplicitTwoPages -or !$jump.exactOwnedRanges -or !$jump.retainedQuery -or !$jump.zeroTX -or !$jump.rotationRejectsStaleOldPage -or ($jump.heldKeys.type -join ',') -cne 'keydown,keydown,keyup' -or ($jump.heldKeys.target -join ',') -cne 'jump,terminal,terminal' -or $jump.heldKeys[0].repeat -or !$jump.heldKeys[1].repeat -or $jump.heldKeys[2].repeat -or @($jump.heldKeys | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing exact RC30 owned page jump/rotation/held-key evidence'}
-          $lp=$r.gui.rc28LogPages
-          foreach($k in 'olderClipboard','exactReadWindows','retainedQuery','tailAndNewerExact','rawAndTextUnchanged','zeroTX','rotationReset'){if($lp.$k -ne $true){throw "Missing RC28 log page witness: $k"}}
-          if($lp.overlap -ne 512 -or $lp.step -ne 65024 -or $lp.tailRange.page -ne 1 -or $lp.olderRange.page -ne 2 -or $lp.tailRange.count -lt 2 -or $lp.olderRange.count -ne $lp.tailRange.count -or $lp.olderRange.anchor -ne $lp.tailRange.anchor -or $lp.tailRange.end -ne $lp.tailRange.anchor -or ($lp.tailRange.end-$lp.tailRange.start) -ne 65536 -or ($lp.tailRange.end-$lp.olderRange.end) -ne 65024 -or ($lp.olderRange.end-$lp.tailRange.start) -ne 512){throw 'RC28 exact anchored overlapping byte ranges invalid'}
-          if(@($lp.heldPageKeys).Count -ne 3 -or @($lp.heldPageKeys|Where-Object {!$_.trusted -or $_.code -cne 'Enter'}).Count -or ($lp.heldPageKeys.target -join ',') -cne 'page,query,query' -or !$lp.heldPageKeys[1].repeat){throw 'RC28 held page key witness invalid'}
-          $cc=$r.gui.rc24IntelligentCtrlC
-          foreach($k in 'selectedAllPeersZero','heldNoExtra','freshFocusedOnce','rootBroadcastOnce','splitBroadcastOnce','lockedSiblingZero','formZero'){if($cc.$k -ne $true){throw "RC24 intelligent Ctrl+C witness $k"}}
-          if(@($cc.actualTrusted).Count -ne 2 -or @($cc.actualTrusted|Where-Object {!$_.trusted -or !$_.ctrl -or !$_.target}).Count -ne 0 -or $cc.actualTrusted[0].repeat -or !$cc.actualTrusted[1].repeat){throw 'RC24 actual held key witness invalid'}
-          if($cc.actualRelease.type -cne 'keyup' -or !$cc.actualRelease.trusted -or !$cc.actualRelease.ctrl -or !$cc.actualRelease.target -or $cc.actualRelease.repeat){throw 'RC24 exact trusted Ctrl+C key release witness missing'}
-          $ccd=$r.gui.rc24CtrlCCopyDiagnostic
-          $cca=@($ccd.attempts)
-          if(!$ccd.chordDispatched -or $cca.Count -lt 1 -or $cca.Count -gt 3 -or !$cca[-1].stable -or !$cca[-1].dispatchGeometry.exactSelection -or !$cca[-1].dispatchGeometry.focused -or !$cca[-1].dispatchGeometry.broadcast -or !$cca[-1].broadcast -or !$cca[-1].noTXBefore -or $cca[-1].dispatchGeometry.token -cne $cc.token){throw 'RC24 predispatch exact stable selected cells/target or peer scope missing'}
-          if(!$ccd.selectionBefore -or $ccd.selectionAfter -or !$ccd.connectionsExact -or !$ccd.windowsExact -or $ccd.expectedToken -cne $cc.token -or @($ccd.rows).Count -ne 3 -or @($ccd.peerTX).Count -lt 3 -or @($ccd.peerTX|Where-Object {!$_.exact -or $_.expected -cne $_.actual}).Count -or @($ccd.windowsReads).Count -lt 1 -or @($ccd.windowsReads|Where-Object {$_.value -ceq $cc.token}).Count -lt 1){throw 'RC24 exact single-copy native diagnostic incomplete'}
-          $picker=$r.gui.rc24QuickBarPicker
-          if($picker.binding -cne 'F6' -or $picker.unboundNativeHex -cne '1b5b31377e' -or !$picker.heldEscapeZeroTX -or !$picker.crossHeldKeysZeroTX -or !$picker.heldEnterNoEarlyConfirmation -or !$picker.nativeDefaultCancel.pass -or !$picker.nativeDefaultCancel.defaultCancel -or !$picker.explicitSend.pass -or $picker.exactTargetTail -notmatch '03$' -or !$picker.restartBindingPersisted){throw 'RC24 QuickBar actual native confirmation/binding witness invalid'}
-          $rc22menus=@($r.gui.rc22ExplorerMenus)
-          $rc22MenuItemNames=@($rc22menus | ForEach-Object { $_.PSObject.Properties['item'].Value })
-          if($rc22menus.Count -ne 8 -or ($rc22MenuItemNames -join '|') -cne 'Rename session...|Rename session...|Rename session...|Rename session...|Locate saved session|Focus session|Close session...|Close session...'){throw 'Exact RC22 native Explorer menu action witnesses missing'}
-          foreach($menu in $rc22menus){if(($menu.labels -join '|') -ne 'Focus session|Rename session...|Close session...|Locate saved session' -or !$menu.witness.trusted -or !$menu.witness.within -or $menu.witness.button -ne 2 -or !$menu.witness.defaultPrevented){throw 'Wrong owned RC22 native menu identity/order'}}
-          $rc22keys=@($r.gui.rc22RenameKeys)
-          $rc22KeyNames=@($rc22keys | ForEach-Object { $_.PSObject.Properties['key'].Value })
-          if($rc22keys.Count -ne 4 -or ($rc22KeyNames -join '|') -cne 'Escape| |Enter|Enter'){throw 'Exact RC22 release-only rename key sequence missing'}
-          foreach($w in $rc22keys){if($w.events.Count -ne 2 -or ($w.events.type -join ',') -ne 'keydown,keyup'){throw 'RC22 rename keydown/up witness incomplete'};foreach($k in $w.events){if(!$k.trusted -or !$k.exact -or !$k.focused -or $k.repeat){throw 'RC22 rename key was not trusted exact focus'}}}
-          if($r.gui.rc22Locate.id -ne 'ssh:custom:wd-rc8-A' -or $r.gui.rc22Locate.type -ne 'ssh' -or !$r.gui.rc22Locate.bStillExpanded -or !$r.gui.rc22Locate.inactiveA -or $r.gui.rc22Locate.active -ne 'B1'){throw 'Exact RC22 inactive saved-session Locate witness missing'}
-          if(!$r.gui.rc20PaneMaximize.maximized.a.max -or !$r.gui.rc20PaneMaximize.maximized.b.min -or $r.gui.rc20PaneMaximize.restored.a.max -or $r.gui.rc20PaneMaximize.restored.b.min){throw 'Missing real maximize/restore witness'}
-          if($r.gui.rc20LayoutPositions.Count -ne 4 -or ($r.gui.rc20LayoutPositions.direction -join ',') -ne 'left,right,bottom,top'){throw 'Missing RC20 real geometry witnesses'}
-          if($r.gui.rc20Mark.markers.Count -ne 2 -or $r.gui.rc20Mark.beforeNav -eq $r.gui.rc20Mark.afterNav){throw 'Missing real RC20 mark navigation witness'}
-          if($r.gui.rc20QuickBar.escapedTail -cne '03' -or $r.gui.rc20QuickBar.literalTail -cne '5c783033' -or !$r.gui.rc20QuickBar.cancelled.defaultCancel){throw 'Missing byte-exact native RC20 QuickBar witness'}
-          if($r.gui.rc20UnicodeRotation.rawLengths[0] -ne 1048576 -or !$r.gui.rc20UnicodeRotation.validText -or !$r.gui.rc20UnicodeRotation.exactPrefix){throw 'Missing actual raw/text UTF8 boundary witness'}
-          if($r.gui.rc21DirectFinder.orders.Count -ne 3 -or !$r.gui.rc21DirectFinder.keyboardTraversal -or !$r.gui.rc21DirectFinder.zeroTX -or $r.gui.rc21DirectFinder.originalLeaf -cne 'A2'){throw 'Missing direct Finder navigation witness'}
-          if(!$r.gui.rc21PinnedSelectionCleared -or $r.gui.rc21PinnedColors.preClose.Count -ne 2 -or $r.gui.rc21PinnedColors.colors.Count -ne 2 -or !$r.gui.rc21PinnedColors.afterClose -or !$r.gui.rc21PinnedColors.afterSwitch -or !$r.gui.rc21PinnedColors.cleared -or !$r.gui.rc21PinnedColors.otherPeerEmpty -or ($r.gui.rc21SearchLocalControls -join ',') -cne 'Mark,Pin,Unpin'){throw 'Missing actual pinned colors and protected focus witness'}
-          if($r.gui.rc21QuickBar.aliasTail -cne '03' -or !$r.gui.rc21QuickBar.aliasApproval.pass){throw 'Missing actual alias raw byte witness'}
-          if(!$r.gui.rc21LogPreview.focusBeforeCopy -or !$r.gui.rc21LogPreview.clipboardExact -or !$r.gui.rc21LogPreview.readonly -or $r.gui.rc21LogPreview.initialLength -le 0 -or $r.gui.rc21LogPreview.rotatedLength -le 0){throw 'Missing real preview clipboard/rotation witness'}
-          $fresh=$r.gui.rc23FreshSearch
-          if(!$fresh.before.a -or $fresh.before.b -or !$fresh.before.textarea -or @($fresh.before.panels).Count -ne 0 -or @($fresh.keys).Count -ne 6 -or ($fresh.keys.key -join ',') -cne 'Control,Shift,F,F,Shift,Control' -or ($fresh.keys.type -join ',') -cne 'keydown,keydown,keydown,keyup,keyup,keyup' -or !$fresh.after.a -or $fresh.after.b -or @($fresh.after.panels).Count -ne 1 -or $fresh.after.panels[0].peer -cne 'A1' -or !$fresh.after.panels[0].visible -or !$fresh.after.panels[0].focused){throw 'Missing exact RC23 fresh actual Search shortcut witness'}
-          foreach($k in $fresh.keys){if(!$k.trusted -or !$k.a -or $k.repeat -or $k.alt -or $k.meta){throw 'RC23 fresh Search shortcut wrong key target'}}
-          if($r.gui.checks.rc31NativePinnedMarkFindExactNoTX -ne $true -or $r.gui.checks.rc31NativeSpatialFourDirectionsExactNoTX -ne $true){throw 'Missing RC31 actual Mark Find and spatial navigation gates'}
-          foreach($k in 'rc32NativeSidebarGroupDragAndBoundaryExactNoTX','rc32NativeRxTimestampPresentationAndHoldNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC32 actual gate $k"}}
-          $grp=$r.gui.rc32SidebarGroupDrag
-          if($grp.gestures.Count -ne 4 -or ($grp.gestures.mode -join ',') -cne 'Move,SameRoot,Outside,CrossPin' -or !$grp.restored -or $grp.peerCount -ne 5 -or @($grp.gestures | Where-Object {!$_.zeroTX}).Count){throw 'Missing RC32 exact group reorder and boundaries'}
-          foreach($k in 'utcExactEpoch','elapsedZero','hiddenExactText','localExactRestored','heldThroughRawBulk','resumeLive','zeroTX'){if($r.gui.rc32RxPresentation.$k -ne $true){throw "Missing RC32 timestamp proof $k"}}
-          if(@($r.gui.checks.PSObject.Properties).Count -ne 101 -or @($r.gui.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 101 actual Workbench checks'}
-          if(!(Test-Path (Join-Path $evidence 'rc32-native-sidebar-group-drag.png'))){throw 'Missing RC32 native group drag screenshot'}
-          foreach($k in 'rc33NativeSidebarCollapsePreservesExactPanesNoTX','rc33NativeSidebarPreviewAndCleanup','rc33NativeRxCopyAndPerPanePreferenceNoTX','rc33NativeOneKeyDraftCancelStaleAndExactSend','rc33NativeClipboardControlCancelApproveSingleTX','rc33NativeClipboardTerminatorAndStaleApprovalZeroTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC33 native gate $k"}}
-          $collapsed=$r.gui.rc33SidebarCollapse
-          if(!$collapsed.configUnchanged -or !$collapsed.zeroTX -or $collapsed.before.expanded -cne 'true' -or $collapsed.before.hidden -ne $false -or $collapsed.before.rows -ne 2 -or $collapsed.before.visible -ne 2 -or !$collapsed.before.sameRows -or $collapsed.after.expanded -cne 'true' -or !$collapsed.after.sameRows -or $collapsed.after.visible -ne 2){throw 'Missing RC33 exact collapse/expand same pane witness'}
-          foreach($g in $r.gui.rc32SidebarGroupDrag.gestures){if(!$g.previewCleared -or ($g.mode -eq 'Move' -and @($g.preview).Count -ne 1) -or ($g.mode -ne 'Move' -and @($g.preview).Count -ne 0)){throw 'RC33 actual native valid-only drop preview missing'}}
-          foreach($k in 'clipboardExact','zeroTX','emptyCopyDisabled','retainedPaneMode','noPriorRecordCarryover','otherPaneLocal'){if($r.gui.rc33RxCopyAndPreference.$k -ne $true){throw "Missing RC33 native RX Copy/Preference witness: $k"}}
-          $one=$r.gui.rc33OneKey
-          foreach($k in 'explicitPreview','originalRowsPreserved','creatingSaveNoTX','otherPeerZero','priorPeersUnchanged'){if($one.$k -ne $true){throw "Missing RC33 OneKey witness $k"}}
-          foreach($modal in @($one.cancel,$one.stale,$one.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'Missing RC33 native OneKey exact dialogue witness'}}
-          if($one.exactTXHex -notmatch '^[0-9a-f]+0de4b8ade69687f09f99820d$'){throw 'Missing exact OneKey ASCII + Unicode + CR payload'}
+          if($r.gui.clipboardOnly -ne $true){throw 'Dedicated supplemental mode missing'}
+          foreach($k in 'rc33NativeClipboardControlCancelApproveSingleTX','rc33NativeClipboardTerminatorAndStaleApprovalZeroTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC33 native gate $k"}}
           $clip=$r.gui.rc33Clipboard
           foreach($k in 'pass','mappedAndNativePaths','readableDefaultCancel','exactSinglePayload','alternateWarningDisabled','embeddedTerminatorBothRejected','normalAndMultilineFramesExact','staleApprovalZeroTX','peerBZeroTX'){if($clip.$k -ne $true){throw "Missing RC33 clipboard witness $k"}}
           if($clip.nativeDialogs.Count -ne 12 -or ($clip.nativeDialogs.action -join ',') -cne 'Observe,Cancel,Observe,Paste,Observe,Cancel,Observe,Paste,Observe,Paste,Observe,Paste' -or @($clip.nativeDialogs|Where-Object {!$_.pass -or !$_.defaultCancel -or !$_.matchingCommandText}).Count){throw 'RC33 actual owned clipboard prompt sequence missing'}
           if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
           if($clip.eventWitnesses.Count -ne 9 -or $clip.exactWrites.Count -ne 3 -or $clip.exactWrites[0] -cne $clip.exactWrites[1] -or $clip.exactWrites[0] -notmatch '^[0-9a-f]+0373616665$' -or $clip.exactWrites[2] -notmatch '^1b5b3230307e[0-9a-f]+0d6e6578741b5b3230317e$'){throw 'RC33 exact approved control and CR-framing evidence missing'}
-          if(!(Test-Path (Join-Path $evidence 'rc33-onekey-native-exact.png')) -or !(Test-Path (Join-Path $evidence 'rc33-clipboard-native-after.png'))){throw 'Missing RC33 actual native screenshots'}
-          $mf=$r.gui.rc31MarkFind
-          if($mf.query -cne $r.gui.rc23MarkManager.initial.rows[0].text -or !$mf.matchSelected -or !$mf.pinsUnchanged -or !$mf.zeroTX -or !$mf.disabledCannotFind -or $mf.reset.label -cne 'rc31-find-reset' -or !$mf.reset.witness.trusted -or !$mf.reset.witness.within -or ($mf.heldKeys.type -join ',') -cne 'keydown,keydown,keyup' -or ($mf.heldKeys.target -join ',') -cne 'find,terminal,terminal' -or $mf.heldKeys[0].repeat -or !$mf.heldKeys[1].repeat -or $mf.heldKeys[2].repeat -or @($mf.heldKeys | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing RC31 actual owned Mark Find/disabled/held zero-TX evidence'}
-          $sp=@($r.gui.rc31SpatialPanes);$sk=@($r.gui.rc31SpatialHeldKeys)
-          if($sp.Count -ne 4 -or ($sp.direction -join ',') -cne 'r,b,l,t' -or ($sp.reverse -join ',') -cne 'l,t,r,b' -or @($sp | Where-Object { !$_.edgeDisabledBoth -or !$_.exactReverseAndForward -or !$_.zeroTX -or !$_.configUnchanged -or !$_.peersUnchanged -or $_.base -ceq $_.next }).Count -ne 0 -or ($sk.type -join ',') -cne 'keydown,keydown,keyup' -or ($sk.target -join ',') -cne 'menu,terminal,terminal' -or $sk[0].repeat -or !$sk[1].repeat -or $sk[2].repeat -or @($sk | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing RC31 exact four-way spatial geometry/focus/held zero-TX evidence'}
-          $mark=$r.gui.rc23MarkManager
-          $markHits=@($mark.clearPointerHits)
-          if($markHits.Count -ne 2 -or ($markHits.label -join ',') -cne 'initial,recolored'){throw 'Missing exact RC23 trusted terminal deselection pointer witnesses'}
-          foreach($hit in $markHits){if(!$hit.witness.trusted -or !$hit.witness.within -or $hit.witness.button -ne 0 -or $hit.before.token -cne $hit.after.token -or $hit.after.token -cnotmatch '^WD_RX_A1_[0-9]{5}$' -or @($r.gui.rc20Mark.markers) -ccontains $hit.after.token -or [Math]::Abs($hit.before.x-$hit.after.x) -gt 0.5 -or [Math]::Abs($hit.before.y-$hit.after.y) -gt 0.5 -or [Math]::Abs($hit.witness.x-$hit.after.x) -gt 1 -or [Math]::Abs($hit.witness.y-$hit.after.y) -gt 1){throw 'RC23 deselection pointer did not hit a stable exact unmarked A1 token'}}
-          if(!$mark.closedByDefault -or !$mark.clipboardExact -or !$mark.zeroTX -or !$mark.otherPaneIndependent -or !$mark.viewportStable -or !$mark.cleared -or $mark.positiveLinkedTo -cne 'resumeOneExplicitTX'){throw 'Missing exact RC23 manager scope, focus, clipboard, viewport, and clear evidence'}
-          if($mark.initial.rows.Count -ne 2 -or $mark.disabled.rows.Count -ne 2 -or $mark.enabled.rows.Count -ne 2 -or $mark.recolored.rows.Count -ne 2 -or $mark.returned.rows.Count -ne 2 -or $mark.added.rows.Count -ne 3 -or $mark.removed.rows.Count -ne 2){throw 'Missing exact RC23 per-pattern lifecycle rows'}
-          if(($mark.initial.rows.text -join '|') -cne ($r.gui.rc20Mark.markers -join '|') -or $mark.initial.rows[0].color -cne 'rgb(163, 49, 49)' -or $mark.initial.rows[1].color -cne 'rgb(37, 92, 158)' -or $mark.disabled.rows[0].enabled -or $mark.disabled.rows[0].count -ne 0 -or !$mark.disabled.rows[1].enabled -or !$mark.enabled.rows[0].enabled -or $mark.enabled.rows[0].count -ne 1 -or $mark.recolored.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.recolored.rows[1].choice -cne 'Teal' -or $mark.returned.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.added.rows[2].choice -cne 'Blue' -or $mark.removed.rows[0].text -cne $mark.initial.rows[1].text -or $mark.removed.rows[1].text -cne $mark.added.rows[2].text -or $mark.painted.Count -ne 2 -or $mark.initialPainted.Count -ne 2 -or $mark.disabledPainted.Count -ne 2 -or $mark.enabledPainted.Count -ne 2){throw 'Incorrect exact RC23 mark color or lifecycle evidence'}
-          $rc23display=$r.gui.rc23DisplayFit
-          if(!$rc23display.initialProbe.probe -or !$rc23display.fitted -or !$rc23display.restored -or !$rc23display.after){throw 'RC23 disposable physical-display fit/restore witness missing'}
-          $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
-          $rc23attempts=@($rc23order.attempts)
-          $hits=@($rc23order.hitDiagnostics)
-          if($hits.Count -ne $rc23attempts.Count){throw 'RC23 exact native header hit diagnostics count differs'}
-          for($i=0;$i -lt $hits.Count;$i++){if($hits[$i].root -cne $rc23attempts[$i].root -or $hits[$i].last.point.kind -cnotin @('index','header') -or $hits[$i].last.point.ordinal -ne $rc23attempts[$i].clickWitness.ordinal -or $hits[$i].last.point.kind -cne $rc23attempts[$i].clickWitness.kind -or $hits[$i].last.diagnostic.ordinal -ne $hits[$i].last.diagnostic.actualOrdinal){throw 'RC23 exact ordinal/nonbutton header hit proof missing'}}
-          if($rc23attempts.Count -ne $rc23actions.Count){throw 'RC23 native pointer failed or duplicated before completed action'}
-          foreach($a in $rc23attempts){if(!$a.screenProbe.probe -or !$a.mouse.exactForeground -or !$a.mouse.exactWindowFromPoint -or $a.nativeWindow.point.x -lt $a.safe.left -or $a.nativeWindow.point.x -ge $a.safe.right -or $a.nativeWindow.point.y -lt $a.safe.top -or $a.nativeWindow.point.y -ge $a.safe.bottom -or $a.mouse.x -ne $a.nativeWindow.point.x -or $a.mouse.y -ne $a.nativeWindow.point.y){throw 'RC23 exact visible owned physical header point missing'}}
-
-          if(!$rc23order.actualRecoveryTokens -or $rc23order.nativeLiveProcessRestart -ne $false -or $rc23order.activeLeaf -ne 'B1' -or $rc23order.peerCount -ne 5 -or $rc23actions.Count -lt 10 -or $rc23actions.Count -gt 24){throw 'RC23 exact native tab order evidence missing'}
-          if(@($rc23order.initial).Count -ne 5 -or @($rc23order.stored).Count -ne 4 -or ($rc23order.initial.id -join ',') -cne ($rc23order.final.id -join ',') -or @($rc23order.final|Where-Object {$_.pinned}).Count -ne 0){throw 'RC23 original root order/pins not restored'}
-          $rc23keys=@($rc23actions|Where-Object {$_.method -ceq 'Keyboard'})
-          if($rc23keys.Count -ne 2){throw 'RC23 exact native keyboard action witnesses missing'}
-          foreach($w in $rc23keys){if(($w.native.keyEvents -join ',') -cne 'keydown,keyup' -or $w.native.focusProof -cnotin @('FocusedElement','HasKeyboardFocus','SelectionItem')){throw 'RC23 missing actual native Enter release'}}
-          if(@($rc23actions|Where-Object {$_.orderMenu -ceq 'Absent' -and !$_.native.orderMenuPresent}).Count -ne 2){throw 'RC23 singleton pin-section guards missing'}
-          foreach($w in $rc23actions|Where-Object {$_.item -ceq 'Pin tab'}) {
-            if($w.native.pinControlType -cnotin @('ControlType.MenuItem','ControlType.CheckBox') -or $w.native.pinAction -cnotin @('InvokePattern','TogglePattern') -or $w.expectedPinned -cnotin @('Pinned','Unpinned')){throw 'RC23 exact native Pin checkbox action missing'}
-            $expect=if($w.expectedPinned -ceq 'Pinned'){'On'}else{'Off'}
-            if($w.native.pinState -cnotin @($expect,'Unavailable')){throw 'RC23 native Pin checked state disagrees with exact pre-action DOM'}
-          }
-          foreach($w in $rc23actions){$expect=if($w.orderMenu -ceq 'Absent'){'Rename tab|Duplicate tab'}else{'Move tab within pin section'};if($w.native.rootProof -cne $expect){throw 'RC23 exact native root-menu proof missing'}}
-          foreach($w in $rc23actions|Where-Object {$_.item -cne 'Pin tab'}){if(($w.native.labels.label -join '|') -cne 'Move earlier|Move later|Move to first in section|Move to last in section' -or @($w.native.labels|Where-Object {$_.enabled}).Count -notin @(2,4)){throw 'RC23 exact enabled/disabled submenu boundaries missing'}}
-          foreach($w in $rc23actions){if(!$w.clickWitness.trusted -or !$w.clickWitness.within -or !$w.clickWitness.defaultPrevented -or $w.clickWitness.button -ne 2 -or !$w.native.ownedNativeMenu -or $w.activeLeaf -ne 'B1' -or $w.peerCount -ne 5 -or ($w.clickWitness.inactive -ne ($w.root -cne 'B'))){throw 'RC23 exact native tab-order identity witness missing'}}
-          $quick=$r.gui.rc23QuickBarTransfer
-          if($quick.kind -cne 'winddeck.quickbar.group' -or $quick.version -ne 1 -or !$quick.exportReadonly -or !$quick.clipboardUnchangedUntilManualCopy -or !$quick.duplicateAndInvalidRejected -or !$quick.cancelConfigUnchanged -or !$quick.explicitSave -or !$quick.cancelled.pass -or !$quick.cancelled.defaultCancel -or !$quick.approved.pass -or $quick.exactByteTail -cne '03' -or $quick.otherPeerBytes -ne 0 -or $quick.configSha256 -notmatch '^[0-9a-f]{64}$' -or !$quick.restart.actualNewProcess -or !$quick.restart.isolatedPortableConfig -or !$quick.restart.noActiveTarget){throw 'Missing exact RC23 data transfer/native confirmation/restart witness'}
-      - name: Preserve actual interaction evidence
+          if(!(Test-Path (Join-Path $evidence 'rc33-clipboard-native-after.png'))){throw 'Missing actual native clipboard screenshot'}
+      - name: Preserve actual dedicated clipboard evidence
         id: acceptance_evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc24-workbench-parity-evidence
+          name: winddeck-rc33-clipboard-native-isolated-evidence
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
