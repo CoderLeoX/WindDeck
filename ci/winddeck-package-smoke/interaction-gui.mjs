@@ -950,7 +950,23 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
 
   // Actual native menu through tree's open-session row. Capture exact active
   // A2 identity by rendered title and ordinal before focusing another pane.
-  async function cycleTo(group,target){for(let i=0;i<5;i++){await click(badge(group));await delay(150);if(await focused()===target)return}throw Error('Could not cycle exact saved-profile target '+target)}
+  async function cycleTo(group,target){
+   // The physical-fit viewport can clip a mounted badge in the grouped tree.
+   // Scroll the exact saved profile into view, then witness a trusted pointer
+   // hit (no direct focus or invocation of the application handler).
+   const expr=badge(group)
+   const inspect=()=>cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,p=e.closest('.profile-tree'),v=p?.getBoundingClientRect(),h=document.elementFromPoint(x,y);return {x,y,within:e.contains(h),hit:String(h?.className??''),scrollTop:p?.scrollTop??null,clip:v?[v.top,v.bottom]:null}})()`)
+   for(let i=0;i<5;i++){
+    const before=await inspect();assert.ok(before,'exact saved badge absent '+group)
+    assert.equal(await cdp.eval(`(()=>{const e=${expr};if(!e||e.disabled)return false;e.scrollIntoView({block:'nearest',inline:'nearest'});return true})()`),true)
+    const after=await wait('actual visible saved badge '+group,async()=>{const x=await inspect();return x?.within?x:false})
+    await dockTrustedClick(expr,'cycle saved '+group+' to '+target)
+    await delay(150);const active=await focused()
+    evidence.savedBadgeCycles??=[];evidence.savedBadgeCycles.push({group,target,attempt:i+1,before,after,active})
+    if(active===target)return
+   }
+   throw Error('Could not cycle exact saved-profile target '+target)
+  }
   await cycleTo('A','A2');await focusS('A2')
   const activeOpen=await wait('active exact explorer row',()=>cdp.eval(`(()=>{const rows=[...document.querySelectorAll('.open-session-row[aria-current="true"]')];if(rows.length!==1)return null;const e=rows[0];window.__wdExplorerTargetRow=e;return {title:e.querySelector('.open-session-title')?.textContent.trim(),order:e.querySelector('.open-session-order')?.textContent.trim()}})()`))
   assert.equal(activeOpen.title,'WD-RC8-SAME');assert.match(activeOpen.order,/^\d+\/\d+$/)

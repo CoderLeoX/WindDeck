@@ -102,7 +102,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='e4f153ecaeda8aa56dbbbc52911d9dd35a3e47721d4824578be77767c5ecf840'
+              'interaction-gui.mjs'='53d15a4681744b834fa79b18df103e1139e01098fdbf98325832381df73cd173'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -290,6 +290,11 @@ jobs:
           if(!$mark.closedByDefault -or !$mark.clipboardExact -or !$mark.zeroTX -or !$mark.otherPaneIndependent -or !$mark.viewportStable -or !$mark.cleared -or $mark.positiveLinkedTo -cne 'resumeOneExplicitTX'){throw 'Missing exact RC23 manager scope, focus, clipboard, viewport, and clear evidence'}
           if($mark.initial.rows.Count -ne 2 -or $mark.disabled.rows.Count -ne 2 -or $mark.enabled.rows.Count -ne 2 -or $mark.recolored.rows.Count -ne 2 -or $mark.returned.rows.Count -ne 2 -or $mark.added.rows.Count -ne 3 -or $mark.removed.rows.Count -ne 2){throw 'Missing exact RC23 per-pattern lifecycle rows'}
           if(($mark.initial.rows.text -join '|') -cne ($r.gui.rc20Mark.markers -join '|') -or $mark.initial.rows[0].color -cne 'rgb(163, 49, 49)' -or $mark.initial.rows[1].color -cne 'rgb(37, 92, 158)' -or $mark.disabled.rows[0].enabled -or $mark.disabled.rows[0].count -ne 0 -or !$mark.disabled.rows[1].enabled -or !$mark.enabled.rows[0].enabled -or $mark.enabled.rows[0].count -ne 1 -or $mark.recolored.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.recolored.rows[1].choice -cne 'Teal' -or $mark.returned.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.added.rows[2].choice -cne 'Blue' -or $mark.removed.rows[0].text -cne $mark.initial.rows[1].text -or $mark.removed.rows[1].text -cne $mark.added.rows[2].text -or $mark.painted.Count -ne 2 -or $mark.initialPainted.Count -ne 2 -or $mark.disabledPainted.Count -ne 2 -or $mark.enabledPainted.Count -ne 2){throw 'Incorrect exact RC23 mark color or lifecycle evidence'}
+          $badgeCycles=@($r.gui.savedBadgeCycles)
+          $badgeClicks=@($r.gui.dockClickWitnesses | Where-Object {$_.label -like 'cycle saved *'})
+          if($badgeCycles.Count -lt 1 -or $badgeClicks.Count -ne $badgeCycles.Count -or @($badgeCycles|Where-Object {$_.group -ceq 'B' -and $_.target -ceq 'B2' -and $_.active -ceq 'B2'}).Count -lt 1){throw 'Missing exact saved badge B2 viewport and trusted cycle evidence'}
+          foreach($cycle in $badgeCycles){if($cycle.group -cnotin @('A','B') -or $cycle.attempt -lt 1 -or $cycle.attempt -gt 5 -or !$cycle.before -or !$cycle.after.within){throw 'Saved badge cycle did not reach actual viewport target'}}
+          foreach($click in $badgeClicks){if(!$click.witness.trusted -or !$click.witness.within -or $click.witness.button -ne 0){throw 'Saved badge cycle lacks exact trusted pointer witness'}}
           $rc23display=$r.gui.rc23DisplayFit
           if(!$rc23display.initialProbe.probe -or !$rc23display.fitted -or !$rc23display.restored -or !$rc23display.after){throw 'RC23 disposable physical-display fit/restore witness missing'}
           $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
