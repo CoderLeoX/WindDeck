@@ -1,7 +1,7 @@
-name: WindDeck RC31 actual Windows Workbench parity acceptance (immutable package)
+name: WindDeck RC34 actual Windows Workbench parity acceptance (immutable package)
 on:
   push:
-    branches: [rc31-workbench-parity-acceptance]
+    branches: [rc34-workbench-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '353a6661baf7159fdf8913fd7fe1a3439e5ecdbc4ed870530c71121fd93c9d59'
+  WD_BINDING_SHA256: '2e56ae8edf6b86b69e91edefd2bed5a87067eebb387f2a83aaabe9f92fd7ff98'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -90,27 +90,39 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
+              'rc34-navigator-connect-native.ps1'='2d4833b8c8a2144c0f03697c3e656a24417c5ac4080614d9ba5fc4a6f5872b14'
+              'rc34-search-native.mjs'='4a4c1b64dc97381310224a5b8c896ace95cdcd8d5a99783f4197ee69dd41dd10'
+              'rc34-autohide-native.mjs'='cde4b3cf45d9b5f84018b21b744f8c290ee40076b00dcde82af15cd327306524'
+              'rc33-clipboard-native.mjs'='03b1160b2f6b239e4d84a5bf4aac6499c718283239ebdf66c86e454d5a1e65a0'
+              'rc33-clipboard-send-hotkey.ps1'='fdf4b2f9b991e4dbbf76323f0df4c5bc5964a62976eb806bbfbc6e6d06382175'
+              'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
+              'rc33-onekey-native.mjs'='879bbd38171ba82b3acb5ba86b0c6a68d45dbc41a0cc9b9cf89b74595a981a2b'
               'rc26-quickbar-remove-native.mjs'='bcfe73adb54262bf5c1d0ed779dd093aaa57f9d300f4da028f5ec5c7ca2621ce'
               'rc28-quickbar-multiline-native.mjs'='353a8bd6e6e1785376a80bd0f0184a124c406c694f89b8a6545f7f4349953864'
               'rc28-windterm-import-native.mjs'='a126ceb9fe245dc7434e3d868d46d4f26afc0c0f8be5858c02aef1d0721e3397'
               'rc26-tab-drag-native.mjs'='5f3e8d6f109cc2c0546a51ef06f56b66cbcfa30d09d5d9f8a4b327fb4d6b7ef9'
               'rc25-quickbar-modify-native.mjs'='ca5735a3e40e435d21f75ef5e712b204073c47d07cb861387754a70da524924e'
-              'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
+              'rc25-navigator-gui.mjs'='bbbcefe6dc15b533e867b24b0f14a12b87ff661e7a55a663884489136a490aa8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
-              'interaction-peer.py'='156d8616d4a1fd15b20d6c80ea922d1e3fbbf017074781294441a91bdca6e745'
-              'interaction-gui.mjs'='a5a47db9ca76eb852b13f79e117cd386f4a850db6a79404e8baa46ecd89e24ea'
+              'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
+              'interaction-gui.mjs'='5719575600e9f828fbf885c9cf87a64aca2daf1cd9776ef0b812ba975f57d14e'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='7ba58cd047462a4ce3d6bf2fa71f1b190dd60fa19ae14f6095dfd1c549c8df4f'
-              'rc20-quickbar-native-confirm.ps1'='60bb0cee0de8a2f2e4d3ba2d07b9738a6f92afcc31404ea1c9de56cd1a3badd7'
+              'rc20-quickbar-native-confirm.ps1'='38e2249dc5775b6add7935b5fbae086655beed01c4e3acbf8da98f752fbe46e4'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
           }
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact interaction fixture: $name"}
+          }
+          foreach($script in 'rc33-control-paste-native-confirm.ps1','rc33-clipboard-send-hotkey.ps1','rc34-navigator-connect-native.ps1'){
+            $tokens=$null;$parseErrors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 $script),[ref]$tokens,[ref]$parseErrors)
+            if($parseErrors.Count){throw "RC33 native clipboard helper syntax failed: $script"}
           }
           $tokens=$null;$parseErrors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'tab-order-native-menu.ps1'),[ref]$tokens,[ref]$parseErrors)
@@ -249,6 +261,38 @@ jobs:
           if(!$fresh.before.a -or $fresh.before.b -or !$fresh.before.textarea -or @($fresh.before.panels).Count -ne 0 -or @($fresh.keys).Count -ne 6 -or ($fresh.keys.key -join ',') -cne 'Control,Shift,F,F,Shift,Control' -or ($fresh.keys.type -join ',') -cne 'keydown,keydown,keydown,keyup,keyup,keyup' -or !$fresh.after.a -or $fresh.after.b -or @($fresh.after.panels).Count -ne 1 -or $fresh.after.panels[0].peer -cne 'A1' -or !$fresh.after.panels[0].visible -or !$fresh.after.panels[0].focused){throw 'Missing exact RC23 fresh actual Search shortcut witness'}
           foreach($k in $fresh.keys){if(!$k.trusted -or !$k.a -or $k.repeat -or $k.alt -or $k.meta){throw 'RC23 fresh Search shortcut wrong key target'}}
           if($r.gui.checks.rc31NativePinnedMarkFindExactNoTX -ne $true -or $r.gui.checks.rc31NativeSpatialFourDirectionsExactNoTX -ne $true){throw 'Missing RC31 actual Mark Find and spatial navigation gates'}
+          foreach($k in 'rc32NativeSidebarGroupDragAndBoundaryExactNoTX','rc32NativeRxTimestampPresentationAndHoldNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC32 actual gate $k"}}
+          $grp=$r.gui.rc32SidebarGroupDrag
+          if($grp.gestures.Count -ne 4 -or ($grp.gestures.mode -join ',') -cne 'Move,SameRoot,Outside,CrossPin' -or !$grp.restored -or $grp.peerCount -ne 5 -or @($grp.gestures | Where-Object {!$_.zeroTX}).Count){throw 'Missing RC32 exact group reorder and boundaries'}
+          foreach($k in 'utcExactEpoch','elapsedZero','hiddenExactText','localExactRestored','heldThroughRawBulk','resumeLive','zeroTX'){if($r.gui.rc32RxPresentation.$k -ne $true){throw "Missing RC32 timestamp proof $k"}}
+          if(@($r.gui.checks.PSObject.Properties).Count -ne 106 -or @($r.gui.checks.PSObject.Properties | Where-Object {$_.Value -ne $true}).Count){throw 'Expected all 106 actual Workbench checks'}
+          if(!(Test-Path (Join-Path $evidence 'rc32-native-sidebar-group-drag.png'))){throw 'Missing RC32 native group drag screenshot'}
+          foreach($k in 'rc33NativeSidebarCollapsePreservesExactPanesNoTX','rc33NativeSidebarPreviewAndCleanup','rc33NativeRxCopyAndPerPanePreferenceNoTX','rc33NativeOneKeyDraftCancelStaleAndExactSend','rc33NativeClipboardControlCancelApproveSingleTX','rc33NativeClipboardTerminatorAndStaleApprovalZeroTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC33 native gate $k"}}
+          $collapsed=$r.gui.rc33SidebarCollapse
+          if(!$collapsed.configUnchanged -or !$collapsed.zeroTX -or $collapsed.before.expanded -cne 'true' -or $collapsed.before.hidden -ne $false -or $collapsed.before.rows -ne 2 -or $collapsed.before.visible -ne 2 -or !$collapsed.before.sameRows -or $collapsed.after.expanded -cne 'true' -or !$collapsed.after.sameRows -or $collapsed.after.visible -ne 2){throw 'Missing RC33 exact collapse/expand same pane witness'}
+          foreach($g in $r.gui.rc32SidebarGroupDrag.gestures){if(!$g.previewCleared -or ($g.mode -eq 'Move' -and @($g.preview).Count -ne 1) -or ($g.mode -ne 'Move' -and @($g.preview).Count -ne 0)){throw 'RC33 actual native valid-only drop preview missing'}}
+          foreach($k in 'clipboardExact','zeroTX','emptyCopyDisabled','retainedPaneMode','noPriorRecordCarryover','otherPaneLocal'){if($r.gui.rc33RxCopyAndPreference.$k -ne $true){throw "Missing RC33 native RX Copy/Preference witness: $k"}}
+          $one=$r.gui.rc33OneKey
+          foreach($k in 'explicitPreview','originalRowsPreserved','creatingSaveNoTX','otherPeerZero','priorPeersUnchanged'){if($one.$k -ne $true){throw "Missing RC33 OneKey witness $k"}}
+          foreach($modal in @($one.cancel,$one.stale,$one.approved)){if(!$modal.pass -or !$modal.defaultCancel -or !$modal.matchingCommandText -or !$modal.matchingEndpoint){throw 'Missing RC33 native OneKey exact dialogue witness'}}
+          if($one.exactTXHex -notmatch '^[0-9a-f]+0de4b8ade69687f09f99820d$'){throw 'Missing exact OneKey ASCII + Unicode + CR payload'}
+          $clip=$r.gui.rc33Clipboard
+          foreach($k in 'pass','mappedAndNativePaths','readableDefaultCancel','exactSinglePayload','alternateWarningDisabled','embeddedTerminatorBothRejected','normalAndMultilineFramesExact','staleApprovalZeroTX','peerBZeroTX'){if($clip.$k -ne $true){throw "Missing RC33 clipboard witness $k"}}
+          if($clip.nativeDialogs.Count -ne 12 -or ($clip.nativeDialogs.action -join ',') -cne 'Observe,Cancel,Observe,Paste,Observe,Cancel,Observe,Paste,Observe,Paste,Observe,Paste' -or @($clip.nativeDialogs|Where-Object {!$_.pass -or !$_.defaultCancel -or !$_.matchingCommandText}).Count){throw 'RC33 actual owned clipboard prompt sequence missing'}
+          if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
+          if($clip.eventWitnesses.Count -ne 9 -or $clip.exactWrites.Count -ne 3 -or $clip.exactWrites[0] -cne $clip.exactWrites[1] -or $clip.exactWrites[0] -notmatch '^[0-9a-f]+0373616665$' -or $clip.exactWrites[2] -notmatch '^1b5b3230307e[0-9a-f]+0d6e6578741b5b3230317e$'){throw 'RC33 exact approved control and CR-framing evidence missing'}
+          if(!(Test-Path (Join-Path $evidence 'rc33-onekey-native-exact.png')) -or !(Test-Path (Join-Path $evidence 'rc33-clipboard-native-after.png'))){throw 'Missing RC33 actual native screenshots'}
+          foreach($k in 'rc34NativeAutoHidePreservesViewportTreeAndHeldEscapeNoTX','rc34NativeAutoHideMirrorsFocusAndPinWithoutConfigChange','rc34NativeSearchAndMarkCapsInvalidRegexRecoveryNoTX','rc34NativeLogScanBoundedExactOwnedPagesAndNoTX','rc34NativeSavedSshConnectDefaultCancelAndExactEndpointNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC34 gate $k"}}
+          $auto=$r.gui.rc34Autohide
+          if(!$auto.pass -or !$auto.zeroTX -or !$auto.configUnchanged -or $auto.expansion -le 0 -or [math]::Abs($auto.revealWidthDelta) -ge 1 -or [math]::Abs($auto.mirrorWidthDelta) -ge 1 -or $auto.checkpoints.Count -lt 10 -or $auto.trustedEscape.Count -lt 2){throw 'Missing RC34 actual Auto-hide viewport/held Escape witness'}
+          $cap=$r.gui.rc34Search
+          if(!$cap.pass -or !$cap.zeroTX -or !$cap.literalCap -or !$cap.regexCap -or !$cap.markCap -or !$cap.invalidRecovery -or !$cap.restoredPreference -or $cap.actualReceivedRecords -ne 1100){throw 'Missing RC34 native search cap/recovery witness'}
+          $scan=$r.gui.rc34LogScan
+          if(!$scan.earlierMarker -or !$scan.laterUnicode -or !$scan.exactOwnedWindows -or !$scan.rawAndTextUnchanged -or !$scan.tailRestored -or !$scan.zeroTX -or $scan.absentExamined -lt 1 -or $scan.absentExamined -gt 16){throw 'Missing native bounded log scan witness'}
+          $saved=$r.gui.rc25Navigator.rc34SavedConnect
+          if(!$saved.pass -or !$saved.serialNoConnect -or !$saved.zeroTX -or !$saved.originalPeersUnchanged -or !$saved.noRecent -or !$saved.configUnchanged -or $saved.newPeer -notmatch '^A[0-9]+$' -or $saved.exactEndpoint -notmatch '^ssh://127\.0\.0\.1:[0-9]+$'){throw 'Missing exact saved SSH native workflow'}
+          foreach($dlg in @($saved.inspected,$saved.cancelled,$saved.accepted)){if(!$dlg.pass -or !$dlg.defaultCancel -or !$dlg.matchingDisclosure -or !$dlg.matchingEndpoint){throw 'Missing saved SSH owned native dialog'}}
+          foreach($shot in 'rc34-autohide-pinned-restored.png','rc34-search-cap-recovery.png','rc34-native-saved-connect.png'){if(!(Test-Path (Join-Path $evidence $shot))){throw "Missing RC34 native evidence $shot"}}
           $mf=$r.gui.rc31MarkFind
           if($mf.query -cne $r.gui.rc23MarkManager.initial.rows[0].text -or !$mf.matchSelected -or !$mf.pinsUnchanged -or !$mf.zeroTX -or !$mf.disabledCannotFind -or $mf.reset.label -cne 'rc31-find-reset' -or !$mf.reset.witness.trusted -or !$mf.reset.witness.within -or ($mf.heldKeys.type -join ',') -cne 'keydown,keydown,keyup' -or ($mf.heldKeys.target -join ',') -cne 'find,terminal,terminal' -or $mf.heldKeys[0].repeat -or !$mf.heldKeys[1].repeat -or $mf.heldKeys[2].repeat -or @($mf.heldKeys | Where-Object { !$_.trusted }).Count -ne 0){throw 'Missing RC31 actual owned Mark Find/disabled/held zero-TX evidence'}
           $sp=@($r.gui.rc31SpatialPanes);$sk=@($r.gui.rc31SpatialHeldKeys)

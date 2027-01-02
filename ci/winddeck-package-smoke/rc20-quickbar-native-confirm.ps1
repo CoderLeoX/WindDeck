@@ -2,20 +2,20 @@
 param(
  [Parameter(Mandatory=$true)][int]$OwnerPid,
  [Parameter(Mandatory=$true)][string]$Marker,
- [Parameter(Mandatory=$true)][ValidateSet('Escaped','Literal','Multiline')][string]$Mode,
+ [Parameter(Mandatory=$true)][ValidateSet('Escaped','Literal','Multiline','OneKey')][string]$Mode,
  [Parameter(Mandatory=$true)][string]$Endpoint,
  [ValidateSet('Cancel','Send')][string]$Action,
  [string]$ExpectedCommandUtf8Base64
 )
 $ErrorActionPreference='Stop'
 if(!$Marker.StartsWith('QUICKBAR_SMOKE_ESCAPE_') -or $Endpoint -notmatch '^127\.0\.0\.1:[0-9]+$'){throw 'Expected isolated fixture'}
-$CommandText=if($Mode -eq 'Multiline'){
+$CommandText=if($Mode -in @('Multiline','OneKey')){
  if(!$ExpectedCommandUtf8Base64 -or $ExpectedCommandUtf8Base64.Length -gt 4096){throw 'Expected bounded multiline fixture preview'}
  $decoded=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ExpectedCommandUtf8Base64))
- if(!$decoded.Contains($Marker) -or !$decoded.Contains('\r\n')){throw 'Expected exact multiline fixture'}
+ if(!$decoded.Contains($Marker) -or ($Mode -eq 'Multiline' -and !$decoded.Contains('\r\n')) -or ($Mode -eq 'OneKey' -and [regex]::Matches($decoded,'\\r').Count -lt 2)){throw 'Expected exact bounded sequence fixture'}
  $decoded
 }elseif($Mode -eq 'Escaped'){$Marker+'\u0003'}else{$Marker+'\x03'}
-$ExpectedPrompt=if($Mode -in @('Escaped','Multiline')){'Send interpreted escape sequence?'}else{'Send text without Enter?'}
+$ExpectedPrompt=if($Mode -in @('Escaped','Multiline','OneKey')){'Send interpreted escape sequence?'}else{'Send text without Enter?'}
 $owner=Get-Process -Id $OwnerPid -ErrorAction Stop
 if($owner.ProcessName -ne 'WindDeck'){throw 'Expected only disposable WindDeck parent'}
 Add-Type -AssemblyName UIAutomationClient
@@ -84,7 +84,7 @@ do {
    }
   }catch{}
   $all=$names -join "\`n"
-  $hasCommand=$all.Contains($CommandText);$hasEndpoint=$all.Contains($Endpoint);$hasPrompt=$all.Contains($ExpectedPrompt);$hasWarning=$all.Contains('Confirm the terminal is ready at the intended prompt')
+  $hasCommand=$all.Contains($CommandText);$hasEndpoint=$all.Contains($Endpoint);$hasPrompt=$all.Contains($ExpectedPrompt);$hasWarning=$all.Contains('Confirm the terminal is ready at the intended prompt') -and ($Mode -ne 'OneKey' -or $all.Contains('no waiting for prompts'))
   $diagnostic+=@([ordered]@{pid=$windowPid;class=[WindDeckDialogNative]::Class($h);titleMatchesWindDeck=([WindDeckDialogNative]::Text($h) -match 'WindDeck');namesCount=$names.Count;nativeButtons=@($nativeButtons.Keys);uiaCancel=($null -ne $cancel);uiaSend=($null -ne $send);hasCommand=$hasCommand;hasEndpoint=$hasEndpoint;hasPrompt=$hasPrompt;hasWarning=$hasWarning})
   if(!$hasCommand -or !$hasEndpoint -or !$hasPrompt -or !$hasWarning){continue}
   if((!$cancel -or !$send) -and (!$nativeButtons.ContainsKey('Cancel') -or !$nativeButtons.ContainsKey('Send'))){continue}

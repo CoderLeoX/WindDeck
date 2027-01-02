@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 
 const catalogName='ZZZ-WD-RC25-CATALOG'
 const catalogId='wd-rc25-navigator-catalog'
@@ -35,7 +36,7 @@ export async function prepareRC25NavigatorCatalog(cdp,{wait,click,text}){
 }
 
 export async function verifyRC25Navigator(cdp,ctx){
- const {wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress}=ctx
+ const {wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,focused,launch,select,q,text,shot,configFile,progress,app,run}=ctx
  const out={scopeCounts:{},actions:{},keyboard:{},checks:{}}
  progress?.(out)
  const js=JSON.stringify
@@ -166,6 +167,41 @@ export async function verifyRC25Navigator(cdp,ctx){
  assert.deepEqual(await snapshot(),expected);assert.deepEqual(await connections(),allIds)
  out.checks.noUnintendedTX=true;out.checks.noDuplicateConnections=true;out.actions.deliberate={peer:b,hex:'76'}
  await shot('rc25-native-session-navigator.png')
+
+ // RC34 explicitly launch exact saved SSH, separate from Focus/Locate.
+ // All earlier no-connect/no-TX assertions remain unchanged.
+ const recentBefore=await cdp.eval('localStorage.recentProfiles??null')
+ const configBeforeConnect=await readFile(configFile)
+ const targetPort=(await status()).ports.A,endpoint='ssh://127.0.0.1:'+targetPort
+ const connectButton=`(${uniqueRow({title:'WD-RC8-SAME',detail:'WD-RC8-GROUP-A',action:'Locate'})})?.parentElement?.querySelector('button.workspace-navigator-connect')`
+ const native=async action=>{
+  const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc34-navigator-connect-native.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Endpoint',endpoint,'-Group','A','-Action',action],{windowsHide:true,timeout:25000})
+  const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.defaultCancel&&r.matchingDisclosure&&r.matchingEndpoint);return r
+ }
+ const openConnect=async()=>{
+  await open();await chooseScope('all');await filter('WD-RC8-GROUP-A')
+  const button=await wait('unique exact saved A Connect action',()=>cdp.eval(`(()=>{const b=${connectButton};return b&&!b.disabled&&b.textContent.trim()==='Connect saved SSH'?{label:b.getAttribute('aria-label')}:null})()`))
+  assert.ok(button.label.includes('WD-RC8-SAME')&&button.label.includes('127.0.0.1:'+targetPort))
+  await click(connectButton);await wait('explicit Connect dismissed navigator before native confirmation',async()=>!(await isOpen()))
+ }
+ await open();await chooseScope('all');await filter('COM192')
+ assert.equal(await cdp.eval(`document.querySelectorAll('${modal} .workspace-navigator-connect').length`),0,'Serial row incorrectly exposes Connect')
+ await close();assert.deepEqual(await snapshot(),expected);assert.deepEqual(await connections(),allIds)
+ await openConnect();const inspected=await native('Inspect');assert.deepEqual(await connections(),allIds);assert.deepEqual(await snapshot(),expected)
+ const cancelled=await native('Cancel');await delay(300);assert.deepEqual(await connections(),allIds);assert.deepEqual(await snapshot(),expected)
+ assert.ok((await readFile(configFile)).equals(configBeforeConnect));assert.equal(await cdp.eval('localStorage.recentProfiles??null'),recentBefore)
+ await focusS(b);await openConnect();const accepted=await native('Connect')
+ const fresh=await wait('exact saved A endpoint establishes one new real SSH connection',async()=>{const diff=(await connections()).filter(x=>!allIds.includes(x));return diff.length===1&&diff[0].startsWith('A')?diff[0]:null})
+ await ready(fresh);await focusS(fresh)
+ assert.deepEqual(await connections(),[...allIds,fresh].sort())
+ assert.deepEqual(await snapshot(),{...expected,[fresh]:''},'saved Connect unexpectedly sends bytes or changes existing peer')
+ assert.equal(await cdp.eval('localStorage.recentProfiles??null'),recentBefore,'saved Connect appended Recent profile')
+ assert.ok((await readFile(configFile)).equals(configBeforeConnect),'saved Connect changed config')
+ await command('Close focused pane');await wait('exact new saved-session peer closed',async()=>(await status()).sessions[fresh].closed)
+ assert.deepEqual(await snapshot(),{...expected,[fresh]:''})
+ out.rc34SavedConnect={pass:true,serialNoConnect:true,inspected,cancelled,accepted,newPeer:fresh,exactEndpoint:endpoint,originalPeersUnchanged:true,noRecent:true,configUnchanged:true,zeroTX:true}
+ await shot('rc34-native-saved-connect.png')
+
  await cdp.eval('document.querySelector("profile-tree .profile-tree").scrollTop=0')
  for(const [label,id] of [['A',a],['B',b]]){await select(label,id);await focusTextarea(id);await focusS(id);await command('Close focused pane');await wait('RC25 explicit peer closed '+id,async()=>(await status()).sessions[id]?.closed===true)}
  await wait('all RC25 peers closed',async()=>Object.values((await status()).sessions).every(s=>s.closed))
