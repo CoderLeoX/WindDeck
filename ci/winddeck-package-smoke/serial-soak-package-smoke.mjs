@@ -157,12 +157,6 @@ try{
  await writeFile(join(legacy,'config.yaml'),'synthetic-adjacent-terminus-sentinel\n')
  await writeFile(join(newOverride,'config.yaml'),'synthetic-new-env-override-sentinel\n')
  const beforeOld=await snapshot(old),beforeTerminus=await snapshot(legacy),beforeNewOverride=await snapshot(newOverride)
- phase='start-loopback-fixture'
- fixture=spawn(a.python,[fileURLToPath(new URL('./ssh_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce,...(a.gui?['--quickbar-nonce',quickbarNonce,'--tx-only',txOnly]:[])],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
- fixture.stderr?.on('data',b=>remember('peer',b))
- fixtureWatch=watchChild(fixture,'fixture')
- const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
- await writeFile(fixturePaths.configFile,JSON.stringify(a.gui?{profiles:[],ssh:{verifyHostKeys:true,knownHosts:[],warnOnClose:false},profileDefaults:{ssh:{options:{recording:{autoStart:true,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:0,recordProtocolRx:true}}}},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'WD-SMOKE-DIRECT',commands:[{title:'Send fixture',text:quickbarNonce,appendCR:false}]}]}}:fixtureConfig({...info,user,password})))
  // Both external config envs are traps: actual portable userData must win.
  const env={...cleanEnv(),...fixturePaths.traps,ELECTRON_ENABLE_LOGGING:'1',ELECTRON_LOG_FILE:join(portable,'connection-chromium.log')}
  phase='isolation-discover-programs'
@@ -177,6 +171,16 @@ try{
  phase='isolation-install-verified-outbound-gate'
  await installOutboundGate(artifactPrograms,firewallRules)
  console.log('SERIAL_SOAK_ISOLATION_GATE '+JSON.stringify({programCount:artifactPrograms.length,verifiedRuleCount:firewallRules.length}))
+ // The synthetic peer has a finite 60s accept timeout. Start it only after
+ // Windows firewall/process discovery completes; never remove or bypass the guard.
+ const peerStartup=Date.now()
+ phase='start-loopback-fixture'
+ fixture=spawn(a.python,[fileURLToPath(new URL('./ssh_fixture.py',import.meta.url)),'--state',state,'--nonce',nonce,...(a.gui?['--quickbar-nonce',quickbarNonce,'--tx-only',txOnly]:[])],{env:{...cleanEnv(),SMOKE_USER:user,SMOKE_PASSWORD:password},stdio:['ignore','ignore','pipe']})
+ fixture.stderr?.on('data',b=>remember('peer',b))
+ fixtureWatch=watchChild(fixture,'fixture')
+ const info=await poll(async()=>{fixtureWatch.check();const r=await status();return r?.port?r:null},15000)
+ await writeFile(fixturePaths.configFile,JSON.stringify(a.gui?{profiles:[],ssh:{verifyHostKeys:true,knownHosts:[],warnOnClose:false},profileDefaults:{ssh:{options:{recording:{autoStart:true,directory:recordingDir,filenamePattern:'{profile}-{port}-{date}-{session}',timestampText:true,maxFileSizeMiB:0,recordProtocolRx:true}}}},appearance:{frame:'native'},showProfileTree:true,showSessionStatusBar:true,hacks:{disableGPU:true},terminal:{frontend:'xterm',showQuickBarPanel:true,quickCommands:[{title:'WD-SMOKE-DIRECT',commands:[{title:'Send fixture',text:quickbarNonce,appendCR:false}]}]}}:fixtureConfig({...info,user,password})))
+ console.log('SERIAL_SOAK_PEER_READY '+JSON.stringify({afterVerifiedFirewall:true,elapsedMs:Date.now()-peerStartup,listenerAcceptTimeoutSeconds:60}))
  phase='isolation-reserve-loopback-cdp'
  const debug=await reservePort()
  phase=a.gui?'launch-packaged-gui':'launch-packaged-profile'
