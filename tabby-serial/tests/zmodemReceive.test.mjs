@@ -27,3 +27,32 @@ for(const w of [16,32])test('independent fragmented CRC'+w+' peer',async()=>{con
 test('recover corrupt packet with bounded rewind',async()=>{const retry=await run(32,true);assert.equal(retry.d.status,'success',retry.d.error);assert.deepEqual(retry.tx,[1,9,9,3,3,1,8])})
 test('reject traversal and quarantine',async()=>{const unsafe=await run(32,false,'../x');assert.equal(unsafe.d.status,'failed');assert.equal(unsafe.r.receive(u(1,2,3)),3)})
 test('cancel explicitly armed session',async()=>{const cancel=await run(32,false,'abc.bin',true);assert.equal(cancel.d.status,'cancelled')})
+
+test('crossed initial ZRQINIT does not send duplicate ZRINIT; escaped sender init',async()=>{
+ let r, tx=[], stage=0
+ r=new recv({responseTimeoutMs:200,write:async b=>{
+   const h=Buffer.from(parse(b),'hex'),type=h[0]
+   tx.push(type)
+   if(type===1&&stage===0){stage++;r.receive(cat(zmodemHexHeader(0,0),head(2,0x40000000,32),packet(u(0),32)));return}
+   if(type===3&&stage===1){stage++;r.receive(cat(head(4,0x01070000,32),packet(txt('escape.bin\0'+bytes.length+' 0 0 0\0'),32)));return}
+   if(type===9){r.receive(cat(head(10,0,32),packet(bytes,32,104),zmodemHexHeader(11,bytes.length)));return}
+   if(type===1&&stage===2){r.receive(zmodemHexHeader(8,0));return}
+   if(type===8){r.receive(txt('OO'));return}
+   throw new Error('duplicate or unexpected control')
+ }})
+ const d=await r.download();assert.equal(d.status,'success',d.error);assert.deepEqual(d.bytes,bytes);assert.deepEqual(tx,[1,3,9,1,8])
+})
+
+test('lost initial ZRINIT retries only after timeout, no crossed handshake deadlock',async()=>{
+ let r, tx=[], stage=0
+ r=new recv({responseTimeoutMs:25,maxDurationMs:500,write:async b=>{
+   const h=Buffer.from(parse(b),'hex'),type=h[0];tx.push(type)
+   if(type===1&&stage===0){stage++;r.receive(zmodemHexHeader(0,0));return}
+   if(type===1&&stage===1){stage++;r.receive(cat(head(4,0x01070000,32),packet(txt('retry.bin\0'+bytes.length+' 0 0 0\0'),32)));return}
+   if(type===9){r.receive(cat(head(10,0,32),packet(bytes,32,104),zmodemHexHeader(11,bytes.length)));return}
+   if(type===1&&stage===2){r.receive(zmodemHexHeader(8,0));return}
+   if(type===8){r.receive(txt('OO'));return}
+   throw Error('unexpected control')
+ }})
+ const d=await r.download();assert.equal(d.status,'success',d.error);assert.deepEqual(d.bytes,bytes);assert.deepEqual(tx,[1,1,9,1,8])
+})

@@ -210,7 +210,12 @@ export class ZModemReceive {
                     return {status:'success',bytes:result,requiresClose:false}
                 }
                 if(e.kind==='header'){
-                    if(stage==='initial'&&e.type===RQINIT){retry();await this.send(RINIT,init);continue}
+                    if(stage==='initial'&&e.type===RQINIT){
+                        // Proactive ZRINIT already satisfies a concurrent startup ZRQINIT.
+                        // A second immediate ZRINIT provokes duplicate ZSINIT/ZFILE on sz -e.
+                        // Quiet timeout, not this crossed request, drives bounded retransmit.
+                        retry();continue
+                    }
                     if(stage==='initial'&&e.type===SINIT){stage='sinit';continue}
                     if(stage==='initial'&&e.type===FILE){
                         // Only binary or default conversion, no resume/transport extras.
