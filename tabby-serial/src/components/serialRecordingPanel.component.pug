@@ -1,4 +1,4 @@
-serial-log-settings([settings]='settings', (settingsChange)='updateSettings($event)', [disabled]='recording.needsClose || closingTab || startingRecording || savingSettings')
+serial-log-settings([settings]='settings', [profileName]='profileIdentity?.name', [endpoint]='profileIdentity?.options?.port', (settingsChange)='updateSettings($event)', [disabled]='recording.needsClose || closingTab || startingRecording || savingSettings')
 .small.text-muted Auto-start applies to future sessions only after saving a saved profile. Manual Start records this session only.
 button.btn.btn-sm.btn-secondary.my-2(type='button', (click)='saveSettings()', [disabled]='!canSaveSettings || savingSettings || startingRecording || recording.needsClose || closingTab') Save logging settings to profile
 .small.text-muted(*ngIf='!canSaveSettings') Temporary session: save it as a profile to remember automatic logging settings.

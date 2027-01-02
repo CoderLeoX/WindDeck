@@ -1190,3 +1190,129 @@ if(process.platform==='linux')for(const [mode,size] of [['normal',263111],['crc1
   }finally{await t?.destroy();child.kill();await rm(dir,{recursive:true,force:true})}
  })
 }
+
+function setupZBatch(t, files, show=async()=>({response:1})){
+ const q=setupYmodem(t,null,show);t.zmodemBatchFiles=files;return q
+}
+const batchInputs=()=>[{name:'first.bin',bytes:Buffer.of(0,255,26,7,1)},{name:'second.bin',bytes:Buffer.of(2,3,4)},{name:'third.bin',bytes:Buffer.of(5)}]
+const batchFile=f=>yFile(f.name,f.bytes)
+async function batchWire(native,files,width,mode='complete'){
+ const init=Buffer.from(zmodem.zmodemHexHeader(1,width===32?0x23000000:0x03000000))
+ const expected=[];let count=0
+ const step=async(rx,tx)=>{native.emitData(rx);expected.push(tx);count+=tx.length;await until(()=>native.recording.length===count);assert.deepEqual(native.recording,Buffer.concat(expected))}
+ await sleep(10)
+ let trigger=init
+ for(const [i,f] of files.entries()){
+  await step(trigger,Buffer.concat([Buffer.from(zmodem.zmodemBinaryHeader(4,0x01070000,width)),Buffer.from(zmodem.zmodemDataPacket(zmodem.zmodemMetadata(f.name,f.bytes.length),width))]))
+  if(i===1&&mode==='skip'){native.emitData(zResponse(5));return expected}
+  await step(zResponse(9),Buffer.concat([Buffer.from(zmodem.zmodemBinaryHeader(10,0,width)),Buffer.from(zmodem.zmodemDataPacket(f.bytes,width))]))
+  await step(zResponse(3,f.bytes.length),zResponse(11,f.bytes.length))
+  if(i===0&&mode==='cancel'){native.emitData(init);return expected}
+  trigger=init
+ }
+ await step(init,zResponse(8));await step(zResponse(8),Buffer.from('OO'));return expected
+}
+test('ZMODEM batch actual reservation exclusive, immutable metadata, stale release no TX',async()=>{
+ const f=fixture('COM1300'),s=f.session();await s.start();rawYmodem(s)
+ try{
+  const native=s.serial.port,entries=[{name:'first.bin',size:1},{name:'second.bin',size:2}],lease=s.reserveZmodemBatchUpload(entries)
+  entries[1].size=9;assert.equal(s.ordinaryInputAvailable,false);assert.equal(s.isTransferActive,false)
+  assert.throws(()=>s.reserveZmodemUpload('other.bin',1));assert.throws(()=>s.reserveYmodemReceive());assert.throws(()=>s.reserveZmodemBatchUpload(entries));await assert.rejects(s.updateBaudRate(9600))
+  const ordinary=zInit();native.emitData(ordinary);await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),ordinary)
+  await assert.rejects(lease.send([Buffer.of(1),Buffer.of(2)],()=>{}),/changed/)
+  lease.release();assert.equal(s.ordinaryInputAvailable,true);await assert.rejects(lease.send([Buffer.of(1),Buffer.of(2,3)],()=>{}),/changed/)
+  assert.equal(native.recording.length,0)
+ }finally{await s.destroy()}
+})
+test('ZMODEM batch actual default Cancel lists every file, target and digest, zero TX',async()=>{
+ const f=tabFixture('COM1301'),t=f.tab;await t.initializeSession()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile)
+  const q=setupZBatch(t,files,async q=>{
+   assert.equal(q.defaultId,0);assert.equal(q.cancelId,0);assert.deepEqual(q.buttons,['Cancel','Upload batch']);assert.match(q.detail,/COM1301 at 115200 baud/);assert.match(q.detail,/first\.bin \(5 bytes\)/);assert.match(q.detail,/second\.bin \(3 bytes\)/);assert.match(q.detail,/third\.bin \(1 bytes\)/);assert.match(q.detail,/Batch SHA-256: [a-f0-9]{64}/)
+   native.emitData(zInit());await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),zInit());assert.equal(native.recording.length,0)
+   return {response:0}
+  })
+  await t.startZmodemBatchUpload();assert.equal(q.length,1);assert.equal(native.recording.length,0);assert.equal(s.ordinaryInputAvailable,true);assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})
+test('ZMODEM batch selection/focus/profile/reconnect and file change invalidate confirmation with zero TX',async()=>{
+ for(const [i,kind] of ['focus','profile','file','selection','replacement'].entries()){
+  const f=tabFixture('COM'+(1302+i)),t=f.tab;await t.initializeSession();const s=t.session,native=s.serial.port,confirm=deferred(),files=batchInputs().map(batchFile),q=setupZBatch(t,files,()=>confirm.promise)
+  try{
+   const p=t.startZmodemBatchUpload();await until(()=>q.length===1)
+   if(kind==='focus'){t.hasFocus=false;t.blurred$.next();t.hasFocus=true}
+   if(kind==='profile')s.profile.options.port='changed'
+   if(kind==='file')files[1].size++
+   if(kind==='selection')t.zmodemBatchFiles=[...files]
+   if(kind==='replacement'){await t.disconnect();await t.reconnect();assert.notEqual(t.session,s)}
+   confirm.resolve({response:1});await p;assert.equal(native.recording.length,0)
+   if(kind==='replacement')assert.equal(t.session.serial.port.recording.length,0)
+  }finally{confirm.resolve({response:0});await t.destroy()}
+ }
+})
+for(const [i,width] of [16,32].entries())test('ZMODEM actual serial batch CRC'+width+' exact confirmed snapshots',async()=>{
+ const f=tabFixture('COM'+(1310+i)),t=f.tab;await t.initializeSession()
+ try{
+  const files=batchInputs(),held=files.map(f=>Uint8Array.from(f.bytes)),confirm=deferred(),q=setupZBatch(t,files.map((f,i)=>({name:f.name,size:f.bytes.length,arrayBuffer:async()=>held[i].buffer})),()=>confirm.promise)
+  const s=t.session,native=s.serial.port,p=t.startZmodemBatchUpload();await until(()=>q.length===1);for(const h of held)h.fill(99);confirm.resolve({response:1})
+  await until(()=>s.isTransferActive);const tx=await batchWire(native,files,width);await p
+  assert.deepEqual(native.recording,Buffer.concat(tx));assert.match(t.xmodemStatus,/batch acknowledged by receiver/);assert.equal(t.xmodemSent,9);assert.equal(s.ordinaryInputAvailable,true);assert.ok(held.every(h=>h.every(b=>b===99)));assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})
+for(const [i,mode] of ['skip','cancel','blur'].entries())test('ZMODEM actual serial batch '+mode+' stops queue',async()=>{
+ const f=tabFixture('COM'+(1312+i)),t=f.tab;await t.initializeSession()
+ try{
+  const files=batchInputs();setupZBatch(t,files.map(batchFile));const s=t.session,native=s.serial.port,p=t.startZmodemBatchUpload();await until(()=>s.isTransferActive)
+  const tx=await batchWire(native,files,32,mode==='blur'?'cancel':mode)
+  if(mode==='cancel'){await sleep(10);t.cancelXmodem()}
+  if(mode==='blur'){await sleep(10);t.hasFocus=false;t.blurred$.next()}
+  await p;await until(()=>!s.open);assert.deepEqual(native.recording,Buffer.concat(tx));assert.equal(t.xmodemSent,5);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/);assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})
+
+// Cross-feature proof using the production terminal clipboard methods (requires clipboard safety).
+function installProductionClipboardActions(){
+ const baseFile=resolve(__dirname,'../../tabby-terminal/src/api/baseTerminalTab.component.ts'),helperFile=resolve(__dirname,'../../tabby-terminal/src/helpers.ts')
+ const base=ts.createSourceFile(baseFile,readFileSync(baseFile,'utf8'),ts.ScriptTarget.Latest,true),helper=ts.createSourceFile(helperFile,readFileSync(helperFile,'utf8'),ts.ScriptTarget.Latest,true)
+ const klass=base.statements.find(n=>ts.isClassDeclaration(n)&&n.name?.text==='BaseTerminalTabComponent')
+ const paste=klass.members.find(m=>m.name?.getText(base)==='paste').getText(base),send=klass.members.find(m=>m.name?.getText(base)==='sendInput').getText(base)
+ const normalize=helper.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='normalizePasteLineEndings').getText(helper).replace(/^export /,'')
+ const body=ts.transpileModule(normalize+'\nclass ClipboardActions { '+paste+'\n'+send+' }',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
+ const proto=new Function('OSC_FOCUS_IN','OSC_FOCUS_OUT',body+'\nreturn ClipboardActions.prototype')(Buffer.from('\x1b[I'),Buffer.from('\x1b[O'))
+ ConnectableComponent.prototype.paste=proto.paste;ConnectableComponent.prototype.sendInput=proto.sendInput
+}
+function setupClipboardSerial(t,files,show){
+ installProductionClipboardActions();const questions=setupZBatch(t,files,show)
+ t.pasteSessionGeneration=0;t.pasteConfirmationPending=false
+ t.config={store:{terminal:{bracketedPaste:false,warnOnMultilinePaste:true,trimWhitespaceOnPaste:false,replaceNewlinesWithSpacesOnPaste:false,scrollOnInput:false}}}
+ t.frontend.supportsBracketedPaste=()=>false;t.platform.readClipboard=()=>'\x03'
+ return questions
+}
+test('Serial clipboard review owns input before transfer; all UI and direct transfer entry points remain inert',async()=>{
+ const f=tabFixture('COM1320'),t=f.tab;await t.initializeSession()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile),confirm=deferred(),questions=setupClipboardSerial(t,files,()=>confirm.promise)
+  t.xmodemFile=files[0]
+  const pending=t.paste('\x03');await until(()=>questions.length===1);assert.match(questions[0].message,/control characters/);assert.equal(questions[0].defaultId,1)
+  await Promise.all([t.startXmodem(),t.startXmodemReceive(),t.startYmodemUpload(),t.startYmodemReceive(),t.startZmodemUpload(),t.startZmodemReceive(),t.startZmodemBatchUpload()]);assert.equal(questions.length,1);assert.equal(t.xmodemBusy,false)
+  assert.throws(()=>s.reserveZmodemBatchUpload(batchInputs().map(f=>({name:f.name,size:f.bytes.length}))));assert.throws(()=>s.reserveZmodemReceive());await assert.rejects(s.sendXmodem(Buffer.of(1),()=>{}));assert.equal(native.recording.length,0)
+  confirm.resolve({response:0});await pending;await until(()=>native.recording.length===1);assert.deepEqual(native.recording,Buffer.of(3))
+  const lease=s.reserveZmodemReceive();lease.release();assert.equal(s.ordinaryInputAvailable,true)
+ }finally{await t.destroy()}
+})
+for(const [i,state] of ['pre-read','active'].entries())test('Serial clipboard Ctrl-C cannot cancel '+state+' batch while physical Ctrl-C still cancels',async()=>{
+ const f=tabFixture('COM'+(1321+i)),t=f.tab;await t.initializeSession()
+ const readGate=deferred(),confirm=deferred()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile)
+  if(state==='pre-read'){const original=files[0].arrayBuffer;files[0].arrayBuffer=()=>readGate.promise.then(original)}
+  const q=setupClipboardSerial(t,files,()=>confirm.promise),transfer=t.startZmodemBatchUpload()
+  if(state==='active'){await until(()=>q.length===1);confirm.resolve({response:1});await until(()=>s.isTransferActive)}
+  else await until(()=>!s.ordinaryInputAvailable)
+  await t.paste('\x03');assert.equal(q.length,state==='active'?1:0);assert.equal(native.recording.length,0)
+  assert.equal(s.isTransferActive,state==='active');s.feedFromTerminal(Buffer.of(3));readGate.resolve();await transfer
+  assert.equal(native.recording.length,0);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/)
+  if(state==='pre-read'){assert.equal(s.open,true);assert.equal(s.ordinaryInputAvailable,true)}else await until(()=>!s.open)
+ }finally{readGate.resolve();confirm.resolve({response:1});await t.destroy()}
+})

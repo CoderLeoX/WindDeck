@@ -107,6 +107,6 @@ ul.nav-tabs(ngbNav, #nav='ngbNav')
     li(ngbNavItem, *ngIf='hostApp.platform !== Platform.Web')
         a(ngbNavLink) Logging
         ng-template(ngbNavContent)
-            serial-log-settings([settings]='profile.options.recording', (settingsChange)='updateRecording($event)')
+            serial-log-settings([settings]='profile.options.recording', [profileName]='profile.name', [endpoint]='profile.options.port', (settingsChange)='updateRecording($event)')
 
 div([ngbNavOutlet]='nav')

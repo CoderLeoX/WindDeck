@@ -67,7 +67,7 @@ class RecordingProxy {
     async resume(){this.sync(await request('resume'));window.appRef?.tick()}
 }
 class Settings {settings;disabled;settingsChange=new EventEmitter}
-Input()(Settings.prototype,'settings');Input()(Settings.prototype,'disabled');Output()(Settings.prototype,'settingsChange');
+Input()(Settings.prototype,'profileName');Input()(Settings.prototype,'endpoint');Input()(Settings.prototype,'settings');Input()(Settings.prototype,'disabled');Output()(Settings.prototype,'settingsChange');
 Component({selector:'serial-log-settings',standalone:true,template:'<label>Fixture settings (unchanged)<input [disabled]="disabled" value="RAW plus text"></label>'})(Settings)
 window.clickWitness=[];window.pauseWitness=[];
 document.addEventListener('click',event=>{

@@ -128,9 +128,15 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarDock()')
                 i.fas.me-2([class.fa-arrow-left]='workspaceSidebarOnRight', [class.fa-arrow-right]='!workspaceSidebarOnRight', aria-hidden='true')
                 span {{(workspaceSidebarOnRight ? "Dock sidebar left" : "Dock sidebar right")|translate}}
-            button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarPin($event)')
+            button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar || workspaceSidebarFloating', (click)='toggleWorkspaceSidebarPin($event)')
                 i.fas.fa-thumbtack.me-2(aria-hidden='true')
                 span {{(workspaceSidebarPinned ? "Auto-hide session tree" : "Pin session tree")|translate}}
+            button(ngbDropdownItem, [disabled]='!canDockWorkspaceSidebar', (click)='toggleWorkspaceSidebarFloating()')
+                i.fas.fa-window-restore.me-2(aria-hidden='true')
+                span {{(workspaceSidebarFloating ? "Dock floating session tree" : "Float session tree")|translate}}
+            button(ngbDropdownItem, *ngIf='workspaceSidebarFloating', [disabled]='!workspaceSidebarFloatingActive', (click)='toggleWorkspaceSidebarFloatingOpen()')
+                i.fas.fa-folder-tree.me-2(aria-hidden='true')
+                span {{(workspaceSidebarFloatingOpen ? "Close floating session tree" : "Show floating session tree")|translate}}
             button(ngbDropdownItem, *ngIf='quickBarProvider', [disabled]='workspaceFocusLayout', (click)='toggleQuickBarPanel()')
                 i.fas.fa-check.me-2([class.invisible]='!config.store.terminal.showQuickBarPanel || workspaceFocusLayout')
                 span(translate) Saved commands
@@ -215,7 +221,13 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
         i.fas.fa-cog
         span(translate) Settings
 
-.window.d-flex([class.workspace-sidebar-auto-hide]='workspaceSidebarAutoHideActive')
+.window.d-flex(
+    [class.workspace-sidebar-auto-hide]='workspaceSidebarAutoHideActive',
+    [class.workspace-sidebar-floating-mode]='workspaceSidebarFloatingActive',
+    [style.--workspace-float-x]='workspaceSidebarFloatingActive ? workspaceSidebarFloatingPoint.x + "px" : null',
+    [style.--workspace-float-y]='workspaceSidebarFloatingActive ? workspaceSidebarFloatingPoint.y + "px" : null',
+    [style.--workspace-float-width]='workspaceSidebarFloatingActive ? workspaceSidebarFloatingWidth + "px" : null'
+)
     .workspace-sidebar-rail(
         *ngIf='workspaceSidebarAutoHideActive',
         [class.workspace-sidebar-rail-right]='workspaceSidebarOnRight',
@@ -237,14 +249,49 @@ nav.workspace-menubar(*ngIf='showWorkbench', [class.workspace-address-editing]='
             [attr.title]='"Pin session tree"|translate'
         )
             i.fas.fa-thumbtack(aria-hidden='true')
+    .workspace-sidebar-floating-chrome(
+        *ngIf='workspaceSidebarFloatingActive && workspaceSidebarFloatingOpen',
+        (keydown.escape)='workspaceSidebarEscape($event)',
+        (keyup.escape)='workspaceSidebarEscape($event)'
+    )
+        button.btn.btn-sm.workspace-sidebar-floating-grip(
+            type='button',
+            tabindex='-1',
+            [attr.title]='"Drag floating session tree"|translate',
+            [attr.aria-label]='"Drag floating session tree"|translate',
+            (pointerdown)='startWorkspaceSidebarFloatDrag($event)',
+            (pointermove)='moveWorkspaceSidebarFloatDrag($event)',
+            (pointerup)='finishWorkspaceSidebarFloatDrag($event)',
+            (pointercancel)='cancelWorkspaceSidebarFloatDrag($event)',
+            (lostpointercapture)='cancelWorkspaceSidebarFloatDrag($event)',
+            (click)='$event.preventDefault(); $event.stopPropagation()'
+        )
+            i.fas.fa-arrows-up-down-left-right.me-1(aria-hidden='true')
+            span(translate) Session tree
+        button.btn.btn-sm.workspace-sidebar-floating-dock(
+            type='button',
+            (click)='toggleWorkspaceSidebarFloating()',
+            [attr.title]='"Dock floating session tree"|translate',
+            [attr.aria-label]='"Dock floating session tree"|translate'
+        )
+            i.fas.fa-window-minimize(aria-hidden='true')
+        button.btn.btn-sm.workspace-sidebar-floating-close(
+            type='button',
+            (click)='toggleWorkspaceSidebarFloatingOpen()',
+            [attr.title]='"Close floating session tree"|translate',
+            [attr.aria-label]='"Close floating session tree"|translate'
+        )
+            i.fas.fa-times(aria-hidden='true')
     profile-tree(
         #workspaceProfileTree,
         *ngIf='ready && showProfileSidebar',
         [class.workspace-focus-hidden]='workspaceFocusLayout',
         [class.workspace-sidebar-overlay]='workspaceSidebarAutoHideActive',
         [class.workspace-sidebar-auto-hidden]='workspaceSidebarDrawerHidden',
-        [attr.inert]='workspaceFocusLayout || workspaceSidebarDrawerHidden ? "" : null',
-        [attr.aria-hidden]='workspaceFocusLayout || workspaceSidebarDrawerHidden ? "true" : null',
+        [class.workspace-sidebar-floating]='workspaceSidebarFloatingActive',
+        [class.workspace-sidebar-floating-hidden]='workspaceSidebarFloatingHidden',
+        [attr.inert]='workspaceFocusLayout || workspaceSidebarDrawerHidden || workspaceSidebarFloatingHidden ? "" : null',
+        [attr.aria-hidden]='workspaceFocusLayout || workspaceSidebarDrawerHidden || workspaceSidebarFloatingHidden ? "true" : null',
         (keydown.escape)='workspaceSidebarEscape($event)',
         (keyup.escape)='workspaceSidebarEscape($event)',
         [dockRight]='showWorkbench && workspaceSidebarOnRight',

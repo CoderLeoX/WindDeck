@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp,readdir,readFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join,basename } from 'node:path'
 import { DailySessionLog, logFilenamePreview, logTimestampPreview, logFilenamePresets, logTimestampPresets, defaultTimestampFormat } from '../../tabby-terminal/src/recording/dailySessionLog'
 import { SerialRecordingController } from '../../tabby-terminal/src/recording/serialRecording'
 import { saveProfileRecordingSettings } from '../../tabby-terminal/src/recording/profileRecordingSettings'
@@ -234,4 +234,44 @@ test('pause/resume and Stop interleave with an outstanding real raw write and pr
     assert.equal(c.pausedExcludedBytes,5);assert.equal(result.rejectedBytes,0)
     assert.deepEqual(await readFile(result.rawPath!),Buffer.from('PREPOST'))
     assert.equal(await readFile(result.textPath!,'utf8'),'PREPOST')
+}))
+
+test('contextual endpoint/profile sample is exact real writer filename and timestamp, safe and one-pass',()=>temp(async dir=>{
+    const at=new Date(2026,11,30,12,34,56,789)
+    const pattern=logFilenamePresets.find(p=>p.label==='Endpoint + date/time')!.pattern
+    const profile='../../板:卡%Y'
+    const timestampFormat='[%n %Y-%m-%d %H:%M:%S.%e] %v'
+    for(const [port,safe] of [['192.0.2.33:2222','192.0.2.33_2222'],['2001:db8::1:2222','2001_db8__1_2222'],['/dev/ttyUSB0','_dev_ttyUSB0'],['COM3','COM3']]){
+        const log=new DailySessionLog({directory:dir,profile,port,filenamePattern:pattern,timestampText:true,timestampFormat},undefined,{sessionId:'0123456789abcdef',now:()=>at})
+        const payload=Buffer.from('Sample RX\n')
+        assert.ok(log.append(payload,true,at));const state=await log.close();assert.equal(state.state,'closed')
+        const example=logFilenamePreview(pattern,profile,port)
+        assert.equal(example,safe+'_2026-12-30_12-34-56-0123456789abcdef-0001.raw')
+        assert.equal(basename(state.rawPath!),example)
+        assert.deepEqual(await readFile(state.rawPath!),payload)
+        assert.equal(await readFile(state.textPath!,'utf8'),logTimestampPreview(timestampFormat,profile)+'\n')
+        assert.match(logTimestampPreview(timestampFormat,profile),/板_卡%Y/)
+    }
+    assert.equal(logFilenamePreview('{profile}-{port}-{date}-{session}'),'Session-COM3-2026-12-30-0123456789abcdef-0001.raw')
+    assert.match(logFilenamePreview('CON.%Y-%m-%d'),/^Invalid:/)
+    assert.match(logFilenamePreview('../%Y-%m-%d'),/^Invalid:/)
+    assert.equal((await readdir(dir)).length,8)
+}))
+test('endpoint preset uses local-day and size segments, keeps exact bytes and exclusive collision refusal',()=>temp(async dir=>{
+    const pattern=logFilenamePresets.find(p=>p.label==='Endpoint + date/time')!.pattern
+    const opts={directory:dir,profile:'Board',port:'2001:db8::1:2222',filenamePattern:pattern,timestampText:true,timestampFormat:'%v',maxSegmentBytes:5,maxTextSegmentBytes:4}
+    const log=new DailySessionLog(opts,undefined,{sessionId:'endpoint'})
+    assert.ok(log.append(Buffer.from('a\n'),true,before));assert.ok(log.append(Buffer.from('bcdefg'),true,after))
+    assert.equal((await log.close()).state,'closed')
+    const files=await readdir(dir), raw=files.filter(n=>n.endsWith('.raw')).sort()
+    assert.deepEqual(raw,['2001_db8__1_2222_2026-12-29_23-59-58-endpoint-0001.raw','2001_db8__1_2222_2026-12-30_00-00-01-endpoint-0002.raw','2001_db8__1_2222_2026-12-30_00-00-01-endpoint-0003.raw'])
+    const original=Buffer.from('a\nbcdefg')
+    assert.deepEqual(Buffer.concat(await Promise.all(raw.map(n=>readFile(join(dir,n))))),original)
+    const text=raw.flatMap(n=>[n.slice(0,-4)+'.log',...files.filter(p=>p.startsWith(n.slice(0,-4)+'-text-')).sort()])
+    assert.deepEqual(Buffer.concat(await Promise.all(text.map(n=>readFile(join(dir,n))))),original)
+    const old=await Promise.all(files.map(n=>readFile(join(dir,n))))
+    const collision=new DailySessionLog(opts,undefined,{sessionId:'endpoint'})
+    collision.append(Buffer.from('collision'),true,before)
+    assert.equal((await collision.close()).state,'failed')
+    assert.deepEqual(await Promise.all(files.map(n=>readFile(join(dir,n)))),old)
 }))

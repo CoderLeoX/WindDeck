@@ -19,9 +19,12 @@ import { SSHProfilesService } from '../profiles'
 export class SSHProfileSettingsComponent implements ProfileSettingsComponent<SSHProfile, SSHProfilesService> {
     readonly filenamePresets=logFilenamePresets
     readonly timestampPresets=logTimestampPresets
-    get logFilenameExample ():string { return logFilenamePreview(this.recordingSettings.filenamePattern) }
+    get logFilenameExample ():string {
+        const endpoint=this.profile?.options.host?`${this.profile.options.host}:${this.profile.options.port??22}`:"host:22"
+        return logFilenamePreview(this.recordingSettings.filenamePattern,this.profile?.name,endpoint)
+    }
     get timestampFormatValue ():string { return this.recordingSettings.timestampFormat??defaultTimestampFormat }
-    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }
+    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue,this.profile?.name) }
 
     Platform = Platform
     profile: ProxifiedConfig<FullyDefined<SSHProfile>>

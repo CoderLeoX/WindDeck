@@ -14,7 +14,7 @@ export class SerialRecordingPanelComponent {
     @Input() settings?: Partial<SerialRecordingSettings>|null
     @Input() connected = false
     @Input() configStore?: ConfigService
-    @Input() profileIdentity?: {id:string,type:string,isBuiltin:boolean,isTemplate:boolean}
+    @Input() profileIdentity?: {id:string,type:string,isBuiltin:boolean,isTemplate:boolean,name?:string,options?:{port?:string}}
     @Input() closingTab = false
     @Output() settingsChange = new EventEmitter<SerialRecordingSettings>()
     @Input() opener!: CurrentLogOpener

@@ -10,10 +10,12 @@ import { normalizeSerialRecordingSettings, type SerialRecordingSettings } from '
 export class SerialLogSettingsComponent {
     readonly filenamePresets=logFilenamePresets
     readonly timestampPresets=logTimestampPresets
-    get logFilenameExample ():string { return logFilenamePreview(this.config.filenamePattern) }
+    get logFilenameExample ():string { return logFilenamePreview(this.config.filenamePattern,this.profileName??undefined,this.endpoint??undefined) }
     get timestampFormatValue ():string { return this.config.timestampFormat??defaultTimestampFormat }
-    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue) }
+    get logTimestampExample ():string { return logTimestampPreview(this.timestampFormatValue,this.profileName??undefined) }
 
+    @Input() profileName?: string|null
+    @Input() endpoint?: string|null
     @Input() settings?: Partial<SerialRecordingSettings>|null
     @Input() disabled = false
     @Input() showAutoStart = true

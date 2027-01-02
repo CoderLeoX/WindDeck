@@ -108,6 +108,13 @@ button.btn.btn-sm.btn-warning(*ngIf='retryBaud && !session?.open', (click)='reco
             strong ZMODEM upload (manual, single file)
             button.btn.btn-sm.btn-outline-primary((keydown)='yReceiveLauncherKey($event, true)', (keyup)='yReceiveLauncherKey($event, true)', (click)='yReceiveLauncherClick(true)', [disabled]='!zmodemUploadAvailable') Upload with ZMODEM
         .text-muted ZMODEM sends only the selected file after explicit confirmation and a fresh receiver response. No automatic detection, remote command or batch. Remote existing-file protection is requested, not guaranteed.
+        .serial-payload-controls
+            strong ZMODEM batch upload (2–16 files)
+            input.form-control.form-control-sm(type='file', multiple, (change)='chooseZmodemBatchFiles($event)', [disabled]='xmodemBusy', aria-label='ZMODEM batch files')
+            button.btn.btn-sm.btn-outline-primary((keydown)="yReceiveLauncherKey($event, 'batch')", (keyup)="yReceiveLauncherKey($event, 'batch')", (click)="yReceiveLauncherClick('batch')", [disabled]='!zmodemBatchUploadAvailable') Upload batch with ZMODEM
+        .text-muted(*ngIf='zmodemBatchFiles.length > 0')
+            div.text-break(*ngFor='let file of zmodemBatchFiles') {{file.name}} ({{file.size}} bytes)
+        .text-muted Select only files for this session. Total up to 64 MiB; every file is listed for explicit confirmation before transmission.
         .serial-payload-controls(*ngIf='xmodemReceiveAvailable')
             select.form-select.form-select-sm([(ngModel)]='xmodemReceiveMode', [disabled]='xmodemBusy', aria-label='XMODEM receive mode')
                 option([ngValue]="'crc'") CRC (128 / 1K)

@@ -16,8 +16,8 @@
             option(value='', disabled, selected) Choose filename preset…
             option(*ngFor='let preset of filenamePresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
     .small.text-muted File name only; absolute folder above. Unique session/part suffix added automatically.
-    .small.text-muted Percent patterns (without the legacy date placeholder): %n session; %Y or %C year, %m/%b/%B month, %d day; %a/%A weekday; %H or %I hour, %M minutes, %S seconds, %p AM/PM, %e milliseconds, %z zone, %% literal.
-    .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example: {{logFilenameExample}}
+    .small.text-muted Percent patterns (without the legacy date placeholder): %n session; {{ "{port}" }} endpoint (SSH host:port or serial port); %Y or %C year, %m/%b/%B month, %d day; %a/%A weekday; %H or %I hour, %M minutes, %S seconds, %p AM/PM, %e milliseconds, %z zone, %% literal.
+    .small([class.text-danger]='logFilenameExample.startsWith("Invalid: ")') Example (sample date/ID): {{logFilenameExample}}
 .form-line
     .header
         .title Maximum raw log size (MiB)
@@ -39,7 +39,7 @@
             option(value='', disabled, selected) Choose timestamp preset…
             option(*ngFor='let preset of timestampPresets', [value]='preset.pattern', [title]='preset.pattern') {{preset.label}}
     .small.text-muted(*ngIf='config.timestampText') Plain text omits the time prefix; RAW remains exact.
-    .small(*ngIf='config.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example: {{logTimestampExample}}
+    .small(*ngIf='config.timestampText', [class.text-danger]='logTimestampExample.startsWith("Invalid: ")') Example (sample date): {{logTimestampExample}}
     .small.text-muted(*ngIf='config.timestampText') Readable text file size (MiB), 0 disables the independent text size limit.
     input.form-control.form-control-sm(*ngIf='config.timestampText', type='number', min='0', max='4096', step='1', [ngModel]='config.maxTextFileSizeMiB || 0', (ngModelChange)='update("maxTextFileSizeMiB", $event)', [disabled]='disabled', aria-label='Maximum text log size in MiB')
 .form-line

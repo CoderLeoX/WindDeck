@@ -65,6 +65,7 @@ export const defaultTimestampFormat = '[%Y-%m-%d %H:%M:%S.%e %z] %v'
 export const logFilenamePresets=[
     {label:'Session + date',pattern:'%n_%Y-%m-%d'},
     {label:'Session + date/time',pattern:'%n_%Y-%m-%d_%H-%M-%S'},
+    {label:'Endpoint + date/time',pattern:'{port}_%Y-%m-%d_%H-%M-%S'},
     {label:'Standard',pattern:'{profile}-{port}-{date}-{session}'},
     {label:'Session + short year',pattern:'%n_%C-%m-%d'},
 ] as const
@@ -116,11 +117,11 @@ function logFilename(pattern:string,at:Date,profile:string,port:string,id:string
     return stem
 }
 const previewDate=new Date(2026,11,30,12,34,56,789)
-export function logFilenamePreview(pattern:string):string {
-    try{return logFilename(pattern,previewDate,'Session','COM3','0123456789abcdef',1)+'.raw'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
+export function logFilenamePreview(pattern:string,profile='Session',endpoint='COM3'):string {
+    try{return logFilename(pattern,previewDate,profile,endpoint,'0123456789abcdef',1)+'.raw'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
 }
-export function logTimestampPreview(pattern:string):string {
-    try{return checkedTimestampPrefix(pattern,previewDate,'Session')+'Sample RX'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
+export function logTimestampPreview(pattern:string,profile='Session'):string {
+    try{return checkedTimestampPrefix(pattern,previewDate,profile)+'Sample RX'}catch(e){return 'Invalid: '+(e instanceof Error?e.message:String(e))}
 }
 export function idleLogStatus(): DailyLogStatus {
     return {state:'idle',rawPath:null,textPath:null,acceptedBytes:0,pendingBytes:0,rawPendingBytes:0,writtenRawBytes:0,uncertainRawBytes:0,rejectedBytes:0,error:null}

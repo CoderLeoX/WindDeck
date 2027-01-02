@@ -11,6 +11,9 @@ type Width = 16|32
 type Header = { type: number, value: number, epoch: number }
 type Stage = 'initial'|'metadata'|'data'|'eof'|'finish'
 export type ZModemUploadResult = { status: 'success'|'failed'|'cancelled'|'remote-cancelled', acknowledged: number, requiresClose: boolean, error?: string }
+export type ZModemBatchEntry = { readonly name: string, readonly size: number }
+export type ZModemBatchFile = { readonly name: string, readonly bytes: Uint8Array }
+type PreparedFile = { bytes: Uint8Array, metadata: Uint8Array }
 export interface ZModemUploadOptions {
     write: (bytes: Uint8Array) => Promise<void>
     beforeFirstFrame?: () => Promise<void>
@@ -31,6 +34,23 @@ export function zmodemMetadata (name: string, size: number): Uint8Array {
     }
     if (!Number.isSafeInteger(size) || size < 1 || size > MAX_BYTES) throw new Error('Unsupported file size (1 byte to 64 MiB)')
     return new TextEncoder().encode(`${name}\0${size} 0 0 0\0`)
+}
+
+export function zmodemBatchPlan (files: readonly ZModemBatchEntry[]): ReadonlyArray<ZModemBatchEntry> {
+    if (!Array.isArray(files) || files.length < 2 || files.length > 16 || Array.from(files).some(file => !file)) throw new Error('Select 2 to 16 files')
+    const names = new Set<string>()
+    let total = 0
+    const entries = files.map(file => {
+        const { name, size } = file
+        zmodemMetadata(name, size)
+        const canonical = name.toLowerCase()
+        if (names.has(canonical)) throw new Error('Duplicate file basename')
+        names.add(canonical)
+        total += size
+        if (total > MAX_BYTES) throw new Error('Batch size exceeds 64 MiB')
+        return Object.freeze({ name, size })
+    })
+    return Object.freeze(entries)
 }
 
 const crc32Table = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -278,7 +298,28 @@ export class ZModemUpload {
 
     async send (name: string, bytes: Uint8Array): Promise<ZModemUploadResult> {
         if (this.state !== 'idle') throw new Error('ZMODEM sender is single-use')
-        const metadata = zmodemMetadata(name, bytes.length)
+        return this.sendPrepared([{ bytes, metadata: zmodemMetadata(name, bytes.length) }])
+    }
+
+    /** Bounded owner-approved batch engine. The caller must retain one
+     * explicit native session lease and confirm every selected file before
+     * entering this method. No picker, auto-detection, or receiver command. */
+    async sendBatch (files: readonly ZModemBatchFile[]): Promise<ZModemUploadResult> {
+        if (this.state !== 'idle') throw new Error('ZMODEM sender is single-use')
+        if (!Array.isArray(files) || Array.from(files).some(file => !(file?.bytes instanceof Uint8Array))) throw new Error('Invalid file bytes')
+        const inputs = Array.from(files, file => ({ name: file.name, bytes: file.bytes }))
+        const entries = zmodemBatchPlan(inputs.map(file => ({ name: file.name, size: file.bytes.length })))
+        const validated = entries.map((entry, i) => ({ bytes: inputs[i].bytes, metadata: zmodemMetadata(entry.name, entry.size) }))
+        // All files are validated before any byte is transmitted. Snapshot
+        // input so a caller cannot change a later payload after confirmation.
+        const prepared = validated.map(file => ({ bytes: Uint8Array.from(file.bytes), metadata: file.metadata }))
+        try { return await this.sendPrepared(prepared) }
+        finally { for (const file of prepared) file.bytes.fill(0) }
+    }
+
+    private async sendPrepared (files: readonly PreparedFile[]): Promise<ZModemUploadResult> {
+        const total = files.reduce((n, file) => n + file.bytes.length, 0)
+        let completed = 0, overallAcknowledged = 0
         this.deadline = performance.now() + this.maxDuration
         this.state = 'pre-drain'
         try {
@@ -290,49 +331,65 @@ export class ZModemUpload {
             let h = await this.next(performance.now() + this.remaining(this.opts.handshakeTimeoutMs ?? 30000))
             if (h.type !== ZRINIT) throw new Error('Expected a manually started ZMODEM receiver')
             this.initial = h.value; this.settle()
-            const flags = h.value >>> 24
-            if (flags & ESC8) throw new Error('7-bit ZMODEM transport unsupported')
-            const width: Width = !this.opts.crc16Only && (flags & CANFC32) ? 32 : 16
-            const chunk = Math.min(1024, (h.value & 0xffff) || 1024)
-            if (chunk < 32) throw new Error('ZMODEM receiver buffer too small')
-            // ZF1=ZMPROT (request protection) and ZF0=ZCBIN. The remote
-            // receiver remains responsible for its filesystem.
-            let until = await this.commit(join(zmodemBinaryHeader(ZFILE, 0x01070000, width), zmodemDataPacket(metadata, width)), 'metadata')
-            h = await this.next(until)
-            while (h.type === ZRINIT && h.value === this.initial) {
-                this.retry(); h = await this.next(until)
-            }
-            this.settle()
-            if (h.type === ZSKIP) throw new Error('Remote destination skipped/protected')
-            if (h.type !== ZRPOS || h.value !== 0) throw new Error('Initial nonzero ZMODEM resume is unsupported')
-            let position = 0
-            for (;;) {
-                if (position === bytes.length) {
-                    until = await this.commit(zmodemHexHeader(ZEOF, position), 'eof')
-                    h = await this.next(until)
-                    while (h.type === ZACK && this.staleHeader(h, position)) h = await this.next(until)
-                    this.settle()
-                    if (h.type === ZRINIT) { this.afterEof = h.value; break }
-                    if (h.type !== ZRPOS || h.value > bytes.length) throw new Error('Invalid ZMODEM EOF response')
-                    this.retry(); position = h.value
-                } else {
-                    const end = Math.min(position + chunk, bytes.length)
-                    until = await this.commit(join(zmodemBinaryHeader(ZDATA, position, width),
-                        zmodemDataPacket(bytes.subarray(position, end), width)), 'data')
-                    h = await this.next(until)
-                    while (h.type === ZACK && this.staleHeader(h, position)) h = await this.next(until)
-                    this.settle()
-                    if (h.type === ZACK) {
-                        if (h.value !== end) throw new Error('Invalid or forward ZMODEM acknowledgement')
-                        this.seenDataAck = true
-                        position = end
-                    } else if (h.type === ZRPOS) {
-                        if (h.value > end) throw new Error('ZMODEM rewind beyond transmitted data')
-                        this.retry(); position = h.value
-                    } else throw new Error('Unexpected ZMODEM data response')
+            let until = 0
+            for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
+                const { bytes, metadata } = files[fileIndex]
+                if (fileIndex > 0) {
+                    // Drain the preceding EOF response epoch before resetting
+                    // offsets. Discard stale ACKs observed before the next metadata.
+                    await new Promise(resolve => setTimeout(resolve, this.remaining(100)))
+                    this.check(); this.discardOld()
+                    this.initial = this.afterEof
+                    this.afterEof = undefined; this.seenDataAck = false; this.acknowledged = 0
                 }
-                this.acknowledged = position
-                this.opts.onProgress?.(position, bytes.length)
+                const initial = this.initial
+                if (initial === undefined) throw new Error('Missing verified receiver initialization')
+                const flags = initial >>> 24
+                if (flags & ESC8) throw new Error('7-bit ZMODEM transport unsupported')
+                const width: Width = !this.opts.crc16Only && (flags & CANFC32) ? 32 : 16
+                const chunk = Math.min(1024, (initial & 0xffff) || 1024)
+                if (chunk < 32) throw new Error('ZMODEM receiver buffer too small')
+                // ZF1=ZMPROT (request protection) and ZF0=ZCBIN. The remote
+                // receiver remains responsible for its filesystem.
+                until = await this.commit(join(zmodemBinaryHeader(ZFILE, 0x01070000, width), zmodemDataPacket(metadata, width)), 'metadata')
+                h = await this.next(until)
+                while (h.type === ZRINIT && h.value === this.initial) {
+                    this.retry(); h = await this.next(until)
+                }
+                this.settle()
+                if (h.type === ZSKIP) throw new Error('Remote destination skipped/protected')
+                if (h.type !== ZRPOS || h.value !== 0) throw new Error('Initial nonzero ZMODEM resume is unsupported')
+                let position = 0
+                for (;;) {
+                    if (position === bytes.length) {
+                        until = await this.commit(zmodemHexHeader(ZEOF, position), 'eof')
+                        h = await this.next(until)
+                        while (h.type === ZACK && this.staleHeader(h, position)) h = await this.next(until)
+                        this.settle()
+                        if (h.type === ZRINIT) { this.afterEof = h.value; break }
+                        if (h.type !== ZRPOS || h.value > bytes.length) throw new Error('Invalid ZMODEM EOF response')
+                        this.retry(); position = h.value
+                    } else {
+                        const end = Math.min(position + chunk, bytes.length)
+                        until = await this.commit(join(zmodemBinaryHeader(ZDATA, position, width),
+                            zmodemDataPacket(bytes.subarray(position, end), width)), 'data')
+                        h = await this.next(until)
+                        while (h.type === ZACK && this.staleHeader(h, position)) h = await this.next(until)
+                        this.settle()
+                        if (h.type === ZACK) {
+                            if (h.value !== end) throw new Error('Invalid or forward ZMODEM acknowledgement')
+                            this.seenDataAck = true
+                            position = end
+                        } else if (h.type === ZRPOS) {
+                            if (h.value > end) throw new Error('ZMODEM rewind beyond transmitted data')
+                            this.retry(); position = h.value
+                        } else throw new Error('Unexpected ZMODEM data response')
+                    }
+                    this.acknowledged = position
+                    overallAcknowledged = completed + position
+                    this.opts.onProgress?.(overallAcknowledged, total)
+                }
+                completed += bytes.length
             }
             until = await this.commit(zmodemHexHeader(ZFIN), 'finish')
             h = await this.next(until)
@@ -349,13 +406,13 @@ export class ZModemUpload {
             })
             this.check()
             this.finished = true; this.state = 'complete'
-            return { status: 'success', acknowledged: this.acknowledged, requiresClose: false }
+            return { status: 'success', acknowledged: overallAcknowledged, requiresClose: false }
         } catch (e) {
             this.stop(this.stopReason ?? (e instanceof Error ? e.message : String(e)))
             this.finished = true
             return {
                 status: this.stopReason === 'cancelled' ? 'cancelled' : this.stopReason === 'remote-cancelled' ? 'remote-cancelled' : 'failed',
-                error: this.stopReason, acknowledged: this.acknowledged, requiresClose: true,
+                error: this.stopReason, acknowledged: overallAcknowledged, requiresClose: true,
             }
         } finally { this.queue = []; this.pending?.() }
     }
