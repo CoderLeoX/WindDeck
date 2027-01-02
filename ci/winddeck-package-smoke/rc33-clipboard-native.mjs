@@ -114,7 +114,7 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
    const chordList=()=>cdp.eval(`[...((${hotkeyRow})?.querySelectorAll('multi-hotkey-input .item')??[])].map(e=>e.querySelector('.stroke')?.textContent.trim())`)
    assert.deepEqual((await chordList()).sort(),['Ctrl-Shift-V','Shift-Insert'])
    const remove=`(${nativeBind})?.querySelector('.remove')`
-   const exactHit=()=>cdp.eval(`(()=>{const e=${remove};if(!e||!e.getClientRects().length)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(x,y))}})()`)
+   const exactHit=()=>cdp.eval(`(()=>{const e=${remove};if(!e||!e.getClientRects().length)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(x,y)),hover:e.matches(':hover')}})()`)
    // Real component removes on mousedown, not click (the original element is
    // destroyed before mouseup). Observe the actual trusted down on its exact
    // current semantic item, not a stale node or post-removal click target.
@@ -129,20 +129,43 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
     if(same(before,after))stable=after
    }
    assert.ok(stable,'clipboard remove target did not stabilize before dispatch')
-   assert.equal(await cdp.eval(`(()=>{window.__wdRemoveWitness=[];window.__wdRemoveObserve=v=>{const e=${remove};window.__wdRemoveWitness.push({type:v.type,trusted:v.isTrusted,button:v.button,within:!!e&&e.contains(v.target),target:v.target?.className??null,clientX:v.clientX,clientY:v.clientY,screenX:v.screenX,screenY:v.screenY,tag:v.target?.tagName??null,path:v.composedPath().slice(0,5).map(n=>({tag:n.tagName??null,cls:typeof n.className==='string'?n.className:null})),hitAtEvent:document.elementFromPoint(v.clientX,v.clientY)?.className??null})};window.addEventListener('mousedown',window.__wdRemoveObserve,true);return true})()`),true)
+   // Native pointer motion and one left click are restricted to the verified
+   // disposable CI owner and exact physical HWND. No CDP button dispatch:
+   // prior native evidence had correct CDP coordinates but the wrong target.
+   const nativePointer=async(mode,p)=>{
+    const args=['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc34-clipboard-native-left-click.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-Exe',exe,'-X',String(p.mapping.point.x),'-Y',String(p.mapping.point.y),'-ExpectedHwnd',String(p.currentProbe.targetHwnd),'-ExpectedTargetPid',String(p.currentProbe.ownerPid)]
+    if(mode==='Move')args.push('-Move')
+    const {stdout}=await run('powershell.exe',args,{windowsHide:true,timeout:15000})
+    return JSON.parse(stdout.trim())
+   }
+   assert.equal(await cdp.eval(`(()=>{window.__wdRemoveWitness=[];window.__wdRemoveHover=[];window.__wdRemoveObserve=v=>{const e=${remove};const row={type:v.type,trusted:v.isTrusted,button:v.button,within:!!e&&e.contains(v.target),target:v.target?.className??null,clientX:v.clientX,clientY:v.clientY,screenX:v.screenX,screenY:v.screenY,tag:v.target?.tagName??null,path:v.composedPath().slice(0,5).map(n=>({tag:n.tagName??null,cls:typeof n.className==='string'?n.className:null})),hitAtEvent:document.elementFromPoint(v.clientX,v.clientY)?.className??null};if(v.type==='mousemove')window.__wdRemoveHover.push(row);else window.__wdRemoveWitness.push(row)};for(const k of ['mousemove','mousedown'])window.addEventListener(k,window.__wdRemoveObserve,true);return true})()`),true)
    try{
     const firstFinal=await exactHit();assert.ok(same(stable,firstFinal),'clipboard remove moved before physical probe')
     removal.physical=await physicalPoint(firstFinal)
-    const final=await exactHit();assert.ok(same(firstFinal,final),'clipboard remove moved after physical probe; no click')
+    const beforeMove=await exactHit();assert.ok(same(firstFinal,beforeMove),'clipboard remove moved after physical probe; no click')
+    const mapped=removal.physical.mapping.point
+    removal.nativeMove=await nativePointer('Move',removal.physical);await persist('clipboard-native-owned-move')
+    const move=removal.nativeMove
+    assert.ok(move.pass&&move.nativeMove&&move.exactForeground&&move.exactWindowFromPoint&&move.ownerPid===removal.physical.currentProbe.ownerPid&&move.targetHwnd===removal.physical.currentProbe.targetHwnd&&move.x===mapped.x&&move.y===mapped.y&&move.cursor?.x===mapped.x&&move.cursor?.y===mapped.y,'actual owned pointer move differs; no click')
+    const afterMove=await exactHit();assert.ok(same(beforeMove,afterMove)&&afterMove.hover,'actual native pointer hover not on unchanged remove target; no click')
+    removal.nativeHover=await cdp.eval('window.__wdRemoveHover')
+    const latestHover=removal.nativeHover.at(-1)
+    assert.ok(latestHover?.type==='mousemove'&&latestHover.trusted&&latestHover.within&&latestHover.target==='remove'&&latestHover.hitAtEvent==='remove'&&Math.abs(latestHover.clientX-afterMove.x)<=2&&Math.abs(latestHover.clientY-afterMove.y)<=2,'actual exact native renderer hover missing; no click')
+    removal.afterNativeMove=await physicalPoint(afterMove)
+    const afterProbe=removal.afterNativeMove.currentProbe
+    assert.ok(afterProbe.cursor?.x===mapped.x&&afterProbe.cursor?.y===mapped.y&&afterProbe.targetHwnd===move.targetHwnd&&afterProbe.ownerPid===move.ownerPid,'actual native cursor/owner changed after move; no click')
+    assert.deepEqual(removal.afterNativeMove.mapping.point,mapped,'actual physical target moved; no click')
+    const final=await exactHit();assert.ok(same(afterMove,final)&&final.hover,'clipboard remove moved after native cursor probe; no click')
     removal.dispatchPoint={x:final.x,y:final.y};removal.dispatchCount=1
-    await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-    await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+    removal.nativeClick=await nativePointer('Click',removal.afterNativeMove)
+    const clicked=removal.nativeClick
+    assert.ok(clicked.pass&&clicked.nativeLeftClick&&clicked.exactForeground&&clicked.exactWindowFromPoint&&clicked.ownerPid===move.ownerPid&&clicked.targetHwnd===move.targetHwnd&&clicked.x===mapped.x&&clicked.y===mapped.y,'actual owned native left click identity mismatch')
    }finally{
-    removal.witnesses=await cdp.eval(`(()=>{window.removeEventListener('mousedown',window.__wdRemoveObserve,true);return window.__wdRemoveWitness})()`)
+    removal.witnesses=await cdp.eval(`(()=>{for(const k of ['mousemove','mousedown'])window.removeEventListener(k,window.__wdRemoveObserve,true);return window.__wdRemoveWitness})()`)
     removal.uiAfterDispatch=await chordList();await persist('clipboard-remove-single-trusted-mousedown')
    }
    assert.equal(removal.witnesses.length,1,'expected only one actual removal mousedown');const v=removal.witnesses[0]
-   assert.ok(v.type==='mousedown'&&v.trusted&&v.button===0&&v.within&&v.target==='remove'&&v.tag==='DIV'&&v.hitAtEvent==='remove'&&Math.abs(v.clientX-removal.dispatchPoint.x)<=2&&Math.abs(v.clientY-removal.dispatchPoint.y)<=2,'actual precise clipboard removal mousedown missing')
+   assert.ok(v.type==='mousedown'&&v.trusted&&v.button===0&&v.within&&v.target==='remove'&&v.tag==='DIV'&&v.hitAtEvent==='remove'&&Math.abs(v.clientX-removal.dispatchPoint.x)<=2&&Math.abs(v.clientY-removal.dispatchPoint.y)<=2&&Math.abs(v.screenX-(removal.afterNativeMove.mapping.content.x+v.clientX))<=2&&Math.abs(v.screenY-(removal.afterNativeMove.mapping.content.y+v.clientY))<=2,'actual precise clipboard removal mousedown missing')
    assert.equal(removal.dispatchCount,1)
    await wait('actual configured clipboard chord removed',async()=>!(await bindValue()))
    assert.deepEqual(await chordList(),['Shift-Insert'],'unrelated clipboard chord changed')

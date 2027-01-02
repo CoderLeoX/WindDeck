@@ -90,7 +90,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'rc33-clipboard-native.mjs'='6f7dece0af432f714563539f4afc3fb967c8e64639146cd340fb36b2aa09b67c'
+              'rc33-clipboard-native.mjs'='75a2dfb1b326f24e1b443d5f60bfb36809df3c17e631e60010027e47db8688ef'
               'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
               'rc33-onekey-native.mjs'='4faf488f95b9297f02aaed2b035132b12de8954d8dcb02b80f018e075b0ad9c0'
@@ -106,6 +106,7 @@ jobs:
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
+              'rc34-clipboard-native-left-click.ps1'='f1d30a5b611ccd00392755572f58c65c987a5c8de2a49034b67f6262ca92214c'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='7ba58cd047462a4ce3d6bf2fa71f1b190dd60fa19ae14f6095dfd1c549c8df4f'
               'rc20-quickbar-native-confirm.ps1'='38e2249dc5775b6add7935b5fbae086655beed01c4e3acbf8da98f752fbe46e4'
@@ -116,7 +117,7 @@ jobs:
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact interaction fixture: $name"}
           }
-          foreach($script in 'rc33-control-paste-native-confirm.ps1','rc33-clipboard-send-hotkey.ps1' ){
+          foreach($script in 'rc33-control-paste-native-confirm.ps1','rc33-clipboard-send-hotkey.ps1','rc34-clipboard-native-left-click.ps1' ){
             $tokens=$null;$parseErrors=$null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 $script),[ref]$tokens,[ref]$parseErrors)
             if($parseErrors.Count){throw "RC33 native clipboard helper syntax failed: $script"}
@@ -290,16 +291,24 @@ jobs:
           if($one.exactTXHex -notmatch '^[0-9a-f]+0de4b8ade69687f09f99820d$'){throw 'Missing exact OneKey ASCII + Unicode + CR payload'}
           $clip=$r.gui.rc33Clipboard
           $rem=$clip.bindingRemoval;$geo=@($rem.geometry);$down=@($rem.witnesses)
-          if($rem.dispatchCount -ne 1 -or (($rem.uiBefore|Sort-Object) -join ',') -cne 'Ctrl-Shift-V,Shift-Insert' -or ($rem.uiAfter -join ',') -cne 'Shift-Insert' -or ($rem.persisted -join ',') -cne 'Shift-Insert' -or $down.Count -ne 1 -or $down[0].type -cne 'mousedown' -or !$down[0].trusted -or !$down[0].within -or $down[0].button -ne 0 -or $down[0].target -cne 'remove' -or $down[0].tag -cne 'DIV' -or $down[0].hitAtEvent -cne 'remove' -or !($down[0].PSObject.Properties.Name -contains 'screenX') -or !($down[0].PSObject.Properties.Name -contains 'screenY') -or @($down[0].path).Count -lt 1 -or $down[0].path[0].cls -cne 'remove' -or [math]::Abs($down[0].clientX-$rem.dispatchPoint.x) -gt 2 -or [math]::Abs($down[0].clientY-$rem.dispatchPoint.y) -gt 2 -or $geo.Count -lt 1 -or $geo.Count -gt 3 -or !$geo[-1].before.hit -or !$geo[-1].after.hit -or [math]::Abs($geo[-1].before.x-$geo[-1].after.x) -ge 1 -or [math]::Abs($geo[-1].before.y-$geo[-1].after.y) -ge 1){throw 'Missing exact one actual clipboard binding removal mousedown and persisted Shift-Insert-only proof'}
+          if($rem.dispatchCount -ne 1 -or (($rem.uiBefore|Sort-Object) -join ',') -cne 'Ctrl-Shift-V,Shift-Insert' -or ($rem.uiAfter -join ',') -cne 'Shift-Insert' -or ($rem.persisted -join ',') -cne 'Shift-Insert' -or $down.Count -ne 1 -or $down[0].type -cne 'mousedown' -or !$down[0].trusted -or !$down[0].within -or $down[0].button -ne 0 -or $down[0].target -cne 'remove' -or $down[0].tag -cne 'DIV' -or $down[0].hitAtEvent -cne 'remove' -or !($down[0].PSObject.Properties.Name -contains 'screenX') -or !($down[0].PSObject.Properties.Name -contains 'screenY') -or @($down[0].path).Count -lt 1 -or $down[0].path[0].cls -cne 'remove' -or [math]::Abs($down[0].clientX-$rem.dispatchPoint.x) -gt 2 -or [math]::Abs($down[0].clientY-$rem.dispatchPoint.y) -gt 2 -or [math]::Abs($down[0].screenX-($rem.afterNativeMove.mapping.content.x+$down[0].clientX)) -gt 2 -or [math]::Abs($down[0].screenY-($rem.afterNativeMove.mapping.content.y+$down[0].clientY)) -gt 2 -or $geo.Count -lt 1 -or $geo.Count -gt 3 -or !$geo[-1].before.hit -or !$geo[-1].after.hit -or [math]::Abs($geo[-1].before.x-$geo[-1].after.x) -ge 1 -or [math]::Abs($geo[-1].before.y-$geo[-1].after.y) -ge 1){throw 'Missing exact one actual clipboard binding removal mousedown and persisted Shift-Insert-only proof'}
           $fits=@($clip.bindingDisplayFits)
-          if($fits.Count -ne 2 -or $fits[0].enabled -ne $false -or $fits[1].enabled -ne $true -or !$rem.physical.withinPhysical){throw 'Missing actual owned physical Hotkeys remove/restore display-fit evidence'}
+          if($fits.Count -ne 2 -or $fits[0].enabled -ne $false -or $fits[1].enabled -ne $true -or !$rem.physical.withinPhysical -or !$rem.afterNativeMove.withinPhysical){throw 'Missing actual owned physical Hotkeys remove/restore display-fit evidence'}
           foreach($f in $fits){
-            if(!$f.restored -or !$f.initialProbe.pass -or !$f.initialProbe.probe -or !$f.initialProbe.targetHwnd -or !($f.fitted) -or !($f.after) -or @($f.points).Count -ne 1){throw 'Missing exact owned Hotkeys window restoration or physical point'}
+            $expectedPoints=if($f.enabled){1}else{2}
+            if(!$f.restored -or !$f.initialProbe.pass -or !$f.initialProbe.probe -or !$f.initialProbe.targetHwnd -or !($f.fitted) -or !($f.after) -or @($f.points).Count -ne $expectedPoints){throw 'Missing exact owned Hotkeys window restoration or physical point'}
             foreach($k in 'x','y','width','height'){if([math]::Abs($f.original.bounds.$k-$f.after.bounds.$k) -gt 2 -or [math]::Abs($f.fit.target.$k-$f.fitted.bounds.$k) -gt 2){throw 'Hotkeys window geometry was not fitted/restored exactly'}}
-            $pt=$f.points[0];if(!$pt.withinPhysical -or !$pt.currentProbe.pass -or !$pt.currentProbe.probe -or $pt.currentProbe.targetHwnd -ne $f.initialProbe.targetHwnd){throw 'Hotkeys pointer outside exact owned physical window'}
-            foreach($r in @($f.physical,$pt.currentProbe.display.monitor,$pt.currentProbe.display.work,$pt.currentProbe.display.clip,$pt.currentProbe.display.virtual)){if($pt.mapping.point.x -lt $r.left -or $pt.mapping.point.x -ge $r.right -or $pt.mapping.point.y -lt $r.top -or $pt.mapping.point.y -ge $r.bottom){throw 'Hotkeys pointer outside monitor/work/clip/virtual bounds'}}
+            foreach($pt in @($f.points)){
+              if(!$pt.withinPhysical -or !$pt.currentProbe.pass -or !$pt.currentProbe.probe -or $pt.currentProbe.targetHwnd -ne $f.initialProbe.targetHwnd -or $pt.currentProbe.ownerPid -ne $f.initialProbe.ownerPid){throw 'Hotkeys pointer outside exact owned physical window'}
+              foreach($r in @($f.physical,$pt.currentProbe.display.monitor,$pt.currentProbe.display.work,$pt.currentProbe.display.clip,$pt.currentProbe.display.virtual)){if($pt.mapping.point.x -lt $r.left -or $pt.mapping.point.x -ge $r.right -or $pt.mapping.point.y -lt $r.top -or $pt.mapping.point.y -ge $r.bottom){throw 'Hotkeys pointer outside monitor/work/clip/virtual bounds'}}
+            }
           }
           if($rem.physical.currentProbe.targetHwnd -ne $fits[0].initialProbe.targetHwnd -or $rem.physical.mapping.point.x -ne $fits[0].points[0].mapping.point.x -or $rem.physical.mapping.point.y -ne $fits[0].points[0].mapping.point.y){throw 'Clipboard removal physical pointer mismatch'}
+          $mv=$rem.nativeMove;$cl=$rem.nativeClick;$post=$rem.afterNativeMove;$hover=@($rem.nativeHover);$hp=$hover[-1];$xy=$rem.physical.mapping.point
+          if(!$mv.pass -or !$mv.nativeMove -or !$mv.exactForeground -or !$mv.exactWindowFromPoint -or $mv.ownerPid -ne $rem.physical.currentProbe.ownerPid -or $mv.targetHwnd -ne $rem.physical.currentProbe.targetHwnd -or $mv.x -ne $xy.x -or $mv.y -ne $xy.y -or $mv.cursor.x -ne $xy.x -or $mv.cursor.y -ne $xy.y){throw 'Missing exact owned native cursor move-only proof'}
+          if($hover.Count -lt 1 -or $hp.type -cne 'mousemove' -or !$hp.trusted -or !$hp.within -or $hp.target -cne 'remove' -or $hp.hitAtEvent -cne 'remove' -or [math]::Abs($hp.clientX-$rem.dispatchPoint.x) -gt 2 -or [math]::Abs($hp.clientY-$rem.dispatchPoint.y) -gt 2){throw 'Missing actual exact native renderer hover proof'}
+          if($post.currentProbe.ownerPid -ne $mv.ownerPid -or $post.currentProbe.targetHwnd -ne $mv.targetHwnd -or $post.currentProbe.cursor.x -ne $xy.x -or $post.currentProbe.cursor.y -ne $xy.y -or $post.mapping.point.x -ne $xy.x -or $post.mapping.point.y -ne $xy.y -or $post.mapping.point.x -ne $fits[0].points[1].mapping.point.x -or $post.mapping.point.y -ne $fits[0].points[1].mapping.point.y -or $post.currentProbe.targetHwnd -ne $fits[0].points[1].currentProbe.targetHwnd){throw 'Native pointer target changed after physical move; no proof'}
+          if(!$cl.pass -or !$cl.nativeLeftClick -or !$cl.exactForeground -or !$cl.exactWindowFromPoint -or $cl.ownerPid -ne $mv.ownerPid -or $cl.targetHwnd -ne $mv.targetHwnd -or $cl.x -ne $xy.x -or $cl.y -ne $xy.y -or $cl.foregroundHwndBefore -ne $mv.targetHwnd -or $cl.foregroundHwndAfter -ne $mv.targetHwnd){throw 'Missing one exact owned native left click proof'}
           foreach($k in 'pass','mappedAndNativePaths','readableDefaultCancel','exactSinglePayload','alternateWarningDisabled','embeddedTerminatorBothRejected','normalAndMultilineFramesExact','staleApprovalZeroTX','peerBZeroTX'){if($clip.$k -ne $true){throw "Missing RC33 clipboard witness $k"}}
           if($clip.nativeDialogs.Count -ne 12 -or ($clip.nativeDialogs.action -join ',') -cne 'Observe,Cancel,Observe,Paste,Observe,Cancel,Observe,Paste,Observe,Paste,Observe,Paste' -or @($clip.nativeDialogs|Where-Object {!$_.pass -or !$_.defaultCancel -or !$_.matchingCommandText}).Count){throw 'RC33 actual owned clipboard prompt sequence missing'}
           if(!$clip.staleReplacement.zeroTX -or !$clip.staleReplacement.peer -or $clip.staleReplacement.peer -notmatch '^A[0-9]+$'){throw 'Missing RC33 late approval replacement zero-TX witness'}
