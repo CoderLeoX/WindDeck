@@ -23,7 +23,7 @@ const bottom=rootPug.slice(rootPug.indexOf('// A shortcut strip'),rootPug.indexO
 const main=`    .fixture-terminal((pointerdown)='closeWorkspaceSidebarOnContentPointer($event)')
         span#running {{tick}}
         span#sessionId simulated session {{session.id}}
-        textarea(aria-label='Terminal adapter', (input)='onTerminalInput($event)')
+        div#terminal-host(aria-label='Terminal adapter')
         button(type='button') Stop test recording
 `
 const template=pug.render(top+'\n'+sidebar+main+'\n'+bottom,{doctype:'html'})
@@ -48,7 +48,7 @@ const grabber=pug.render(treePug.slice(treePug.lastIndexOf('\n.grabber')),{docty
 const entry=`
 import 'zone.js';import '@angular/compiler';import '@angular/localize/init';
 import {Component,Pipe,Input,HostBinding,HostListener} from '@angular/core';import {CommonModule} from '@angular/common';
-import {bootstrapApplication} from '@angular/platform-browser';import {NgbDropdownModule} from '@ng-bootstrap/ng-bootstrap';
+import {bootstrapApplication} from '@angular/platform-browser';import {Terminal} from '@xterm/xterm';import {NgbDropdownModule} from '@ng-bootstrap/ng-bootstrap';
 import {canShowWindowsProfileTree,windowsProfileTreeWidth} from './tabby-core/src/components/profileTreeLayout.ts';
 const Platform={Windows:'windows',macOS:'macOS'}
 ${body}
@@ -73,11 +73,18 @@ class Fixture extends ActualRoot{
  setInterval(()=>this.tick++,25);window.addEventListener('resize',()=>this.viewportWidth=window.innerWidth);
  window.fixture=this;window.snapshot=()=>({saves:this.saves,config:structuredClone(this.config.store),focus:this.workspaceFocusLayout,
     sidebarCreated:nextId,sidebarDestroyed:destroyed,tx:this.tx,actions:this.actions,tick:this.tick,session:this.session.id,recording:this.session.recording,dock:this.workspaceSidebarOnRight,storedSide:localStorage.profileTreeDockSide,storedWidth:localStorage.profileTreeWidth,treeId:window.treeInstance?.id,pinned:this.workspaceSidebarPinned,revealed:this.workspaceSidebarRevealed,storedPin:localStorage.profileTreePinned,
-    toolbarWidth:document.querySelector('.workspace-toolbar').clientWidth,toolbarScroll:document.querySelector('.workspace-toolbar').scrollWidth});
+    terminalCols:this.term?.cols,terminalViewport:document.querySelector('#terminal-host')?.clientWidth,terminalActive:document.activeElement?.classList.contains('xterm-helper-textarea'),terminalId:this.terminalId,toolbarWidth:document.querySelector('.workspace-toolbar').clientWidth,toolbarScroll:document.querySelector('.workspace-toolbar').scrollWidth});
  }
+ canFocusWorkspacePane(){return false}focusWorkspacePane(){}
  get canSplitWorkspace(){return !!this.app.activeTab}
  hasProtocol(){return true}canCreateWorkspaceProtocol(){return false}newWorkspaceSession(){}openProfileManager(){}openProtocol(){this.actions++}showCommands(){this.actions++}runCurrentConnectionAction(){this.actions++}trackQuickBarIndex(i){return i}activateQuickBarItem(){this.actions++}
- onTerminalInput(e){this.tx=e.target.value}
+ ngAfterViewInit(){
+   const host=document.getElementById('terminal-host');this.terminalId='original-xterm';
+   this.term=new Terminal({cols:80,rows:24,fontSize:13});this.term.open(host);this.term.onData(data=>this.tx+=data);
+   this.fit=()=>{const cols=Math.max(2,Math.floor(host.clientWidth/9));if(this.term.cols!==cols)this.term.resize(cols,24)};
+   this.observer=new ResizeObserver(()=>this.fit());this.observer.observe(host);this.fit();this.term.write('persistent terminal output');
+ }
+ ngOnDestroy(){this.observer?.disconnect();this.term?.dispose()}
 }
 Component({selector:'app-root',standalone:true,imports:[CommonModule,NgbDropdownModule,TranslatePipe,FakeTree],template:${JSON.stringify(template)},styles:[${JSON.stringify(style)}]})(Fixture);
 bootstrapApplication(Fixture).catch(console.error)
@@ -86,16 +93,16 @@ const temp=mkdtempSync(join(tmpdir(),'winddeck-sidebar-autohide-'))
 const entryPath=join(temp,'fixture.mjs'),out=join(temp,'app.js')
 writeFileSync(entryPath,entry.replace("'./tabby-core/src/components/profileTreeLayout.ts'",JSON.stringify(resolve(root,'tabby-core/src/components/profileTreeLayout.ts'))))
 await build({entryPoints:[entryPath],outfile:out,bundle:true,format:'iife',nodePaths:[resolve(root,'node_modules')],logLevel:'warning'})
-const css=`body{background:#18212a;color:#d5e2eb;font:13px system-ui;margin:0} app-root{--theme-bg-more-2:#22303a;--theme-secondary:#43535f;--theme-secondary-fg:#ebfffc;--spaciness:1} .btn,.dropdown-menu{color:#d6e2eb}.dropdown-menu{background:#334050;border:1px solid #596b7b}.dropdown-item{color:#e3effa}.dropdown-item:hover{background:#4a5b70;color:#fff}profile-tree{width:240px;background:#273540}.tree-instance{padding:14px}.fixture-terminal{flex:1;padding:12px;background:#14212a;min-width:0}.fixture-terminal textarea{display:block;color:#e3f0fc;background:#14212a;min-width:95%;height:42vh}.fixture-terminal span{padding-right:10px}.fixture-terminal button{display:block}`
-const bootstrap=readFileSync(require.resolve('bootstrap/dist/css/bootstrap.min.css'),'utf8')
+const css=`body{background:#18212a;color:#d5e2eb;font:13px system-ui;margin:0} app-root{--theme-bg-more-2:#22303a;--theme-secondary:#43535f;--theme-secondary-fg:#ebfffc;--spaciness:1} .btn,.dropdown-menu{color:#d6e2eb}.dropdown-menu{background:#334050;border:1px solid #596b7b}.dropdown-item{color:#e3effa}.dropdown-item:hover{background:#4a5b70;color:#fff}profile-tree{width:240px;background:#273540}.tree-instance{padding:14px}.fixture-terminal{flex:1;padding:12px;background:#14212a;min-width:0}.fixture-terminal #terminal-host{display:block;width:100%;height:42vh;overflow:hidden}.fixture-terminal span{padding-right:10px}.fixture-terminal button{display:block}`
+const bootstrap=readFileSync(require.resolve('bootstrap/dist/css/bootstrap.min.css'),'utf8')+'\n'+readFileSync(resolve(root,'node_modules/@xterm/xterm/css/xterm.css'),'utf8')
 const html=`<!doctype html><html><head><meta charset="utf-8"><style>${bootstrap}\n${css}</style></head><body><app-root></app-root><script src="/app.js"></script></body></html>`
 const server=createServer((req,res)=>{if(req.url==='/app.js'){res.setHeader('Content-Type','text/javascript');res.end(readFileSync(out))}else{res.setHeader('Content-Type','text/html');res.end(html)}})
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
 let browser
 try{
  browser=await chromium.launch({executablePath:executable,headless:true,args:['--no-sandbox']})
- const page=await browser.newPage({viewport:{width:1180,height:700}});const errors=[];page.on('pageerror',e=>errors.push(e.message))
- await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.snapshot)
+ const page=await browser.newPage({viewport:{width:1180,height:700}});const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ await page.goto('http://127.0.0.1:'+server.address().port);await page.waitForFunction(()=>window.snapshot&&window.fixture.term?.element)
  const snap=()=>page.evaluate(()=>window.snapshot())
  const sidebar=page.locator('profile-tree'),terminal=page.locator('.fixture-terminal'),rail=page.locator('.workspace-sidebar-rail'),reveal=rail.locator('.workspace-sidebar-reveal'),pin=rail.locator('.workspace-sidebar-pin')
  const menu=page.getByRole('button',{name:'Layout',exact:true})
@@ -110,19 +117,22 @@ try{
  await sidebar.locator('input').evaluate(x=>x.focus())
  assert.equal(await sidebar.locator('input').evaluate(x=>x===document.activeElement),false,'hidden drawer not focusable')
  const expandedWidth=(await terminal.boundingBox()).width;assert.ok(expandedWidth>widthBefore)
+ await page.waitForFunction(()=>window.fixture.term.cols===Math.max(2,Math.floor(document.querySelector('#terminal-host').clientWidth/9)))
+ const expanded=(await snap())
  assert.equal(await rail.isVisible(),true);assert.equal(await reveal.getAttribute('aria-expanded'),'false')
  await reveal.click();assert.equal(await sidebar.isVisible(),true);assert.equal(await sidebar.getAttribute('inert'),null)
  assert.equal(await filter.inputValue(),'persistent filter');assert.equal((await snap()).treeId,initial.treeId)
- assert.equal((await terminal.boundingBox()).width,expandedWidth)
+ assert.equal((await terminal.boundingBox()).width,expandedWidth);assert.equal((await snap()).terminalViewport,expanded.terminalViewport);assert.equal((await snap()).terminalCols,expanded.terminalCols)
  const leftTree=await sidebar.boundingBox(),leftRail=await rail.boundingBox();assert.ok(leftTree.x>=leftRail.x+leftRail.width-1)
  await filter.focus()
  await page.keyboard.down('Escape');await page.keyboard.down('Escape');await page.keyboard.up('Escape')
  assert.equal(await sidebar.isVisible(),false);assert.equal(await reveal.evaluate(x=>x===document.activeElement),true)
  assert.equal(await reveal.getAttribute('aria-expanded'),'false');assert.equal((await snap()).tx,'')
  await reveal.click()
- await terminal.locator('textarea').click({position:{x:500,y:100}})
+ await terminal.locator('.xterm-screen').click({position:{x:500,y:100}})
  assert.equal(await sidebar.isVisible(),false)
- await terminal.locator('textarea').fill('ordinary terminal input')
+ assert.equal((await snap()).terminalActive,true)
+ await page.keyboard.type('ordinary terminal input')
  assert.equal((await snap()).tx,'ordinary terminal input')
  await reveal.click();assert.equal((await terminal.boundingBox()).width,expandedWidth)
  await menu.click();await page.getByRole('button',{name:'Dock sidebar right',exact:true}).click()
@@ -140,12 +150,13 @@ try{
  assert.equal((await snap()).storedPin,'true');assert.equal(await menu.evaluate(x=>x===document.activeElement),true)
  assert.equal((await snap()).treeId,initial.treeId);assert.equal(await filter.inputValue(),'persistent filter')
  assert.equal((await snap()).saves,0);assert.equal((await snap()).actions,0);assert.deepEqual((await snap()).config,config)
- assert.equal((await snap()).session,'unchanged');assert.equal((await snap()).recording,true)
+ assert.equal((await snap()).session,'unchanged');assert.equal((await snap()).recording,true);assert.equal((await snap()).terminalId,'original-xterm');assert.equal((await snap()).tx,'ordinary terminal input')
+ assert.equal(await page.evaluate(()=>window.fixture.term.buffer.active.getLine(0).translateToString(true)),'persistent terminal output')
  await menu.click();await page.getByRole('button',{name:'Auto-hide session tree',exact:true}).click()
  await page.reload();await page.waitForFunction(()=>window.snapshot)
  assert.equal((await snap()).storedPin,'false');assert.equal((await snap()).pinned,false)
  assert.equal(await sidebar.isVisible(),false);assert.equal(await rail.isVisible(),true)
  assert.equal((await snap()).dock,true)
  assert.deepEqual(errors,[])
- console.log('PASS actual drawer/rail: pin, hidden inert, reveal without terminal reflow, left/right, held Escape, outside pointer preserved, focus mode, restart persistence')
+ console.log('PASS actual drawer/rail + xterm: pin, hidden inert, reveal without viewport/cols reflow, left/right, held Escape zero TX, outside pointer preserves exactly typed bytes, focus/fullscreen, restart persistence')
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));rmSync(temp,{recursive:true,force:true})}
