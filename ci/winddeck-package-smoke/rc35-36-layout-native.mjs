@@ -67,22 +67,39 @@ async function captureFocus(cdp){
 }
 async function getFocus(cdp){return cdp.eval(`(()=>{const out=window.__wdLayoutKeys;for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdLayoutKeyListener,true);return out})()`)}
 
-export async function verifyRC35FloatingSidebar(cdp,{wait,dockTrustedClick,activateFocus,key,pane,focusS,focusTextarea,connections,status,tx,exact,configFile,shot}){
- const evidence={checkpoints:[]},peerIds=await connections(),config=await readFile(configFile),windowBefore=await currentWindow(cdp)
+export async function verifyRC35FloatingSidebar(cdp,{wait,dockTrustedClick,activateFocus,key,pane,focusS,focusTextarea,connections,status,tx,exact,configFile,shot,evidence={checkpoints:[]}}){
+ const peerIds=await connections(),config=await readFile(configFile),windowBefore=await currentWindow(cdp)
  const before=Object.fromEntries(await Promise.all(peerIds.map(async s=>[s,await tx(s)])))
  const noTx=async()=>{assert.deepEqual(await connections(),peerIds);for(const s of peerIds){assert.equal((await status()).sessions[s].closed,false);await exact(s,before[s])}}
  const paneExpr=pane('A1')
  const snap=()=>geometry(cdp,paneExpr)
- const state=async(label,predicate)=>{const s=await wait(label,async()=>{const x=await snap();return x&&predicate(x)?x:null});sameTopology(s);evidence.checkpoints.push({label,...s});return s}
+ const state=async(label,predicate,stableFit=false)=>{
+  const samples=[]
+  const s=await wait(label,async()=>{
+   const x=await snap();evidence.lastObserved={label,snapshot:x}
+   if(!x||!predicate(x)){samples.length=0;return null}
+   if(!stableFit)return x
+   // A native resize or switching to floating updates the containing flex
+   // box before xterm's asynchronous fit. Require stable actual grid,
+   // viewport and rows before using them as the strict drag baseline.
+   const prev=samples.at(-1)
+   if(prev&&(!equalRect(x.main,prev.main)||!equalRect(x.screen,prev.screen)||!equalRect(x.viewport,prev.viewport)||x.cellRows!==prev.cellRows))samples.length=0
+   samples.push(x)
+   if(samples.length<3){await delay(100);return null}
+   evidence.fitSamples??=[];evidence.fitSamples.push({label,samples:[...samples]})
+   return x
+  })
+  sameTopology(s);evidence.checkpoints.push({label,...s});return s
+ }
  await setSize(cdp,wait,1024,768)
  await focusTextarea('A1');await focusS('A1')
  await setWitness(cdp,peerIds.length)
- const initial=await state('pinned baseline at 1024x768',x=>!!x.tree&&!x.chrome&&!!x.screen&&x.treeSame)
+ const initial=await state('pinned baseline at 1024x768',x=>!!x.tree&&!x.chrome&&!!x.screen&&!!x.viewport&&x.cellRows>0&&x.treeSame,true)
  const query=q('profile-tree input[placeholder="Search sessions"]')
  await dockTrustedClick(query,'float persistent search');await cdp.call('Input.insertText',{text:'WD-RC8-SAME'})
  await wait('typed actual search',()=>cdp.eval(`document.activeElement===${query}&&(${query})?.value==='WD-RC8-SAME'`))
  await choose(cdp,wait,'Float session tree')
- const floated=await state('floating only overlays and expands viewport',x=>x.treeSame&&!!x.chrome&&x.floating==='true'&&x.main.w>initial.main.w&&x.treeQuery==='WD-RC8-SAME')
+ const floated=await state('floating only overlays and expands viewport',x=>x.treeSame&&!!x.chrome&&x.floating==='true'&&x.main.w>initial.main.w&&x.screen?.w>initial.screen.w+1&&x.viewport?.w>initial.viewport.w+1&&x.cellRows>0&&x.treeQuery==='WD-RC8-SAME',true)
  bounds(floated);assert.ok(floated.screen.w>=initial.screen.w);assert.equal(floated.selectionRects,0)
  const persistedBefore=floated.point
  // End inside a real visible, currently uncovered xterm (pointer capture keeps

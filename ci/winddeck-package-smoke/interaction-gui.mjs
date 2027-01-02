@@ -456,7 +456,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   await verifyRC34AutoHide(cdp,{wait,dockTrustedClick,dockTo,activateFocus,key,q,layoutButton,layoutMenuItem,treeSearch,pane,focusS,connections,status,tx,exact,configFile,shot,evidence:evidence.rc34Autohide})
   evidence.checks.rc34NativeAutoHidePreservesViewportTreeAndHeldEscapeNoTX=true
   evidence.checks.rc34NativeAutoHideMirrorsFocusAndPinWithoutConfigChange=true
-  evidence.rc35Floating=await verifyRC35FloatingSidebar(cdp,{wait,dockTrustedClick,activateFocus,key,pane,focusS,focusTextarea,connections,status,tx,exact,configFile,shot})
+  evidence.rc35Floating={checkpoints:[]}
+  await verifyRC35FloatingSidebar(cdp,{wait,dockTrustedClick,activateFocus,key,pane,focusS,focusTextarea,connections,status,tx,exact,configFile,shot,evidence:evidence.rc35Floating})
   evidence.checks.rc35NativeFloatingViewportIdentityAndHeldKeysZeroTX=true
 
 
@@ -1297,17 +1298,28 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const points=await wait('RC33 exact stable simultaneous drag targets '+mode,exactPoints)
    for(const k of ['a','b'])assert.ok(Math.abs(points[k].x-first[k].x)<1&&Math.abs(points[k].y-first[k].y)<1,'Root group target moved during hover')
    assert.ok(Math.hypot(points.a.x-points.b.x,points.a.y-points.b.y)>6)
-   assert.equal(await cdp.eval(`(()=>{const e=${source};if(!e)return false;window.__wdSidebarDragKeys=[];for(const type of ['pointerdown','pointerup'])e.addEventListener(type,v=>window.__wdSidebarDragKeys.push({type,trusted:v.isTrusted,button:v.button}),{once:true,capture:true});return true})()`),true)
+   assert.equal(await cdp.eval(`(()=>{const e=${source};if(!e)return false;window.__wdSidebarDragKeys=[];for(const type of ['pointerdown','pointerup'])e.addEventListener(type,v=>window.__wdSidebarDragKeys.push({type,trusted:v.isTrusted,button:v.button}),{once:true,capture:true});window.__wdSidebarDragMoves=[];const observe=v=>window.__wdSidebarDragMoves.push({type:v.type,trusted:v.isTrusted,button:v.button,buttons:v.buttons,captured:e.hasPointerCapture(v.pointerId),x:v.clientX,y:v.clientY,root:document.elementFromPoint(v.clientX,v.clientY)?.closest('.open-session-group')?.dataset.openSessionRootIndex??null});e.addEventListener('gotpointercapture',observe,{once:true,capture:true});e.addEventListener('pointermove',observe,{capture:true});window.__wdSidebarStopMoves=()=>e.removeEventListener('pointermove',observe,true);return true})()`),true)
    await cdp.call('Input.dispatchMouseEvent',{...points.a,type:'mouseMoved',button:'none',buttons:0})
    await cdp.call('Input.dispatchMouseEvent',{...points.a,type:'mousePressed',button:'left',buttons:1,clickCount:1})
-   for(const f of [.25,.5,.75,1])await cdp.call('Input.dispatchMouseEvent',{x:points.a.x+(points.b.x-points.a.x)*f,y:points.a.y+(points.b.y-points.a.y)*f,type:'mouseMoved',button:'none',buttons:1})
+   for(const f of [.25,.5,.75,1])await cdp.call('Input.dispatchMouseEvent',{x:points.a.x+(points.b.x-points.a.x)*f,y:points.a.y+(points.b.y-points.a.y)*f,type:'mouseMoved',button:'left',buttons:1})
 
    // Preview before release cannot change live topology.
-   const preview=await cdp.eval(`[...document.querySelectorAll('.open-session-drop-target')].map(e=>Number(e.dataset.openSessionRootIndex))`)
+   // CDP must retain the left button on held drag moves. Without it,
+   // Chromium may consume the synthetic moves without dispatching pointermove.
+   const observed=()=>cdp.eval('window.__wdSidebarDragMoves')
+   evidence.rc32SidebarDragAttempts??=[]
+   const attempt={mode,from,to,points,moves:await observed()};evidence.rc32SidebarDragAttempts.push(attempt)
+   const destination=mode==='Outside'?null:String(rc23LiveOrder.indexOf(to))
+   await wait('trusted captured pointer move reaches exact drag destination '+mode,async()=>{
+    const moves=await observed();attempt.moves=moves
+    const last=moves.filter(v=>v.type==='pointermove').at(-1)
+    return moves.some(v=>v.type==='gotpointercapture'&&v.trusted&&v.captured&&v.buttons===1)&&last?.trusted&&last.captured&&last.buttons===1&&last.root===destination&&Math.abs(last.x-points.b.x)<1&&Math.abs(last.y-points.b.y)<1
+   })
+   const preview=await cdp.eval(`[...document.querySelectorAll('.open-session-drop-target')].map(e=>Number(e.dataset.openSessionRootIndex))`);attempt.preview=preview
    assert.deepEqual(preview,mode==='Move'?[rc23LiveOrder.indexOf(to)]:[])
    assert.deepEqual((await rc23Order()).map(x=>x.id),rc23LiveOrder)
    await cdp.call('Input.dispatchMouseEvent',{...points.b,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
-   const witness=await cdp.eval('window.__wdSidebarDragKeys');assert.deepEqual(witness,[{type:'pointerdown',trusted:true,button:0},{type:'pointerup',trusted:true,button:0}])
+   const witness=await cdp.eval('window.__wdSidebarStopMoves();window.__wdSidebarDragKeys');attempt.witness=witness;assert.deepEqual(witness,[{type:'pointerdown',trusted:true,button:0},{type:'pointerup',trusted:true,button:0}])
    const expected=[...rc23LiveOrder]
    if(mode==='Move'){const a=expected.indexOf(from),b=expected.indexOf(to);expected.splice(a,1);expected.splice(b,0,from)}
    await rc23Check(expected,rc23LivePins)
@@ -2361,7 +2373,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   evidence.checks.rc33NativeOneKeyDraftCancelStaleAndExactSend=true
   evidence.rc28WindTermImport=await verifyRC28WindTermImport(cdp,{wait,click,key,keyLetter,command,status,connections,tx,ready,focusS,focusTextarea,launch,q,text,shot,configFile,evidenceDir,progress:value=>{evidence.rc28WindTermImport=value}})
   evidence.checks.rc28NativeWindTermImportExactNoTX=true
-  evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce})
+  evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-clipboard-native-progress.json'),JSON.stringify(value,null,2))}})
   evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
   evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
 
