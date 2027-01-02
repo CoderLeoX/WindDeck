@@ -1190,3 +1190,83 @@ if(process.platform==='linux')for(const [mode,size] of [['normal',263111],['crc1
   }finally{await t?.destroy();child.kill();await rm(dir,{recursive:true,force:true})}
  })
 }
+
+function setupZBatch(t, files, show=async()=>({response:1})){
+ const q=setupYmodem(t,null,show);t.zmodemBatchFiles=files;return q
+}
+const batchInputs=()=>[{name:'first.bin',bytes:Buffer.of(0,255,26,7,1)},{name:'second.bin',bytes:Buffer.of(2,3,4)},{name:'third.bin',bytes:Buffer.of(5)}]
+const batchFile=f=>yFile(f.name,f.bytes)
+async function batchWire(native,files,width,mode='complete'){
+ const init=Buffer.from(zmodem.zmodemHexHeader(1,width===32?0x23000000:0x03000000))
+ const expected=[];let count=0
+ const step=async(rx,tx)=>{native.emitData(rx);expected.push(tx);count+=tx.length;await until(()=>native.recording.length===count);assert.deepEqual(native.recording,Buffer.concat(expected))}
+ await sleep(10)
+ let trigger=init
+ for(const [i,f] of files.entries()){
+  await step(trigger,Buffer.concat([Buffer.from(zmodem.zmodemBinaryHeader(4,0x01070000,width)),Buffer.from(zmodem.zmodemDataPacket(zmodem.zmodemMetadata(f.name,f.bytes.length),width))]))
+  if(i===1&&mode==='skip'){native.emitData(zResponse(5));return expected}
+  await step(zResponse(9),Buffer.concat([Buffer.from(zmodem.zmodemBinaryHeader(10,0,width)),Buffer.from(zmodem.zmodemDataPacket(f.bytes,width))]))
+  await step(zResponse(3,f.bytes.length),zResponse(11,f.bytes.length))
+  if(i===0&&mode==='cancel'){native.emitData(init);return expected}
+  trigger=init
+ }
+ await step(init,zResponse(8));await step(zResponse(8),Buffer.from('OO'));return expected
+}
+test('ZMODEM batch actual reservation exclusive, immutable metadata, stale release no TX',async()=>{
+ const f=fixture('COM1300'),s=f.session();await s.start();rawYmodem(s)
+ try{
+  const native=s.serial.port,entries=[{name:'first.bin',size:1},{name:'second.bin',size:2}],lease=s.reserveZmodemBatchUpload(entries)
+  entries[1].size=9;assert.equal(s.ordinaryInputAvailable,false);assert.equal(s.isTransferActive,false)
+  assert.throws(()=>s.reserveZmodemUpload('other.bin',1));assert.throws(()=>s.reserveYmodemReceive());assert.throws(()=>s.reserveZmodemBatchUpload(entries));await assert.rejects(s.updateBaudRate(9600))
+  const ordinary=zInit();native.emitData(ordinary);await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),ordinary)
+  await assert.rejects(lease.send([Buffer.of(1),Buffer.of(2)],()=>{}),/changed/)
+  lease.release();assert.equal(s.ordinaryInputAvailable,true);await assert.rejects(lease.send([Buffer.of(1),Buffer.of(2,3)],()=>{}),/changed/)
+  assert.equal(native.recording.length,0)
+ }finally{await s.destroy()}
+})
+test('ZMODEM batch actual default Cancel lists every file, target and digest, zero TX',async()=>{
+ const f=tabFixture('COM1301'),t=f.tab;await t.initializeSession()
+ try{
+  const s=t.session,native=s.serial.port,files=batchInputs().map(batchFile)
+  const q=setupZBatch(t,files,async q=>{
+   assert.equal(q.defaultId,0);assert.equal(q.cancelId,0);assert.deepEqual(q.buttons,['Cancel','Upload batch']);assert.match(q.detail,/COM1301 at 115200 baud/);assert.match(q.detail,/first\.bin \(5 bytes\)/);assert.match(q.detail,/second\.bin \(3 bytes\)/);assert.match(q.detail,/third\.bin \(1 bytes\)/);assert.match(q.detail,/Batch SHA-256: [a-f0-9]{64}/)
+   native.emitData(zInit());await until(()=>s.received.length>0);assert.deepEqual(Buffer.concat(s.received),zInit());assert.equal(native.recording.length,0)
+   return {response:0}
+  })
+  await t.startZmodemBatchUpload();assert.equal(q.length,1);assert.equal(native.recording.length,0);assert.equal(s.ordinaryInputAvailable,true);assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})
+test('ZMODEM batch selection/focus/profile/reconnect and file change invalidate confirmation with zero TX',async()=>{
+ for(const [i,kind] of ['focus','profile','file','selection','replacement'].entries()){
+  const f=tabFixture('COM'+(1302+i)),t=f.tab;await t.initializeSession();const s=t.session,native=s.serial.port,confirm=deferred(),files=batchInputs().map(batchFile),q=setupZBatch(t,files,()=>confirm.promise)
+  try{
+   const p=t.startZmodemBatchUpload();await until(()=>q.length===1)
+   if(kind==='focus'){t.hasFocus=false;t.blurred$.next();t.hasFocus=true}
+   if(kind==='profile')s.profile.options.port='changed'
+   if(kind==='file')files[1].size++
+   if(kind==='selection')t.zmodemBatchFiles=[...files]
+   if(kind==='replacement'){await t.disconnect();await t.reconnect();assert.notEqual(t.session,s)}
+   confirm.resolve({response:1});await p;assert.equal(native.recording.length,0)
+   if(kind==='replacement')assert.equal(t.session.serial.port.recording.length,0)
+  }finally{confirm.resolve({response:0});await t.destroy()}
+ }
+})
+for(const [i,width] of [16,32].entries())test('ZMODEM actual serial batch CRC'+width+' exact confirmed snapshots',async()=>{
+ const f=tabFixture('COM'+(1310+i)),t=f.tab;await t.initializeSession()
+ try{
+  const files=batchInputs(),held=files.map(f=>Uint8Array.from(f.bytes)),confirm=deferred(),q=setupZBatch(t,files.map((f,i)=>({name:f.name,size:f.bytes.length,arrayBuffer:async()=>held[i].buffer})),()=>confirm.promise)
+  const s=t.session,native=s.serial.port,p=t.startZmodemBatchUpload();await until(()=>q.length===1);for(const h of held)h.fill(99);confirm.resolve({response:1})
+  await until(()=>s.isTransferActive);const tx=await batchWire(native,files,width);await p
+  assert.deepEqual(native.recording,Buffer.concat(tx));assert.match(t.xmodemStatus,/batch acknowledged by receiver/);assert.equal(t.xmodemSent,9);assert.equal(s.ordinaryInputAvailable,true);assert.ok(held.every(h=>h.every(b=>b===99)));assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})
+for(const [i,mode] of ['skip','cancel','blur'].entries())test('ZMODEM actual serial batch '+mode+' stops queue',async()=>{
+ const f=tabFixture('COM'+(1312+i)),t=f.tab;await t.initializeSession()
+ try{
+  const files=batchInputs();setupZBatch(t,files.map(batchFile));const s=t.session,native=s.serial.port,p=t.startZmodemBatchUpload();await until(()=>s.isTransferActive)
+  const tx=await batchWire(native,files,32,mode==='blur'?'cancel':mode)
+  if(mode==='cancel'){await sleep(10);t.cancelXmodem()}
+  if(mode==='blur'){await sleep(10);t.hasFocus=false;t.blurred$.next()}
+  await p;await until(()=>!s.open);assert.deepEqual(native.recording,Buffer.concat(tx));assert.equal(t.xmodemSent,5);assert.doesNotMatch(t.xmodemStatus,/acknowledged by receiver/);assert.equal(t.zmodemBatchFiles.length,0)
+ }finally{await t.destroy()}
+})

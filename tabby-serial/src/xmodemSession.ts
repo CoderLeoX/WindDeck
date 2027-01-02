@@ -3,14 +3,14 @@ import { XModemSender } from './xmodemSender'
 import { XModemReceiver, type XModemReceiveOptions, type XModemReceiveResult } from './xmodemReceiver'
 import { YModemUpload, ymodemMetadata, type YModemUploadOptions, type YModemUploadResult } from './ymodemUpload'
 import { YModemReceive, type YModemReceiveOptions, type YModemReceiveResult } from './ymodemReceive'
-import { ZModemUpload, zmodemMetadata, type ZModemUploadOptions, type ZModemUploadResult } from './zmodemUpload'
+import { ZModemUpload, zmodemMetadata, zmodemBatchPlan, type ZModemBatchEntry, type ZModemUploadOptions, type ZModemUploadResult } from './zmodemUpload'
 
 import { ZModemReceive, type ZModemReceiveOptions, type ZModemReceiveResult } from './zmodemReceive'
 
 /** Per-session transfer owner. A poisoned or disconnected native stream stays blocked. */
 export class SerialXModemController {
     private current: XModemSender | XModemReceiver | YModemUpload | YModemReceive | ZModemUpload | ZModemReceive | undefined
-    private reservation?: { token: symbol, kind: 'upload'|'z-upload', name: string, size: number } | { token: symbol, kind: 'receive'|'z-receive' }
+    private reservation?: { token: symbol, kind: 'upload'|'z-upload', name: string, size: number } | { token: symbol, kind: 'receive'|'z-receive' } | { token: symbol, kind: 'z-batch', files: ReadonlyArray<ZModemBatchEntry> }
     private uploadCancelRequested = false
     private quarantined = false
     private receiveCancelRequested = false
@@ -43,6 +43,19 @@ export class SerialXModemController {
     }
     releaseZmodemReservation (token: symbol): void {
         if (this.reservation?.kind === 'z-upload' && this.reservation.token === token) this.reservation = undefined
+    }
+    reserveZmodemBatchUpload (entries: readonly ZModemBatchEntry[]): symbol {
+        if (this.blocksOrdinaryInput) throw new Error('Serial transfer already active or closed')
+        const files = zmodemBatchPlan(entries)
+        const token = Symbol('ZMODEM batch upload preparation')
+        this.reservation = { token, kind: 'z-batch', files }
+        return token
+    }
+    ownsZmodemBatchReservation (token: symbol): boolean {
+        return this.reservation?.kind === 'z-batch' && this.reservation.token === token && !this.active && !this.quarantined
+    }
+    releaseZmodemBatchReservation (token: symbol): void {
+        if (this.reservation?.kind === 'z-batch' && this.reservation.token === token) this.reservation = undefined
     }
     reserveYmodemReceive (): symbol {
         if (this.blocksOrdinaryInput) throw new Error('Serial transfer already active or closed')
@@ -116,6 +129,29 @@ export class SerialXModemController {
         this.uploadCancelRequested = false
         try {
             const result = await sender.send(name, bytes)
+            if (result.requiresClose) this.quarantined = true
+            if (this.quarantined && result.status === 'success') {
+                return { status: this.uploadCancelRequested ? 'cancelled' : 'failed', acknowledged: result.acknowledged, requiresClose: true, error: 'Upload ownership ended before finalization' }
+            }
+            return this.quarantined ? { ...result, requiresClose: true } : result
+        } finally {
+            this.current = undefined
+            this.uploadCancelRequested = false
+        }
+    }
+    async startZmodemBatchUpload (token: symbol, bytes: readonly Uint8Array[], options: ZModemUploadOptions): Promise<ZModemUploadResult> {
+        if (!this.ownsZmodemBatchReservation(token) || this.reservation?.kind !== 'z-batch') throw new Error('ZMODEM batch preparation is no longer current')
+        const entries = this.reservation.files
+        if (!Array.isArray(bytes) || entries.length !== bytes.length || entries.some((entry, i) => !(bytes[i] instanceof Uint8Array) || bytes[i].length !== entry.size)) {
+            throw new Error('ZMODEM batch files changed during preparation')
+        }
+        const files = entries.map((entry, i) => ({ name: entry.name, bytes: bytes[i] }))
+        this.reservation = undefined
+        const sender = new ZModemUpload(options)
+        this.current = sender
+        this.uploadCancelRequested = false
+        try {
+            const result = await sender.sendBatch(files)
             if (result.requiresClose) this.quarantined = true
             if (this.quarantined && result.status === 'success') {
                 return { status: this.uploadCancelRequested ? 'cancelled' : 'failed', acknowledged: result.acknowledged, requiresClose: true, error: 'Upload ownership ended before finalization' }

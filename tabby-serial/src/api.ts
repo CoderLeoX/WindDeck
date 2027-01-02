@@ -12,7 +12,7 @@ import type { XModemReceiveResult } from './xmodemReceiver'
 import type { YModemUploadResult } from './ymodemUpload'
 import type { YModemReceiveResult } from './ymodemReceive'
 import type { ZModemReceiveResult } from './zmodemReceive'
-import type { ZModemUploadResult } from './zmodemUpload'
+import type { ZModemUploadResult, ZModemBatchEntry } from './zmodemUpload'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
 
@@ -64,6 +64,13 @@ export interface SerialZmodemUploadLease {
     isCurrent (): boolean
     release (): void
     send (bytes: Uint8Array, onProgress: (ack: number, total: number) => void): Promise<ZModemUploadResult>
+}
+
+export interface SerialZmodemBatchUploadLease {
+    readonly baudRate: number
+    isCurrent (): boolean
+    release (): void
+    send (bytes: readonly Uint8Array[], onProgress: (ack: number, total: number) => void): Promise<ZModemUploadResult>
 }
 
 export interface SerialYmodemReceiveLease {
@@ -411,6 +418,28 @@ export class SerialSession extends BaseSession {
                 const transportTimeoutMs = Math.max(15000, Math.ceil(2100 * 12 * 1000 / target.baudRate) + 5000)
                 const result = await this.xmodem.startZmodemUpload(token, bytes, {
                     // Prior ordinary writes drain before the sender consumes a fresh ZRINIT.
+                    beforeFirstFrame: () => raw(new Uint8Array(0)),
+                    write: raw, transportTimeoutMs,
+                    onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),
+                })
+                if (result.requiresClose) void this.destroy().catch(() => undefined)
+                return result
+            },
+        }
+    }
+
+    reserveZmodemBatchUpload (entries: readonly ZModemBatchEntry[]): SerialZmodemBatchUploadLease {
+        const target = this.captureRawTransferPort('ZMODEM')
+        const token = this.xmodem.reserveZmodemBatchUpload(entries)
+        const isCurrent = () => this.xmodem.ownsZmodemBatchReservation(token) && target.isCurrent()
+        const release = () => this.xmodem.releaseZmodemBatchReservation(token)
+        return {
+            baudRate: target.baudRate, isCurrent, release,
+            send: async (bytes, onProgress) => {
+                if (!isCurrent()) throw new Error('ZMODEM batch preparation changed')
+                const raw = this.xmodemRaw(target.serial)
+                const transportTimeoutMs = Math.max(15000, Math.ceil(2100 * 12 * 1000 / target.baudRate) + 5000)
+                const result = await this.xmodem.startZmodemBatchUpload(token, bytes, {
                     beforeFirstFrame: () => raw(new Uint8Array(0)),
                     write: raw, transportTimeoutMs,
                     onProgress: (ack, total) => this.zone.run(() => onProgress(ack, total)),

@@ -11,6 +11,7 @@ type Width = 16|32
 type Header = { type: number, value: number, epoch: number }
 type Stage = 'initial'|'metadata'|'data'|'eof'|'finish'
 export type ZModemUploadResult = { status: 'success'|'failed'|'cancelled'|'remote-cancelled', acknowledged: number, requiresClose: boolean, error?: string }
+export type ZModemBatchEntry = { readonly name: string, readonly size: number }
 export type ZModemBatchFile = { readonly name: string, readonly bytes: Uint8Array }
 type PreparedFile = { bytes: Uint8Array, metadata: Uint8Array }
 export interface ZModemUploadOptions {
@@ -33,6 +34,23 @@ export function zmodemMetadata (name: string, size: number): Uint8Array {
     }
     if (!Number.isSafeInteger(size) || size < 1 || size > MAX_BYTES) throw new Error('Unsupported file size (1 byte to 64 MiB)')
     return new TextEncoder().encode(`${name}\0${size} 0 0 0\0`)
+}
+
+export function zmodemBatchPlan (files: readonly ZModemBatchEntry[]): ReadonlyArray<ZModemBatchEntry> {
+    if (!Array.isArray(files) || files.length < 2 || files.length > 16 || Array.from(files).some(file => !file)) throw new Error('Select 2 to 16 files')
+    const names = new Set<string>()
+    let total = 0
+    const entries = files.map(file => {
+        const { name, size } = file
+        zmodemMetadata(name, size)
+        const canonical = name.toLowerCase()
+        if (names.has(canonical)) throw new Error('Duplicate file basename')
+        names.add(canonical)
+        total += size
+        if (total > MAX_BYTES) throw new Error('Batch size exceeds 64 MiB')
+        return Object.freeze({ name, size })
+    })
+    return Object.freeze(entries)
 }
 
 const crc32Table = Uint32Array.from({ length: 256 }, (_, n) => {
@@ -288,20 +306,10 @@ export class ZModemUpload {
      * entering this method. No picker, auto-detection, or receiver command. */
     async sendBatch (files: readonly ZModemBatchFile[]): Promise<ZModemUploadResult> {
         if (this.state !== 'idle') throw new Error('ZMODEM sender is single-use')
-        if (!Array.isArray(files) || files.length < 2 || files.length > 16 || Array.from(files).some(file => !file)) throw new Error('Select 2 to 16 files')
-        const names = new Set<string>()
-        let total = 0
-        const validated = files.map(file => {
-            const name = file.name, bytes = file.bytes
-            if (!(bytes instanceof Uint8Array)) throw new Error('Invalid file bytes')
-            const metadata = zmodemMetadata(name, bytes.length)
-            const canonical = name.toLowerCase()
-            if (names.has(canonical)) throw new Error('Duplicate file basename')
-            names.add(canonical)
-            total += bytes.length
-            if (total > MAX_BYTES) throw new Error('Batch size exceeds 64 MiB')
-            return { bytes, metadata }
-        })
+        if (!Array.isArray(files) || Array.from(files).some(file => !(file?.bytes instanceof Uint8Array))) throw new Error('Invalid file bytes')
+        const inputs = Array.from(files, file => ({ name: file.name, bytes: file.bytes }))
+        const entries = zmodemBatchPlan(inputs.map(file => ({ name: file.name, size: file.bytes.length })))
+        const validated = entries.map((entry, i) => ({ bytes: inputs[i].bytes, metadata: zmodemMetadata(entry.name, entry.size) }))
         // All files are validated before any byte is transmitted. Snapshot
         // input so a caller cannot change a later payload after confirmation.
         const prepared = validated.map(file => ({ bytes: Uint8Array.from(file.bytes), metadata: file.metadata }))

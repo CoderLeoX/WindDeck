@@ -15,7 +15,7 @@ const root=fileURLToPath(new URL('../../',import.meta.url)),read=p=>readFileSync
 const executablePath=process.env.CHROMIUM_EXECUTABLE;assert.ok(executablePath)
 const text=read('tabby-serial/src/components/serialTab.component.ts'),ast=ts.createSourceFile('serialTab.component.ts',text,ts.ScriptTarget.Latest,true)
 const klass=ast.statements.find(x=>ts.isClassDeclaration(x)&&x.name?.text==='SerialTabComponent');assert.ok(klass)
-const names=['xmodemBusy','xmodemReceiveAvailable','ymodemUploadAvailable','zmodemUploadAvailable','ymodemReceiveAvailable','chooseXmodemFile','startZmodemUpload','cancelXmodem','yReceiveLauncherKey','yReceiveLauncherClick']
+const names=['xmodemBusy','xmodemReceiveAvailable','ymodemUploadAvailable','zmodemUploadAvailable','ymodemReceiveAvailable','chooseXmodemFile','chooseZmodemBatchFiles','zmodemBatchUploadAvailable','startZmodemBatchUpload','startZmodemUpload','cancelXmodem','yReceiveLauncherKey','yReceiveLauncherClick']
 const methods=names.map(name=>{const m=klass.members.find(x=>x.name?.getText(ast)===name);assert.ok(m,name);return m.getText(ast)})
 const guards=text.slice(text.indexOf('// Only keys physically born'),text.indexOf('/** @hidden */'));const actual=ts.transpileModule(guards+'\nclass ActualUploadActions {'+methods.join('\n')+'}',{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
 const source=read('tabby-serial/src/components/serialTab.component.pug'),at=source.indexOf('    .serial-payload-panel(*ngIf=')
@@ -34,6 +34,14 @@ function adapterSource(){
     if(result.requiresClose)this.open=false;return result
    }}
   }
+  reserveZmodemBatchUpload(entries){
+   const token=this.controller.reserveZmodemBatchUpload(entries),isCurrent=()=>this.open&&this.controller.ownsZmodemBatchReservation(token)
+   return {baudRate:115200,isCurrent,release:()=>this.controller.releaseZmodemBatchReservation(token),send:async(bytes,progress)=>{
+    if(!isCurrent())throw Error('stale test port')
+    const result=await this.controller.startZmodemBatchUpload(token,bytes,{responseTimeoutMs:3000,handshakeTimeoutMs:3000,beforeFirstFrame:()=>this.holdPreDrain?new Promise(r=>{this.drainPending=true;this.releaseDrain=()=>{this.drainPending=false;r()}}):Promise.resolve(),write:async bytes=>{this.tx.push(...bytes);this.writes.push([...bytes])},onProgress:progress})
+    if(result.requiresClose)this.open=false;return result
+   }}
+  }
   cancelXmodem(){this.controller.cancel()}
   inject(bytes){const r=this.controller.splitReceive(Uint8Array.from(bytes));this.ordinary.push(...r.ordinary)}
  }
@@ -44,13 +52,13 @@ function adapterSource(){
    ;[this.termB,this.frontendB]=create('#terminal-b',data=>this.otherTx.push(...new TextEncoder().encode(data)))
   }
   constructor(){
-   super();this.ngZone=inject(NgZone);this.session=new Peer();this.otherTx=[];this.quickCommandEndpoint='Serial open port: COM293';this.sessionGeneration=1;this.inputSafetyGeneration=0;this.hasFocus=true;this.blurred$=new Subject();this.tabClosing=false;this.logBrowseMode=false;this.alternateScreenActive=false;this.recovering=false;this.changingBaud=false;this.xmodemSession=null;this.xmodemGeneration=0;this.xmodemPanelOpen=true;this.xmodemSaving=false;this.xmodemBlockSize=128;this.xmodemReceiveMode='crc';this.xmodemSent=0;this.xmodemTotal=0;this.xmodemStatus='';this.xmodemFile=null;this.question=null;this.events=[];this.yn=0
+   super();this.ngZone=inject(NgZone);this.session=new Peer();this.otherTx=[];this.quickCommandEndpoint='Serial open port: COM293';this.sessionGeneration=1;this.inputSafetyGeneration=0;this.hasFocus=true;this.blurred$=new Subject();this.tabClosing=false;this.logBrowseMode=false;this.alternateScreenActive=false;this.recovering=false;this.changingBaud=false;this.xmodemSession=null;this.xmodemGeneration=0;this.xmodemPanelOpen=true;this.xmodemSaving=false;this.xmodemBlockSize=128;this.xmodemReceiveMode='crc';this.xmodemSent=0;this.xmodemTotal=0;this.xmodemStatus='';this.xmodemFile=null;this.zmodemBatchFiles=[];this.question=null;this.events=[];this.yn=0
    this.platform={supportsLocalFileBrowser:true,showMessageBox:q=>new Promise(r=>{this.ngZone.run(()=>{this.question=q;this.confirmResolve=r})})}
    window.fixture=this;document.addEventListener('click',e=>this.events.push({trusted:e.isTrusted,label:e.target.textContent.trim()}))
   }
   answer(i){const r=this.confirmResolve;this.question=null;r({response:i})}
   awayBack(){this.hasFocus=false;this.blurred$.next();this.hasFocus=true}
-  reset(){this.session=new Peer();this.otherTx=[];this.sessionGeneration++;this.xmodemStatus='';this.xmodemSent=0;this.xmodemTotal=0;this.xmodemSession=null}
+  reset(){this.oldSession=this.session;this.zmodemBatchFiles=[];this.session=new Peer();this.otherTx=[];this.sessionGeneration++;this.xmodemStatus='';this.xmodemSent=0;this.xmodemTotal=0;this.xmodemSession=null}
   cancelPacedSend(){} startXmodem(){} startYmodemUpload(){} startXmodemReceive(){} startYmodemReceive(){this.yn++}
   peer(t,p=0){this.session.inject(zmodemHexHeader(t,p))}
  }
@@ -114,6 +122,33 @@ try{
  await reset();await start.focus();await page.keyboard.down('Enter');await focusB();await page.evaluate(()=>{document.activeElement.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));window.dispatchEvent(new Event('blur'))})
  await page.keyboard.down('Enter');await page.keyboard.up('Enter');assert.deepEqual((await state()).other,[]);await page.keyboard.press('Enter');assert.deepEqual((await state()).other,[13])
  await reset();await start.focus();await page.keyboard.press('Control+Enter');await page.keyboard.press('Shift+Space');assert.equal(await page.evaluate(()=>fixture.question),null);assert.deepEqual((await state()).tx,[])
- assert.deepEqual(errors,[]);const events=await page.evaluate(()=>fixture.events);assert.ok(events.length>=12&&events.every(e=>e.trusted));console.log(JSON.stringify({pass:true,trustedClicks:events.length,actualAngularPug:true,actualTwoXterms:true,productionUploadMethods:true,productionTransferController:true,prearmZeroTX:true,preDrainNoReplay:true,defaultCancel:true,staleAwayBackZeroTX:true,explicitFinishOO:true,heldKeysNoCrossPeerTX:true,nativeDialogAdapter:true}))
+ // Actual batch picker, exact native consent, stale target and independent protocol controls.
+ const batch=page.getByRole('button',{name:'Upload batch with ZMODEM',exact:true})
+ const chooseBatch=async(count=2)=>page.locator('input[aria-label="ZMODEM batch files"]').setInputFiles([
+   {name:'first.bin',mimeType:'application/octet-stream',buffer:Buffer.of(0,4,24,255,26)},
+   {name:'second.bin',mimeType:'application/octet-stream',buffer:Buffer.of(1,2,3)},
+   ...(count===3?[{name:'third.bin',mimeType:'application/octet-stream',buffer:Buffer.of(7)}]:[]),
+ ])
+ const resetBatch=async(count=2)=>{await click('New test session');await chooseBatch(count)}
+ await resetBatch();await batch.click();await wait(()=>fixture.question);s=await state()
+ assert.equal(s.question.message,'Upload selected files over ZMODEM?');assert.equal(s.question.defaultId,0);assert.equal(s.question.cancelId,0);assert.deepEqual(s.question.buttons,['Cancel','Upload batch'])
+ assert.match(s.question.detail,/COM293 at 115200 baud/);assert.match(s.question.detail,/first\.bin \(5 bytes\)/);assert.match(s.question.detail,/second\.bin \(3 bytes\)/);assert.match(s.question.detail,/Batch SHA-256: [a-f0-9]{64}/);assert.deepEqual(s.tx,[])
+ await dialogClick('Cancel');await wait(()=>!fixture.xmodemBusy);assert.deepEqual((await state()).tx,[]);assert.equal(await batch.isEnabled(),false)
+ await resetBatch();await batch.click();await wait(()=>fixture.question);await click('Switch away and back');await dialogClick('Upload batch');await wait(()=>!fixture.xmodemBusy);assert.deepEqual((await state()).tx,[])
+ await resetBatch();await batch.click();await wait(()=>fixture.question);await page.evaluate(()=>fixture.zmodemBatchFiles=[]);await dialogClick('Upload batch');await wait(()=>!fixture.xmodemBusy);assert.deepEqual((await state()).tx,[])
+ await resetBatch();await batch.click();await wait(()=>fixture.question);await click('New test session');await dialogClick('Upload batch');await wait(()=>!fixture.xmodemBusy);assert.deepEqual((await state()).tx,[]);assert.deepEqual(await page.evaluate(()=>fixture.oldSession.tx),[])
+ for(const width of [16,32]){
+   await resetBatch();await batch.click();await wait(()=>fixture.question);await dialogClick('Upload batch')
+   const init=width===32?0x23000000:0x03000000
+   await peer(1,init);await wait(()=>fixture.session.writes.length===1);await peer(9,0);await wait(()=>fixture.session.writes.length===2)
+   await peer(3,5);await wait(()=>fixture.session.writes.length===3);await peer(1,init);await wait(()=>fixture.session.writes.length===4)
+   await peer(9,0);await wait(()=>fixture.session.writes.length===5);await peer(3,3);await wait(()=>fixture.session.writes.length===6)
+   await peer(1,init);await wait(()=>fixture.session.writes.length===7);await peer(8,0);await wait(()=>!fixture.xmodemBusy)
+   s=await state();assert.equal(s.writes.length,8);assert.deepEqual(s.writes.at(-1),[79,79]);assert.match(s.status,/ZMODEM batch acknowledged by receiver/);assert.equal(s.writes[0][2],width===32?67:65);assert.equal(s.writes[3][2],width===32?67:65)
+ }
+ await resetBatch(3);await batch.click();await wait(()=>fixture.question);await dialogClick('Upload batch');await peer(1,0x23000000);await wait(()=>fixture.session.writes.length===1);await peer(9,0);await wait(()=>fixture.session.writes.length===2);await peer(3,5);await wait(()=>fixture.session.writes.length===3);await peer(1,0x23000000);await wait(()=>fixture.session.writes.length===4);await peer(5,0);await wait(()=>!fixture.xmodemBusy)
+ s=await state();assert.equal(s.writes.length,4);assert.match(s.status,/protected/);assert.equal(await page.evaluate(()=>fixture.session.open),false)
+ await resetBatch();await batch.focus();await page.keyboard.down('Enter');await focusB();await page.keyboard.up('Enter');assert.deepEqual((await state()).other,[]);assert.deepEqual((await state()).tx,[])
+ assert.deepEqual(errors,[]);const events=await page.evaluate(()=>fixture.events);assert.ok(events.length>=12&&events.every(e=>e.trusted));console.log(JSON.stringify({pass:true,trustedClicks:events.length,actualAngularPug:true,actualTwoXterms:true,productionUploadMethods:true,productionTransferController:true,prearmZeroTX:true,preDrainNoReplay:true,defaultCancel:true,staleAwayBackZeroTX:true,explicitFinishOO:true,heldKeysNoCrossPeerTX:true,nativeDialogAdapter:true,batchNativeConsent:true,batchCRC16And32:true,batchStaleIdentityZeroTX:true,batchSkipStopsQueue:true}))
  await page.close()
 }finally{await browser?.close();await new Promise(r=>server.close(r));rmSync(directory,{recursive:true,force:true})}

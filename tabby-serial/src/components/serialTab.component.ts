@@ -164,6 +164,13 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         return this.platform.supportsLocalFileBrowser && this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
             !this.xmodemBusy && !this.changingBaud && !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
     }
+    zmodemBatchFiles: File[] = []
+    private activeBatchSelection?: File[]
+    get zmodemBatchUploadAvailable (): boolean {
+        return this.hasFocus && !!this.quickCommandEndpoint && !!this.session?.ordinaryInputAvailable &&
+            this.zmodemBatchFiles.length >= 2 && !this.xmodemBusy && !this.changingBaud &&
+            !this.tabClosing && !this.logBrowseMode && !this.alternateScreenActive && !this.recovering && !this.recoveryOperation
+    }
     get zmodemReceiveAvailable (): boolean { return this.ymodemReceiveAvailable }
     payloadPanelOpen = false
     payloadMode: 'text'|'hex' = 'text'
@@ -296,6 +303,7 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
 
     private closeCurrentSession (): Promise<void> {
         this.cancelPacedSend('Serial connection changing')
+        this.zmodemBatchFiles = []
         const session = this.session
         if (session) {
             // Detach old callbacks before close: they must not clear a new session.
@@ -596,6 +604,18 @@ export class SerialTabComponent extends ConnectableTerminalTabComponent<SerialPr
         this.xmodemStatus = file && !this.xmodemFile ? 'Choose a non-empty file up to 64 MiB.' : ''
     }
 
+    chooseZmodemBatchFiles (event: Event): void {
+        const input = event.target as HTMLInputElement
+        if (this.xmodemBusy) return
+        const files = Array.from(input.files ?? [])
+        input.value = '' // Explicit list below; permits selecting the same file set again.
+        const valid = files.length >= 2 && files.length <= 16 &&
+            files.every(file => Number.isSafeInteger(file.size) && file.size > 0) &&
+            files.reduce((total, file) => total + file.size, 0) <= 64 * 1024 * 1024
+        this.zmodemBatchFiles = valid ? files : []
+        this.xmodemStatus = !valid && files.length ? 'Select 2 to 16 non-empty files totalling up to 64 MiB.' : ''
+    }
+
     async startXmodem (): Promise<void> {
         const session = this.session
         const file = this.xmodemFile
@@ -769,6 +789,85 @@ Mode: ZMODEM CRC16/32, segmented single file (1 byte to 64 MiB, maximum 2 hours)
         }
     }
 
+    async startZmodemBatchUpload (): Promise<void> {
+        const session = this.session, endpoint = this.quickCommandEndpoint, selection = this.zmodemBatchFiles
+        if (!session || !endpoint || !this.zmodemBatchUploadAvailable) return
+        const generation = this.sessionGeneration, safety = this.inputSafetyGeneration
+        const files = selection.map(file => ({ file, name: file.name, size: file.size, lastModified: file.lastModified }))
+        this.cancelPacedSend('ZMODEM batch preparing')
+        this.activeBatchSelection = selection
+        this.xmodemSession = session
+        const operation = ++this.xmodemGeneration
+        this.xmodemSent = 0
+        const total = files.reduce((n, file) => n + file.size, 0)
+        this.xmodemTotal = total
+        this.xmodemStatus = 'Preparing ZMODEM batch…'
+        const ownsUI = () => !this.tabClosing && this.xmodemSession === session && this.xmodemGeneration === operation
+        const ownsSession = () => ownsUI() && this.session === session && this.sessionGeneration === generation && this.quickCommandEndpoint === endpoint && session.open
+        let lease: ReturnType<SerialSession['reserveZmodemBatchUpload']> | undefined
+        const snapshots: Uint8Array[] = [], fingerprints: string[] = []
+        let invalidated = false, armed = false
+        const clearSelection = () => { if (this.zmodemBatchFiles === selection) this.zmodemBatchFiles = [] }
+        const blur = this.blurred$.subscribe(() => {
+            invalidated = true
+            clearSelection()
+            if (!armed) lease?.release()
+            else session.cancelXmodem()
+        })
+        const canArm = () => ownsSession() && this.hasFocus && !invalidated && !this.logBrowseMode && !this.alternateScreenActive &&
+            this.inputSafetyGeneration === safety && this.zmodemBatchFiles === selection && selection.length === files.length &&
+            files.every((entry, i) => selection[i] === entry.file && entry.file.name === entry.name &&
+                entry.file.size === entry.size && entry.file.lastModified === entry.lastModified) && lease?.isCurrent() === true
+        const cancelled = () => { if (ownsUI()) this.xmodemStatus = 'ZMODEM batch cancelled; no bytes sent.' }
+        try {
+            // Reservation validates safe unique names, exact sizes and aggregate limit before reads.
+            lease = session.reserveZmodemBatchUpload(files.map(({ name, size }) => ({ name, size })))
+            for (const entry of files) {
+                const buffer = await entry.file.arrayBuffer()
+                if (!canArm()) { cancelled(); return }
+                if (buffer.byteLength !== entry.size) throw new Error('Selected file size changed while reading.')
+                const bytes = Uint8Array.from(new Uint8Array(buffer))
+                snapshots.push(bytes)
+                const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('')
+                if (!canArm()) { cancelled(); return }
+                fingerprints.push(hash)
+            }
+            // One digest binds ordered names, sizes and private immutable file bytes.
+            const manifest = files.map((file, i) => [file.name, file.size, fingerprints[i]])
+            const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(manifest)))), b => b.toString(16).padStart(2, '0')).join('')
+            if (!canArm()) { cancelled(); return }
+            const confirmation = await this.platform.showMessageBox({
+                type: 'warning', message: 'Upload selected files over ZMODEM?',
+                detail: `Session: ${endpoint} at ${lease.baudRate} baud
+Files: ${files.length}, ${total} bytes
+${files.map(file => file.name + ' (' + file.size + ' bytes)').join('\n')}
+Batch SHA-256: ${digest}
+Mode: ZMODEM CRC16/32, one explicit batch, maximum 2 hours. Start a compatible receiver manually. No shell or boot command will be sent. Existing-file protection is requested, but the remote receiver controls its filesystem. Refusal, cancellation or uncertain completion stops the remaining queue and closes this serial session; completed or partial remote files may remain.`,
+                buttons: ['Cancel', 'Upload batch'], defaultId: 0, cancelId: 0,
+            })
+            if (!canArm() || confirmation.response !== 1) { cancelled(); return }
+            // Final validation directly precedes synchronous transfer lease transition.
+            armed = true
+            this.xmodemStatus = 'Waiting for a fresh ZMODEM receiver…'
+            const result = await lease.send(snapshots, ack => {
+                if (ownsSession()) { this.xmodemSent = ack; this.xmodemStatus = 'ZMODEM batch uploading (acknowledged data)…' }
+            })
+            if (ownsUI()) {
+                this.xmodemSent = result.acknowledged
+                this.xmodemStatus = result.status === 'success' ? (ownsSession() ? 'ZMODEM batch acknowledged by receiver.' : 'Upload interrupted; verify the remote files before retrying.')
+                    : result.status + ': ' + (result.error ?? '') + (result.requiresClose ? ' Queue stopped. Reconnect and verify remote files before retrying.' : '')
+            }
+        } catch (error) {
+            if (ownsUI()) this.xmodemStatus = String(error.message ?? error)
+        } finally {
+            blur.unsubscribe(); lease?.release()
+            for (const snapshot of snapshots) snapshot.fill(0)
+            clearSelection()
+            if (this.activeBatchSelection === selection) this.activeBatchSelection = undefined
+            if (this.xmodemSession === session && this.xmodemGeneration === operation) this.xmodemSession = null
+        }
+    }
+
     async startXmodemReceive (): Promise<void> {
         const session = this.session
         const endpoint = this.quickCommandEndpoint
@@ -844,13 +943,14 @@ Start the remote sender manually before receiving. This sends protocol control b
         }
     }
 
-    yReceiveLauncherKey (event: KeyboardEvent, zUpload: boolean | 'receive' = false): void {
+    yReceiveLauncherKey (event: KeyboardEvent, zUpload: boolean | 'receive' | 'batch' = false): void {
         const activation = event.key === 'Enter' || event.key === ' '
         if (event.type === 'keyup') {
             if (yReceiveActivateOnRelease.has(event)) {
                 yReceiveActivateOnRelease.delete(event)
                 event.stopPropagation()
-                if (zUpload === 'receive') void this.startZmodemReceive()
+                if (zUpload === 'batch') void this.startZmodemBatchUpload()
+                else if (zUpload === 'receive') void this.startZmodemReceive()
         else if (zUpload) void this.startZmodemUpload()
                 else void this.startYmodemReceive()
             }
@@ -875,9 +975,10 @@ Start the remote sender manually before receiving. This sends protocol control b
             yReceivePending = { id, token }
         }
     }
-    yReceiveLauncherClick (zUpload: boolean | 'receive' = false): void {
+    yReceiveLauncherClick (zUpload: boolean | 'receive' | 'batch' = false): void {
         if (yReceiveHeldKeys.size) return
-        if (zUpload === 'receive') void this.startZmodemReceive()
+        if (zUpload === 'batch') void this.startZmodemBatchUpload()
+        else if (zUpload === 'receive') void this.startZmodemReceive()
                 else if (zUpload) void this.startZmodemUpload()
         else void this.startYmodemReceive()
     }
@@ -1040,6 +1141,7 @@ Start the remote sender manually before receiving. This sends protocol control b
         if (this.xmodemSaving) return
         const session = this.xmodemSession
         if (!session) return
+        if (this.activeBatchSelection === this.zmodemBatchFiles) this.zmodemBatchFiles = []
         if (session.isTransferActive) {
             session.cancelXmodem()
             this.xmodemStatus = 'Cancelling…'
