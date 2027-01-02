@@ -56,7 +56,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    // Dedicated supplemental gate: exact same clipboard fixture, fresh zero-peer
    // state and native helpers. This is not a substitute for Workbench history.
    assert.deepEqual(await connections(),[])
-   evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce})
+   evidence.rc33Clipboard=await verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,progress:async value=>{if(evidenceDir)await writeFile(join(evidenceDir,'rc33-clipboard-native-progress.json'),JSON.stringify(value,null,2))}})
    evidence.checks.rc33NativeClipboardControlCancelApproveSingleTX=true
    evidence.checks.rc33NativeClipboardTerminatorAndStaleApprovalZeroTX=true
    const peers=await connections()

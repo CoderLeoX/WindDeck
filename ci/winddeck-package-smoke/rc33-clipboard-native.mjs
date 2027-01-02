@@ -5,7 +5,7 @@ import {delay} from './smoke-lib.mjs'
 
 // Windows OS clipboard, actual released keyboard chord, actual native
 // confirmation and synthetic isolated SSH bytes. Never use real endpoints.
-export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,mode='fixed'}){
+export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,mode='fixed',progress=async()=>{}}){
  assert.equal(process.platform,'win32')
  const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async s=>[s,await tx(s)])))
  const open=async g=>{const prev=await connections();await click(launch(g),2);const s=await wait('clipboard fresh synthetic '+g,async()=>{const diff=(await connections()).filter(x=>!prev.includes(x));return diff.length===1&&diff[0].startsWith(g)?diff[0]:null});await ready(s);await focusS(s);assert.equal(await cdp.eval(`(()=>{window.__wdClipPanes??={};window.__wdClipPanes[${JSON.stringify(s)}]=${pane(s)};return !!window.__wdClipPanes[${JSON.stringify(s)}]})()`),true);return s}
@@ -20,7 +20,11 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
  await cdp.eval('document.querySelector("profile-tree .profile-tree").scrollTop=0')
  const a=await open('A'),b=await open('B')
  const base={[a]:await tx(a),[b]:await tx(b)}
- const witness=async()=>{for(const s of [a,b])await exact(s,base[s]);for(const s of prior)await exact(s,priorTx[s])}
+ const diagnostics={stage:'peers-open',peers:[a,b],nativeDialogs:[],eventWitnesses:[],triggerWitnesses:[],wire:[]}
+ const persist=async stage=>{diagnostics.stage=stage;await progress(diagnostics)}
+ await persist('peers-open')
+ const witness=async()=>{for(const s of [a,b,...prior]){const expected=base[s]??priorTx[s],actual=await tx(s);diagnostics.wire.push({peer:s,expectedBytes:expected.length,actualBytes:actual.length,matchesAtCapture:expected.equals(actual)});await persist('checking-wire');await exact(s,expected)}}
+
  const anchor=s=>`window.__wdClipPanes[${JSON.stringify(s)}]`,terminal=s=>`(${anchor(s)})?.querySelector('.xterm-helper-textarea')`
  const focus=async s=>{
   // Select exact existing tab via verified saved profile badge (no launch),
@@ -39,12 +43,13 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
  }
  const trigger=async(s,payload)=>{
   await focus(s);await clipboard(payload)
-  assert.equal(await cdp.eval(`(()=>{const e=${terminal(s)};if(!e||e!==document.activeElement)return false;window.__wdPasteEvents=[];window.__wdPasteWatch=v=>{if(v.type==='paste'||v.code==='KeyV')window.__wdPasteEvents.push({type:v.type,trusted:v.isTrusted,target:v.target===e,ctrl:v.ctrlKey??null,shift:v.shiftKey??null})};for(const k of ['paste','keydown','keyup'])document.addEventListener(k,window.__wdPasteWatch,true);return true})()`),true)
+  assert.equal(await cdp.eval(`(()=>{const e=${terminal(s)};if(!e||e!==document.activeElement)return false;window.__wdPasteEvents=[];window.__wdPasteWatch=v=>{window.__wdPasteEvents.push({type:v.type,trusted:v.isTrusted,target:v.target===e,active:document.activeElement===e,key:v.key??null,code:v.code??null,keyCode:v.keyCode??null,ctrl:v.ctrlKey??null,shift:v.shiftKey??null})};for(const k of ['paste','keydown','keyup'])window.addEventListener(k,window.__wdPasteWatch,true);return true})()`),true)
+  await persist('focused-exact-textarea-before-native-trigger')
   const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc33-clipboard-send-hotkey.ps1',import.meta.url)),'-OwnerPid',String(app.pid)],{windowsHide:true,timeout:15000})
-  const result=JSON.parse(stdout.trim());assert.ok(result.pass&&result.ownedForeground)
+  const result=JSON.parse(stdout.trim());diagnostics.triggerWitnesses.push(result);await persist('native-keyboard-triggered');assert.ok(result.pass&&result.ownedForeground&&result.scanCodes?.length===3&&result.scanCodes.every(n=>n>0))
  }
- const events=async()=>{const r=await cdp.eval(`(()=>{const x=window.__wdPasteEvents;for(const k of ['paste','keydown','keyup'])document.removeEventListener(k,window.__wdPasteWatch,true);return x})()`);assert.ok(r.some(x=>x.type==='keydown'&&x.trusted&&x.target&&x.ctrl&&x.shift),'missing actual CtrlShiftV target witness');return r}
- const native=async(action,kind,marker)=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc33-control-paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',marker,'-Action',action,'-Kind',kind],{windowsHide:true,timeout:25000});const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.defaultCancel&&r.matchingCommandText&&r.kind===kind);return r}
+ const events=async()=>{const r=await cdp.eval(`(()=>{const x=window.__wdPasteEvents;for(const k of ['paste','keydown','keyup'])window.removeEventListener(k,window.__wdPasteWatch,true);return x})()`);diagnostics.eventWitnesses.push(r);await persist('captured-actual-events-before-assert');assert.ok(r.some(x=>x.type==='keydown'&&x.code==='KeyV'&&x.trusted&&x.target&&x.ctrl&&x.shift),'missing actual CtrlShiftV target witness');return r}
+ const native=async(action,kind,marker)=>{const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc33-control-paste-native-confirm.ps1',import.meta.url)),'-OwnerPid',String(app.pid),'-CommandText',marker,'-Action',action,'-Kind',kind],{windowsHide:true,timeout:25000});const r=JSON.parse(stdout.trim());diagnostics.nativeDialogs.push(r);await persist('observed-native-dialog-'+action);assert.ok(r.pass&&r.defaultCancel&&r.matchingCommandText&&r.kind===kind);return r}
  const marker='WD_PASTE_'+nonce
  const payload=marker+'\x03safe'
  const framed=p=>Buffer.from('\x1b[200~'+p+'\x1b[201~')
