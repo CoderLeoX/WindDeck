@@ -10,7 +10,7 @@ permissions:
   actions: read
 env:
   WINDDECK_REQUIRE_CONTEXT_LOG_FORMAT: '1'
-  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
+  WD_BINDING_SHA256: '9419026fd412535931ad2f21945cd60a4a7d3f00378eab98015fd5e8130938e8'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
