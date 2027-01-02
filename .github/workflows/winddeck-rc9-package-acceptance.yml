@@ -90,7 +90,7 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'rc24-local-form-native-focus.ps1'='398d26c82ee46d51a1c0633b614992e98fe91a582dfd6c8db0d352752a331181'
+              'rc24-local-form-native-focus.ps1'='c2cf24ffea89df7fab5efbe25a7486ab5000e4a749ef851f5f29884f7f1f505a'
               'rc35-36-layout-native.mjs'='087de7c913270af5426dc7e5f8673cf18279213848e5c4e14b1344f778ec6219'
               'rc34-navigator-connect-native.ps1'='2d4833b8c8a2144c0f03697c3e656a24417c5ac4080614d9ba5fc4a6f5872b14'
               'rc34-search-native.mjs'='1369b409ef3541f735fd7d12462377076c031655081142c8fb4801286cb3ede7'

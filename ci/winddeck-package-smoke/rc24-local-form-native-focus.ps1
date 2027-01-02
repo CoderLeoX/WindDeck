@@ -48,11 +48,11 @@ public static class Rc24OwnedForeground {
   }
   return false;
  }
- public static int ClickCaption(IntPtr target,IntPtr expectedCurrent,Point p){
-  if(Foreground()!=expectedCurrent || !IsWindow(target)||!ExactCaption(target,p.X,p.Y)||(GetAsyncKeyState(1)&0x8000)!=0)return 0;
+ public static int ClickCaption(IntPtr target,IntPtr expectedCurrent,Point p,uint targetOwner,uint currentOwner){
+  if(Foreground()!=expectedCurrent || !IsWindow(target)||Owner(target)!=targetOwner||Owner(expectedCurrent)!=currentOwner||!ExactCaption(target,p.X,p.Y)||(GetAsyncKeyState(1)&0x8000)!=0)return 0;
   if(!SetCursorPos(p.X,p.Y))return 0;
   Point actual;
-  if(!GetCursorPos(out actual)||actual.X!=p.X||actual.Y!=p.Y||Foreground()!=expectedCurrent||!ExactCaption(target,p.X,p.Y))return 0;
+  if(!GetCursorPos(out actual)||actual.X!=p.X||actual.Y!=p.Y||Foreground()!=expectedCurrent||Owner(target)!=targetOwner||Owner(expectedCurrent)!=currentOwner||!ExactCaption(target,p.X,p.Y))return 0;
   // Exactly one real physical left click on the exact verified nonclient caption.
   mouse_event(0x0002,0,0,0,UIntPtr.Zero);try{}finally{mouse_event(0x0004,0,0,0,UIntPtr.Zero);}
   return 1;
@@ -115,7 +115,7 @@ function Click-OwnedCaption([string]$phase,[IntPtr]$wanted,[IntPtr]$current,[Int
  $point=New-Object 'Rc24OwnedForeground+Point'
  if(![Rc24OwnedForeground]::FindCaption($wanted,[ref]$point)){$null=Record-Phase ($phase+'-no-caption') $appTarget $temporaryTarget 'no-click';return $false}
  # Revalidate HWND ownership and hit immediately inside the physical click helper.
- if([Rc24OwnedForeground]::ClickCaption($wanted,$current,$point) -ne 1){$null=Record-Phase ($phase+'-refused') $appTarget $temporaryTarget 'no-click';return $false}
+ if([Rc24OwnedForeground]::ClickCaption($wanted,$current,$point,[uint32]$PID,[uint32]$appPid) -ne 1){$null=Record-Phase ($phase+'-refused') $appTarget $temporaryTarget 'no-click';return $false}
  $null=Record-Phase ($phase+'-clicked') $appTarget $temporaryTarget 'exact-native-caption-physical-click'
  return $true
 }
@@ -132,16 +132,22 @@ try {
  $form.TopMost=$true
  $null=$form.Handle
  $temporary=[Rc24OwnedForeground]::GetAncestor($form.Handle,2)
- if($temporary -eq [IntPtr]::Zero -or [int][Rc24OwnedForeground]::Owner($temporary) -ne $PID){throw 'Temporary window not owned by exact helper'}
- if([Rc24OwnedForeground]::Foreground() -ne $target -or (Assert-OwnedTarget $target) -ne $targetPid){throw 'Exact app lost foreground before own interruption'}
- $null=Record-Phase 'own-temporary-created' $target $temporary
- $form.Show();$form.Activate()
- if([Rc24OwnedForeground]::Foreground() -eq $target){$null=[Rc24OwnedForeground]::Raise($temporary,$target)}
+ if($temporary -eq [IntPtr]::Zero -or $temporary -eq $target -or [int][Rc24OwnedForeground]::Owner($temporary) -ne $PID){throw 'Temporary window not owned by exact helper'}
+ # The actual v5 native failure proved creating the own Form.Handle can
+ # itself acquire foreground. Accept only those two exact owned windows,
+ # never a third-party foreground; initial exact app was already observed.
+ $createdForeground=Record-Phase 'own-temporary-created' $target $temporary
+ if(($createdForeground -ne $target -and $createdForeground -ne $temporary) -or (Assert-OwnedTarget $target) -ne $targetPid -or [int][Rc24OwnedForeground]::Owner($temporary) -ne $PID){throw 'Unexpected foreground before exact own interruption'}
+ if([Rc24OwnedForeground]::Foreground() -ne $createdForeground){throw 'Foreground changed before own temporary Show'}
+ if(!$form.Visible -and ![Rc24OwnedForeground]::IsWindowVisible($temporary)){$form.Show()}
+ $beforeActivation=[Rc24OwnedForeground]::Foreground()
+ if($beforeActivation -ne $target -and $beforeActivation -ne $temporary){$null=Record-Phase 'own-temporary-show-unexpected' $target $temporary;throw 'Unexpected foreground after own temporary Show'}
+ if($beforeActivation -eq $target){$form.Activate();if([Rc24OwnedForeground]::Foreground() -eq $target){$null=[Rc24OwnedForeground]::Raise($temporary,$target)}}
  if(!(Wait-ExactForeground 'own-temporary-acquire' $temporary $target $target $temporary 600)){
   if(!(Click-OwnedCaption 'own-temporary' $temporary $target $target $temporary $targetPid)){throw 'Own temporary foreground could not be acquired without unsafe click'}
   if(!(Wait-ExactForeground 'own-temporary-after-click' $temporary $target $target $temporary)){throw 'Own temporary exact foreground acquisition timed out'}
  }
- if([int][Rc24OwnedForeground]::Owner($temporary) -ne $PID){throw 'Focus interruption ownership changed'}
+ if([int][Rc24OwnedForeground]::Owner($temporary) -ne $PID -or ![Rc24OwnedForeground]::IsWindowVisible($temporary)){throw 'Visible exact own focus interruption ownership changed'}
  # Keep interruption long enough to deliver a genuine native window blur.
  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 175
  if((Assert-OwnedTarget $target) -ne $targetPid -or [Rc24OwnedForeground]::Foreground() -ne $temporary){throw 'Wrong app/temporary foreground before exact return'}
@@ -150,7 +156,7 @@ try {
  # this exact own temporary. Dispose it now as the primary user-equivalent return,
  # rather than requiring SetForegroundWindow to foreground an app while the
  # temporary remains alive (blocked under Windows foreground policy).
- if((Record-Phase 'own-temporary-close-request' $target $temporary 'dispose-own-foreground') -ne $temporary){throw 'Exact own temporary lost foreground before disposal'}
+ if((Record-Phase 'own-temporary-close-request' $target $temporary 'dispose-own-foreground') -ne $temporary -or $temporary -eq [IntPtr]::Zero -or [int][Rc24OwnedForeground]::Owner($temporary) -ne $PID){throw 'Exact own temporary lost foreground before disposal'}
  $form.Close();$form.Dispose()
  if(!$form.IsDisposed){throw 'Exact own temporary disposal failed'}
  if(!(Wait-ExactForeground 'own-app-return-after-dispose' $target $temporary $target $temporary 5000 $true)){throw 'Exact original app foreground return after own temporary disposal timed out'}
@@ -158,9 +164,28 @@ try {
  $proof=[pscustomobject]@{pass=$true;exactAppBefore=$true;temporaryOwned=$true;actualOwnForeground=$true;exactAppAfter=$true;ownerPid=$OwnerPid;targetPid=$targetPid;temporaryPid=$PID;distinctTemporary=($temporary -ne $target);nativeFocusInterruption=$true}
 }finally{
  if($form -and !$form.IsDisposed){
-  # On failure only close our own window; no pointer/keys are sent to any app.
-  $null=Record-Phase 'failure-own-temporary-cleanup' $target $temporary 'dispose-own-window'
-  $form.Close();$form.Dispose()
+  # On failure dispose only our own window. If a third-party window now
+  # owns foreground, never activate any window and require that exact foreign
+  # HWND/PID to remain unchanged after disposing our inactive helper.
+  $cleanupBefore=Record-Phase 'failure-own-temporary-cleanup' $target $temporary 'dispose-own-window'
+  $foreign=($cleanupBefore -ne [IntPtr]::Zero -and $cleanupBefore -ne $target -and $cleanupBefore -ne $temporary)
+  if($foreign){
+   $foreignPid=[int][Rc24OwnedForeground]::Owner($cleanupBefore)
+   $form.Dispose()
+   $cleanupAfter=Record-Phase 'failure-foreign-foreground-observed' $target $temporary 'dispose-own-inactive-only'
+   if($cleanupAfter -ne $cleanupBefore -or [int][Rc24OwnedForeground]::Owner($cleanupAfter) -ne $foreignPid){throw 'Unexpected third-party foreground changed during own inactive cleanup; no activation was attempted'}
+   $null=Record-Phase 'failure-foreign-foreground-unchanged' $target $temporary 'no-activation'
+  }elseif($temporary -ne [IntPtr]::Zero -and $cleanupBefore -eq $temporary -and [int][Rc24OwnedForeground]::Owner($temporary) -eq $PID){
+   $form.Close();$form.Dispose()
+  }else{
+   # Our helper is inactive; never Close or activate an app. Preserve the
+   # exact observed nonzero foreground, including the original app, on disposal.
+   $observedPid=if($cleanupBefore -ne [IntPtr]::Zero){[int][Rc24OwnedForeground]::Owner($cleanupBefore)}else{0}
+   $form.Dispose()
+   $cleanupAfter=Record-Phase 'failure-inactive-cleanup-observed' $target $temporary 'dispose-own-inactive-only'
+   if($cleanupBefore -ne [IntPtr]::Zero -and ($cleanupAfter -ne $cleanupBefore -or [int][Rc24OwnedForeground]::Owner($cleanupAfter) -ne $observedPid)){throw 'Observed foreground changed during own inactive cleanup; no activation was attempted'}
+   $null=Record-Phase 'failure-inactive-cleanup-no-activation' $target $temporary 'no-activation'
+  }
  }
  $null=Record-Phase 'final-observed-foreground' $target $temporary
 }
