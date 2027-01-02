@@ -10,7 +10,7 @@ permissions:
   actions: read
 env:
   WINDDECK_REQUIRE_CONTEXT_LOG_FORMAT: '1'
-  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
+  WD_BINDING_SHA256: '9419026fd412535931ad2f21945cd60a4a7d3f00378eab98015fd5e8130938e8'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -1047,11 +1047,11 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'rc34-sftp-copy-menu.ps1'='2ab0ff946fe346732b7235f281b7075d3b971f5797f11758e1637dc90725d061'
-              'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
+              'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'sftp-completion-fixture.py'='bf8a9e5368adfd29b1afb44888bb35ce0c3fc474a832b4bededb9043287ac3c9'
               'sftp-completion-host-test.py'='57580e5436c353bfa3a6376bb297e22840e6c154246d5554e7051b549cc754f1'
               'sftp-completion-native-confirm.ps1'='9c9a3fdefe29a98b6f0aa290e15540695a7ac8b67c72b16e8f36ac19f6f90c1d'
-              'sftp-completion-gui.mjs'='8f748b6efbef282ef622386037a91cd2a75c35040012ed171d93fe2384bfd668'
+              'sftp-completion-gui.mjs'='9d3ac2ed36aa0378891c652a81c2e693797bb5fadaa0aff9db9086f2633f8c50'
               'sftp-completion-gui.test.mjs'='a796a4d4e60a847f273f8de7a56c14a2f369499651ad27dcda5e38103ebedd02'
               'sftp-completion-smoke.mjs'='810ae01975cc30dca5fc6027e770e37eb5bf7bf86246751bb50fbad186065975'
               'sftp-native-confirm.ps1'='8102777f360ad1fc2ba1760c7d9f9af950ada0cdee757e244deeffb342eeb375'
@@ -1088,6 +1088,7 @@ jobs:
           if(!$s.gui.sftp.completion.pass -or !$completed.pass -or $completed.zeroUploadPending.progress -ne 0 -or $completed.zeroUploadPending.tone -ne 'info' -or $completed.zeroDownloadPending.progress -ne 0 -or $completed.zeroDownloadPending.tone -ne 'info' -or $completed.zeroUploadSuccess.progress -ne 100 -or $completed.zeroUploadSuccess.tone -ne 'success' -or $completed.zeroDownloadSuccess.progress -ne 100 -or $completed.zeroDownloadSuccess.tone -ne 'success' -or $completed.lastBlockPending.progress -ne 99 -or $completed.lastBlockPending.tone -ne 'info' -or !$completed.cancelNoticeNamesDestination -or $completed.failedTransfer.progress -ne 99 -or $completed.failedTransfer.tone -ne 'danger' -or $completed.partialBytes -ne 32 -or !$completed.partialRetained -or !$completed.exclusiveCollisionPreserved -or $completed.remoteCloseFailureTested -ne $false){throw 'Missing actual SFTP completion/error/cancel evidence'}
           $copy=$completed.rc34PathCopy
           if(!$copy.pass -or !$copy.exactNativeClipboard -or !$copy.noRemoteOperations -or !$copy.zeroShellTX -or $copy.stages.Count -ne 3 -or ($copy.stages.kind -join ',') -cne 'directory,Plain,Shell' -or $copy.stages[0].text -cne '/' -or $copy.stages[1].text -cne "/remote file's name.txt" -or $copy.stages[2].text -cne "'/remote file'\''s name.txt'"){throw 'Missing exact RC34 SFTP native clipboard bytes'}
+          if(!$copy.geometry.restored -or !$copy.geometry.initialProbe.probe -or $copy.geometry.stages.Count -ne 2 -or @($copy.geometry.stages | Where-Object {!$_.withinPhysical}).Count -ne 0 -or !(Test-Path (Join-Path $evidence 'sftp-native-display-fit.json'))){throw 'Missing exact native physical screen fit/restoration evidence'}
           foreach($stage in @($copy.stages[1],$copy.stages[2])){if(!$stage.native.pass -or !$stage.native.nativeMenu -or !$stage.native.osMouseClick -or !$stage.mouse.exactForeground -or !$stage.mouse.exactWindowFromPoint -or !$stage.trusted.trusted -or !$stage.trusted.exact -or $stage.trusted.button -ne 2){throw 'Missing exact trusted SFTP right-click native context witness'}}
           if(!(Test-Path (Join-Path $evidence 'sftp-two-pane.png'))){throw 'Missing actual dual-pane screenshot'}
       - name: Preserve SFTP completion evidence
@@ -1374,7 +1375,7 @@ jobs:
               'interaction-peer.py'='e5620ab82170d477109ad863e3f69c08f96c1effa1a468e7218a151c518123d2'
               'interaction-gui.mjs'='553a7b8f5bc5df6ae4e4d8e5946865284698e25f048036d711724675b3e33008'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
-              'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
+              'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
               'interaction-smoke.mjs'='9f1706c2a7ee8de3051b91515a5013db35ae4900338a7c37941483e6e7a88bf0'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
