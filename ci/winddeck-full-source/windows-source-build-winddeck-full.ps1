@@ -86,7 +86,7 @@ try {
     Pin (Join-Path $work 'tabby-terminal/test/pasteLifecycleAngular.browser.mjs') '4a6ea2fcb51fd631e15d27ddc1dfbedc48a737875b1632ca78fc79d5803c4cec'
     Pin (Join-Path $work 'tabby-terminal/test/searchEscapeAnimation.browser.mjs') 'dc0b2f1e29935e040ef3d615ad716da2da5bd9daeb877cea7575540eb8552ad3'
     Pin (Join-Path $work 'tabby-terminal/test/sidebarWindowFocus.browser.mjs') 'd982ddc68c4204ee206d7cd8c430868aa3fbde834fdbe4dfe246ea711a0d3923'
-    Pin (Join-Path $work 'tabby-settings/test/multiHotkeyPointer.browser.mjs') '37d8bafc31b4c4557eec9887aed5996a60ff13f9fa0c702f44b655829eaa4946137'
+    Pin (Join-Path $work 'tabby-settings/test/multiHotkeyPointer.browser.mjs') '37d8bafc31b4c4557eec9887aed5996a60ff13f9fa0c702f44b655829eaa4946'
     Pin (Join-Path $work 'tabby-core/test/liveSessionRename.browser.mjs') 'e5c37290012d6bf9ab7a0ee55db1bd4ceaf490f685199dfad095893f964066b2'
     Pin (Join-Path $work 'tabby-terminal/test/pinnedMarkManager.browser.mjs') '763c75689e89f5642bc3670930c32affd9d70d2804785d1eef147ab7dfdadaaf'
     Pin (Join-Path $work 'tabby-terminal/test/quickBar.browser.mjs') 'c69764e755b94448b833106aaf7477583d6c4a71abffb900d7218c0e4e8084b6'
