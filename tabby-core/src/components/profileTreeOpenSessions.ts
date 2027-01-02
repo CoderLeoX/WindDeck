@@ -117,3 +117,43 @@ export function filterOpenSessionEntries<T> (entries: OpenSessionSearchEntry<T>[
         return terms.every(term => fields.includes(term))
     })
 }
+
+/** Group by exact live root identity, never by display title/profile name. */
+export interface OpenSessionGroup<T> {
+    root: T
+    entries: OpenSessionEntry<T>[]
+}
+
+export function groupOpenSessions<T> (entries: readonly OpenSessionEntry<T>[]): OpenSessionGroup<T>[] {
+    const byRoot = new Map<T, OpenSessionGroup<T>>()
+    for (const entry of entries) {
+        let group = byRoot.get(entry.root)
+        if (!group) {
+            group = { root: entry.root, entries: [] }
+            byRoot.set(entry.root, group)
+        }
+        group.entries.push(entry)
+    }
+    return [...byRoot.values()]
+}
+
+/** Local pointer reorder snapshot. It never invokes the tab drag/drop topology code. */
+export interface OpenRootReorder<T> {
+    source: T
+    roots: readonly T[]
+    pinned: readonly boolean[]
+}
+
+export function beginOpenRootReorder<T> (roots: readonly T[], source: T, pinned: (root: T) => boolean): OpenRootReorder<T>|undefined {
+    if (!roots.includes(source) || new Set(roots).size !== roots.length) { return undefined }
+    return { source, roots: [...roots], pinned: roots.map(pinned) }
+}
+
+export function resolveOpenRootReorder<T> (drag: OpenRootReorder<T>, roots: readonly T[], target: number, pinned: (root: T) => boolean): number|undefined {
+    const from = drag.roots.indexOf(drag.source)
+    if (from < 0 || !Number.isInteger(target) || target < 0 || target >= roots.length || target === from ||
+        roots.length !== drag.roots.length || roots.some((root, i) => root !== drag.roots[i] || pinned(root) !== drag.pinned[i])) { return undefined }
+    // Never cross pinned boundaries, including a malformed non-contiguous section.
+    if (roots.slice(Math.min(from, target), Math.max(from, target) + 1).some(root => pinned(root) !== drag.pinned[from])) { return undefined }
+    return target
+}
