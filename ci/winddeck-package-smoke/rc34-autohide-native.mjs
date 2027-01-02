@@ -4,8 +4,7 @@ import {delay} from './smoke-lib.mjs'
 
 // Independent, exact packaged app + live synthetic SSH peers. The existing
 // Dock gates remain unchanged; this gate restores pin/side/query before return.
-export async function verifyRC34AutoHide(cdp,{wait,dockTrustedClick,dockTo,activateFocus,key,q,layoutButton,layoutMenuItem,treeSearch,pane,focusS,connections,status,tx,exact,configFile,shot}){
- const evidence={checkpoints:[],trustedEscape:[]}
+export async function verifyRC34AutoHide(cdp,{wait,dockTrustedClick,dockTo,activateFocus,key,q,layoutButton,layoutMenuItem,treeSearch,pane,focusS,connections,status,tx,exact,configFile,shot,evidence={checkpoints:[],trustedEscape:[]}}){
  const rail=q('.workspace-sidebar-rail')
  const reveal=q('.workspace-sidebar-reveal'),pin=q('.workspace-sidebar-pin')
  const peerIds=await connections()
@@ -13,15 +12,31 @@ export async function verifyRC34AutoHide(cdp,{wait,dockTrustedClick,dockTo,activ
  const config=await readFile(configFile)
  const noTx=async()=>{assert.deepEqual(await connections(),peerIds);for(const s of peerIds){assert.equal((await status()).sessions[s].closed,false);await exact(s,before[s])}}
  const snapshot=()=>cdp.eval(`(()=>{const t=document.querySelector('profile-tree'),rail=${rail},main=document.querySelector('.window>.content.main'),a=${pane('A1')};if(!t||!main||!a)return null;const r=e=>{const v=e.getBoundingClientRect();return {x:v.x,y:v.y,w:v.width,h:v.height}};return {sameTree:t===window.__wdAutoTree,allPanes:window.__wdAutoPanes?.every(e=>e.isConnected),hidden:t.getAttribute('aria-hidden')==='true',inert:t.hasAttribute('inert'),overlay:t.classList.contains('workspace-sidebar-overlay'),rail:rail?r(rail):null,drawer:r(t),main:r(main),terminal:r(a.querySelector('.xterm-screen')),query:(${treeSearch})?.value,expanded:(${reveal})?.getAttribute('aria-expanded')??null,pin:localStorage.profileTreePinned??null,side:localStorage.profileTreeDockSide??null,revealFocus:document.activeElement===${reveal},terminalFocus:document.activeElement===a.querySelector('.xterm-helper-textarea'),layoutFocus:document.activeElement===${layoutButton}}})()`)
- const state=async(label,predicate)=>{const s=await wait(label,async()=>{const x=await snapshot();return x&&predicate(x)?x:null});assert.ok(s.sameTree&&s.allPanes);evidence.checkpoints.push({label,...s});return s}
+ const state=async(label,predicate,stableFit=false)=>{
+  const samples=[]
+  const s=await wait(label,async()=>{
+   const x=await snapshot();evidence.lastObserved={label,snapshot:x}
+   if(!x||!predicate(x)){samples.length=0;return null}
+   if(!stableFit)return x
+   // The rail flex layout updates before xterm's rate-limited rAF fit.
+   // Compare reveal against the fitted screen, not the old pinned grid.
+   const previous=samples.at(-1)
+   if(previous&&(Math.abs(x.main.w-previous.main.w)>=1||Math.abs(x.terminal.w-previous.terminal.w)>=1))samples.length=0
+   samples.push(x)
+   if(samples.length<3){await delay(100);return null}
+   evidence.fitSamples??=[];evidence.fitSamples.push({label,samples:[...samples]})
+   return x
+  })
+  assert.ok(s.sameTree&&s.allPanes);evidence.checkpoints.push({label,...s});return s
+ }
  const menu=async(label)=>{await dockTrustedClick(layoutButton,'Auto-hide Layout menu');await dockTrustedClick(layoutMenuItem(label),label)}
  assert.equal(await cdp.eval(`(()=>{window.__wdAutoTree=document.querySelector('profile-tree');window.__wdAutoPanes=[...document.querySelectorAll('ssh-tab')];return !!window.__wdAutoTree&&window.__wdAutoPanes.length===${peerIds.length}})()`),true)
- const initial=await state('pinned baseline',x=>!x.hidden&&!x.inert&&!x.rail)
+ const initial=await state('pinned baseline',x=>!x.hidden&&!x.inert&&!x.rail,true)
  await dockTrustedClick(treeSearch,'Auto-hide persistent query')
  await cdp.call('Input.insertText',{text:'WD-RC8-SAME'})
  await wait('real typed query',()=>cdp.eval(`(${treeSearch})?.value==='WD-RC8-SAME'&&document.activeElement===${treeSearch}`))
  await menu('Auto-hide session tree')
- const hidden=await state('hidden rail expands terminal',x=>x.hidden&&x.inert&&x.overlay&&!!x.rail&&x.expanded==='false'&&x.pin==='false'&&x.main.w>initial.main.w)
+ const hidden=await state('hidden rail expands terminal',x=>x.hidden&&x.inert&&x.overlay&&!!x.rail&&x.expanded==='false'&&x.pin==='false'&&x.main.w>initial.main.w&&x.terminal.w>initial.terminal.w+1,true)
  await cdp.eval(`(()=>{(${treeSearch})?.focus();return true})()`)
  assert.equal(await cdp.eval(`document.activeElement===${treeSearch}`),false,'inert tree accepted focus')
  await dockTrustedClick(reveal,'reveal left drawer')

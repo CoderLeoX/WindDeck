@@ -92,7 +92,7 @@ jobs:
           $fixtureHashes=[ordered]@{
               'rc34-navigator-connect-native.ps1'='2d4833b8c8a2144c0f03697c3e656a24417c5ac4080614d9ba5fc4a6f5872b14'
               'rc34-search-native.mjs'='4a4c1b64dc97381310224a5b8c896ace95cdcd8d5a99783f4197ee69dd41dd10'
-              'rc34-autohide-native.mjs'='cde4b3cf45d9b5f84018b21b744f8c290ee40076b00dcde82af15cd327306524'
+              'rc34-autohide-native.mjs'='3de6eb1b035ac153bb9dfcf3d013d45d26d591fdc3b5b316fce2d0d2a9cb902d'
               'rc33-clipboard-native.mjs'='03b1160b2f6b239e4d84a5bf4aac6499c718283239ebdf66c86e454d5a1e65a0'
               'rc33-clipboard-send-hotkey.ps1'='fdf4b2f9b991e4dbbf76323f0df4c5bc5964a62976eb806bbfbc6e6d06382175'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
@@ -105,7 +105,7 @@ jobs:
               'rc25-navigator-gui.mjs'='bbbcefe6dc15b533e867b24b0f14a12b87ff661e7a55a663884489136a490aa8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='5719575600e9f828fbf885c9cf87a64aca2daf1cd9776ef0b812ba975f57d14e'
+              'interaction-gui.mjs'='89cd6b843ecb5ba3e78f42fdf3ff83247b54c86c263d719bec580fe4fe3a1114'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
@@ -285,6 +285,10 @@ jobs:
           foreach($k in 'rc34NativeAutoHidePreservesViewportTreeAndHeldEscapeNoTX','rc34NativeAutoHideMirrorsFocusAndPinWithoutConfigChange','rc34NativeSearchAndMarkCapsInvalidRegexRecoveryNoTX','rc34NativeLogScanBoundedExactOwnedPagesAndNoTX','rc34NativeSavedSshConnectDefaultCancelAndExactEndpointNoTX'){if($r.gui.checks.$k -ne $true){throw "Missing RC34 gate $k"}}
           $auto=$r.gui.rc34Autohide
           if(!$auto.pass -or !$auto.zeroTX -or !$auto.configUnchanged -or $auto.expansion -le 0 -or [math]::Abs($auto.revealWidthDelta) -ge 1 -or [math]::Abs($auto.mirrorWidthDelta) -ge 1 -or $auto.checkpoints.Count -lt 10 -or $auto.trustedEscape.Count -lt 2){throw 'Missing RC34 actual Auto-hide viewport/held Escape witness'}
+          $fit=@($auto.fitSamples)
+          if($fit.Count -ne 2 -or $fit[0].label -cne 'pinned baseline' -or $fit[1].label -cne 'hidden rail expands terminal'){throw 'Missing stable actual fitted pinned/hidden viewport samples'}
+          foreach($phase in $fit){if($phase.samples.Count -ne 3){throw 'Incomplete actual fit stability samples'};foreach($sample in $phase.samples){if(!$sample.sameTree -or !$sample.allPanes -or [math]::Abs($sample.main.w-$phase.samples[0].main.w) -ge 1 -or [math]::Abs($sample.terminal.w-$phase.samples[0].terminal.w) -ge 1){throw 'Actual fit stability evidence drift'}}}
+          if($fit[1].samples[2].terminal.w -le ($fit[0].samples[2].terminal.w+1) -or $fit[1].samples[2].main.w -le $fit[0].samples[2].main.w){throw 'Hidden rail did not actually fit the enlarged terminal'}
           $cap=$r.gui.rc34Search
           if(!$cap.pass -or !$cap.zeroTX -or !$cap.literalCap -or !$cap.regexCap -or !$cap.markCap -or !$cap.invalidRecovery -or !$cap.restoredPreference -or $cap.actualReceivedRecords -ne 1100){throw 'Missing RC34 native search cap/recovery witness'}
           $scan=$r.gui.rc34LogScan
@@ -304,6 +308,11 @@ jobs:
           if(!$mark.closedByDefault -or !$mark.clipboardExact -or !$mark.zeroTX -or !$mark.otherPaneIndependent -or !$mark.viewportStable -or !$mark.cleared -or $mark.positiveLinkedTo -cne 'resumeOneExplicitTX'){throw 'Missing exact RC23 manager scope, focus, clipboard, viewport, and clear evidence'}
           if($mark.initial.rows.Count -ne 2 -or $mark.disabled.rows.Count -ne 2 -or $mark.enabled.rows.Count -ne 2 -or $mark.recolored.rows.Count -ne 2 -or $mark.returned.rows.Count -ne 2 -or $mark.added.rows.Count -ne 3 -or $mark.removed.rows.Count -ne 2){throw 'Missing exact RC23 per-pattern lifecycle rows'}
           if(($mark.initial.rows.text -join '|') -cne ($r.gui.rc20Mark.markers -join '|') -or $mark.initial.rows[0].color -cne 'rgb(163, 49, 49)' -or $mark.initial.rows[1].color -cne 'rgb(37, 92, 158)' -or $mark.disabled.rows[0].enabled -or $mark.disabled.rows[0].count -ne 0 -or !$mark.disabled.rows[1].enabled -or !$mark.enabled.rows[0].enabled -or $mark.enabled.rows[0].count -ne 1 -or $mark.recolored.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.recolored.rows[1].choice -cne 'Teal' -or $mark.returned.rows[1].color -cne 'rgb(0, 111, 119)' -or $mark.added.rows[2].choice -cne 'Blue' -or $mark.removed.rows[0].text -cne $mark.initial.rows[1].text -or $mark.removed.rows[1].text -cne $mark.added.rows[2].text -or $mark.painted.Count -ne 2 -or $mark.initialPainted.Count -ne 2 -or $mark.disabledPainted.Count -ne 2 -or $mark.enabledPainted.Count -ne 2){throw 'Incorrect exact RC23 mark color or lifecycle evidence'}
+          $badgeCycles=@($r.gui.savedBadgeCycles)
+          $badgeClicks=@($r.gui.dockClickWitnesses | Where-Object {$_.label -like 'cycle saved *'})
+          if($badgeCycles.Count -lt 1 -or $badgeClicks.Count -ne $badgeCycles.Count -or @($badgeCycles|Where-Object {$_.group -ceq 'B' -and $_.target -ceq 'B2' -and $_.active -ceq 'B2'}).Count -lt 1){throw 'Missing exact saved badge B2 viewport and trusted cycle evidence'}
+          foreach($cycle in $badgeCycles){if($cycle.group -cnotin @('A','B') -or $cycle.attempt -lt 1 -or $cycle.attempt -gt 5 -or !$cycle.before -or !$cycle.after.within){throw 'Saved badge cycle did not reach actual viewport target'}}
+          foreach($click in $badgeClicks){if(!$click.witness.trusted -or !$click.witness.within -or $click.witness.button -ne 0){throw 'Saved badge cycle lacks exact trusted pointer witness'}}
           $rc23display=$r.gui.rc23DisplayFit
           if(!$rc23display.initialProbe.probe -or !$rc23display.fitted -or !$rc23display.restored -or !$rc23display.after){throw 'RC23 disposable physical-display fit/restore witness missing'}
           $rc23order=$r.gui.rc23TabOrder;$rc23actions=@($rc23order.actions)
