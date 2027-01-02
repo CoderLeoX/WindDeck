@@ -300,7 +300,7 @@ jobs:
             foreach($k in 'x','y','width','height'){if([math]::Abs($f.original.bounds.$k-$f.after.bounds.$k) -gt 2 -or [math]::Abs($f.fit.target.$k-$f.fitted.bounds.$k) -gt 2){throw 'Hotkeys window geometry was not fitted/restored exactly'}}
             foreach($pt in @($f.points)){
               if(!$pt.withinPhysical -or !$pt.currentProbe.pass -or !$pt.currentProbe.probe -or $pt.currentProbe.targetHwnd -ne $f.initialProbe.targetHwnd -or $pt.currentProbe.ownerPid -ne $f.initialProbe.ownerPid){throw 'Hotkeys pointer outside exact owned physical window'}
-              foreach($r in @($f.physical,$pt.currentProbe.display.monitor,$pt.currentProbe.display.work,$pt.currentProbe.display.clip,$pt.currentProbe.display.virtual)){if($pt.mapping.point.x -lt $r.left -or $pt.mapping.point.x -ge $r.right -or $pt.mapping.point.y -lt $r.top -or $pt.mapping.point.y -ge $r.bottom){throw 'Hotkeys pointer outside monitor/work/clip/virtual bounds'}}
+              foreach($boundsRect in @($f.physical,$pt.currentProbe.display.monitor,$pt.currentProbe.display.work,$pt.currentProbe.display.clip,$pt.currentProbe.display.virtual)){if($pt.mapping.point.x -lt $boundsRect.left -or $pt.mapping.point.x -ge $boundsRect.right -or $pt.mapping.point.y -lt $boundsRect.top -or $pt.mapping.point.y -ge $boundsRect.bottom){throw 'Hotkeys pointer outside monitor/work/clip/virtual bounds'}}
             }
           }
           if($rem.physical.currentProbe.targetHwnd -ne $fits[0].initialProbe.targetHwnd -or $rem.physical.mapping.point.x -ne $fits[0].points[0].mapping.point.x -or $rem.physical.mapping.point.y -ne $fits[0].points[0].mapping.point.y){throw 'Clipboard removal physical pointer mismatch'}
