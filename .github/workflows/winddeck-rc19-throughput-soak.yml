@@ -1,14 +1,14 @@
 name: WindDeck RC33 immutable Windows sustained-throughput soak
 on:
   push:
-    branches: [rc33-lifecycle-ssh-60min-exact-soak]
+    branches: [rc33-search-focus-ssh60-exact]
     paths: ['.github/workflows/winddeck-rc19-throughput-soak.yml']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '769a65f9e8dd9fa975c293f189966a025aaa1541ab86ef50a645fbdd4567fff4'
+  WD_BINDING_SHA256: '6328ab24d5000b57b8d4a42f92dc6361397ae552d87e57606a1d84e1ede0d155'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -72,7 +72,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
           $hashes=[ordered]@{
-            'run-soak.ps1'='e82820f73b25046981eefe01dbc982dd4804ae8335cd03f2d32e10a4a7e386c6'
+            'run-soak.ps1'='510e7905493c5495eef68cdd6bd259b3915bfb280d21ed65ead7cdcb0886da65'
             'soak-peer.py'='15aef2d715529033e3f15ef83db4af0e3f899f7b30437edeae400f12216a4fb8'
             'soak-gui.mjs'='f66d8b6345ed287aea6e679771bf00b0b06bf7a014bfe72716e6a8c4a0891e9b'
             'soak-smoke.mjs'='f1f6098ecf90162846ea14f7aceecfad8e9e050f54f5afa98778a24eb1698de5'
@@ -108,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc33-lifecycle-actual-windows-throughput-soak
+          name: winddeck-rc33-search-focus-actual-windows-throughput-soak
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
