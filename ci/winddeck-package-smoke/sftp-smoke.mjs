@@ -107,9 +107,19 @@ async function runSftpAndConnection(cdp,info){
  const localButton=await poll(()=>cdp.eval(`(()=>{const candidates=[...document.querySelectorAll('sftp-panel .header button')].filter(e=>e.getClientRects().length&&!e.disabled&&e.innerText.trim()==='Local files');if(candidates.length!==1)return false;const e=candidates[0];if(e.getAttribute('aria-expanded')!=='false'||document.querySelector('sftp-panel .local-pane'))return false;e.scrollIntoView({block:'nearest',inline:'nearest'});window.__wdSftpLocalTarget=e;return true})()`),15000)
  assert.equal(localButton,true)
  const localHit=()=>cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget;if(!e?.isConnected||e.disabled||e.getAttribute('aria-expanded')!=='false'||document.querySelector('sftp-panel .local-pane'))return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return r.width>0&&r.height>0&&e.contains(document.elementFromPoint(x,y))?{x,y,w:r.width,h:r.height}:null})()`)
- const localP=await poll(localHit,15000);await cdp.call('Input.dispatchMouseEvent',{x:localP.x,y:localP.y,type:'mouseMoved',button:'none',buttons:0});await delay(150)
- const localQ=await localHit()
- assert.ok(localQ&&Math.abs(localQ.x-localP.x)<1&&Math.abs(localQ.y-localP.y)<1&&Math.abs(localQ.w-localP.w)<1&&Math.abs(localQ.h-localP.h)<1,'Local files exact hit changed during hover')
+ const sameHit=(a,b)=>!!a&&!!b&&['x','y','w','h'].every(k=>Math.abs(a[k]-b[k])<1)
+ const hoverWitness=[]
+ // Reacquire only the original DOM anchor; until settled, move pointer
+ // with no buttons. Never click or retry the toggle itself during a race.
+ const localQ=await poll(async()=>{
+  const before=await localHit();if(!before)return false
+  await cdp.call('Input.dispatchMouseEvent',{x:before.x,y:before.y,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+  const after=await localHit();await delay(75);const last=await localHit()
+  hoverWitness.push({before,after,last,stable:sameHit(before,after)&&sameHit(after,last)})
+  if(a.evidence)await writeFile(join(a.evidence,'sftp-local-pane-hover-witness.json'),JSON.stringify(hoverWitness,null,2))
+  return hoverWitness.at(-1).stable?last:false
+ },15000)
+ assert.ok(sameHit(localQ,await localHit()),'Local files exact target changed immediately before click')
  assert.equal(await cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget;if(!e?.isConnected)return false;window.__wdSftpLocalWitness=[];for(const type of ['mousedown','mouseup','click'])e.addEventListener(type,event=>window.__wdSftpLocalWitness.push({type:event.type,trusted:event.isTrusted,button:event.button,buttons:event.buttons,within:e.contains(event.target)}),{capture:true,once:true});return true})()`),true)
  phaseLog('open-local-pane-trusted-click')
  await cdp.call('Input.dispatchMouseEvent',{x:localQ.x,y:localQ.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
@@ -119,7 +129,7 @@ async function runSftpAndConnection(cdp,info){
  phaseLog('wait-local-pane-open')
  const localState=await poll(()=>cdp.eval(`(()=>{const e=window.__wdSftpLocalTarget,p=document.querySelector('sftp-panel .local-pane'),i=p?.querySelector('input[aria-label="Local directory"]');return e?.isConnected&&e.getAttribute('aria-expanded')==='true'&&p?.getClientRects().length&&i?.getClientRects().length&&!i.disabled?{expanded:true,pane:true}:false})()`),15000)
  assert.deepEqual(localState,{expanded:true,pane:true})
- const localOpenWitness={point:localQ,events:localWitness,state:localState}
+ const localOpenWitness={point:localQ,events:localWitness,state:localState,hoverWitness}
  phaseLog('fill-local-directory');await fill('sftp-panel input[aria-label="Local directory"]',sftpLocal)
  phaseLog('navigate-local-directory');await click('sftp-panel .local-pane button','Go')
  phaseLog('wait-local-list');await poll(()=>cdp.eval(`!!document.querySelector('sftp-panel .local-list')&&document.querySelector('sftp-panel .local-list').innerText.includes('source-local.bin')`),15000)

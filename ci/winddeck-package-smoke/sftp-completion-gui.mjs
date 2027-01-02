@@ -208,7 +208,7 @@ export async function verifySftpCompletionGui(cdp,{ appPid, exe, localRoot, peer
         evidence.exclusiveCollisionPreserved=true
         evidence.peerCompletionEvents=(await events()).filter(e=>e.startsWith('sftp-completion-'))
         await dismissTransferMenu(cdp)
-        evidence.rc34PathCopy=await verifyPathCopy(cdp,{appPid,exe,status})
+        evidence.rc34PathCopy=await verifyPathCopy(cdp,{appPid,exe,status,evidenceDir})
 
         evidence.pass=true
         if(evidenceDir)await writeFile(file(evidenceDir,'sftp-completion-gui.json'),JSON.stringify(evidence,null,2))
@@ -226,7 +226,7 @@ export async function verifySftpCompletionGui(cdp,{ appPid, exe, localRoot, peer
 
 // Real OS clipboard, right-click on exact visible remote item, then choose
 // the process-owned actual native menu item. All files and endpoints synthetic.
-async function verifyPathCopy(cdp,{appPid,exe,status}){
+async function verifyPathCopy(cdp,{appPid,exe,status,evidenceDir}){
     assert.equal(process.platform,'win32')
     const name="remote file's name.txt",path='/'+name
     const quoted="'/remote file'\\''s name.txt'"
@@ -239,6 +239,24 @@ async function verifyPathCopy(cdp,{appPid,exe,status}){
     const observe=async()=>{const current=await status();assert.deepEqual(current.events,before.events,'Clipboard action caused SFTP or shell operations');assert.deepEqual(current.copyMetrics,before.copyMetrics,'Clipboard opened remote metadata or sent shell TX')}
     const row=`[...document.querySelectorAll('sftp-panel .body .list-group-item')].find(e=>e.getAttribute('aria-label')===${js(name)})`
     const stages=[]
+    const windowState=()=>cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow();return {bounds:w.getBounds(),content:w.getContentBounds(),maximized:w.isMaximized(),fullscreen:w.isFullScreen(),width:innerWidth,height:innerHeight}})()`)
+    const equalBounds=(a,b)=>['x','y','width','height'].every(k=>Math.abs(a[k]-b[k])<=2)
+    const probeNative=async()=>{
+        const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Probe'],{windowsHide:true,timeout:15000})
+        const r=JSON.parse(stdout.trim());assert.ok(r.pass&&r.probe&&r.ownerPid>0&&r.targetHwnd);return r
+    }
+    const original=await windowState();assert.equal(original.maximized,false);assert.equal(original.fullscreen,false)
+    const initialProbe=await probeNative(),bounds=[initialProbe.display.monitor,initialProbe.display.work,initialProbe.display.virtual,initialProbe.display.clip]
+    const physical={left:Math.max(...bounds.map(r=>r.left))+8,top:Math.max(...bounds.map(r=>r.top))+8,right:Math.min(...bounds.map(r=>r.right))-8,bottom:Math.min(...bounds.map(r=>r.bottom))-8}
+    assert.ok(Object.values(physical).every(Number.isInteger)&&physical.right-physical.left>=640&&physical.bottom-physical.top>=360,'physical SFTP owned display/clip too small')
+    const fit=await cdp.eval(`(()=>{const r=require('@electron/remote'),w=r.getCurrentWindow(),safe=${js(physical)};const a=r.screen.screenToDipPoint({x:safe.left,y:safe.top}),b=r.screen.screenToDipPoint({x:safe.right,y:safe.bottom}),o=w.getBounds();const width=Math.min(o.width,b.x-a.x),height=Math.min(o.height,b.y-a.y);if(width<640||height<360)return null;const target={x:Math.max(a.x,Math.min(o.x,b.x-width)),y:Math.max(a.y,Math.min(o.y,b.y-height)),width,height};const changed=['x','y','width','height'].some(k=>target[k]!==o[k]);if(changed)w.setBounds(target);return {target,changed,dip:{left:a.x,top:a.y,right:b.x,bottom:b.y}}})()`)
+    assert.ok(fit,'could not safely fit exact SFTP disposable window')
+    const geometry={original,initialProbe,physical,fit,stages:[],restored:false}
+    const persist=async()=>{if(evidenceDir)await writeFile(file(evidenceDir,'sftp-native-display-fit.json'),JSON.stringify(geometry,null,2))}
+    try{
+    await persist()
+    geometry.fitted=await check('physical SFTP window fit settled',async()=>{const w=await windowState();return equalBounds(w.bounds,fit.target)&&Math.abs(w.width-w.content.width)<=3&&Math.abs(w.height-w.content.height)<=3?w:false})
+    await persist()
     await clip('WD_COPY_SENTINEL_DIR')
     await clickExpr(cdp,`document.querySelector('sftp-panel button[aria-label="Copy remote directory path"]')`,'copy exact directory path')
     await check('native directory clipboard exact root',async()=>await clip()==='/')
@@ -255,6 +273,15 @@ async function verifyPathCopy(cdp,{appPid,exe,status}){
         // WindowFromPoint helper to deliver one real physical OS right-click.
         const nativeWindow=await cdp.eval(`(()=>{const remote=require('@electron/remote'),w=remote.getCurrentWindow(),b=w.getContentBounds();if(Math.abs(b.width-innerWidth)>3||Math.abs(b.height-innerHeight)>3||Math.abs(w.webContents.getZoomFactor()-1)>.001||!w.isFocused()||!document.hasFocus())return null;return remote.screen.dipToScreenPoint({x:b.x+Math.round(${settled.x}),y:b.y+Math.round(${settled.y})})})()`)
         assert.ok(nativeWindow&&Number.isInteger(nativeWindow.x)&&Number.isInteger(nativeWindow.y),'Exact native right-click point mapping unavailable')
+        const currentProbe=await probeNative()
+        const within=r=>nativeWindow.x>=r.left&&nativeWindow.x<r.right&&nativeWindow.y>=r.top&&nativeWindow.y<r.bottom
+        const pointerGeometry={kind,point,settled,nativeWindow,currentProbe,withinPhysical:within(physical)&&[currentProbe.display.monitor,currentProbe.display.work,currentProbe.display.virtual,currentProbe.display.clip].every(within)}
+        geometry.stages.push(pointerGeometry);await persist()
+        assert.ok(pointerGeometry.withinPhysical&&currentProbe.targetHwnd===initialProbe.targetHwnd,'Native right-click point outside exact owned physical display; no click')
+        // Physical probe must not have moved the renderer hit; re-check the
+        // same semantic row immediately before issuing one guarded native click.
+        assert.equal(await cdp.eval(`(()=>{const e=${row};return !!e&&e.contains(document.elementFromPoint(${settled.x},${settled.y}))})()`),true)
+
         const {stdout:mout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./session-tree-native-right-click.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-X',String(nativeWindow.x),'-Y',String(nativeWindow.y)],{windowsHide:true,timeout:15000})
         const mouse=JSON.parse(mout.trim());assert.ok(mouse.pass&&mouse.nativeRightClick&&mouse.exactForeground&&mouse.exactWindowFromPoint)
         const {stdout}=await run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fileURLToPath(new URL('./rc34-sftp-copy-menu.ps1',import.meta.url)),'-OwnerPid',String(appPid),'-Exe',exe,'-Action',kind],{windowsHide:true,timeout:25000})
@@ -264,5 +291,10 @@ async function verifyPathCopy(cdp,{appPid,exe,status}){
         await check('native clipboard exact '+kind,async()=>await clip()===expected)
         await observe();stages.push({kind,text:expected,native,trusted,mouse,nativeWindow})
     }
-    return {pass:true,stages,exactNativeClipboard:true,noRemoteOperations:true,zeroShellTX:true,copyMetrics:before.copyMetrics}
+    }finally{
+        if(fit.changed)await cdp.eval(`(()=>{require('@electron/remote').getCurrentWindow().setBounds(${js(original.bounds)});return true})()`)
+        geometry.after=await check('exact original SFTP disposable window geometry restored',async()=>{const w=await windowState();return equalBounds(w.bounds,original.bounds)&&Math.abs(w.width-original.width)<=3&&Math.abs(w.height-original.height)<=3?w:false})
+        geometry.restored=true;await persist()
+    }
+    return {pass:true,stages,exactNativeClipboard:true,noRemoteOperations:true,zeroShellTX:true,copyMetrics:before.copyMetrics,geometry}
 }
