@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile,writeFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 const js=JSON.stringify
-export async function verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n}){
+export async function verifyRC33OneKey(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,q,text,shot,configFile,nonce,app,run,dockTrustedClick,ready,select,n,progress=async()=>{}}){
  const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async id=>[id,await tx(id)])))
  assert.ok(Object.values((await status()).sessions).every(s=>s.closed))
  const group='RC33 OneKey fixture '+nonce,marker='QUICKBAR_SMOKE_ESCAPE_'+nonce+'_ONEKEY'
@@ -19,7 +19,15 @@ export async function verifyRC33OneKey(cdp,{wait,click,key,command,status,contro
  const before=await readFile(configFile)
  await open();await sc(mb('Import group'),'import fixture');await fill(field('QuickBar group JSON'),js({kind:'winddeck.quickbar.group',version:1,group:original}),'fixture JSON')
  await sc(mb('Add to draft'),'append group');await sc(groupButton('Create one-key sequence'),'compose exact two commands')
- const checkDraft=()=>cdp.eval(`(()=>{const c=${card},rows=[...c?.querySelectorAll('.border-top')??[]];const r=rows.at(-1);if(rows.length!==3||!r)return false;const inputs=[...r.querySelectorAll('input')];return inputs.find(x=>x.type==='text'&&x.value===${js(title)})&&inputs.find(x=>x.type==='text'&&x.value===${js(encoded)})&&inputs.filter(x=>x.type==='checkbox')[0]?.checked===true&&inputs.filter(x=>x.type==='checkbox')[1]?.checked===false&&r.querySelector('code')?.textContent.trim()===${js(js(payload))}})()`) 
+ // The global editor renders the entire safety-labelled quickCommandPreview,
+ // not the bare JSON used by the local multi-line authoring component.
+ const expectedPreview='Escaped input (decoded, controls shown escaped): '+js(payload)
+ const expectedRows=[{title:'A',text:first,escaped:false,appendCR:true,preview:null},{title:'B',text:second,escaped:false,appendCR:true,preview:null},{title,text:encoded,escaped:true,appendCR:false,preview:expectedPreview}]
+ const checkDraft=async()=>{
+  const rows=await cdp.eval(`(()=>{const c=${card};return [...c?.querySelectorAll('.border-top')??[]].map(r=>{const inputs=[...r.querySelectorAll('input')],fields=inputs.filter(x=>x.type==='text'),checks=inputs.filter(x=>x.type==='checkbox');return {title:fields[0]?.value??null,text:fields[1]?.value??null,escaped:checks[0]?.checked??null,appendCR:checks[1]?.checked??null,preview:r.querySelector('code')?.textContent.trim()??null}})})()`)
+  await progress({phase:'actual-sequence-draft',rows,expectedRows})
+  return js(rows)===js(expectedRows)
+ }
  await wait('actual sequence preview and exact bytes',checkDraft)
  assert.ok((await readFile(configFile)).equals(before));assert.deepEqual(await connections(),prior)
  await sc(mb('Save'),'explicit save only');await close()
