@@ -90,8 +90,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Python fixture install failed'}
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
-              'rc33-clipboard-native.mjs'='03b1160b2f6b239e4d84a5bf4aac6499c718283239ebdf66c86e454d5a1e65a0'
-              'rc33-clipboard-send-hotkey.ps1'='fdf4b2f9b991e4dbbf76323f0df4c5bc5964a62976eb806bbfbc6e6d06382175'
+              'rc33-clipboard-native.mjs'='031c75128bfd0735730bba7d31993408890d24f635b554953b08cbc80811f175'
+              'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
               'rc33-control-paste-native-confirm.ps1'='cc47df430af6361d0aa41e23c585e7b4adad36af77cbe0cba3a4f81bef26ed1c'
               'rc33-onekey-native.mjs'='879bbd38171ba82b3acb5ba86b0c6a68d45dbc41a0cc9b9cf89b74595a981a2b'
               'rc26-quickbar-remove-native.mjs'='bcfe73adb54262bf5c1d0ed779dd093aaa57f9d300f4da028f5ec5c7ca2621ce'
@@ -102,7 +102,7 @@ jobs:
               'rc25-navigator-gui.mjs'='4517ba5b686d5def0ea086e4eac67a3bba6f76bca648e073914745045d78e8b8'
               'rc24-saved-layout-gui.mjs'='5bdea34a574e41bba34642bcaa4486ed9ae2917ec29ca8078e5d68e7ce787dfe'
               'interaction-peer.py'='1b0ac9dd3257744cbd47f2cd58eda983f6556ed214dca675a1ceac3d8a30503f'
-              'interaction-gui.mjs'='eddd070213d88fe5303944fe50c0cbf68b3d314d20a44778453eb0495a2053ef'
+              'interaction-gui.mjs'='659544efef674a2b09d7100e5fd56f9c4ff8ed9dc3f9a4b802cbfd168141636f'
               'session-tree-native-menu.ps1'='668906aa146a8c3b6cd84cb4a8a11e1aa44e24004332f342a8261e01184067ff'
               'tab-order-native-menu.ps1'='6fa022d261dd08501ff957f20f64069ceb0f0f40dfb4621cef09a582d21572cd'
               'session-tree-native-right-click.ps1'='5bb39858540b89c26b5eaa532572e2618c16044d6f7386c6f0d56a7a5320f572'
