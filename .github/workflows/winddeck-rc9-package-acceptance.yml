@@ -92,7 +92,7 @@ jobs:
           $fixtureHashes=[ordered]@{
               'rc35-36-layout-native.mjs'='087de7c913270af5426dc7e5f8673cf18279213848e5c4e14b1344f778ec6219'
               'rc34-navigator-connect-native.ps1'='2d4833b8c8a2144c0f03697c3e656a24417c5ac4080614d9ba5fc4a6f5872b14'
-              'rc34-search-native.mjs'='4a4c1b64dc97381310224a5b8c896ace95cdcd8d5a99783f4197ee69dd41dd10'
+              'rc34-search-native.mjs'='1369b409ef3541f735fd7d12462377076c031655081142c8fb4801286cb3ede7'
               'rc34-autohide-native.mjs'='3de6eb1b035ac153bb9dfcf3d013d45d26d591fdc3b5b316fce2d0d2a9cb902d'
               'rc33-clipboard-native.mjs'='031c75128bfd0735730bba7d31993408890d24f635b554953b08cbc80811f175'
               'rc33-clipboard-send-hotkey.ps1'='9f6b8e470496d91f079c4f5cf9995855581b725d60abd2ecfc5699841f248d37'
