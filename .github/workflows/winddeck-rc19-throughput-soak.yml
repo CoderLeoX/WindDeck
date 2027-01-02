@@ -1,14 +1,14 @@
-name: WindDeck RC19 immutable Windows sustained-throughput soak
+name: WindDeck RC33 immutable Windows sustained-throughput soak
 on:
   push:
-    branches: [rc19-throughput-loopback-soak]
+    branches: [rc33-lifecycle-ssh-60min-exact-soak]
     paths: ['.github/workflows/winddeck-rc19-throughput-soak.yml']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '5cb788e2dffe78d6bdeec451f03cc49be0a330e6eec1cb61259ccdf8148ebda0'
+  WD_BINDING_SHA256: '769a65f9e8dd9fa975c293f189966a025aaa1541ab86ef50a645fbdd4567fff4'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -72,7 +72,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $m=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak'
           $hashes=[ordered]@{
-            'run-soak.ps1'='d6fcb94a87b474acdadd41c090025d53b5333dd9fae8ea4f4d2b8308406ae772'
+            'run-soak.ps1'='e82820f73b25046981eefe01dbc982dd4804ae8335cd03f2d32e10a4a7e386c6'
             'soak-peer.py'='15aef2d715529033e3f15ef83db4af0e3f899f7b30437edeae400f12216a4fb8'
             'soak-gui.mjs'='f66d8b6345ed287aea6e679771bf00b0b06bf7a014bfe72716e6a8c4a0891e9b'
             'soak-smoke.mjs'='f1f6098ecf90162846ea14f7aceecfad8e9e050f54f5afa98778a24eb1698de5'
@@ -98,7 +98,7 @@ jobs:
           $ErrorActionPreference='Stop'
           $script=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-wallclock-soak\run-soak.ps1'
           & $script -DurationMs 90000 -Label preflight
-      - name: 60 minute actual RC19 package sustained throughput and 1MiB rotations
+      - name: 60 minute actual RC33 package sustained throughput and 1MiB rotations
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
@@ -108,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc19-actual-windows-throughput-soak
+          name: winddeck-rc33-lifecycle-actual-windows-throughput-soak
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
