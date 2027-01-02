@@ -1,7 +1,7 @@
-name: WindDeck RC34 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC35 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc34-windterm-parity-acceptance]
+    branches: [rc35-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,8 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: 'a3b78eb92aa779a9b4efd66174eb0202dd605593b4da308e7594e910216a63b2'
+  WINDDECK_REQUIRE_CONTEXT_LOG_FORMAT: '1'
+  WD_BINDING_SHA256: 'e14726f9097c8bf6eedd7d8ab5b70f1a06db5d4277b87003d62900f71c7ad198'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -376,7 +377,8 @@ jobs:
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='7717191d5ce29c1d9dfd9d3daf8c59cef6b142b707e4d747f5f49668ade4e405'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
-              'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
+              'serial-profile-gui.mjs'='b751b74a3f562aad780f454665cf6a180d2c9df791383c63749ed5aa44f88c83'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
           }
           foreach($name in $fixtureHashes.Keys){
@@ -1251,9 +1253,10 @@ jobs:
               'gui-smoke-lib.mjs'='fbb3cd819ea6da94ac45ff82a71e1e2781897a94c52ddbb74fb36f4896e19ba2'
               'workbench-gui.mjs'='7717191d5ce29c1d9dfd9d3daf8c59cef6b142b707e4d747f5f49668ade4e405'
               'quickbar-native-confirm.ps1'='3b301c610f154ecc1880a476db3af985e6aebb09426915ed0b36d48a794c648a'
-              'serial-profile-gui.mjs'='671e9d7dd720e81697a8e9d619b933141dcd036dd33e57e62e97fb0510d910f5'
+              'serial-profile-gui.mjs'='b751b74a3f562aad780f454665cf6a180d2c9df791383c63749ed5aa44f88c83'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'xmodem-1k-gui.mjs'='df5ff6eb8a40b588f03e10ae6e30425f5906efebdf4f016f5d07094537f382c9'
+              'xmodem-1k-gui.mjs'='fce4ed1100c54695621f026d142baabbf897d332011f90d761e6127ef0aab298'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
@@ -1279,7 +1282,12 @@ jobs:
           if($r.pass -ne $true -or $r.identity.normal -ne $true -or $r.identity.isolated -ne $true -or $r.native.serialEnumeration -ne $true -or $r.native.packageModuleIdentity -ne $true -or $r.native.packagedNativeBinariesVerified -ne $true -or $r.native.kexCount -le 0 -or $r.loopbackSSHVerified -ne $true -or $r.programScopedOutboundBlocked -ne $true -or $r.oldSentinelsUnchanged -ne $true -or $r.externalConfigOverridesIgnored -ne $true -or $r.realLegacyPathsAbsent -ne $true){throw 'Missing actual packaged connectivity success evidence'}
           if($r.gui.serialGuiEnumerationPassed -ne $true -or $r.gui.sshGuiQuickConnect -ne $true -or $r.gui.sshHostKeyPrompt -ne $true -or $r.gui.sshPasswordPrompt -ne $true -or $r.gui.renderedEchoVerified -ne $true -or $r.gui.layoutErrors -ne 0 -or $r.renderedEchoNotVerified -ne $false -or $r.native.physicalCOMTested -ne $false -or !$r.gui.connectedWorkspace){throw 'Missing actual workbench GUI and layout evidence'}
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
+          $form=$r.gui.serialProfile.contextLogSavedSerialForm
+          if(!$form.trustedPreset -or !$form.noPhysicalOpen -or $form.filename -notmatch '^Example \(sample date/ID\): COM[0-9]+_2026-12-30_12-34-56-' -or !$form.stamp){throw 'Missing RC35 actual saved serial contextual form'}
           $x=$r.gui.xmodem1k
+          $ctx=$x.contextLogLiveSerial
+          if(!$ctx.pass -or !$ctx.midnight -or !$ctx.zeroTX -or !$ctx.priorFilesUnchanged -or !$ctx.syntheticNativeBoundary -or $ctx.physicalCOM -ne $false -or $ctx.raw.Count -ne 2 -or $ctx.rawSHA256.Count -ne 2 -or $ctx.bytes -le 0){throw 'Missing RC35 live serial contextual exact names/rotation/bytes'}
+
           if(!$x.draftTextareaSafety.pass -or $x.draftTextareaSafety.drafts.Count -ne 2 -or !$x.draftTextareaSafety.zeroTX){throw 'Missing actual native edit/clipboard/zero-TX draft gate'}
           if(!(Test-Path (Join-Path $evidence 'rc14-draft-edit-gui.json'))){throw 'Missing actual draft edit evidence'}
           if($x.nativeRawReveal.Count -ne 3 -or $x.nativeRawReveal[0].bytes -ne 40 -or $x.nativeRawReveal[1].bytes -ne 40 -or $x.nativeRawReveal[2].bytes -ne 0 -or $x.nativeRawReveal[2].state -cne ('Stopped '+[char]0x00b7+' no RX recorded')){throw 'Missing actual serial RAW selection evidence'}
@@ -1447,7 +1455,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'logging-v2-smoke.mjs'='7a0bfbebe06771f647466abb430d4fcbba06ff5bdf440ceb85bb04cd04ecef7c'
-              'logging-v2-gui.mjs'='7640f07ee5f14e4b3f297cfb8fecedcbea66e3e26c27d4c9aee7f3deec4715a3'
+              'logging-v2-gui.mjs'='850299039f7078a3d75765e61e5b6716816ec8d787ba5ec71fec96bb1f4ee49a'
+              'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
               'logging-peer.py'='65045d213484b498427ed112f26a125f0d9119960228941ead29f19d1198b1e5'
@@ -1474,6 +1483,9 @@ jobs:
           foreach($item in $r.gui.rawRevealNative){
             if(!$item.nativeExplorer -or !$item.singleSelection -or !$item.closedOwned -or $item.priorWindow -ne $false -or !$item.txUnchanged -or !$item.trustedClick -or $item.sha256 -notmatch '^[0-9a-f]{64}$'){throw 'Invalid actual native RAW witness'}
           }
+          $form=$r.gui.contextLogSavedSshForm;$ctx=$r.gui.contextLogLiveSsh
+          if(!$form.trustedPreset -or !$form.filename -or !$form.stamp -or !$ctx.pass -or !$ctx.midnight -or !$ctx.zeroTX -or !$ctx.previousFilesUnchanged -or $ctx.raw.Count -ne 2){throw 'Missing RC35 saved and live SSH contextual logging'}
+          foreach($segment in $ctx.raw){if($segment.bytes -le 0 -or $segment.sha256 -notmatch '^[0-9a-f]{64}$' -or $segment.name -notmatch '^127\.0\.0\.1_[0-9]+_2030-01-0[12]_'){throw 'Missing exact RC35 contextual SSH log segment'}}
           if($r.gui.presets.formTXBytes -ne 0 -or $r.gui.presets.ordinaryTerminalTXHex -ne '1b4f481b4f46'){throw 'Missing exact SSH form-zero and ordinary-terminal navigation proof'}
           foreach($name in 'actualSshProfilePresetSelection','actualSshOnlineExplicitPresetSelection','actualPresetRecordingLockedAndExactBytes','actualPresetSaveRestartAndNoOverwrite','actualPresetNoUnintendedSshTX','actualNormalSshNavigationTXPreserved'){
             if($r.gui.checks.$name -ne $true){throw "Missing RC13 actual log preset GUI check $name"}
