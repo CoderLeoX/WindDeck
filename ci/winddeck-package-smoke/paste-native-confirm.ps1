@@ -4,7 +4,8 @@ param(
  [Parameter(Mandatory=$true)][string]$CommandText,
 
  [ValidateSet('Observe','Cancel','Paste','Close','Default')][string]$Action,
- [ValidateSet('Clipboard','CLI')][string]$Kind
+ [ValidateSet('Clipboard','CLI','CLIControl','CLITruncated')][string]$Kind,
+ [int]$OmittedBytes=0
 )
 $ErrorActionPreference='Stop'
 if($CommandText -notmatch '^WD_PASTE_[A-Za-z0-9_]+$'){throw 'Expected isolated fixture'}
@@ -76,7 +77,12 @@ do {
    }
   }catch{}
   $all=$names -join "\`n"
-  $hasCommand=$all.Contains($CommandText);$hasPrompt=if($Kind -eq 'Clipboard'){$all.Contains('Paste multiple lines?')}else{$all.Contains('Paste') -and $hasCommand}
+  $hasCommand=$all.Contains($CommandText)
+  $hasPrompt=if($Kind -eq 'Clipboard'){$all.Contains('Paste multiple lines?')}elseif($Kind -eq 'CLIControl'){
+   $all.Contains('Paste text containing control characters?') -and $all.Contains($CommandText+'\x03safe\x1b[31m\\literal') -and -not $all.Contains([string][char]3) -and -not $all.Contains([string][char]27)
+  }elseif($Kind -eq 'CLITruncated'){
+   $OmittedBytes -gt 0 -and $all.Contains('Paste this text?') -and $all.Contains("Preview truncated: $OmittedBytes UTF-8 bytes omitted. The entire text will be pasted.")
+  }else{$all.Contains('Paste') -and $hasCommand}
   $diagnostic+=@([ordered]@{pid=$windowPid;class=[WindDeckDialogNative]::Class($h);titleMatchesWindDeck=([WindDeckDialogNative]::Text($h) -match 'WindDeck');namesCount=$names.Count;nativeButtons=@($nativeButtons.Keys);uiaCancel=($null -ne $cancel);uiaSend=($null -ne $send);hasCommand=$hasCommand;hasPrompt=$hasPrompt})
   if(!$hasCommand -or !$hasPrompt){continue}
   if((!$cancel -or !$send) -and (!$nativeButtons.ContainsKey('Cancel') -or !$nativeButtons.ContainsKey('Paste'))){continue}

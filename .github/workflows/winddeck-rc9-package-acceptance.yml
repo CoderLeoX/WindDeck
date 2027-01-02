@@ -1,7 +1,7 @@
-name: WindDeck RC31 immutable Windows legacy and active-empty RAW acceptance
+name: WindDeck RC33 immutable Windows legacy and active-empty RAW acceptance
 on:
   push:
-    branches: [rc31-windterm-parity-acceptance]
+    branches: [rc33-windterm-parity-acceptance]
     paths:
       - '.github/workflows/winddeck-rc9-package-acceptance.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '353a6661baf7159fdf8913fd7fe1a3439e5ecdbc4ed870530c71121fd93c9d59'
+  WD_BINDING_SHA256: '72ea8186ac6be57775a3a6d4b0df6c86c2404dffe0fb651aecf10ed4cd111d6c'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -1123,8 +1123,8 @@ jobs:
           $m3=Join-Path $env:GITHUB_WORKSPACE 'checkpoint\ci\winddeck-package-smoke'
           $fixtureHashes=[ordered]@{
               'paste-peer.py'='b61552538c1d04fae7cb2565381a02230489170fbc3fbe2bb516094023457db8'
-              'paste-native-confirm.ps1'='2678b1841d95dcd02990418ef2ed855c3bd5acedfe0815039da01fa5e4169290'
-              'paste-gui.mjs'='23342029cfbdaf78ceeeea4e41e6a9e99b552acb3c7c5d6fa1be10810f2a3a21'
+              'paste-native-confirm.ps1'='8aad8732f826b2f1bf11cae1fb5170bfbb35d50b53639078c4ec3e20040e6bfe'
+              'paste-gui.mjs'='dcabdc41542f8d9c15c89b2cb7bae14dd2a036c539c961e54780d48062d04a84'
               'paste-smoke.mjs'='a36b7d586dca5ab5a23cd8bd0f4bd91bc02d5c77dd772feb056396ab741e2fe9'
               'smoke-lib.mjs'='e23266bc840960976abf3e723fb5d88e87b421b462157d6ca5036c157948e2d1'
               'win-isolation.mjs'='b32aa59c7ff441522ea6be25b5308d8a8780173e9f26661a4b11f177f5d7bfb3'
@@ -1133,6 +1133,9 @@ jobs:
           foreach($name in $fixtureHashes.Keys){
             if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact paste fixture: $name"}
           }
+          $tokens=$null;$parseErrors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $m3 'paste-native-confirm.ps1'),[ref]$tokens,[ref]$parseErrors)
+          if($parseErrors.Count){throw 'Exact CLI native preview helper syntax failed'}
           & node.exe --check (Join-Path $m3 'paste-smoke.mjs')
           if($LASTEXITCODE -ne 0){throw 'Paste fixture syntax failed'}
           & node.exe (Join-Path $m3 'paste-smoke.mjs') --gui --evidence $evidence --exe (Join-Path $extract 'WindDeck.exe') --expected-name 'WindDeck' --config-env WINDDECK_CONFIG_DIRECTORY --runtime-config-env TABBY_CONFIG_DIRECTORY --python $python | Tee-Object "$evidence\paste-connectivity.json"
@@ -1141,6 +1144,10 @@ jobs:
           $c=$r.gui.clipboard
           if(!$r.gui.rightProof -or $r.gui.rightProof.shortClickMs -ge 250){throw 'Missing exact trusted terminal right click proof'}
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$c.actualWindowsClipboard -or !$c.keyboard -or !$c.rightClick -or !$c.nativeCancelNoTX -or !$c.nativeCloseNoTX -or !$c.approvedExactlyOnce -or !$c.bracketedBytesExact -or !$c.singleLine -or !$c.disconnectNoTX -or !$c.newSessionNoStaleTX -or !$c.recoveryTX -or !$r.gui.cli.actualPackagedProcess -or !$r.gui.cli.actualWrappedTarget -or !$r.gui.cli.cancelNoTX -or !$r.gui.cli.approveExactTX){throw 'Actual package clipboard or CLI paste evidence missing'}
+          $cc=$r.gui.rc33CliControl
+          if(!$cc.readableEscapedNativePreview -or !$cc.otherPeerZero -or !$cc.longCancelZeroTX -or $cc.controlTailHex -cne '03736166651b5b33316d5c6c69746572616c' -or $cc.exactApprovedSHA256 -notmatch '^[0-9a-f]{64}$' -or $cc.exactApprovedBytes -lt 18 -or $cc.omittedUtf8Bytes -lt 1){throw 'Missing native exact CLI control/truncated UTF-8 preview proof'}
+          foreach($n in @($cc.controlCancel,$cc.controlApprove,$cc.longCancel)){if(!$n.pass -or !$n.defaultCancel -or !$n.matchingCommandText){throw 'Missing actual owned CLI native approval/cancel witness'}}
+          if($cc.controlCancel.kind -cne 'CLIControl' -or $cc.controlCancel.action -cne 'Cancel' -or $cc.controlApprove.kind -cne 'CLIControl' -or $cc.controlApprove.action -cne 'Paste' -or $cc.longCancel.kind -cne 'CLITruncated' -or $cc.longCancel.action -cne 'Cancel'){throw 'RC33 CLI details exact confirmation sequence missing'}
           if($r.gui.cli.activeTargetAwayBackVerified -ne $true){Write-Host 'CLI active target away-back during OS native modal not fully exercised; same-pane and transient binding source tests remain explicit'}
       - name: Preserve actual paste evidence
         if: always()
