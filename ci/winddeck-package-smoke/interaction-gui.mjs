@@ -58,7 +58,7 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   let x=await counts();assert.ok(!x.A.active&&x.B.active)
   const before=await connections();const a0=await tx('A1'),b0=await tx('B1');await select('A','A1');x=await counts();assert.ok(x.A.active&&!x.B.active);assert.deepEqual(await connections(),before);await exact('A1',a0);await exact('B1',b0)
   evidence.checks.sameNameDifferentID=true;evidence.checks.singleClickNoConnection=true;evidence.checks.doubleClickEnterRealLaunch=true;evidence.checks.badgeNoConnectionOrTX=true
-  await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);const a1base=await tx('A1'),a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
+  await click(q('.workspace-toolbar button[aria-label="Split to the right"]'));await ready('A2');await n(2,1);await focusS('A2');await select('A','A1');await select('A','A2');await select('A','A1');assert.deepEqual(await connections(),['A1','A2','B1']);let a1base=await tx('A1');const a2base=await tx('A2');await exact('A1',a0);await exact('B1',b0)
   evidence.checks.exactSplitPaneCycling=true;await shot('rc8-saved-pane-focus.png')
   // RC13 current session address/Locate: same-name profiles, exact saved
   // identity, current split leaf and real scroll. No connection or save.
@@ -687,7 +687,44 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    const preClose=await wait('RC21 exact two centered pinned rows visible after transient search clear',async()=>{const r=await exactPinnedRows('A1');evidence.rc21PinnedPreCloseDebug=r;return matchingRows(r)?r:null})
 
 
-   await key('Escape','Escape',27)
+   const searchFocusProof={escapeEvents:[],heldFocus:false,naturalA:false,naturalB:false,outsideFocusRetained:false,zeroTX:false}
+   evidence.nativeSearchEscapeFocus=searchFocusProof
+   const exactSearchOwner=peer=>cdp.eval(`(()=>{const e=${pane(peer)},s=e?.querySelector('search-panel input.search-input');return !!e&&document.activeElement===s&&s.isConnected&&e===${activePane}})()`)
+   assert.equal(await exactSearchOwner('A1'),true)
+   assert.equal(await cdp.eval(`(()=>{const a=${pane('A1')},b=${pane('A2')};if(!a||!b)return false;window.__wdSearchOwners={A1:a,A2:b};return true})()`),true)
+   assert.equal(await cdp.eval(`(()=>{const e=${searchInput};window.__wdSearchEscapeEvents=[];window.__wdSearchEscapeObserve=ev=>{if(ev.key==='Escape')window.__wdSearchEscapeEvents.push({type:ev.type,repeat:ev.repeat,trusted:ev.isTrusted,exactInput:ev.target===e})};for(const k of ['keydown','keyup'])document.addEventListener(k,window.__wdSearchEscapeObserve,true);return !!e})()`),true)
+   try{
+    await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,autoRepeat:false})
+    await delay(125)
+    await cdp.call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27,autoRepeat:true})
+    await delay(125)
+    assert.equal(await exactSearchOwner('A1'),true,'Held Escape must not close Search or change owner')
+    searchFocusProof.heldFocus=true
+    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
+   }finally{
+    await cdp.call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+    searchFocusProof.escapeEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdSearchEscapeObserve,true);return window.__wdSearchEscapeEvents})()`)
+   }
+   assert.deepEqual(searchFocusProof.escapeEvents.map(e=>[e.type,e.repeat,e.trusted,e.exactInput]),[['keydown',false,true,true],['keydown',true,true,true],['keyup',false,true,true]])
+   const naturalTerminal=peer=>cdp.eval(`(()=>{const e=${pane(peer)};return !!e&&window.__wdSearchOwners?.[${js(peer)}]===e&&!e.querySelector('search-panel')&&document.activeElement===e.querySelector('.xterm-helper-textarea')&&e===${activePane}})()`)
+   await wait('actual Search close restores exact A1 terminal naturally after animation',()=>naturalTerminal('A1'))
+   await delay(200);assert.equal(await naturalTerminal('A1'),true);searchFocusProof.naturalA=true
+   // Prove the natural handoff is usable, not just document.activeElement.
+   // No focus() or pointer rescue before the ordinary fresh trusted input.
+   assert.equal(await naturalTerminal('A1'),true)
+   const qBefore={A1:a1base,A2:a2base,B1:b0}
+   await exact('A1',qBefore.A1);await exact('A2',qBefore.A2);await exact('B1',qBefore.B1)
+   assert.equal(await cdp.eval(`(()=>{const e=window.__wdSearchOwners.A1?.querySelector('.xterm-helper-textarea');if(!e||document.activeElement!==e)return false;window.__wdSearchFreshQ=[];window.__wdSearchFreshQListener=ev=>{if(ev.code==='KeyQ')window.__wdSearchFreshQ.push({type:ev.type,key:ev.key,code:ev.code,trusted:ev.isTrusted,exactTextarea:ev.target===e,repeat:ev.repeat,modified:ev.ctrlKey||ev.altKey||ev.shiftKey||ev.metaKey})};for(const k of ['keydown','keyup'])document.addEventListener(k,window.__wdSearchFreshQListener,true);return true})()`),true)
+   try{await keyLetter('q')}finally{searchFocusProof.qEvents=await cdp.eval(`(()=>{for(const k of ['keydown','keyup'])document.removeEventListener(k,window.__wdSearchFreshQListener,true);return window.__wdSearchFreshQ})()`)}
+   assert.deepEqual(searchFocusProof.qEvents.map(e=>[e.type,e.key,e.code,e.trusted,e.exactTextarea,e.repeat,e.modified]),[['keydown','q','KeyQ',true,true,false,false],['keyup','q','KeyQ',true,true,false,false]])
+   const qExpected=Buffer.concat([qBefore.A1,Buffer.of(0x71)])
+   await exact('A1',qExpected);await exact('A2',qBefore.A2);await exact('B1',qBefore.B1)
+   const qAfter=await tx('A1');assert.ok(qAfter.equals(qExpected))
+   searchFocusProof.freshQ={exactA1:true,beforeBytes:qBefore.A1.length,afterBytes:qAfter.length,deltaHex:qAfter.subarray(qBefore.A1.length).toString('hex'),a2Unchanged:(await tx('A2')).equals(qBefore.A2),b1Unchanged:(await tx('B1')).equals(qBefore.B1),naturalFocusRemained:await naturalTerminal('A1')}
+   assert.ok(searchFocusProof.freshQ.a2Unchanged&&searchFocusProof.freshQ.b1Unchanged&&searchFocusProof.freshQ.naturalFocusRemained)
+   // All subsequent existing peer assertions begin from this one deliberate
+   // byte, after the exact three-peer ledger above has passed.
+   a1base=qExpected
    await wait('explicit close restores terminal search panel absence',()=>cdp.eval(`!(${searchInput})`));await focusS('A1')
    await exact('A1',a1base);await exact('A2',a2base);await exact('B1',b0)
    assert.deepEqual(await connections(),['A1','A2','B1'])
@@ -846,7 +883,10 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await select('B','B1');await focusTextarea('B1');await key('F','KeyF',70,10)
    const bSearch=inner(pane('B1'),'search-panel input.search-input')
    await wait('RC23 other pane Search focused and independent',()=>cdp.eval(`document.activeElement===${bSearch}&&!(${inner(pane('B1'),'search-panel [aria-label="Pinned mark patterns"]')})&&!(${inner(pane('B1'),'search-panel button[aria-expanded]')})`))
+   assert.equal(await cdp.eval(`(()=>{const b=${pane('B1')};if(!b)return false;window.__wdSearchOwners.B1=b;return true})()`),true)
    await key('Escape','Escape',27);await wait('RC23 other pane Search closes',()=>cdp.eval(`!(${bSearch})`))
+   await wait('actual Search close restores exact B1 terminal naturally after animation',()=>naturalTerminal('B1'))
+   await delay(200);assert.equal(await naturalTerminal('B1'),true);searchFocusProof.naturalB=true
    assert.deepEqual(await pinnedColors('B1'),[]);await managerPeers()
    await select('A','A1')
    if(!await cdp.eval(`!!(${searchInput})`)){await focusTextarea('A1');await key('F','KeyF',70,10)}
@@ -867,6 +907,31 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
    await wait('RC23 clear all removes manager and Unpin',()=>cdp.eval(`!(${drawer})&&!(${managerButton})&&!(${text('tab-body.active search-panel button','Unpin')})&&document.activeElement===${searchInput}`))
    await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await key('Escape','Escape',27)
    await wait('RC23 clear all leaves no pinned colors after Search closes',async()=>!await cdp.eval(`!!(${searchInput})`)&&(await pinnedColors('A1')).length===0&&(await observedColors('A1')).every(r=>!r.colors.length))
+   // Close a fresh Search and immediately choose the visible sibling pane via
+   // a trusted pointer. No scripted focus rescue before the ownership witness.
+   await dockTrustedClick(inner(pane('A1'),'.xterm-screen'),'fresh terminal before outside-focus Search test')
+   await key('F','KeyF',70,10)
+   await wait('fresh Search owns exact A1 input',()=>exactSearchOwner('A1'))
+   const siblingTarget=inner(pane('A2'),'.xterm-screen')
+   const siblingHit=await wait('exact visible sibling A2 pointer point',()=>dockHit(siblingTarget))
+   await cdp.call('Input.dispatchMouseEvent',{...siblingHit,type:'mouseMoved',button:'none',buttons:0})
+   await delay(150)
+   const siblingAgain=await wait('stable sibling A2 pointer point',()=>dockHit(siblingTarget))
+   assert.ok(Math.abs(siblingHit.x-siblingAgain.x)<1&&Math.abs(siblingHit.y-siblingAgain.y)<1)
+   assert.equal(await exactSearchOwner('A1'),true)
+   assert.equal(await cdp.eval(`(()=>{const e=${siblingTarget},p=(${searchInput})?.closest('search-panel');if(!e||!p)return false;window.__wdSearchOutsideWitness=null;e.addEventListener('mousedown',ev=>{window.__wdSearchOutsideWitness={trusted:ev.isTrusted,within:e.contains(ev.target),button:ev.button,oldPanelMounted:p.isConnected}},{capture:true,once:true});return true})()`),true)
+   await key('Escape','Escape',27)
+   await cdp.call('Input.dispatchMouseEvent',{...siblingAgain,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+   await cdp.call('Input.dispatchMouseEvent',{...siblingAgain,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   searchFocusProof.outsidePointer=await cdp.eval('window.__wdSearchOutsideWitness')
+   assert.ok(searchFocusProof.outsidePointer?.trusted&&searchFocusProof.outsidePointer.within&&searchFocusProof.outsidePointer.button===0)
+   await wait('A2 chosen focus persists after A1 Search leaves',async()=>!await cdp.eval(`!!(${searchInput})`)&&await naturalTerminal('A2'))
+   await delay(350);assert.equal(await naturalTerminal('A2'),true)
+   searchFocusProof.outsideFocusRetained=true
+   await managerPeers();searchFocusProof.zeroTX=true
+   evidence.checks.nativeSearchEscapeHeldReleaseNaturalOwnerAndOutsideNoTX=true
+   await dockTrustedClick(inner(pane('A1'),'.xterm-screen'),'restore original A1 after actual outside-focus proof')
+   await wait('explicit original A1 focus restored only after proof',()=>naturalTerminal('A1'));await managerPeers()
    await focusS('A1');await managerPeers()
    evidence.rc23MarkManager={initial:managerInitial,disabled:managerDisabled,enabled:managerEnabled,recolored:managerRecolored,returned:managerReturned,added:managerAdded,removed:managerRemoved,painted:managerPainted,clearPointerHits,initialPainted,disabledPainted,enabledPainted,clipboardExact:true,closedByDefault:true,otherPaneIndependent:true,viewportStable:true,cleared:true,zeroTX:true,positiveLinkedTo:'resumeOneExplicitTX'}
    evidence.checks.rc23NativeMarkManagerLocalControlsAndPeerScopeNoTX=true
