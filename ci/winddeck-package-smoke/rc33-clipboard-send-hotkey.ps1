@@ -11,9 +11,11 @@ public static class Rc33ClipboardNativeKeys {
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
  [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+ [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code,uint mapType);
  public static uint ForegroundPid(){uint p;GetWindowThreadProcessId(GetForegroundWindow(),out p);return p;}
- public static void Down(byte k){keybd_event(k,0,0,UIntPtr.Zero);}
- public static void Up(byte k){keybd_event(k,0,2,UIntPtr.Zero);}
+ public static byte Scan(byte k){uint scan=MapVirtualKey(k,0);if(scan==0||scan>255)throw new InvalidOperationException("No native scan code");return (byte)scan;}
+ public static void Down(byte k){keybd_event(k,Scan(k),0,UIntPtr.Zero);}
+ public static void Up(byte k){keybd_event(k,Scan(k),2,UIntPtr.Zero);}
 }
 '@
 $processRows=@(Get-CimInstance Win32_Process)
@@ -37,4 +39,4 @@ try {
  [Rc33ClipboardNativeKeys]::Up(0x10)
  [Rc33ClipboardNativeKeys]::Up(0x11)
 }
-[ordered]@{pass=$true;ownedForeground=$true;nativeKeyboard='Ctrl+Shift+V';ownerPid=$OwnerPid}|ConvertTo-Json -Compress
+[ordered]@{pass=$true;ownedForeground=$true;nativeKeyboard='Ctrl+Shift+V';scanCodes=@([Rc33ClipboardNativeKeys]::Scan(0x11),[Rc33ClipboardNativeKeys]::Scan(0x10),[Rc33ClipboardNativeKeys]::Scan(0x56));ownerPid=$OwnerPid}|ConvertTo-Json -Compress
