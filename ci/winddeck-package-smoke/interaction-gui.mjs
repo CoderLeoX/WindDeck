@@ -1264,7 +1264,8 @@ export async function verifyInteractionGui(cdp,{status,control,app,exe,run,nonce
   const checkGroups=async()=>{
    const g=await rc32Groups();assert.equal(g.length,4);assert.ok(g.every(x=>x.grip&&x.rows>=1))
    assert.deepEqual(g.map(x=>x.index),rc23LiveOrder.flatMap((id,i)=>id==='W'?[]:[i]))
-   const split=g.find(x=>x.split);assert.equal(split?.index,rc23LiveOrder.indexOf('A'));assert.equal(split?.rows,2);assert.match(split?.label??'',/Split group/)
+   // Every SSH root is a SplitTab wrapper, including single-leaf roots. Resolve the known A root by exact verified live order, not the first wrapper.
+   const split=g.find(x=>x.index===rc23LiveOrder.indexOf('A'));assert.equal(split?.split,true);assert.equal(split?.rows,2);assert.match(split?.label??'',/Split group/);assert.ok(g.filter(x=>x!==split).every(x=>x.rows===1))
    assert.equal(g.reduce((n,x)=>n+x.rows,0),5)
    return g
   }
