@@ -1,7 +1,7 @@
 name: WindDeck RC33 immutable Windows serial logging soak
 on:
   push:
-    branches: [rc33-search-focus-serial30-retry]
+    branches: [rc33-local-focus-serial30-6d780fcc5a]
     paths:
       - '.github/workflows/winddeck-rc19-log-native-qa.yml'
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 env:
-  WD_BINDING_SHA256: '6328ab24d5000b57b8d4a42f92dc6361397ae552d87e57606a1d84e1ede0d155'
+  WD_BINDING_SHA256: 'acf435088408d3bdb6fd60fbe0385de7161a8d8c1756f628f624d89abe5d70ac'
 jobs:
   binding-preflight:
     runs-on: ubuntu-latest
@@ -104,7 +104,7 @@ jobs:
               'serial-soak-gui.mjs'='cc2513013c3ea00b032ac5c87a001f8c8bec192cea44cc031bf48a7e8f62cfad'
               'serial-soak-scan.mjs'='79ac7a14d83470162713577fb114b271f236548c612b0d69b82765ccdf6372c6'
               'serial-soak-scan.test.mjs'='30f5d198cb14033be680630c27b303385eada04a225869f904c554d1eef64f8c'
-              'run-serial-soak.ps1'='d8280283c5cd9760bb860defd96a1abc46a5ae68adac57d4cbecb90ab2f5afee'
+              'run-serial-soak.ps1'='31252d03e065ea2e7fbbdf2c1ecdd81f400ad658da550fad8ce1496a5defd7b3'
           }
           foreach($name in $fixtureHashes.Keys){
               if((Get-FileHash -LiteralPath (Join-Path $m3 $name) -Algorithm SHA256).Hash -ne $fixtureHashes[$name]){throw "Wrong exact fixture: $name"}
@@ -133,7 +133,7 @@ jobs:
         id: acceptance_evidence
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: winddeck-rc33-search-focus-actual-windows-serial-30min-soak-retry
+          name: winddeck-rc33-local-focus-6d780fcc5a-actual-windows-serial-30min-soak
           path: ${{ runner.temp }}/windterm-build-evidence
           if-no-files-found: error
           retention-days: 7
