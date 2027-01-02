@@ -78,7 +78,7 @@ try{
    const toolbarGeometry=await measureToolbar()
    assert.ok(toolbarGeometry.scroll<=toolbarGeometry.client+1,`${width} toolbar overflow ${JSON.stringify(toolbarGeometry)}`)
    assert.ok(toolbarGeometry.buttons.every(b=>b.contained&&b.reachable),`${width} toolbar clipped ${JSON.stringify(toolbarGeometry)}`)
-   const transfer=toolbar.getByRole('button',{name:'File transfer',exact:true});assert.equal(await transfer.getAttribute('aria-expanded'),'true');assert.equal(await page.getByText('File transfer',{exact:true}).count(),2);assert.ok(await page.getByText('Upload X/Y/ZMODEM; receive X/YMODEM. No automatic detection.',{exact:false}).isVisible())
+   const transfer=toolbar.getByRole('button',{name:'File transfer',exact:true});assert.equal(await transfer.getAttribute('aria-expanded'),'true');assert.equal(await page.getByText('File transfer',{exact:true}).count(),2);assert.ok(await page.getByText('Upload X/Y/ZMODEM; receive X/Y/ZMODEM. No automatic detection.',{exact:false}).isVisible())
    await toolbar.getByRole('button',{name:'Send bytes',exact:true}).click();assert.equal(await page.locator('.serial-payload-panel:has([aria-label="Payload format"])').count(),0)
    await toolbar.getByRole('button',{name:'Send bytes',exact:true}).click();await toolbar.getByRole('button',{name:'File transfer',exact:true}).click();assert.equal(await page.locator('[aria-label="XMODEM file"]').count(),0);assert.equal(await transfer.getAttribute('aria-expanded'),'false');assert.deepEqual(await page.evaluate(()=>window.fixture.calls),[])
    await toolbar.getByRole('button',{name:'File transfer',exact:true}).click();assert.equal(await transfer.getAttribute('aria-expanded'),'true')

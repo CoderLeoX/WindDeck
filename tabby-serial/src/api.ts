@@ -11,6 +11,7 @@ import type { XModemBlockSize, XModemMode, XModemResult } from './xmodemSender'
 import type { XModemReceiveResult } from './xmodemReceiver'
 import type { YModemUploadResult } from './ymodemUpload'
 import type { YModemReceiveResult } from './ymodemReceive'
+import type { ZModemReceiveResult } from './zmodemReceive'
 import type { ZModemUploadResult } from './zmodemUpload'
 import { pendingWindowsClose } from './services/windowsBinding'
 import { dispatchSerialReceiveChunk, SerialPayloadQueueGate, SerialQueueResult } from './serialPayload'
@@ -70,6 +71,13 @@ export interface SerialYmodemReceiveLease {
     isCurrent (): boolean
     release (): void
     receive (onProgress: (received: number, total: number) => void): Promise<YModemReceiveResult>
+}
+
+export interface SerialZmodemReceiveLease {
+    readonly baudRate: number
+    isCurrent (): boolean
+    release (): void
+    receive (onProgress: (received: number, total: number) => void): Promise<ZModemReceiveResult>
 }
 
 export class SerialSession extends BaseSession {
@@ -428,6 +436,29 @@ export class SerialSession extends BaseSession {
                     beforeInitialControl: () => raw(new Uint8Array(0)),
                     write: raw,
                     responseTimeoutMs: Math.max(10000, Math.ceil(1030 * 12 * 1000 / target.baudRate) + 5000),
+                    onProgress: (received, total) => this.zone.run(() => onProgress(received, total)),
+                })
+                if (result.requiresClose) void this.destroy().catch(() => undefined)
+                return result
+            },
+        }
+    }
+
+    reserveZmodemReceive (): SerialZmodemReceiveLease {
+        const target = this.captureRawTransferPort('ZMODEM')
+        const token = this.xmodem.reserveZmodemReceive()
+        const isCurrent = () => this.xmodem.ownsZmodemReceiveReservation(token) && target.isCurrent()
+        const release = () => this.xmodem.releaseZmodemReceiveReservation(token)
+        return {
+            baudRate: target.baudRate, isCurrent, release,
+            receive: async onProgress => {
+                if (!isCurrent()) throw new Error('ZMODEM receive preparation changed')
+                const raw = this.xmodemRaw(target.serial)
+                const result = await this.xmodem.startZmodemReceive(token, {
+                    // Drain previously queued ordinary writes before the initial ZRINIT.
+                    beforeInitialControl: () => raw(new Uint8Array(0)),
+                    write: raw,
+                    responseTimeoutMs: Math.max(10000, Math.ceil(2 * 1030 * 12 * 1000 / target.baudRate) + 5000),
                     onProgress: (received, total) => this.zone.run(() => onProgress(received, total)),
                 })
                 if (result.requiresClose) void this.destroy().catch(() => undefined)
