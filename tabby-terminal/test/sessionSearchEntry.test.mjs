@@ -45,7 +45,7 @@ function suite(panelText, baseText, xtermText) {
     panel.frontend=frontend
     let inputFocus=0, select=0
     const input={value:'',focus:()=>{inputFocus++},select:()=>{select++}}
-    const base={frontend,hasFocus:true,showSearchPanel:false,searchPanel:panel,element:{nativeElement:{querySelector:()=>input}}}
+    const base={frontend,hasFocus:true,showSearchPanel:false,searchPanel:panel,cancelSearchCloseFocus(){},element:{nativeElement:{querySelector:()=>input}}}
     const settle = async()=>{await new Promise(r=>setTimeout(r,300))}
     return {panel,base,input,calls,notices,bytes,history,frontend,open:()=>Show.prototype.showSearch.call(base),settle,focus:()=>focus,decorations:()=>decorations,inputFocus:()=>inputFocus,select:()=>select}
 }
