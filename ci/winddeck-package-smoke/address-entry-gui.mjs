@@ -96,13 +96,25 @@ export async function verifyAddressEntry(cdp,{status,control,app,run,info,eviden
   expectedA1=Buffer.from([0x1b]);await wait('old A receives exactly deliberate Escape',async()=>tx((await snapshot()).A1).equals(expectedA1));await noNew();assert.ok(await cdp.eval(`!!(${input})`));ev.steps.push({deliberateTerminalEscape:{...deliberateEscape,drainHex:'1b',bytes:1,editorStillVisible:true,unexpectedTX:0}})
   await click(cancel,1,'Editor Cancel after deliberate terminal Escape');await open();await fill(endpoint);await key('Enter','Enter',13);await native('Inspect');await noNew();await native('Connect')
   await wait('one exact B peer',async()=>JSON.stringify(await ids())==='["A1","B1"]');await waitBHost()
+  // Retain bounded class-only focus transitions across actual credential dialogs.
+  // No focus is injected: automatic B focus remains an independent strict gate.
+  await cdp.eval(`(()=>{const start=performance.now(),events=[];const classify=e=>!e?'none':e===document.body?'body':e.matches?.('.xterm-helper-textarea')?'terminal':e.matches?.('input[type=password]')?'password-input':e.closest?.('ngb-modal-window')?'modal':e.closest?.('.workspace-address-form')?'address':'other-control';const sample=(type,e)=>{if(events.length<64)events.push({ms:Math.round(performance.now()-start),type,role:classify(e),modal:!!document.querySelector('ngb-modal-window'),active:classify(document.activeElement)});};const focus=e=>sample(e.type,e.target);document.addEventListener('focusin',focus,true);document.addEventListener('focusout',focus,true);window.__wdAddrBFocusTrace={events,sample,finish(){document.removeEventListener('focusin',focus,true);document.removeEventListener('focusout',focus,true);return events}};sample('before-host-key-confirm',document.activeElement);return true})()`)
   await click(text('ngb-modal-window button','Accept just this once'),1,'Accept exact B host key once')
   await wait('actual password prompt',()=>cdp.eval(`!!document.querySelector('ngb-modal-window input[type=password]')`));const pending=(await snapshot()).B1;assert.ok(!pending.events.includes('password-auth')&&!pending.events.includes('shell'))
   await click(q('ngb-modal-window input[type=password]'));await cdp.call('Input.insertText',{text:password});await click(text('ngb-modal-window button','OK'),1,'Explicit password')
   await wait('real B shell and RX',async()=>{const b=(await snapshot()).B1;return b?.events.includes('ready-sent')&&b.rx>=3})
   await noTX();assert.deepEqual(await ids(),['A1','B1'])
   const bPane=`[...document.querySelectorAll('tab-body.active ssh-tab')].find(e=>e.querySelector('.xterm-rows')?.textContent.includes('WD_RX_B1_'))`
-  await wait('real rendered B marker',()=>cdp.eval(`!!(${bPane})`));const bFocusedOnConnect=await activeTerminal(bPane);
+  await wait('real rendered B marker',()=>cdp.eval(`!!(${bPane})`));
+  // A native modal can restore focus on its deferred timer; give automatic
+  // focus at most 1.5s to settle. No click, key, focus() or connection retry.
+  const focusStarted=Date.now(),focusSamples=[];let bFocusedOnConnect=false
+  while(Date.now()-focusStarted<=1500){
+   const observed=await cdp.eval(`(()=>{const a=document.activeElement,b=(${bPane});window.__wdAddrBFocusTrace.sample('natural-sample',a);return {focused:!!b&&a===b.querySelector('.xterm-helper-textarea'),oldA:[...document.querySelectorAll('ssh-tab')].some(e=>e.querySelector('.xterm-rows')?.textContent.includes('WD_RX_A1_')&&a===e.querySelector('.xterm-helper-textarea')),modal:!!document.querySelector('ngb-modal-window'),body:a===document.body}})()`)
+   const atMs=Date.now()-focusStarted;focusSamples.push({atMs,...observed});if(observed.focused&&atMs<=1500){bFocusedOnConnect=true;break};await delay(Math.min(100,Math.max(0,1500-atMs)))
+  }
+  ev.bNaturalFocus={limitMs:1500,automatic:bFocusedOnConnect,samples:focusSamples,events:await cdp.eval(`window.__wdAddrBFocusTrace.finish()`)}
+  await noTX()
   const bRecent=await recent(),bConfig=await readFile(configFile)
   await open();const addressPrefillB=await prefill(endpoint)
   await noTX();assert.deepEqual(await ids(),['A1','B1'])

@@ -188,7 +188,7 @@ jobs:
               'serial-profile-gui.mjs'='b751b74a3f562aad780f454665cf6a180d2c9df791383c63749ed5aa44f88c83'
               'context-log-native.mjs'='dc1b7fa3716d2023e5943c6c6531820a9e2574622cafadd69358863e123cf8da'
               'serial-profile-gui.test.mjs'='8e871a25b517c6f0d524b4c52a86bd89e1c6f4f4215fb0a11227fe728d430d85'
-              'pane-connection-serial-gui.mjs'='f303550e8234f2f844c183e25800ff9136ddc68ea0a3bfb429025f260e75c4e1'
+              'pane-connection-serial-gui.mjs'='d2c5814d4d49a9799a5b37b60de6ae75b5feb93b327cf9224d6be4893afb174a'
               'native-raw-reveal.mjs'='40ee2a93d5fbc4bd13c818efe01982befb62961056fa32b86e4689c301087409'
               'logging-native-raw-reveal.ps1'='d7d3262e3bf129c769743d27d36460322247f3e9744161ad6e4ca59cb9e02aac'
           }
@@ -217,6 +217,7 @@ jobs:
           if(!$r.gui.serialProfile.pass -or !$r.gui.serialProfile.syntheticNativeBoundary -or $r.gui.serialProfile.physicalSerialOpenTested -ne $false -or $r.gui.serialProfile.physicalSerialRxTxTested -ne $false){throw 'Missing real GUI serial configuration boundary evidence'}
           if(!$r.gui.serialProfile.contextLogSavedSerialForm.trustedPreset -or !$r.gui.serialProfile.contextLogSavedSerialForm.noPhysicalOpen){throw 'Missing RC35 native contextual serial saved form'}
           $x=$r.gui.xmodem1k
+          if(!$x.contextLogLiveSerial.pass -or !$x.contextLogLiveSerial.zeroTX -or !$x.contextLogLiveSerial.midnight -or !$x.contextLogLiveSerial.priorFilesUnchanged -or !$x.contextLogLiveSerial.syntheticNativeBoundary -or $x.contextLogLiveSerial.physicalCOM -ne $false -or $x.contextLogLiveSerial.bytes -ne 42 -or $x.contextLogLiveSerial.raw.Count -ne 2 -or $x.contextLogLiveSerial.rawSHA256.Count -ne 2){throw 'Missing exact RC35 native contextual serial rollover witness'}
           # Exact single-dispatch Cancel target proof from both actual cases.
           $cancelClicks=@($x.clickAttempts|Where-Object {$_.label -ceq 'Cancel'})
           if($cancelClicks.Count -ne 2){throw 'Missing exact two native XMODEM Cancel click witnesses'}
@@ -309,7 +310,7 @@ jobs:
           $fixtureHashes=[ordered]@{
               'address-native-confirm.ps1'='18ac8cceeb216ce3ca3f85b4346403033fdfc426a51c5879894228333ca4b6fc'
               'address-entry-peer.py'='e2ca0fca6cd7305ecb5d8afd3a82e46b3f94f91781652633cb2715e3d2159fd2'
-              'address-entry-gui.mjs'='9e9d40269a98151818a1ff1c2e7bc27c717cf72d38ab3c0931d89aaec04068da'
+              'address-entry-gui.mjs'='946ea84ca409ad027c5e2a7514412cb4edbe702290bdc25bb2acaf1d1edeb351'
               'session-tree-native-menu.ps1'='7d631676e8d7ed7e774d64d32594037ed5313aa4a873e87d2e8bbd50857156aa'
               'session-tree-native-right-click.ps1'='9b5574c7d6a667657502a54f7b44e782535ba983d231c702c20acce54b34b23a'
               'session-close-native-confirm.ps1'='6cfc709fe656c8d3f0daef2d5f6f2e15f4a0dc5fb267e997bd7d2bfd986e8c2f'
@@ -325,6 +326,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Actual package interaction GUI gate failed'}
           $r=Get-Content -LiteralPath "$evidence\address-entry-package-evidence.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           if(!$r.pass -or !$r.identity.normal -or !$r.identity.isolated -or !$r.programScopedOutboundBlocked -or !$r.native.packageModuleIdentity -or !$r.gui.pass -or $r.gui.layoutErrors -ne 0 -or !$r.gui.syntheticLoopbackOnly -or $r.gui.physicalDevice -ne $false -or !$r.oldSentinelsUnchanged){throw 'Exact packaged address interaction evidence missing'}
+          $focus=$r.gui.bNaturalFocus
+          if(!$focus.automatic -or $focus.limitMs -ne 1500 -or $focus.samples.Count -lt 1 -or !$focus.samples[-1].focused -or $focus.samples[-1].atMs -gt 1500 -or $focus.events.Count -lt 1 -or $focus.events.Count -gt 64){throw 'Missing exact natural automatic B focus witness'}
           if(!$r.gui.zeroUnexpectedTX -or $r.gui.steps.Count -ne 5 -or !$r.gui.steps[0].noConnect -or !$r.gui.steps[4].approvedExactOne -or !$r.gui.steps[4].hostKeyPrompt -or !$r.gui.steps[4].passwordPrompt -or !$r.gui.steps[4].oldPeerLive -or $r.gui.steps[4].oldPeerTX -ne 0 -or $r.gui.steps[4].oldPeerTotalTX -ne 1 -or $r.gui.steps[4].deliberateOldPeerTXHex -cne '1b' -or !$r.gui.steps[4].bFocusedOnConnect -or $r.gui.steps[4].explicitNonceBytes -ne 22 -or !$r.gui.steps[4].exactEcho -or !$r.gui.steps[4].recentSanitized -or !$r.gui.steps[4].configUnchanged){throw 'Missing exact actual address confirmation and SSH peer evidence'}
           $prefill=$r.gui.rc30AddressPrefill
           if(!$prefill.A.exact -or !$prefill.A.allSelected -or !$prefill.B.exact -or !$prefill.B.allSelected -or !$prefill.typingReplacesSelected -or !$prefill.AZeroTX -or !$prefill.BZeroTX -or !$prefill.noNewSession -or !$prefill.cancelNoConnect -or !$prefill.configUnchanged -or !$prefill.recentUnchanged -or !$prefill.BConfigUnchanged -or !$prefill.BRecentUnchanged){throw 'Missing actual selected current SSH address prefill/replace/Cancel evidence'}

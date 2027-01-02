@@ -2,6 +2,7 @@
 // binding with a bounded in-memory peer. Never invoke on a user machine.
 // Source-level independent Python peer remains a separate mandatory gate.
 import assert from 'node:assert/strict'
+import {contextualLogRequired,chooseEndpointPreset,assertLogExamples,profileStamp,rendererClock,restoreRendererClock} from './context-log-native.mjs'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile, unlink, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -711,7 +712,8 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         await assertPresetNoTX('manual filename')
         await choosePreset('Log file name preset','Log file name pattern',serialPresetName)
         assert.deepEqual(await presetFields(),selectedPresetFields)
-        assert.ok(await cdp.eval(`document.querySelector(${js(serialPane)}).textContent.includes('Example: Session_')&&document.querySelector(${js(serialPane)}).textContent.includes('Sample RX')`))
+        if(contextualLogRequired)await assertLogExamples(cdp,serialPane,profile,path,serialPresetName,serialPresetTimestamp)
+        else assert.ok(await cdp.eval(`document.querySelector(${js(serialPane)}).textContent.includes('Example: Session_')&&document.querySelector(${js(serialPane)}).textContent.includes('Sample RX')`))
         await shot(cdp,evidenceDir,'rc13-preset-serial-online.png')
         await click(cdp,serialPane+' button','Start recording')
         const rawPath=await wait('zero-RX actual serial raw file',async()=>{try{const nn=(await readdir(serialLogDir)).filter(n=>n.endsWith('.raw'));if(nn.length!==1)return false;const p=join(serialLogDir,nn[0]);return (await stat(p)).size===0?p:false}catch{return false}})
@@ -757,9 +759,45 @@ export async function verifyXmodem1kGui(cdp,{configFile,evidenceDir,appPid,exe,r
         assert.equal((await readFile(emptyLast)).length,0)
         assert.ok((await readFile(rawPath)).equals(serialRX),'closed empty test changed previous RAW bytes')
         await assertPresetNoTX('closed empty RAW')
+        let contextRXBytes=0
+        if(contextualLogRequired){
+            const oldNames=new Set(await readdir(serialLogDir))
+            await chooseEndpointPreset(cdp,serialPane)
+            const field=serialPane+' input[aria-label="Log timestamp format"]'
+            assert.ok(await cdp.eval(`(()=>{const e=document.querySelector(${js(field)});if(!e||e.disabled)return false;e.scrollIntoView({block:'center'});e.focus();e.select();return true})()`))
+            await cdp.call('Input.insertText',{text:profileStamp})
+            const examples=await assertLogExamples(cdp,serialPane,profile,path)
+            await assertPresetNoTX('contextual preset')
+            try{
+                const frames=[Buffer.from('WD_CONTEXT_SERIAL_A\r\n'),Buffer.from('WD_CONTEXT_SERIAL_B\r\n')]
+                const names=async()=> (await readdir(serialLogDir)).filter(n=>n.endsWith('.raw')&&!oldNames.has(n)).sort()
+                await rendererClock(cdp,1)
+                await click(cdp,serialPane+' button','Start recording')
+                await wait('contextual actual serial first raw',async()=>(await names()).length===1)
+                assert.ok(await fixture(cdp,`f.active.inject(${js([...frames[0]])}),true`))
+                await wait('contextual exact first serial RX',async()=> (await readFile(join(serialLogDir,(await names())[0]))).equals(frames[0]))
+                await rendererClock(cdp,2)
+                assert.ok(await fixture(cdp,`f.active.inject(${js([...frames[1]])}),true`))
+                await wait('contextual actual serial second raw',async()=> (await names()).length===2)
+                await click(cdp,serialPane+' button','Stop recording and flush')
+                await wait('contextual serial stopped',()=>cdp.eval(`document.querySelector('serial-recording-panel [role=status]')?.textContent.includes('Stopped')`))
+                const raw=await names(),p1=path+'_2030-01-01_23-59-50-',p2=path+'_2030-01-02_00-00-10-'
+                const id=raw[0].slice(p1.length,-'-0001.raw'.length)
+                assert.match(id,/^[a-f0-9]+$/)
+                assert.deepEqual(raw,[p1+id+'-0001.raw',p2+id+'-0002.raw'])
+                for(let i=0;i<2;i++){
+                    assert.deepEqual(await readFile(join(serialLogDir,raw[i])),frames[i])
+                    assert.deepEqual(await readFile(join(serialLogDir,raw[i].replace(/\.raw$/,'.log'))),Buffer.from('['+profile+'] '+frames[i].toString()))
+                    contextRXBytes+=frames[i].length
+                }
+                assert.ok((await readFile(rawPath)).equals(serialRX));assert.ok((await readFile(logPath)).equals(stoppedText));assert.equal((await readFile(emptyLast)).length,0)
+                await assertPresetNoTX('contextual serial rollover and Stop')
+                evidence.contextLogLiveSerial={pass:true,examples,raw,rawSHA256:frames.map(sha),bytes:contextRXBytes,midnight:true,zeroTX:true,priorFilesUnchanged:true,syntheticNativeBoundary:true,physicalCOM:false}
+            }finally{await restoreRendererClock(cdp)}
+        }
         const serialTraffic=()=>cdp.eval(`document.querySelector('.serial-traffic-status')?.textContent`)
         await wait('serial status physical configuration',async()=> (await serialTraffic())?.includes('115200 · 8N1 · No flow control'))
-        const expectedRx=serialRX.length+Buffer.byteLength('WD_AFTER_STOP\r\n')
+        const expectedRx=serialRX.length+Buffer.byteLength('WD_AFTER_STOP\r\n')+contextRXBytes
         await wait('serial status exact RX, zero TX',async()=> (await serialTraffic())?.includes('RX '+expectedRx+' B · TX queued 0 B'))
         const beforeReset=await stats(cdp)
         await click(cdp,'button[aria-label="Reset serial traffic counters"]')
