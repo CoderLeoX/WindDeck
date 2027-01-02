@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import {writeFile} from 'node:fs/promises'
+import {writeFile,readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {delay} from './smoke-lib.mjs'
 
 // Windows OS clipboard, actual released keyboard chord, actual native
 // confirmation and synthetic isolated SSH bytes. Never use real endpoints.
-export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,mode='fixed',progress=async()=>{}}){
+export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,control,connections,tx,exact,pane,launch,ready,focusS,clipboard,shot,app,run,q,text,dockTrustedClick,nonce,configFile,mode='fixed',progress=async()=>{}}){
  assert.equal(process.platform,'win32')
  const prior=await connections(),priorTx=Object.fromEntries(await Promise.all(prior.map(async s=>[s,await tx(s)])))
  const open=async g=>{const prev=await connections();await click(launch(g),2);const s=await wait('clipboard fresh synthetic '+g,async()=>{const diff=(await connections()).filter(x=>!prev.includes(x));return diff.length===1&&diff[0].startsWith(g)?diff[0]:null});await ready(s);await focusS(s);assert.equal(await cdp.eval(`(()=>{window.__wdClipPanes??={};window.__wdClipPanes[${JSON.stringify(s)}]=${pane(s)};return !!window.__wdClipPanes[${JSON.stringify(s)}]})()`),true);return s}
@@ -85,8 +85,51 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
    await wait('actual configured clipboard chord restored',async()=>await bindValue()&&!await cdp.eval('!!document.querySelector("hotkey-input-modal")'))
   }else{
    assert.equal(await bindValue(),true)
-   await click(`(${nativeBind})?.querySelector('.remove')`)
+   const chordList=()=>cdp.eval(`[...((${hotkeyRow})?.querySelectorAll('multi-hotkey-input .item')??[])].map(e=>e.querySelector('.stroke')?.textContent.trim())`)
+   assert.deepEqual((await chordList()).sort(),['Ctrl-Shift-V','Shift-Insert'])
+   const remove=`(${nativeBind})?.querySelector('.remove')`
+   const exactHit=()=>cdp.eval(`(()=>{const e=${remove};if(!e||!e.getClientRects().length)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(x,y))}})()`)
+   // Real component removes on mousedown, not click (the original element is
+   // destroyed before mouseup). Observe the actual trusted down on its exact
+   // current semantic item, not a stale node or post-removal click target.
+   const removal={geometry:[],witnesses:[],uiBefore:await chordList(),dispatchCount:0}
+   diagnostics.bindingRemoval=removal
+   const same=(x,y)=>x&&y&&Math.abs(x.x-y.x)<1&&Math.abs(x.y-y.y)<1&&x.width===y.width&&x.height===y.height&&x.hit&&y.hit
+   let stable=null
+   for(let i=0;i<3&&!stable;i++){
+    const before=await wait('exact clipboard remove pointer hit',async()=>{const h=await exactHit();return h?.hit?h:null})
+    await cdp.call('Input.dispatchMouseEvent',{x:before.x,y:before.y,type:'mouseMoved',button:'none',buttons:0});await delay(150)
+    const after=await exactHit();removal.geometry.push({before,after});await persist('clipboard-remove-hover-settle')
+    if(same(before,after))stable=after
+   }
+   assert.ok(stable,'clipboard remove target did not stabilize before dispatch')
+   assert.equal(await cdp.eval(`(()=>{window.__wdRemoveWitness=[];window.__wdRemoveObserve=v=>{const e=${remove};window.__wdRemoveWitness.push({type:v.type,trusted:v.isTrusted,button:v.button,within:!!e&&e.contains(v.target),target:v.target?.className??null})};window.addEventListener('mousedown',window.__wdRemoveObserve,true);return true})()`),true)
+   try{
+    const final=await exactHit();assert.ok(same(stable,final),'clipboard remove moved before dispatch')
+    removal.dispatchCount=1
+    await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+    await cdp.call('Input.dispatchMouseEvent',{x:final.x,y:final.y,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+   }finally{
+    removal.witnesses=await cdp.eval(`(()=>{window.removeEventListener('mousedown',window.__wdRemoveObserve,true);return window.__wdRemoveWitness})()`)
+    removal.uiAfterDispatch=await chordList();await persist('clipboard-remove-single-trusted-mousedown')
+   }
+   assert.deepEqual(removal.witnesses,[{type:'mousedown',trusted:true,button:0,within:true,target:'remove'}],'actual precise clipboard removal mousedown missing')
+   assert.equal(removal.dispatchCount,1)
    await wait('actual configured clipboard chord removed',async()=>!(await bindValue()))
+   assert.deepEqual(await chordList(),['Shift-Insert'],'unrelated clipboard chord changed')
+   // ConfigService persists js-yaml block YAML. Inspect only the known
+   // hotkeys.paste string sequence; do not read/report unrelated values.
+   assert.ok(configFile,'native exact config path is required')
+   const persistedPaste=async()=>{
+    const source=(await readFile(configFile,'utf8')).split(/\r?\n/)
+    const root=source.findIndex(line=>/^hotkeys:\s*$/.test(line));if(root<0)return null
+    let at=root+1;for(;at<source.length&&(!source[at].trim()||/^\s/.test(source[at]));at++)if(/^  paste:\s*$/.test(source[at]))break
+    if(at>=source.length||!/^  paste:\s*$/.test(source[at]))return null
+    const values=[];for(let i=at+1;i<source.length&&/^    - /.test(source[i]);i++)values.push(source[i].trim().slice(2).replace(/^(['"])(.*)\1$/,'$2'))
+    return values
+   }
+   removal.persisted=await wait('actual persisted clipboard override preserves Shift-Insert',async()=>{const v=await persistedPaste();return v?.length===1&&v[0]==='Shift-Insert'?v:null})
+   removal.uiAfter=await chordList();await persist('clipboard-remove-exact-ui-and-config')
   }
   await command('Close tab');await witness()
  }
@@ -170,5 +213,5 @@ export async function verifyRC33Clipboard(cdp,{wait,click,key,command,status,con
   await exact(s,base[s])
  }
  await shot('rc33-clipboard-native-after.png')
- return {...evidence,pass:true,mappedAndNativePaths:true,readableDefaultCancel:true,exactSinglePayload:true,alternateWarningDisabled:true,embeddedTerminatorBothRejected:true,normalAndMultilineFramesExact:true,staleApprovalZeroTX:true,peerBZeroTX:true}
+ return {...evidence,bindingRemoval:diagnostics.bindingRemoval,pass:true,mappedAndNativePaths:true,readableDefaultCancel:true,exactSinglePayload:true,alternateWarningDisabled:true,embeddedTerminatorBothRejected:true,normalAndMultilineFramesExact:true,staleApprovalZeroTX:true,peerBZeroTX:true}
 }
