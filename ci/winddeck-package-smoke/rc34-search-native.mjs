@@ -24,7 +24,26 @@ export async function verifyRC34Search(cdp,{wait,click,key,command,status,contro
  const evidence={checkpoints:[]}
  const expect=async(label,predicate)=>{const v=await wait(label,async()=>{const s=await state();return s&&predicate(s)?s:null});evidence.checkpoints.push({label,...v});return v}
  const original=await expect('real Search autofocus',s=>s.focus)
- const setQuery=async value=>{if(!(await state()).focus)await dockTrustedClick(input,'search exact focus');await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await cdp.call('Input.insertText',{text:value});await expect('trusted exact query',s=>s.query===value&&s.focus)}
+ // The real result counter and two navigation buttons disappear briefly while
+ // regex options reset the query, then return after the 250ms search debounce.
+ // Reacquire only the same mounted input after the PRE-click movement guard;
+ // never retry a dispatched or untrusted action, and never follow a new owner.
+ const focusInput=async label=>{
+  assert.equal(await cdp.eval(`(()=>{const e=${input};window.__wdCapSearchInput=e;return !!e&&e.isConnected})()`),true)
+  const exactInput=`((${input})===window.__wdCapSearchInput?window.__wdCapSearchInput:null)`
+  try{
+   for(let i=0;i<5;i++){
+    try{await dockTrustedClick(exactInput,label);assert.equal(await cdp.eval(`document.activeElement===${exactInput}`),true);return}
+    catch(e){
+     if(e?.message!=='Dock target moved during hover '+label||i===4)throw e
+     assert.equal(await cdp.eval(`!!(${exactInput})`),true,'Search owner changed before a trusted click')
+     evidence.inputHoverRetries??=[];evidence.inputHoverRetries.push({label,attempt:i+1})
+     await new Promise(resolve=>setTimeout(resolve,150))
+    }
+   }
+  }finally{await cdp.eval('delete window.__wdCapSearchInput')}
+ }
+ const setQuery=async value=>{if(!(await state()).focus)await focusInput('search exact focus');await key('a','KeyA',65,2);await key('Backspace','Backspace',8);await cdp.call('Input.insertText',{text:value});await expect('trusted exact query',s=>s.query===value&&s.focus)}
  const capped=s=>/^(–|\d+) \/ 1000\+$/.test(s.count)&&s.title.includes('At least 1000 matches')
  if(original.regex==='true')await dockTrustedClick(regex,'disable persisted regex before literal')
  await setQuery(prefix)
@@ -44,7 +63,7 @@ export async function verifyRC34Search(cdp,{wait,click,key,command,status,contro
  await dockTrustedClick(mark,'leave Mark and restore prior ordinary pattern')
  await expect('ordinary query and regex restored',s=>!s.regexDisabled&&s.regex==='true'&&s.query===prefix+'[0-9]{4}'&&capped(s))
  if(original.regex==='false')await dockTrustedClick(regex,'restore original regex preference')
- await dockTrustedClick(input,'focus exact local search before closing')
+ await focusInput('focus exact local search before closing')
  await key('Escape','Escape',27)
  await wait('search closes on local escape and returns exact prior terminal',()=>cdp.eval(`!(${input})&&document.activeElement===${child('.xterm-helper-textarea')}`));await noTx()
  await shot('rc34-search-cap-recovery.png')
